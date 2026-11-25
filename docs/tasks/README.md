@@ -1,0 +1,84 @@
+# Task plan — MVP
+
+One task = one branch = one PR (~800 changed lines max). Order follows the lifecycle
+scaffold → infra + deploy skeleton → features. Each task gets its own `TASK-XXX.md` spec
+before work starts; this file is the index.
+
+Status labels: Planned / Built / Live.
+
+## Phase 0 — Scaffold and skeleton
+
+| ID | Title | Scope | Proof |
+|---|---|---|---|
+| TASK-001 | Monorepo scaffold | pnpm workspaces, `apps/web`, `apps/api`, `apps/worker`, `packages/core`, `packages/api-client`, `packages/i18n`, `packages/tokens`, `packages/db`; lint rule keeping `packages/core` free of DOM/Node imports; lint, typecheck, test runner, CI; docs skeleton, DEVELOPMENT-RULES, HANDOFF | CI green on an empty app; one test that can fail |
+| TASK-002 | Local environment | Docker Compose: Postgres, Redis, MinIO, disposable IMAP/SMTP server seeded with fixture mail | `docker compose up` + a script lists the seeded inbox over IMAP |
+| TASK-003 | Deploy skeleton to dev | Dockerfiles, Nginx, runtime env config, health endpoints, deploy guard | Health check of web, API and worker on dev |
+| TASK-004 | Database baseline | Migration tooling; `tenants`, `users`, `sessions`, `audit_log`; default tenant seed | Migrations up/down on a clean DB in CI |
+| TASK-004b | API foundation | `/api/v1` conventions: OpenAPI generation, generated `packages/api-client`, CI drift check, error format, cursor pagination, `Idempotency-Key` middleware, `changes` log + `GET /sync` skeleton | Drift check fails when an endpoint changes without regenerating; replayed mutation with the same key runs once |
+
+## Phase 1 — Accounts and mailboxes
+
+API conventions for all later tasks are set in TASK-004b (ADR-013).
+
+| ID | Title | Scope | Proof |
+|---|---|---|---|
+| TASK-005 | Credential vault | Envelope encryption module, key versioning, rotation command | Unit tests; ciphertext unreadable without master key; rotation test |
+| TASK-006 | Server profiles | `mail_servers`, domain and MX matching, admin seed for `mail.datavallis.com`, connection test (IMAP + SMTP) | Fixture domain resolves to its profile by list and by MX; unknown domain resolves to none |
+| TASK-007 | Sign-in with mailbox credentials | IMAP-backed sign-in, auto-provision user + primary mailbox, `devices`, cookie sessions for web and access + refresh tokens for native clients, per-device revoke, CSRF, strict rate limit, password-changed flow, tenant resolution by host | New fixture mailbox signs in with email + password only; user B cannot read user A; brute-force attempt is throttled |
+| TASK-007b | Add further mailboxes | Email + password on known servers; autodiscovery and manual override for others; SSRF guard | Second mailbox appears in unified inbox; private IPs rejected |
+
+| TASK-026 | AI gateway foundation | `ai` module, provider adapter interface, Anthropic + OpenAI-compatible + fake adapters, access resolution (off / byok / managed), key storage in the vault, `ai_settings`, `ai_usage` metering, streamed `/api/v1/ai` skeleton | Fake-provider tests; key never returned or logged; managed call over quota is refused |
+
+## Phase 2 — Sync engine
+
+| ID | Title | Scope | Proof |
+|---|---|---|---|
+| TASK-008 | Folder discovery | LIST, special-use mapping, `folders` table | Fixture server folders mapped correctly, incl. a server without special-use |
+| TASK-009 | Initial sync: envelopes | Newest-first batched fetch, `messages`, `message_locations`, de-duplication, resumable | 10k-message fixture syncs; restart mid-sync produces no duplicates |
+| TASK-010 | Body parsing and storage | `mailparser`, text extraction, HTML sanitising, snippet, attachment metadata, 90-day eager rule | Regression corpus of awkward mails parses without loss |
+| TASK-011 | Threading | References/In-Reply-To linking, subject fallback, `threads` denormalisation | Fixture conversations group as expected; out-of-order arrival still threads |
+| TASK-012 | Incremental sync + IDLE | CONDSTORE/QRESYNC path, fallback diff, UIDVALIDITY reset, mailbox lock and takeover | Change made by a second IMAP client appears within seconds; kill a worker, another resumes |
+| TASK-013 | Write-back queue | Flags, move, archive, delete, with MOVE fallback and revert on failure | Each action verified on the server by a second IMAP client |
+
+## Phase 3 — Reading UI
+
+| ID | Title | Scope | Proof |
+|---|---|---|---|
+| TASK-014 | Design system and app shell | Tokens, theme (light/dark, tenant), sidebar, top bar, responsive panes, i18n sl/en | Playwright screenshots desktop + mobile |
+| TASK-015 | Thread list | Unified and per-mailbox list, pagination, multi-select, bulk actions, optimistic updates, undo toast | E2E: archive, undo, mark read reflected on server |
+| TASK-016 | Thread view | Message cards, sandboxed HTML iframe, image blocking + proxy, attachments download/preview | Security tests: script, form and tracker fixtures are neutralised |
+| TASK-017 | Realtime and sync feed | Change records to `changes`, Redis pub/sub → WebSocket, `GET /sync` cursor replay, query invalidation | New mail appears in an open tab without reload |
+
+## Phase 4 — Writing
+
+| ID | Title | Scope | Proof |
+|---|---|---|---|
+| TASK-018 | Compose and drafts | Docked composer, rich text, attachments upload, From selector, signatures, autosave to Drafts | Draft visible in another IMAP client; reopen restores it |
+| TASK-019 | Send pipeline | MIME build, `outbox`, SMTP submit, APPEND to Sent, `\Answered`, retries, rate limit | Reply threads correctly in the fixture server and in an external Gmail test inbox |
+
+## Phase 5 — Search, mobile, hardening
+
+| ID | Title | Scope | Proof |
+|---|---|---|---|
+| TASK-020 | Search | `tsvector` index, operator parser, search UI | Operator tests; p95 < 300 ms on 50k fixture |
+| TASK-021 | Keyboard shortcuts | Gmail-default map, help overlay | E2E for the core shortcuts |
+| TASK-022 | PWA and Web Push | Manifest, service worker, offline shell, channel-neutral `push_targets` with the `webpush` sender, per-mailbox toggle | Push received on a real Android and a real iPhone (Owner test) |
+| TASK-023 | Mailbox removal and data export | Full deletion of cache, blobs and credentials; export of account data | Deletion test leaves no rows or blobs |
+| TASK-024 | Observability and runbooks | Sync lag metric, alerts, backup + restore drill, key-rotation runbook | Restore drill executed and documented |
+| TASK-025 | Security review and load test | Authz sweep, rate-limit check, 500-mailbox simulated load | Report with findings fixed or ticketed |
+
+## Phase 6 — AI features (ADR-014)
+
+Built on TASK-026. Can start as soon as thread view (TASK-016) and compose (TASK-018) exist.
+
+| ID | Title | Scope | Proof |
+|---|---|---|---|
+| TASK-027 | AI settings and usage UI | Per-user mode, provider and key entry with validation, tenant default, managed plan flag for platform admin, usage view | E2E: save key, switch modes, usage counter moves |
+| TASK-028 | Thread summary and composer assist | Summary on demand, draft reply from instruction, rewrite / tone / translate, streaming UI | E2E with fake provider; context size cap test |
+| TASK-029 | Assistant with tools | Assistant panel, `search_mail`, `get_thread`, `list_labels`, `prepare_draft`, confirmation UI for suggested actions | Hostile-mail fixture set causes no side effect; user B's mail unreachable from user A's assistant |
+
+## After MVP
+
+Snooze / undo send UI / scheduled send · Sieve filters · white-label switch-on and tenant
+admin · Gmail and Microsoft OAuth · contacts · background AI agents and Stripe billing for the AI plan · desktop app (macOS first) ·
+mobile app (Expo), both on the existing `/api/v1` (ADR-013).
