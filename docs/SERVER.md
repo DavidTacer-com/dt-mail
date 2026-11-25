@@ -151,8 +151,9 @@ line of every block detects the wrong machine (a run on the Owner's Mac on 2026-
 
 Consequences for dt-mail: ports 3200/3201 are free; memory limits as in the table above leave room for Rendera and
 Twenty; no swap means a container over its `mem_limit` is killed instead of slowing the host — the limits are the
-safety net. Ports 3000 and 3333 listen on all interfaces, outside Caddy; that belongs to Twenty and the push server,
-is reported to the Owner, and is not changed by us.
+safety net. Ports 3000 and 3333 listen on all interfaces, outside Caddy; since 2026-11-25 the Hetzner Cloud Firewall
+(B.2) blocks every inbound port except 22, 80 and 443, so they are no longer reachable from the internet.
+A new public port for anything on this server needs a firewall rule in the Hetzner console; dt-mail needs none.
 
 ### B.1 Caddy block (appended at the end, never editing other blocks)
 ```
@@ -181,6 +182,7 @@ Caddy proxies WebSocket upgrades without extra configuration (needed from TASK-0
 |---|---|---|---|
 | 2026-11-25 | DNS A record `dtmail` → `178.105.246.70`, Cloudflare proxy off | Owner | not needed (no server change) |
 | 2026-11-25 | Step 0 read-only inspection (B.0) | Owner | not needed (read-only) |
+| 2026-11-25 | Hetzner Cloud Firewall `rendera-crm-web` attached to `rendera-crm`: inbound only TCP 22/80/443, UDP 443, ICMP (any IPv4/IPv6); outbound unrestricted. Closes Twenty's port 3000, which was reachable from the internet (HTTP 200) because Docker-published ports bypass the host firewall. Port 3333 was already closed. Rollback: detach the firewall in the Hetzner console. | Owner (agent wrote the steps) | from outside: 3000 and 3333 timeout; `app.rendera.si/api/health` ok, db ok; `crm.rendera.si` 200; `crm-push.rendera.si` 404 (answers) |
 
 ### B.3 Cloudflare proxy: keep it off
 Decision (agent, 2026-11-25): leave `dtmail` as **DNS only** (grey cloud).
