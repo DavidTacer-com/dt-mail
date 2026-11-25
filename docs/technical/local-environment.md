@@ -1,0 +1,65 @@
+# Local environment
+
+Status: **Built** (TASK-002). Used locally and by the CI `integration` job. Decisions: ADR-016.
+
+## Services (`docker-compose.yml`)
+
+All host ports are bound to `127.0.0.1`.
+
+| Service | Image | Host port | Purpose |
+|---|---|---|---|
+| `postgres` | `postgres:17-alpine` | 5432 | Database `dtmail`, user `dtmail` (used from TASK-004) |
+| `redis` | `redis:7-alpine` | 6379 | Queues, pub/sub (used from the sync tasks) |
+| `imap` | `dovecot/dovecot:2.4.2` | 1143 IMAP (plain, STARTTLS offered), 1993 IMAPS, 1587 submission | Disposable IMAP server with fixture mail |
+| `mailpit` | `axllent/mailpit:v1.34.0` | 8025 (UI + API) | Captures every message sent through submission |
+
+No S3 stand-in yet (ADR-016).
+
+## Credentials model
+
+- Every Dovecot user exists implicitly (image's static passdb) and shares one password: `DT_TEST_MAIL_PASSWORD`,
+  default `dtmail-local`. Postgres uses `DT_LOCAL_PG_PASSWORD`, default `dtmail-local`.
+- These are **local disposable test values**, not secrets. Real mailbox passwords never go into this setup.
+- The IMAP plain port allows cleartext login (`auth_allow_cleartext = yes`); the certificate is the image's
+  self-signed snakeoil one. Both are local-only shortcuts.
+
+## Dovecot configuration (`infra/local/dovecot/dt-mail.conf`)
+
+- `listen = *` (IPv4 only; some sandboxes have no IPv6 inside containers and Dovecot then refuses to start).
+- Special-use folders auto-created and subscribed: Drafts, Sent, Trash, Junk, Archive.
+- Submission relays to `mailpit:1025`; nothing can reach a real recipient.
+- Capabilities seen at login (2026-11-25): `IDLE CONDSTORE QRESYNC MOVE UIDPLUS SPECIAL-USE LIST-STATUS ESEARCH`
+  plus `SORT THREAD=REFERENCES BINARY NOTIFY UTF8=ACCEPT COMPRESS=DEFLATE` and others. The integration test asserts
+  the first eight.
+
+## Fixture mail (`packages/test-mail`)
+
+- Users `alice@dt-mail.test` and `bob@dt-mail.test`. Synthetic content only (DEVELOPMENT-RULES §17).
+- `buildFixtureMailbox(user)` returns 8 messages with fixed Message-IDs and dates:
+  INBOX 6 (plain, HTML with inline image, CSV attachment, thread messages 1 and 3, UTF-8 subject
+  "Čestitke ob šestici"), Sent 1 (thread message 2), `Projects/Alpha` 1. Flags: one flagged, three unread.
+- `pnpm env:seed` empties INBOX, Sent and `Projects/Alpha` for both users and APPENDs the fixtures. Idempotent:
+  contents are the same after every run; UIDs grow (as on a real server after delete + append).
+- Adding a fixture: add an entry in `fixtures.ts`, keep it synthetic, update the counts above and the integration test.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `pnpm env:up` | Start all services and wait until healthy |
+| `pnpm env:seed` | Load fixture mail |
+| `pnpm env:list -- <user> [folder]` | Print count, UID, flags and subject of a folder |
+| `pnpm test:int` | Integration tests (`**/*.int.test.ts`, `vitest.int.config.ts`) |
+| `pnpm env:down` / `pnpm env:reset` | Stop / stop and delete volumes |
+
+`pnpm test` excludes `*.int.test.ts`. Missing services make `pnpm test:int` fail with
+"Cannot connect to the test IMAP server … Run `pnpm env:up` first."
+
+Overrides for tests (rarely needed): `DT_TEST_MAIL_HOST`, `DT_TEST_IMAP_PORT`, `DT_TEST_SUBMISSION_PORT`,
+`DT_TEST_MAILPIT_URL`.
+
+## Known differences from `mail.datavallis.com`
+
+- Not yet compared: the production server's post-login capabilities and connection limit are an open item in
+  HANDOFF (checked at the first test connection, TASK-006). Record differences here when known.
+- Production requires TLS on 993; locally the plain port is used.

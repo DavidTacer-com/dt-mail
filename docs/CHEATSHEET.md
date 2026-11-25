@@ -11,9 +11,14 @@ Never contains secret values: only names and where they live.
 | Web dev server | `pnpm build` once, then `pnpm --filter @dt-mail/web dev` → http://localhost:3000 |
 | API dev server | `pnpm --filter @dt-mail/api dev` → http://localhost:3001/api/v1 (no routes yet) |
 | Worker | `pnpm --filter @dt-mail/worker dev` |
+| Local services | `pnpm env:up`, then `pnpm env:seed`; stop with `pnpm env:down` (`env:reset` also deletes data) |
+| Show a test inbox | `pnpm env:list -- alice@dt-mail.test` |
+| Integration tests | `pnpm test:int` (services must be up) |
 
 ## URLs
-None yet (dev deploy is TASK-003).
+- Local Mailpit (caught outgoing mail): http://127.0.0.1:8025
+- Local test IMAP: `127.0.0.1:1143`, users `alice@dt-mail.test` / `bob@dt-mail.test`, password `dtmail-local` (local test value)
+- dev / prod: none yet (TASK-003).
 
 ## Secrets
-None yet. `.env.example` lists variable names as they are added.
+None yet (the local test passwords above are not secrets). `.env.example` lists variable names as they are added.

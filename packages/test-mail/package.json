@@ -1,0 +1,26 @@
+{
+  "name": "@dt-mail/test-mail",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@dt-mail/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "seed": "tsx --conditions=@dt-mail/source src/seed-cli.ts",
+    "list-folder": "tsx --conditions=@dt-mail/source src/list-cli.ts"
+  },
+  "dependencies": {
+    "imapflow": "^2.12.2",
+    "nodemailer": "^10.6.1"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2"
+  }
+}

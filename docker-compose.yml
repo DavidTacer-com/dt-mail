@@ -1,0 +1,63 @@
+# Local and CI services (TASK-002, ADR-016). Disposable test values only; never real credentials.
+name: dt-mail
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: dtmail
+      POSTGRES_USER: dtmail
+      POSTGRES_PASSWORD: ${DT_LOCAL_PG_PASSWORD:-dtmail-local}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "dtmail", "-d", "dtmail"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  imap:
+    image: dovecot/dovecot:2.4.2
+    environment:
+      USER_PASSWORD: ${DT_TEST_MAIL_PASSWORD:-dtmail-local}
+    ports:
+      - "127.0.0.1:1143:31143"
+      - "127.0.0.1:1993:31993"
+      - "127.0.0.1:1587:31587"
+    volumes:
+      - ./infra/local/dovecot/dt-mail.conf:/etc/dovecot/conf.d/dt-mail.conf:ro
+      - mail-data:/srv/vmail
+    depends_on:
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/dovecot/bin/doveadm", "service", "status", "imap-login"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    ports:
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pg-data:
+  mail-data:
