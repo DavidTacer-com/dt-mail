@@ -13,6 +13,9 @@ actions in the spec). TASK-003 overall: PARTIAL.
 - After: PR CI = `verify` → `integration` ∥ `images`; push to `dev` runs nothing.
 - PR #15 first run (commit 92621ca → head of first push): `verify` 13:51:29 → 13:52:30 (61 s), `integration`
   13:52:33 → 13:53:21 (48 s), `images` 13:52:32 → 13:54:31 (119 s, cold cache); whole PR CI 3 min 02 s (budget 10 min).
+- PR #15 after review fixes: `verify` 13:56:54 → 13:57:33 (39 s), `integration` 13:57:35 → 13:58:30 (55 s),
+  `images` 13:57:35 → 13:59:29 (114 s; new per-target cache scopes, so cold again); whole PR CI 2 min 35 s.
+- Merge to `dev` (squash 9a1b5f3): no workflow run started, as intended (ADR-019).
 
 ### What I implemented
 - `HealthReport` + `healthReport()` in `packages/core` (pure, no Node APIs).

@@ -73,8 +73,9 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   TASK-003 spec rewritten for prod (adds backups).
 
 - 2026-11-25: Owner closed Twenty's public port 3000 with a Hetzner Cloud Firewall (PR #14 records it).
-  TASK-003a built on `feat/TASK-003a-images-health`: health endpoints, `Dockerfile`, `infra/prod/compose.yml`,
-  `smoke.sh`, PR-only CI with `images` job. Local proof in `docs/tasks/TASK-003.feedback.md`.
+  PR #15 TASK-003a merged to dev (health endpoints, `Dockerfile`, `infra/prod/compose.yml`, `smoke.sh`, PR-only
+  CI with `images` job; one review round, 9 findings fixed). PR CI 2 min 35 s; merge started no workflow.
+  Status: Built. Proof in `docs/tasks/TASK-003.feedback.md`.
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
@@ -91,8 +92,9 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-Merge TASK-003a when CI is green, record CI durations. Then TASK-003b (prod deploy: `deploy-prod.yml`, deploy
-hook, guard, backups) can be built and tested locally without the server; it goes live only after Owner action 4.
+TASK-003b (prod deploy: `deploy-prod.yml`, deploy hook, guard, backups) can be built and tested locally without
+the server; it goes live only after Owner action 4. Its deploy build must write its own Actions cache on `main`
+(a PR's cache is not readable there).
 TASK-004 (database baseline) can run in parallel.
 Latest TASK number: 029 (spec files: TASK-001, TASK-002, TASK-003). Latest ADR: ADR-019.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
