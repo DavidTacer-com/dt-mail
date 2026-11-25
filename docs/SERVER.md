@@ -241,6 +241,9 @@ IFS= read -r reg_token || true
 [ -n "${reg_user:-}" ] && [ -n "${reg_token:-}" ] || fail "refused: registry credentials missing on stdin"
 
 echo "deploy-hook: deploying $sha"
+# Own Docker client config: login/logout never touch root's shared ~/.docker (Rendera deploys as root too).
+export DOCKER_CONFIG="$DIR/.docker"
+mkdir -p "$DOCKER_CONFIG" && chmod 700 "$DOCKER_CONFIG"
 trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
 printf '%s' "$reg_token" | docker login ghcr.io -u "$reg_user" --password-stdin >/dev/null
 unset reg_token
@@ -256,19 +259,28 @@ docker rm "$cid" >/dev/null
 mv "$DIR/compose.yml.new" "$DIR/compose.yml"
 
 previous=$(cat "$DIR/DEPLOYED_SHA" 2>/dev/null || true)
+if [ "$previous" = "$sha" ]; then previous=$(cat "$DIR/PREVIOUS_SHA" 2>/dev/null || true); fi
+
+# After a failed `up` or health check the new containers may be running: record it and say how to roll back.
+failed() {
+  echo "$sha" > "$DIR/FAILED_SHA"
+  fail "$1; DEPLOYED_SHA still names the last good version. Roll back: run 'Deploy prod' with sha=${previous:-<previous>}"
+}
 
 # Migrations run here, before `up`, from TASK-004 on.
-DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" up -d --wait --remove-orphans
+DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" up -d --wait --wait-timeout 300 --remove-orphans \
+  || failed "compose up did not get healthy within 300 s"
 
 health=$(DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" exec -T worker wget -qO- http://127.0.0.1:3002/healthz) \
-  || fail "worker health check failed"
+  || failed "worker health check failed"
 case "$health" in
   *"\"sha\":\"$sha\""*) ;;
-  *) fail "worker reports a different SHA: $health" ;;
+  *) failed "worker reports a different SHA: $health" ;;
 esac
 
 if [ -n "$previous" ] && [ "$previous" != "$sha" ]; then echo "$previous" > "$DIR/PREVIOUS_SHA"; fi
 echo "$sha" > "$DIR/DEPLOYED_SHA"
+rm -f "$DIR/FAILED_SHA"
 
 # Keep the deployed and the previous images (rollback); remove older dt-mail-* tags by name.
 docker image ls --filter "reference=$REGISTRY/dt-mail-*" --format '{{.Repository}}:{{.Tag}}' | while IFS= read -r ref; do
@@ -284,7 +296,8 @@ cat > /opt/dt-mail/backup.sh <<'DTMAIL_EOF'
 #!/bin/sh
 # dt-mail database backup (TASK-003b). Installed at /opt/dt-mail/backup.sh (root, mode 700); root crontab at 03:15:
 #   15 3 * * * /opt/dt-mail/backup.sh >> /opt/dt-mail/backups/backup.log 2>&1
-# Writes /opt/dt-mail/backups/dtmail-<UTC>.dump (pg_dump custom format, mode 600), keeps 14 days.
+# Writes /opt/dt-mail/backups/dtmail-<UTC>.dump (pg_dump custom format, mode 600), keeps 14 days
+# (find -mtime +13 = older than 14 full days).
 # Logs only file names and sizes. Restore: docs/SERVER.md §B.5.
 set -eu
 umask 077
@@ -304,7 +317,7 @@ fi
 [ -s "$file.part" ] || { rm -f "$file.part"; echo "$(date -u +%FT%TZ) backup FAILED (empty dump)" >&2; exit 1; }
 mv "$file.part" "$file"
 
-find "$backups" -maxdepth 1 -name 'dtmail-*.dump' -type f -mtime +"$KEEP_DAYS" -exec rm -f {} +
+find "$backups" -maxdepth 1 -name 'dtmail-*.dump' -type f -mtime +"$((KEEP_DAYS - 1))" -exec rm -f {} +
 echo "$(date -u +%FT%TZ) backup ok $(basename "$file") $(wc -c < "$file") bytes; kept $(find "$backups" -maxdepth 1 -name 'dtmail-*.dump' | wc -l) files"
 DTMAIL_EOF
   chmod 700 /opt/dt-mail/deploy-hook /opt/dt-mail/backup.sh
@@ -329,14 +342,17 @@ if hostname -I | grep -q 178.105.246.70; then echo "OK: Rendera server"
   case "$PUB" in "ssh-ed25519 "*" dt-mail-prod-deploy") ;; *) echo "PUB is not the dt-mail key — nothing changed"; PUB="";; esac
   if [ -n "$PUB" ]; then
     cp /root/.ssh/authorized_keys /root/.ssh/authorized_keys.bak-$(date +%Y%m%d-%H%M)
-    grep -q 'dt-mail-prod-deploy$' /root/.ssh/authorized_keys \
-      || printf 'command="/opt/dt-mail/deploy-hook",restrict %s\n' "$PUB" >> /root/.ssh/authorized_keys
-    wc -l /root/.ssh/authorized_keys; grep -c 'opt/rendera/deploy-hook' /root/.ssh/authorized_keys
+    echo "lines before: $(wc -l < /root/.ssh/authorized_keys)"
+    if ! grep -q '^command="/opt/dt-mail/deploy-hook",restrict ssh-ed25519 .* dt-mail-prod-deploy$' /root/.ssh/authorized_keys; then
+      [ -z "$(tail -c1 /root/.ssh/authorized_keys)" ] || echo >> /root/.ssh/authorized_keys
+      printf 'command="/opt/dt-mail/deploy-hook",restrict %s\n' "$PUB" >> /root/.ssh/authorized_keys
+    fi
+    echo "lines after:  $(wc -l < /root/.ssh/authorized_keys)"; grep -c 'opt/rendera/deploy-hook' /root/.ssh/authorized_keys
     tail -n 1 /root/.ssh/authorized_keys | cut -c1-60
   fi
 else echo "WRONG SERVER — STOP"; fi
 ```
-Expected: line count one higher than before, `1` (Rendera's key line still there), and the new line starting with
+Expected: `lines after` one higher than `lines before` (two higher if the file lacked a final newline), `1` (Rendera's key line still there), and the new line starting with
 `command="/opt/dt-mail/deploy-hook",restrict ssh-ed25519`. `restrict` turns off port, agent and X11 forwarding and
 the terminal; the key can only run the hook. Test from your Mac (must print the refusal, not a shell):
 ```bash
@@ -396,7 +412,8 @@ Mac must print the same fingerprint as `ssh-keygen -lf /etc/ssh/ssh_host_ed25519
 Afterwards you may delete the private key from the Mac (`rm ~/.ssh/dt-mail-prod-deploy`); a new key is cheap.
 
 **B.4.6 First deploy:** create branch `main` from `dev` (GitHub → Branches → New branch `main`, source `dev`). The
-push starts the workflow *Deploy prod*; the agent watches it and reports the run. Later releases: merge a PR
+push starts the workflow *Deploy prod*; the agent watches it and reports the run. If no run starts (the newest
+commit only touched docs), start it by hand: Actions → *Deploy prod* → Run workflow on `main` with the SHA field empty. Later releases: merge a PR
 `dev → main`.
 
 **B.4.7 Backup cron line** (after the first deploy; appends one line, changes no other):
@@ -414,7 +431,7 @@ Expected: Rendera's 02:30 line unchanged plus the new 03:15 line, `backup ok dtm
 ### B.5 Operations
 | Task | How |
 |---|---|
-| Deployed version | `cat /opt/dt-mail/DEPLOYED_SHA` (previous: `PREVIOUS_SHA`), or `https://dtmail.davidtacer.com/api/v1/health` |
+| Deployed version | `cat /opt/dt-mail/DEPLOYED_SHA` (previous: `PREVIOUS_SHA`; a failed attempt leaves `FAILED_SHA`), or `https://dtmail.davidtacer.com/api/v1/health` |
 | Rollback | GitHub → Actions → *Deploy prod* → Run workflow on `main` with the SHA from `PREVIOUS_SHA`. No rebuild. |
 | Status | `cd /opt/dt-mail && DT_IMAGE_TAG=$(cat DEPLOYED_SHA) docker compose -p dt-mail ps` |
 | Logs | `docker logs --tail 200 dt-mail-api-1` (also `-web-1`, `-worker-1`); logs carry no mail content |

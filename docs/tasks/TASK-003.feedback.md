@@ -131,7 +131,8 @@ After the fixes: `pnpm test` → Tests 42 passed (42); images rebuilt; productio
 ## TASK-003b — deploy to prod (built and tested locally; not live)
 
 ### Models used
-- Implementation, local tests, deliberate breaks, docs — high — no subagent. Separate review — see round 1 (003b).
+- Implementation, local tests, deliberate breaks, docs — high — no subagent. Separate review — high — yes (one
+  read-only subagent), round 1 below.
 
 ### What I implemented
 - `infra/deploy/guard.sh` + `guard.test.sh` (9 cases).
@@ -153,7 +154,7 @@ After the fixes: `pnpm test` → Tests 42 passed (42); images rebuilt; productio
 
 ### Test results (real outputs)
 ```
-pnpm test:sh → guard.test: all passed (9) · deploy-hook.test: all passed (20)
+pnpm test:sh → guard.test: all passed (9) · deploy-hook.test: all passed (22 after review) · server-doc.test: all passed (2)
   refused before any docker call: empty, short, 41 chars, uppercase, "abc; rm -rf /",
   "<sha>; docker system prune -af", SHA + newline + command, wrong hostname, no credentials, no token, missing .env
   valid SHA: exact docker call sequence; every compose call has -p dt-mail; no prune/system/volume/network;
@@ -198,3 +199,16 @@ bash blocks in `docs/SERVER.md` pass `bash -n`.
 ### NOT RUN
 - Real GHCR push/pull, `deploy-prod.yml` run, rollback dispatch, Caddy block, cron line, restore on the server —
   need the Owner's steps (B.4) and the `main` branch.
+
+### Review round 1 (TASK-003b, fresh-context reviewer)
+| # | Finding | Verdict | Action |
+|---|---|---|---|
+| 1 | `docker login/logout` used root's shared `~/.docker/config.json`; our logout could remove a login Rendera relies on, or race its deploy | correct, must-fix | `DOCKER_CONFIG=/opt/dt-mail/.docker` (700); test asserts it; real-Docker run repeated: deployed, smoke OK, compose plugin still found (`/usr/libexec/docker/cli-plugins`) |
+| 2 | Failed `up`/health left new containers running with `DEPLOYED_SHA` naming the old one; no wait timeout | correct | `--wait-timeout 300`; on failure `FAILED_SHA` is written and the error names the rollback SHA; new test |
+| 3 | B.4.3 append assumed a final newline in `authorized_keys`; no "before" count | correct | newline added when missing, `lines before/after` printed, exact-line check; tested on a file without final newline, re-run idempotent |
+| 4 | A first push to `main` whose newest commit touches only docs starts nothing, and dispatch could not build | correct (path filters apply to the pushed commits) | dispatch `sha` optional: empty = build and deploy current `main`; B.4.6 says so |
+| 5 | Login stub ignored stdin; no `up` failure test | correct | stub checks stdin = token and the private `DOCKER_CONFIG`; `up` failure test added |
+| 6 | `-mtime +14` kept 15 days | correct | `-mtime +13` (14 days). `backup.log` rotation and failure alerts: TASK-024 |
+| 7 | Same-SHA redeploy deleted the real previous images | correct | previous taken from `PREVIOUS_SHA` when equal; test checks its images are kept |
+| 8 | Actions on major tags; credentials persisted; ssh could prompt | partly | `persist-credentials: false`, `BatchMode=yes`. SHA pinning still open (TASK-003a deviation 6) |
+| 9 | `DT_DEPLOY_DIR` override in a root hook | not exploitable (`restrict`, no user environment) | kept for tests; noted |

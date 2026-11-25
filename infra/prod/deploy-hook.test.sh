@@ -20,11 +20,13 @@ cat > "$tmp/bin/docker" <<'STUB'
 #!/bin/sh
 echo "docker $*" >> "$STUB_LOG"
 case "$1" in
-  login) cat > /dev/null ;;
+  login) [ "$(cat)" = "token" ] || { echo "login stdin was not the token" >&2; exit 1; }
+         [ "$DOCKER_CONFIG" = "$DT_DEPLOY_DIR/.docker" ] || { echo "DOCKER_CONFIG not private" >&2; exit 1; } ;;
   pull) [ -z "${STUB_PULL_FAIL:-}" ] || exit 1 ;;
   create) echo cid123 ;;
   cp) printf 'name: dt-mail\n' > "$3" ;;
   compose)
+    [ -z "${STUB_UP_FAIL:-}" ] || case "$*" in *" up "*) exit 1 ;; esac
     case "$*" in
       *" exec "*) printf '{"status":"ok","service":"worker","sha":"%s"}' "${STUB_WORKER_SHA:-$DT_IMAGE_TAG}" ;;
     esac ;;
@@ -90,7 +92,7 @@ docker logout ghcr.io
 docker create $R/dt-mail-api:$SHA
 docker cp cid123:/app/deploy/compose.yml $dir/compose.yml.new
 docker rm cid123
-docker compose -p dt-mail -f $dir/compose.yml up -d --wait --remove-orphans
+docker compose -p dt-mail -f $dir/compose.yml up -d --wait --wait-timeout 300 --remove-orphans
 docker compose -p dt-mail -f $dir/compose.yml exec -T worker wget -qO- http://127.0.0.1:3002/healthz
 docker image ls --filter reference=$R/dt-mail-* --format {{.Repository}}:{{.Tag}}
 docker image rm $R/dt-mail-api:$OLDER
@@ -118,11 +120,20 @@ run wrongworker "$SHA" "$creds" STUB_WORKER_SHA="$OLD"
 if [ "$rc" -ne 0 ] && [ "$(cat "$dir/DEPLOYED_SHA")" = "$OLD" ] && grep -q 'different SHA' "$dir/out"; then
   ok "worker SHA mismatch: fails, DEPLOYED_SHA unchanged"; else bad "worker SHA mismatch (rc=$rc)"; fi
 
+[ -d "$tmp/valid/.docker" ] && [ "$(stat -c %a "$tmp/valid/.docker")" = 700 ] && ok "private DOCKER_CONFIG dir (700)" || bad "private DOCKER_CONFIG dir"
+
+# compose up fails: FAILED_SHA written, DEPLOYED_SHA unchanged, rollback hint names the previous SHA.
+run upfail "$SHA" "$creds" STUB_UP_FAIL=1
+if [ "$rc" -ne 0 ] && [ "$(cat "$dir/DEPLOYED_SHA")" = "$OLD" ] && [ "$(cat "$dir/FAILED_SHA")" = "$SHA" ] && grep -q "sha=$OLD" "$dir/out"; then
+  ok "up failure: FAILED_SHA written, DEPLOYED_SHA unchanged, rollback hint"; else bad "up failure (rc=$rc)"; cat "$dir/out"; fi
+
 # Redeploy of the same SHA keeps PREVIOUS_SHA as it was.
 run same "$SHA" "$creds"
-echo "$SHA" > "$dir/DEPLOYED_SHA"; rm -f "$dir/PREVIOUS_SHA"; : > "$log"
-printf '%b' "$creds" | env PATH="$tmp/bin:$PATH" STUB_LOG="$log" DT_DEPLOY_DIR="$dir" STUB_IMAGES="" \
+echo "$SHA" > "$dir/DEPLOYED_SHA"; echo "$OLD" > "$dir/PREVIOUS_SHA"; : > "$log"
+printf '%b' "$creds" | env PATH="$tmp/bin:$PATH" STUB_LOG="$log" DT_DEPLOY_DIR="$dir" \
+  STUB_IMAGES="$R/dt-mail-api:$SHA $R/dt-mail-api:$OLD $R/dt-mail-api:$OLDER" \
   SSH_ORIGINAL_COMMAND="$SHA" sh "$hook" > /dev/null 2>&1
-[ $? -eq 0 ] && [ ! -e "$dir/PREVIOUS_SHA" ] && ok "same SHA again: no PREVIOUS_SHA overwrite" || bad "same SHA again"
+if [ $? -eq 0 ] && [ "$(cat "$dir/PREVIOUS_SHA")" = "$OLD" ] && ! grep -q "rm $R/dt-mail-api:$OLD" "$log" && grep -q "rm $R/dt-mail-api:$OLDER" "$log"; then
+  ok "same SHA again: PREVIOUS_SHA and its images kept"; else bad "same SHA again"; fi
 
 [ "$fails" -eq 0 ] && echo "deploy-hook.test: all passed" || { echo "deploy-hook.test: $fails failed"; exit 1; }
