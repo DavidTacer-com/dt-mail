@@ -43,7 +43,10 @@ Quirk: `next dev` reads workspace packages from `dist`, so run `pnpm build` once
 
 ## Repo / environments
 Repo: `DavidTacer-com/dt-mail`. Environments: `local`, `dev`, `prod` only. None deployed yet
-(dev: TBD, prod: proposal `mail.davidtacer.com`).
+(dev: shared Rendera server `178.105.246.70`, proposal `mail-dev.davidtacer.com`; prod: host not decided,
+domain proposal `mail.davidtacer.com`).
+**Before any server work read `docs/SERVER.md` in full.** The server also runs another client's production;
+the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `178.104.83.252` (other server).
 
 ## Done
 - 2026-11-25 planning session: market check of existing clients, decision to build (ADR-001),
@@ -62,17 +65,19 @@ Repo: `DavidTacer-com/dt-mail`. Environments: `local`, `dev`, `prod` only. None 
 - 2026-11-25: Owner chose Dovecot + Mailpit for local/CI mail (ADR-016). PR #7 TASK-002 spec merged.
   PR #8 TASK-002 merged to dev (CI run 45596583859: `verify` 59 s, `integration` 47 s, green). Status: Built.
 
-- 2026-11-25: TASK-003 spec written (split 003a / 003b), ADR-017 (GHCR + SSH deploy + Compose on Hetzner).
+- 2026-11-25: PR #10 TASK-003 spec (split 003a / 003b), ADR-017 (GHCR + SSH deploy). Owner gave the shared
+  Rendera server guide → `docs/SERVER.md`, ADR-018 (dev behind Caddy, forced-command deploy key), spec adapted.
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
 2. Confirm product name ("DT Mail") and production domain.
 3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
-4. Before dev deploy (TASK-003b): the seven steps in `docs/tasks/TASK-003-deploy-skeleton.md` "Owner actions":
-   Hetzner VPS (proposal CX22, Ubuntu 24.04), DNS name (proposal `mail-dev.davidtacer.com`), ed25519 deploy key,
-   run `infra/dev/bootstrap.sh`, server `.env` with `DT_PG_PASSWORD`, GitHub environment `dev` with secrets
-   `DEV_SSH_HOST`, `DEV_SSH_PRIVATE_KEY`, `DEV_SSH_KNOWN_HOSTS` and variable `DEV_BASE_URL`.
+4. Before dev deploy (TASK-003b), on the shared Rendera server (`docs/SERVER.md`, ADR-018):
+   a. run the read-only step 0 block (`docs/SERVER.md` §A.5) and paste the output;
+   b. confirm the dev host name (proposal `mail-dev.davidtacer.com`) and create the A record → `178.105.246.70`;
+   c. later, the server blocks and GitHub environment `dev` listed in `docs/tasks/TASK-003-deploy-skeleton.md`
+      "Owner actions".
 
 ## Parked ideas
 Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAuth mailboxes,
@@ -82,7 +87,7 @@ contacts, background AI agents, Stripe billing for the AI plan, desktop app, Exp
 Build TASK-003a (images, health endpoints, prod-like compose, smoke script, image CI) from
 `docs/tasks/TASK-003-deploy-skeleton.md`; no server needed. TASK-003b waits for Owner action 4.
 TASK-004 (database baseline) can follow 003a while waiting.
-Latest TASK number: 029 (spec files: TASK-001, TASK-002, TASK-003). Latest ADR: ADR-017.
+Latest TASK number: 029 (spec files: TASK-001, TASK-002, TASK-003). Latest ADR: ADR-018.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.

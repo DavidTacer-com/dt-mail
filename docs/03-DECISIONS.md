@@ -231,3 +231,27 @@ Decision:
 Consequences: No third-party deploy service or long-lived registry token. Deploys need the server reachable over
 SSH from GitHub runners. A squash merge changes the SHA, so the merge build is a second build of the same tree
 (served mostly from the layer cache); promotion to prod later re-tags the dev digest instead of rebuilding.
+
+## ADR-018 — Dev runs on the shared Rendera server behind its Caddy
+Date: 2026-11-25 · Status: Accepted (Owner provided the server and its rules; agent: layout) · Supersedes: ADR-017
+"Dev host" bullet and the SSH-user part of the "Deploy" bullet; ADR-003 "Nginx" for dev
+
+Context: The Owner gave a shared server (`178.105.246.70`, `rendera-crm`) that already runs Rendera's production
+CRM, a legacy Twenty CRM and a push server, with Caddy as the system reverse proxy. Its rules (`docs/SERVER.md` §A)
+forbid firewall, package, SSH-config and Docker-daemon changes and any change to other apps' resources.
+Decision:
+- dev runs in its own compose project `dt-mail-dev` in `/opt/dt-mail-dev`, with its own Postgres and Redis, memory
+  limits on every service, host ports on `127.0.0.1` only (proposed web 3200, api 3201).
+- TLS and routing: one block appended to the existing Caddyfile (`/api/*` → api, rest → web). No Nginx or certbot
+  on this server; the Nginx in ADR-003 remains the default for a server we own.
+- Deploy: GitHub Actions connects as `root` with a dt-mail-only key restricted by a forced command
+  (`/opt/dt-mail-dev/deploy-hook`, `no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding`). The hook
+  accepts only a 40-hex SHA (from `SSH_ORIGINAL_COMMAND`) and a registry token on stdin; it cannot run anything else.
+  scp is impossible with that key, so the hook takes `compose.yml` out of the api image of the same SHA
+  (`/app/deploy/compose.yml`): a rollback brings back the matching compose file.
+- No `deploy` user, no `bootstrap.sh`, no firewall or package changes. Every server step is a copy-paste block in
+  `docs/SERVER.md` that the Owner runs after an explicit "ok"; every change ends with the Rendera check (§A.7).
+- Where prod runs is not decided by this ADR.
+Consequences: No server cost for dev. A dt-mail bug is contained by memory limits and its own project namespace, but
+shares CPU and disk with a production system, so heavy load tests (TASK-025) do not run on this host. The deploy key
+is a root key with a forced command; its safety rests on the hook validating its input.

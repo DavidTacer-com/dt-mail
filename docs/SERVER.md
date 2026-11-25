@@ -1,0 +1,158 @@
+# Server — shared Rendera server (dev host for dt-mail)
+
+Status: **Planned** — nothing of dt-mail is on the server yet. Section A is the Owner's shared-server guide
+(received 2026-11-25), kept here because git is the source of truth. Section B is what dt-mail takes on the server.
+Update section B in the same PR as every server change. **Read all of it before giving the Owner any server command.**
+
+The agent never runs anything on the server (`.claude/settings.json` denies ssh/scp/rsync). It prepares complete,
+checked copy-paste blocks; the Owner runs them and pastes the output back. Every block that **writes** on the server
+waits for his explicit "ok" (A.8).
+
+---
+
+## A. Shared server guide (Owner, 2026-11-25)
+
+### A.1 The situation
+dt-mail is a new, separate app on a server that already runs production software for another client (Rendera).
+No shared database, code or secrets; the server is shared only to save cost. **First duty: do not break what is
+already there.** If a plan touches existing services, files, ports, Docker resources, Caddy blocks, cron jobs or SSH
+keys — stop and ask the Owner first. If unsure whether something belongs to Rendera, assume it does, and ask.
+
+### A.2 Server facts
+| What | Value |
+|---|---|
+| IP | `178.105.246.70` |
+| Hostname | `rendera-crm` |
+| Access | `ssh root@178.105.246.70` with the Owner's key. No password or key is ever given in chat. The Owner runs the commands. |
+| Reverse proxy / TLS | Caddy as a system service, `/etc/caddy/Caddyfile`, listens on 80/443, automatic certificates |
+| Containers | Docker + Docker Compose v2 |
+| Node processes | pm2 (one legacy process) |
+
+**Wrong-server warning.** `178.104.83.252` is a different server (Leadko). Never ssh/scp to it; a mix-up of the two
+IPs already caused a production incident. Check the IP before every ssh/scp command, and every block for the Owner
+starts with:
+```bash
+hostname -I | grep -q 178.105.246.70 && echo "OK: Rendera server" || echo "WRONG SERVER — STOP"
+```
+
+### A.3 Already running — do not touch
+| Service | Where | Host port | Public URL | Notes |
+|---|---|---|---|---|
+| RenderaCRM (production) | `/opt/rendera`, compose project `rendera` (`rendera-app-1`, `rendera-worker-1`, `rendera-db-1`) | app `127.0.0.1:3100`; DB unpublished | `https://app.rendera.si` | Live CRM. Postgres volume `rendera_pgdata`. Operated only via `/opt/rendera/rendera`. |
+| RenderaCRM auto-deploy | GitHub Actions → SSH, forced-command key in `/root/.ssh/authorized_keys` (`command="/opt/rendera/deploy-hook"…`) | — | — | Never edit or remove that line. |
+| RenderaCRM backups | root crontab `30 2 * * * /opt/rendera/rendera backup …` → `/opt/rendera/backups/` | — | — | Never edit existing cron lines. |
+| Twenty CRM (legacy) | `/opt/twenty` (Docker) | 3000 | `https://crm.rendera.si` | Runs until the Owner shuts it down. |
+| Push server (legacy) | `/opt/push-server`, pm2 `push-server` | 3333 | `https://crm-push.rendera.si` | No `pm2 restart all` / `delete` / `save`. |
+| Caddy | `/etc/caddy/Caddyfile` | 80, 443 | — | Blocks for the three domains above. |
+
+Known ports in use: 80, 443, 3000, 3100, 3333, plus whatever Twenty's containers publish. Always check (A.5).
+
+### A.4 Forbidden (unless the Owner says yes for that exact command)
+- Changing anything inside `/opt/rendera`, `/opt/twenty`, `/opt/push-server` (reading to learn is fine).
+- `docker system prune`, `docker volume prune`, `docker image prune -a`, `docker network prune`. Clean up only our
+  own resources, by name.
+- `docker compose down -v` outside our folder; removing volumes we did not create.
+- `docker stop/rm/restart` on containers that are not ours; restarting the Docker daemon.
+- Editing or replacing existing Caddy blocks; `systemctl restart caddy` (only `reload` after `validate`).
+- `pm2 restart all`, `pm2 delete all`, `pm2 save`, `pm2 kill`.
+- Editing existing lines in crontab, `/root/.ssh/authorized_keys`, `/etc/ssh/sshd_config`.
+- Firewall changes (ufw, iptables, nft), `apt upgrade`, upgrading Docker or Caddy, kernel changes, reboot.
+- Binding to `0.0.0.0` / a public port. Everything goes through Caddy.
+- Secrets in git, docs or chat. Docs name only where a secret lives (e.g. `/opt/dt-mail/.env`).
+
+### A.5 Step 0 — look before building (read-only)
+```bash
+hostname -I | grep -q 178.105.246.70 && echo "OK: Rendera server" || echo "WRONG SERVER — STOP"
+hostname -I; uname -a; cat /etc/os-release | head -3
+nproc; free -h; df -h /
+docker version --format '{{.Server.Version}}'; docker compose version
+docker compose ls
+docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Ports}}\t{{.Status}}'
+docker volume ls; docker network ls
+ss -tlnp
+cat /etc/caddy/Caddyfile
+crontab -l
+pm2 ls
+ls -la /opt
+```
+If RAM is tight or the disk is over ~70 %, tell the Owner before adding anything.
+
+### A.6 How to add an app
+1. **Own folder, own compose project:** everything in `/opt/<app>` (`chmod 700`); compose file starts with
+   `name: <app>`; compose is run only from that folder or with `-p <app>`.
+2. **Ports:** publish only to `127.0.0.1` on a free port (check `ss -tlnp`; not 3000, 3100, 3333). Databases and
+   Redis publish no port.
+3. **Data:** own database container and named volume; never connect to `rendera-db-1`. Per service:
+   `restart: unless-stopped`, `mem_limit` (from step 0), `json-file` logging with `max-size: 10m`, `max-file: 3`.
+   Secrets in `/opt/<app>/.env` (`chmod 600`), `env.example` without values in git.
+4. **Domain and HTTPS:** Owner creates the DNS A record → `178.105.246.70`. Back up the Caddyfile, **append** a new
+   block at the end, `caddy validate`, then `systemctl reload caddy`. If validate fails: restore the backup, no reload.
+5. **Backups:** own script in `/opt/<app>/`, output `/opt/<app>/backups/` with retention; one new crontab line at a
+   minute other than 02:30.
+6. **CI deploys:** own key with its own forced command (`command="/opt/<app>/deploy-hook",no-pty,no-port-forwarding,…`)
+   appended as a new line to `authorized_keys`. Never reuse Rendera's key or script.
+
+### A.7 After every server change — prove Rendera still works
+```bash
+curl -fsS https://app.rendera.si/api/health          # → {"status":"ok",…,"db":"ok"}
+curl -sS -o /dev/null -w '%{http_code}\n' https://crm.rendera.si          # 200 or 302
+docker ps --format '{{.Names}}\t{{.Status}}' | grep rendera                # app/worker/db Up (healthy)
+pm2 ls                                                                      # push-server online
+```
+If any of these broke: revert immediately (restore the Caddyfile backup, `docker compose -p dt-mail-dev down` for our
+project only) and tell the Owner.
+
+### A.8 Working rules
+- Every command that writes on the server: show the exact commands, wait for "ok". Read-only (A.5) is fine.
+- Copy-paste blocks are complete and checked; paths and IP double-checked.
+- Every decision, port, domain, path and cron line is recorded in section B. Tell the Owner which port and domain
+  dt-mail took, so Rendera's docs can list them too.
+
+---
+
+## B. What dt-mail uses on this server (ADR-018)
+
+Values marked *proposed* are confirmed only after the step 0 output (A.5) is pasted and the Owner says ok.
+
+| Item | Value |
+|---|---|
+| Environment on this server | `dev` only. Where prod runs is decided later (Owner). |
+| Folder | `/opt/dt-mail-dev` (`chmod 700`, owner root) |
+| Compose project | `name: dt-mail-dev` → resources prefixed `dt-mail-dev_` / `dt-mail-dev-` |
+| Ports (host, `127.0.0.1` only) | web `3200`, api `3201` — *proposed* |
+| Unpublished | worker health 3002, Postgres 5432, Redis 6379 (project network only) |
+| Volumes | `dt-mail-dev_pgdata`, `dt-mail-dev_redisdata` |
+| Memory limits | web 384m, api 384m, worker 256m, postgres 512m, redis 128m (≈ 1.6 GB total) — *proposed*, adjusted to step 0 |
+| Domain | `mail-dev.davidtacer.com` → A `178.105.246.70` — *proposed* |
+| Caddy | one appended block (B.1) |
+| Secrets | `/opt/dt-mail-dev/.env` (`chmod 600`): `DT_PG_PASSWORD`. Names in `infra/dev/env.example`. |
+| Deploy key | own ed25519 key, forced command `/opt/dt-mail-dev/deploy-hook`; private half only in GitHub environment `dev` (`DEV_SSH_PRIVATE_KEY`) |
+| Backups / cron | none for dev (synthetic data only; can be rebuilt). Revisit in TASK-024. No crontab line. |
+
+### B.1 Caddy block (appended at the end, never editing other blocks)
+```
+mail-dev.davidtacer.com {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Robots-Tag "noindex, nofollow"
+	}
+	request_body {
+		max_size 30MB
+	}
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3201
+	}
+	handle {
+		reverse_proxy 127.0.0.1:3200
+	}
+}
+```
+Caddy proxies WebSocket upgrades without extra configuration (needed from TASK-017).
+
+### B.2 Change log
+| Date | Change | By | Rendera check (A.7) |
+|---|---|---|---|
+| — | nothing installed yet | — | — |
