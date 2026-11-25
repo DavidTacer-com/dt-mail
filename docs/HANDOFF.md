@@ -17,6 +17,8 @@ Ask the Owner only for: keys/secrets, accounts, server actions, product decision
   2026-11-25). The agent cannot delete remote branches from the cloud session (403). Start a session with
   `git fetch --prune`.
 - CI: `.github/workflows/ci.yml`, job `verify` (details in `docs/technical/monorepo.md`). Docs-only PRs run no CI.
+  PR run ≈ 42 s. The push to `dev` currently reruns the full `verify` job; TASK-003 replaces that with
+  build + deploy + smoke only (DEVELOPMENT-RULES §16.2).
 - Cloud sessions may be bound to one branch name (`claude/*`) by the session; that branch is then used
   instead of `docs/*`/`feat/*`, recreated fresh from `origin/dev` for every PR.
 - From this environment `gh pr create` does not work (GraphQL blocked); use
@@ -50,7 +52,8 @@ Repo: `DavidTacer-com/dt-mail`. Environments: `local`, `dev`, `prod` only. None 
 - 2026-11-25: PR #2 merged by the agent (mode B). Owner deleted the two merged branches and enabled
   automatic branch deletion.
 
-- 2026-11-25: PR #4 TASK-001 spec merged. TASK-001 implemented (monorepo scaffold + CI), PR to dev.
+- 2026-11-25: PR #4 TASK-001 spec merged. PR #5 TASK-001 monorepo scaffold + CI merged to dev
+  (CI `verify` run 45588943129: green, 42 s). TASK-001 status: Built (nothing deployed until TASK-003).
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,

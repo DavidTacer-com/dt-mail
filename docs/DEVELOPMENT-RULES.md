@@ -377,11 +377,11 @@ Status values: Proposed · Accepted · Superseded by ADR-XXX · Open.
 | Stack | Node LTS + TypeScript, pnpm monorepo; Next.js + Tailwind (web/PWA); NestJS (API, WebSocket, OpenAPI); worker with imapflow / mailparser / nodemailer; PostgreSQL; Redis + BullMQ; S3-compatible storage; AI gateway with provider adapters; Vitest, Playwright; Docker on Hetzner (ADR-003, ADR-013, ADR-014) |
 | Environments and URLs | dev: TBD · prod: TBD (proposal `mail.davidtacer.com`) |
 | Test commands | lint: `pnpm lint` · typecheck: `pnpm typecheck` · unit: `pnpm test` · build: `pnpm build` (TASK-001) · integration: `pnpm test:int` (created in TASK-002) · e2e: `pnpm test:e2e` (created in TASK-014) |
-| CI duration / deploy duration | TBD after TASK-001 / TASK-003 |
+| CI duration / deploy duration | PR CI ≈ 42 s (TASK-001, `verify` job) / TBD after TASK-003 |
 | PR size guideline | ~800 changed lines |
 | AI-use policy | trailer + `Prompt:` line: yes |
 | Model tiers (§15) | high / standard / light = the strongest / mid / smallest current model of the coding tool in use; concrete names recorded in `docs/HANDOFF.md` |
-| Pipeline budgets (§16) | PR CI ≤ 10 min · merge-to-dev deploy ≤ 5 min · measured: TBD after TASK-001 / TASK-003 |
+| Pipeline budgets (§16) | PR CI ≤ 10 min · merge-to-dev deploy ≤ 5 min · measured: PR CI ≈ 42 s; deploy TBD after TASK-003 |
 
 ---
 

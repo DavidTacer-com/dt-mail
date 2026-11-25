@@ -1,12 +1,12 @@
 # TASK-001 feedback
-Status: DONE locally · CI result on the PR is recorded in the next docs PR (HANDOFF)
+Status: DONE (PR #5 merged to dev, CI green)
 
 ## Models used (part — tier — subagent yes/no)
 - Spec, plan, implementation, deliberate breaks, docs — high — no subagent (small task, one context).
 - Final review — NOT RUN by a separate agent context in this session; the Owner or the next session reviews the PR.
 
 ## Pipeline (CI duration, deploy duration, runs triggered)
-- CI: one `verify` run expected on the PR; duration recorded in HANDOFF after the run. No deploy (TASK-003).
+- CI: one `verify` run on PR #5 (run 45588943129), success, 09:48:46 → 09:49:28 UTC = 42 s. No deploy (TASK-003).
 
 ## What I implemented
 pnpm 10 workspace (Node 22, ESM, TypeScript strict) with `apps/web` (Next.js 16 + Tailwind 4, one page with the
@@ -94,7 +94,6 @@ Web (dev): `GET /` → `<h1 class="text-3xl font-semibold text-brand">DT Mail</h
    restored → `Tests 14 passed (14)`, exit 0.
 
 ## NOT RUN (item — reason)
-- CI on GitHub — runs on the PR after push; result and duration go into HANDOFF.
 - Review by a separate agent context — not started in this session (cost; small skeleton without logic).
 
 ## Docs updated
