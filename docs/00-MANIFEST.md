@@ -9,15 +9,15 @@ DT Mail is a Gmail-class mail client for existing IMAP/SMTP mailboxes (first ser
 (macOS) and mobile (Expo) follow on the same API.
 
 ## Roles
-Owner: David Tacer (product decisions, secrets, accounts, servers, uat/prod, irreversible steps).
+Owner: David Tacer (product decisions, secrets, accounts, servers, prod, irreversible steps).
 CTO: AI (specs, ADRs, task files, plan and code review). Implementer: AI coding agent, one task at a time.
-Working mode: see `HANDOFF.md`.
+Working mode: **B (autonomous)**, details and standing permissions in `HANDOFF.md`.
 
 ## Never
 - Never read, print, request or store a secret value. Name the variable, say where the Owner sets it.
 - Never put mail content, subjects, addresses or mailbox passwords in logs, fixtures, feedback or chat.
 - Never run automated tests against a real mailbox. Use the IMAP/SMTP container.
-- Never touch uat/prod, servers, DNS or the mail server.
+- Never touch prod, servers, DNS or the mail server.
 - Never add a dependency outside the fixed stack without Owner approval.
 - Never put feature logic in the web app that is not reachable through `/api/v1` (ADR-013).
 - Never call a model provider from product code except through the AI gateway; never use a paid model in tests (ADR-014).
@@ -31,9 +31,10 @@ OpenAPI) · `apps/worker` Node + imapflow, mailparser, nodemailer, BullMQ · Pos
 S3-compatible storage · AI gateway with provider adapters · Vitest, Playwright · Docker, Nginx, Hetzner.
 
 ## Git
-`feat/TASK-XXX-name`, `fix/*`, `docs/*` from `origin/dev`; flow `feat → dev → uat → main`; only the
+`feat/TASK-XXX-name`, `fix/*`, `docs/*` from `origin/dev`; flow `feat → dev → main` (no uat, ADR-015); only the
 Owner promotes. One task = one branch = one PR, about 800 changed lines. Conventional Commits with
-`Co-Authored-By` trailer and `Prompt:` line. Merge only on green.
+`Co-Authored-By` trailer and `Prompt:` line. Merge only on green. Every PR is a new branch; branches
+are deleted after merge to `dev`.
 
 ## Agents and pipelines
 Lead agent delegates to subagents and picks the cheapest model tier that can do the job; plan and final

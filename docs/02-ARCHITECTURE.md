@@ -272,7 +272,8 @@ flowchart LR
 ## 12. Environments and deployment
 
 - `local` (Docker Compose: Postgres, Redis, MinIO, and a disposable IMAP/SMTP server for
-  tests), `dev`, `uat`, `prod`. Runtime env configuration, one image per app.
+  tests), `dev`, `prod` (no uat, ADR-015). Runtime env configuration, one image per app; the
+  image tested on dev is the image promoted to prod.
 - Hetzner VPS, Nginx reverse proxy, Docker. Daily Postgres backups with a tested restore;
   object storage versioning.
 - CI: lint, typecheck, unit tests, integration tests against real Postgres and a real IMAP

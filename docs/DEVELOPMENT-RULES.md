@@ -15,7 +15,7 @@ How to use this file:
 
 | Role | Who | Responsibilities |
 |---|---|---|
-| Owner | David Tacer | Product decisions, accounts, keys/secrets, server access, anything on uat/prod, anything irreversible |
+| Owner | David Tacer | Product decisions, accounts, keys/secrets, server access, anything on prod, anything irreversible |
 | CTO | AI (chat/project or cloud session) | Specs, ADRs, task files, plan review, code review against the files (not the summary) |
 | Lead agent (the "implementer" below) | AI coding agent (Claude Code, Augment, …) | Owns one task end to end: plan, split, delegate to subagents, integrate, prove with real outputs (§15) |
 | Subagent | AI agent started by the lead | One narrow, written brief; returns evidence; never commits, merges or talks to the owner |
@@ -30,10 +30,10 @@ The agent never commits, pushes, merges, deploys or changes a server.
 The agent implements, tests, commits on `feat/*`, `fix/*` or `docs/*`, opens a PR to `dev`,
 waits for CI and merges to `dev` **only when every check is green**, then verifies the deploy on dev.
 Standing permissions (e.g. "may merge green PRs to dev") are recorded in HANDOFF with date and the owner's words.
-The agent still never touches uat/prod, servers or secrets.
+The agent still never touches prod, servers or secrets.
 
 In both modes the agent asks the owner **only** for: keys/secrets, accounts, server actions,
-product decisions, anything on uat/prod, anything irreversible. Everything else it decides and documents.
+product decisions, anything on prod, anything irreversible. Everything else it decides and documents.
 
 ---
 
@@ -107,9 +107,17 @@ has done it and the output is pasted.
 ## 5. Git, PRs and CI
 
 - Branches: `feat/TASK-XXX-short-name`, `fix/short-name`, `docs/short-name`, `hotfix/*` (from `main` only).
-- Flow: `feat/* → dev → uat → main (prod)`. Only the owner promotes `dev → uat → main`.
+- Flow: `feat/* → dev → main (prod)`. Only the owner promotes `dev → main`.
+  There is no staging/uat branch: `dev` is the integration and test environment, `main` is production.
+  (A project that truly needs a pre-production stage adds it by ADR.)
 - Default branch: `dev`. `main` = production releases only.
 - One task = one branch = one PR. Don't mix a feature, a fix, a refactor and formatting in one PR.
+- **Every PR gets a new branch**, created from the latest `origin/dev`. Never add commits to a branch whose
+  PR is merged or closed and never reuse a branch name; a follow-up or a fix after merge is a new branch
+  and a new PR.
+- **Branches are deleted when their PR is merged to `dev`** (repository setting "automatically delete head
+  branches" on; otherwise whoever merges deletes the branch). Start each session with `git fetch --prune`
+  and remove local branches whose remote is gone. Only `dev` and `main` are long-lived.
 - **PR size:** aim for ≤ ~800 changed lines (tests count). If a task is bigger, split it (033a, 033b, …)
   or report the overshoot in the PR.
 - Commit messages: Conventional Commits (`feat:`, `fix:`, `test:`, `refactor:`, `docs:`, `chore:`).
@@ -211,11 +219,11 @@ and applied in one pass at the end of the phase.
 
 ## 9. Environments, deploy and data
 
-- Environments: `local`, `dev`, `uat`, `prod`, each with its own database and secrets.
+- Environments: `local`, `dev`, `prod`, each with its own database and secrets. No uat.
 - Configuration at **runtime** via env vars; no environment-specific values baked into images or code.
 - Deploy pipeline: image built in CI → registry → deploy tool → health check → traffic switch →
   migrations → smoke tests (health endpoint contains the deployed SHA, main page 200).
-- A deploy guard allows only `dev→dev`, `uat→uat`, `main→prod`. Prod deploys are manual.
+- A deploy guard allows only `dev→dev` and `main→prod`. Prod deploys are manual and done by the owner.
 - **Migrations are backward compatible** with the previously deployed code: expand → migrate → contract
   (add first, remove later; new required columns need defaults). Never edit an applied migration — add a new one.
 - Rollback command for every service is written in the cheat sheet and practised once.
@@ -364,10 +372,10 @@ Status values: Proposed · Accepted · Superseded by ADR-XXX · Open.
 | Item | Value |
 |---|---|
 | Owner / language with owner | David Tacer / Slovenian |
-| Working mode | See `docs/HANDOFF.md` (owner's choice between A and B is recorded there) |
+| Working mode | **B (autonomous)**, chosen by the owner 2026-11-25; standing permissions in `docs/HANDOFF.md` |
 | Repo | `DavidTacer-com/dt-mail`, default branch `dev` |
 | Stack | Node LTS + TypeScript, pnpm monorepo; Next.js + Tailwind (web/PWA); NestJS (API, WebSocket, OpenAPI); worker with imapflow / mailparser / nodemailer; PostgreSQL; Redis + BullMQ; S3-compatible storage; AI gateway with provider adapters; Vitest, Playwright; Docker on Hetzner (ADR-003, ADR-013, ADR-014) |
-| Environments and URLs | dev: TBD · uat: TBD · prod: TBD (proposal `mail.davidtacer.com`) |
+| Environments and URLs | dev: TBD · prod: TBD (proposal `mail.davidtacer.com`) |
 | Test commands | lint: `pnpm lint` · typecheck: `pnpm typecheck` · unit: `pnpm test` · integration: `pnpm test:int` · e2e: `pnpm test:e2e` (created in TASK-001) |
 | CI duration / deploy duration | TBD after TASK-001 / TASK-003 |
 | PR size guideline | ~800 changed lines |
@@ -468,12 +476,12 @@ once, build each artefact once, and never run a job whose result is already know
 
 ### 16.2 No duplicate runs
 
-- **Triggers:** `pull_request` for PR validation; `push` only on `dev`, `uat`, `main`. Never both
+- **Triggers:** `pull_request` for PR validation; `push` only on `dev` and `main`. Never both
   on feature branches — that runs every job twice.
 - **The PR run is the validation.** Require the branch to be up to date with `dev` before merge
   (or use a merge queue). The merge to `dev` then runs **build + deploy + smoke only**, not the
   full test suite a second time on the same tree.
-- **Promotion never rebuilds.** `dev → uat → main` deploys the **same image digest** that was
+- **Promotion never rebuilds.** `dev → main` deploys the **same image digest** that was
   built and tested once. Promotion jobs do: deploy guard → pull image → migrate → health → smoke.
 - **Cancel superseded runs:** concurrency group per branch with cancel-in-progress for PRs
   (never for deploy jobs).
@@ -486,7 +494,7 @@ once, build each artefact once, and never run a job whose result is already know
 - Monorepos use the build tool's affected-graph (or path filters) so a change in one app does not
   rebuild and retest the others.
 - **Heavy suites** (full E2E matrix, load tests, security scans, visual regression across all
-  themes) run nightly and before promotion to uat — not on every PR. PRs run the critical-journey
+  themes) run nightly and before promotion to prod — not on every PR. PRs run the critical-journey
   subset.
 - Order jobs so the cheapest failures come first: lint and typecheck before tests, unit before
   integration, integration before E2E. Stop the run on the first failed stage.

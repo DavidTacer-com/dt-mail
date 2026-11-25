@@ -175,3 +175,18 @@ Decision:
 Consequences: Gateway, key handling and metering are built before the first AI feature.
 Background agents that act without the user present (auto-triage, auto-labelling, scheduled
 digests) are post-MVP and need their own ADR for permissions.
+
+## ADR-015 — Mode B, two environments (dev and prod), short-lived branches
+Date: 2026-11-25 · Status: Accepted (Owner)
+
+Context: The Owner chose the autonomous working mode and does not want a uat environment.
+Decision:
+- Working mode B: the agent commits, opens PRs and merges to `dev` on green CI. Production,
+  servers and secrets stay with the Owner.
+- Environments are `local`, `dev` and `prod`. Flow `feat/* → dev → main`. `dev` is the
+  integration and acceptance environment; the Owner promotes `dev → main`.
+- Every PR is a new branch from the latest `origin/dev`. Branches are deleted after merge.
+Consequences: Acceptance testing by the Owner happens on dev, so dev must stay deployable and
+use realistic (synthetic) data. Checks that a uat stage would have caught run before
+promotion to prod: full E2E suite, migration check against a copy of the prod schema, and a
+written rollback step.
