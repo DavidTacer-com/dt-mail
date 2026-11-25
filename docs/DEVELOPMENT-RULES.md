@@ -375,13 +375,13 @@ Status values: Proposed · Accepted · Superseded by ADR-XXX · Open.
 | Working mode | **B (autonomous)**, chosen by the owner 2026-11-25; standing permissions in `docs/HANDOFF.md` |
 | Repo | `DavidTacer-com/dt-mail`, default branch `dev` |
 | Stack | Node LTS + TypeScript, pnpm monorepo; Next.js + Tailwind (web/PWA); NestJS (API, WebSocket, OpenAPI); worker with imapflow / mailparser / nodemailer; PostgreSQL; Redis + BullMQ; S3-compatible storage; AI gateway with provider adapters; Vitest, Playwright; Docker on Hetzner (ADR-003, ADR-013, ADR-014) |
-| Environments and URLs | dev: TBD · prod: TBD (proposal `mail.davidtacer.com`) |
+| Environments and URLs | local only for dev (ADR-019) · prod: `https://dtmail.davidtacer.com` on the shared Rendera server (`docs/SERVER.md`) |
 | Test commands | lint: `pnpm lint` · typecheck: `pnpm typecheck` · unit: `pnpm test` · build: `pnpm build` (TASK-001) · integration: `pnpm test:int` (created in TASK-002) · e2e: `pnpm test:e2e` (created in TASK-014) |
 | CI duration / deploy duration | PR CI ≈ 1 min 50 s (`verify` + `integration`, TASK-002) / TBD after TASK-003 |
 | PR size guideline | ~800 changed lines |
 | AI-use policy | trailer + `Prompt:` line: yes |
 | Model tiers (§15) | high / standard / light = the strongest / mid / smallest current model of the coding tool in use; concrete names recorded in `docs/HANDOFF.md` |
-| Pipeline budgets (§16) | PR CI ≤ 10 min · merge-to-dev deploy ≤ 5 min · measured: PR CI ≈ 1 min 50 s; deploy TBD after TASK-003 |
+| Pipeline budgets (§16) | PR CI ≤ 10 min · merge-to-main prod deploy ≤ 5 min (ADR-019) · measured: PR CI ≈ 1 min 50 s; deploy TBD after TASK-003 |
 
 ---
 

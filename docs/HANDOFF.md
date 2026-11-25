@@ -5,7 +5,7 @@
 Standing permissions:
 - commit on `feat/*`, `fix/*`, `docs/*` branches, push, open PRs to `dev`;
 - merge to `dev` when every CI check is green (docs-only PRs have no checks), then delete the branch
-  and verify the dev deploy.
+  (no dev deploy exists, ADR-019; prod and the merge to `main` stay with the Owner).
 Never: `main`/prod, servers, DNS, the mail server, secrets.
 Ask the Owner only for: keys/secrets, accounts, server actions, product decisions, prod, irreversible steps.
 
@@ -42,9 +42,9 @@ Node 22 required. In a cloud session start Docker first (see Git and CI specific
 Quirk: `next dev` reads workspace packages from `dist`, so run `pnpm build` once before it.
 
 ## Repo / environments
-Repo: `DavidTacer-com/dt-mail`. Environments: `local`, `dev`, `prod` only. None deployed yet
-(dev: shared Rendera server `178.105.246.70`, proposal `mail-dev.davidtacer.com`; prod: host not decided,
-domain proposal `mail.davidtacer.com`).
+Repo: `DavidTacer-com/dt-mail`. Environments: `local` and `prod` (ADR-019). `dev` is the integration branch,
+not deployed; acceptance runs locally. Merge `dev → main` (Owner) deploys prod at `https://dtmail.davidtacer.com`
+on the shared Rendera server `178.105.246.70` (not deployed yet).
 **Before any server work read `docs/SERVER.md` in full.** The server also runs another client's production;
 the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `178.104.83.252` (other server).
 
@@ -66,18 +66,20 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   PR #8 TASK-002 merged to dev (CI run 45596583859: `verify` 59 s, `integration` 47 s, green). Status: Built.
 
 - 2026-11-25: PR #10 TASK-003 spec (split 003a / 003b), ADR-017 (GHCR + SSH deploy). Owner gave the shared
-  Rendera server guide → `docs/SERVER.md`, ADR-018 (dev behind Caddy, forced-command deploy key), spec adapted.
+  Rendera server guide → `docs/SERVER.md`, ADR-018 (behind Caddy, forced-command deploy key), PR #11.
+- 2026-11-25: Owner: no deployed dev, merge to `main` deploys prod at `dtmail.davidtacer.com` (ADR-019); DNS done.
+  TASK-003 spec rewritten for prod (adds backups).
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
-2. Confirm product name ("DT Mail") and production domain.
+2. Confirm product name ("DT Mail"). Production domain: `dtmail.davidtacer.com` (Owner, 2026-11-25).
 3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
-4. Before dev deploy (TASK-003b), on the shared Rendera server (`docs/SERVER.md`, ADR-018):
-   a. run the read-only step 0 block (`docs/SERVER.md` §A.5) and paste the output;
-   b. confirm the dev host name (proposal `mail-dev.davidtacer.com`) and create the A record → `178.105.246.70`;
-   c. later, the server blocks and GitHub environment `dev` listed in `docs/tasks/TASK-003-deploy-skeleton.md`
-      "Owner actions".
+4. Before the first prod deploy (TASK-003b), see `docs/tasks/TASK-003-deploy-skeleton.md` "Owner actions":
+   a. log in to the server (`ssh root@178.105.246.70`) and run the read-only step 0 block (`docs/SERVER.md` §A.5)
+      there, paste the output (the first try ran on the Owner's Mac and stopped correctly);
+   b. deploy key, server blocks, GitHub environment `prod`, branch `main` — when TASK-003b is built.
+   DNS `dtmail` → `178.105.246.70` is done (2026-11-25), Cloudflare proxy stays off (`docs/SERVER.md` §B.3).
 
 ## Parked ideas
 Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAuth mailboxes,
@@ -85,9 +87,9 @@ contacts, background AI agents, Stripe billing for the AI plan, desktop app, Exp
 
 ## Next
 Build TASK-003a (images, health endpoints, prod-like compose, smoke script, image CI) from
-`docs/tasks/TASK-003-deploy-skeleton.md`; no server needed. TASK-003b waits for Owner action 4.
+`docs/tasks/TASK-003-deploy-skeleton.md`; no server needed. TASK-003b (prod deploy) waits for Owner action 4.
 TASK-004 (database baseline) can follow 003a while waiting.
-Latest TASK number: 029 (spec files: TASK-001, TASK-002, TASK-003). Latest ADR: ADR-018.
+Latest TASK number: 029 (spec files: TASK-001, TASK-002, TASK-003). Latest ADR: ADR-019.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.

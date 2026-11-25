@@ -255,3 +255,22 @@ Decision:
 Consequences: No server cost for dev. A dt-mail bug is contained by memory limits and its own project namespace, but
 shares CPU and disk with a production system, so heavy load tests (TASK-025) do not run on this host. The deploy key
 is a root key with a forced command; its safety rests on the hook validating its input.
+
+## ADR-019 — No deployed dev; merge to `main` deploys prod at `dtmail.davidtacer.com`
+Date: 2026-11-25 · Status: Accepted (Owner) · Supersedes: ADR-015 "dev is the integration and acceptance
+environment"; ADR-017 and ADR-018 where they say dev (now prod, same mechanism)
+
+Context: The Owner: "nič dev domene, ko se merga na main gre kar na prod domeno … dev poganjamo lokalno", and the
+domain `dtmail.davidtacer.com` (not a `mail.` host name, which mail servers usually use).
+Decision:
+- Environments: `local` and `prod`. Branch `dev` stays the integration branch (PRs, CI) but is not deployed.
+  Acceptance testing runs locally (`pnpm env:up` + the production compose file run with locally built images).
+- A merge to `main` (done by the Owner, as the promotion step) builds the images, pushes them to GHCR and deploys
+  them to the shared Rendera server (`/opt/dt-mail`, compose project `dt-mail`), behind Caddy at
+  `https://dtmail.davidtacer.com`. The GitHub environment is `prod`, deployment branch `main` only.
+- A push to `dev` starts no workflow; PRs to `dev` and to `main` run the full CI once.
+- Because prod is the only server, the release checks ADR-015 placed before prod still apply on the `dev → main`
+  PR, and backups exist from the first prod deploy.
+Consequences: No server cost or upkeep for dev. Nothing is exercised on a real server before prod, so the local
+production-compose run and the smoke check are mandatory for every release. Images are built on the merge to
+`main` (not re-tagged from a dev build).

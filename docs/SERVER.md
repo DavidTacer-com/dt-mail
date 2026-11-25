@@ -1,4 +1,4 @@
-# Server — shared Rendera server (dev host for dt-mail)
+# Server — shared Rendera server (prod host for dt-mail)
 
 Status: **Planned** — nothing of dt-mail is on the server yet. Section A is the Owner's shared-server guide
 (received 2026-11-25), kept here because git is the source of truth. Section B is what dt-mail takes on the server.
@@ -99,7 +99,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://crm.rendera.si          # 200 
 docker ps --format '{{.Names}}\t{{.Status}}' | grep rendera                # app/worker/db Up (healthy)
 pm2 ls                                                                      # push-server online
 ```
-If any of these broke: revert immediately (restore the Caddyfile backup, `docker compose -p dt-mail-dev down` for our
+If any of these broke: revert immediately (restore the Caddyfile backup, `docker compose -p dt-mail down` for our
 project only) and tell the Owner.
 
 ### A.8 Working rules
@@ -110,34 +110,36 @@ project only) and tell the Owner.
 
 ---
 
-## B. What dt-mail uses on this server (ADR-018)
+## B. What dt-mail uses on this server (ADR-018, ADR-019)
 
 Values marked *proposed* are confirmed only after the step 0 output (A.5) is pasted and the Owner says ok.
+Step 0 must run **on the server** (after `ssh root@178.105.246.70`), never on the Owner's own computer; the first
+line of every block detects the wrong machine (a run on the Owner's Mac on 2026-11-25 correctly printed
+`WRONG SERVER — STOP`).
 
 | Item | Value |
 |---|---|
-| Environment on this server | `dev` only. Where prod runs is decided later (Owner). |
-| Folder | `/opt/dt-mail-dev` (`chmod 700`, owner root) |
-| Compose project | `name: dt-mail-dev` → resources prefixed `dt-mail-dev_` / `dt-mail-dev-` |
+| Environment on this server | `prod` only. There is no deployed dev (ADR-019). |
+| Domain | `dtmail.davidtacer.com` → A `178.105.246.70` (Owner, 2026-11-25). Cloudflare proxy **off** (DNS only), see B.3. |
+| Folder | `/opt/dt-mail` (`chmod 700`, owner root) |
+| Compose project | `name: dt-mail` → resources prefixed `dt-mail_` / `dt-mail-` |
 | Ports (host, `127.0.0.1` only) | web `3200`, api `3201` — *proposed* |
 | Unpublished | worker health 3002, Postgres 5432, Redis 6379 (project network only) |
-| Volumes | `dt-mail-dev_pgdata`, `dt-mail-dev_redisdata` |
+| Volumes | `dt-mail_pgdata`, `dt-mail_redisdata` |
 | Memory limits | web 384m, api 384m, worker 256m, postgres 512m, redis 128m (≈ 1.6 GB total) — *proposed*, adjusted to step 0 |
-| Domain | `mail-dev.davidtacer.com` → A `178.105.246.70` — *proposed* |
 | Caddy | one appended block (B.1) |
-| Secrets | `/opt/dt-mail-dev/.env` (`chmod 600`): `DT_PG_PASSWORD`. Names in `infra/dev/env.example`. |
-| Deploy key | own ed25519 key, forced command `/opt/dt-mail-dev/deploy-hook`; private half only in GitHub environment `dev` (`DEV_SSH_PRIVATE_KEY`) |
-| Backups / cron | none for dev (synthetic data only; can be rebuilt). Revisit in TASK-024. No crontab line. |
+| Secrets | `/opt/dt-mail/.env` (`chmod 600`): `DT_PG_PASSWORD`. Names in `infra/prod/env.example`. |
+| Deploy key | own ed25519 key, forced command `/opt/dt-mail/deploy-hook`; private half only in GitHub environment `prod` (`PROD_SSH_PRIVATE_KEY`) |
+| Backups | `/opt/dt-mail/backup.sh` → `/opt/dt-mail/backups/`, 14 days; root crontab line at 03:15 (Rendera: 02:30) |
 
 ### B.1 Caddy block (appended at the end, never editing other blocks)
 ```
-mail-dev.davidtacer.com {
+dtmail.davidtacer.com {
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
-		X-Robots-Tag "noindex, nofollow"
 	}
 	request_body {
 		max_size 30MB
@@ -155,4 +157,12 @@ Caddy proxies WebSocket upgrades without extra configuration (needed from TASK-0
 ### B.2 Change log
 | Date | Change | By | Rendera check (A.7) |
 |---|---|---|---|
-| — | nothing installed yet | — | — |
+| 2026-11-25 | DNS A record `dtmail` → `178.105.246.70`, Cloudflare proxy off | Owner | not needed (no server change) |
+
+### B.3 Cloudflare proxy: keep it off
+Decision (agent, 2026-11-25): leave `dtmail` as **DNS only** (grey cloud).
+- With the proxy on, Cloudflare terminates TLS and sees every request in clear text: mail bodies, attachments and
+  sign-in passwords (ADR-012). That adds a processor for personal data (GDPR) for no gain.
+- Caddy gets and renews its certificate directly; with the proxy on it would need SSL mode "Full (strict)".
+- Uploads through the proxy are capped at 100 MB on the free plan, and long-lived WebSockets can be cut.
+Turn it on only if the server is attacked (DDoS) and the Owner accepts the trade-off; then by a new ADR.
