@@ -10,7 +10,13 @@
     "lint": "eslint . --max-warnings=0",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "build": "pnpm -r build"
+    "build": "pnpm -r build",
+    "test:int": "vitest run --config vitest.int.config.ts",
+    "env:up": "docker compose up -d --wait",
+    "env:down": "docker compose down",
+    "env:reset": "docker compose down -v",
+    "env:seed": "pnpm --filter @dt-mail/test-mail run seed",
+    "env:list": "pnpm --filter @dt-mail/test-mail run list-folder"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

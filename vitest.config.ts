@@ -7,6 +7,8 @@ export default defineConfig({
   },
   test: {
     include: ["{apps,packages}/*/src/**/*.test.ts"],
+    // Integration tests need the local services and run with `pnpm test:int` (vitest.int.config.ts).
+    exclude: ["**/node_modules/**", "**/*.int.test.ts"],
     passWithNoTests: false,
   },
 });

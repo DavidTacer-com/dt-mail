@@ -14,6 +14,7 @@ Status: **Built** (TASK-001). Nothing is deployed yet.
 | `packages/tokens` | `@dt-mail/tokens` | Design tokens as data; `cssVariables(theme)` gives `--dt-color-*` |
 | `packages/api-client` | `@dt-mail/api-client` | Empty; generated from OpenAPI in TASK-004b |
 | `packages/db` | `@dt-mail/db` | Empty; migrations and query layer in TASK-004 |
+| `packages/test-mail` | `@dt-mail/test-mail` | Synthetic fixture mail, seed and list CLIs, integration tests (`local-environment.md`) |
 
 All packages are ESM (`"type": "module"`), TypeScript strict (`tsconfig.base.json`), Node 22 (`.nvmrc`),
 pnpm 10 (`packageManager` in the root `package.json`). Internal dependencies use `workspace:*`.
@@ -51,7 +52,7 @@ Enforced twice:
 | `pnpm build` | `tsc` for packages, api and worker; `next build` for web |
 
 Per app: `pnpm --filter @dt-mail/<web|api|worker> dev` and `start`.
-`test:int` arrives with TASK-002 and `test:e2e` with TASK-014; they do not exist before there is something to run.
+`pnpm test:int` runs integration tests against the local services (`local-environment.md`). `test:e2e` arrives with TASK-014.
 
 ## Adding a package
 
@@ -61,8 +62,9 @@ Per app: `pnpm --filter @dt-mail/<web|api|worker> dev` and `start`.
 
 ## CI
 
-`.github/workflows/ci.yml`, one job `verify` (timeout 10 min): install with frozen lockfile → lint → typecheck →
-test → build. Runs on `pull_request` to `dev`/`main` and on `push` to `dev`/`main`; never on pushes to feature
+`.github/workflows/ci.yml`, job `verify` (timeout 10 min): install with frozen lockfile → lint → typecheck →
+test → build; then job `integration` (`needs: verify`, timeout 10 min): `env:up` → `env:seed` → `test:int` →
+service logs on failure → `env:down`. Runs on `pull_request` to `dev`/`main` and on `push` to `dev`/`main`; never on pushes to feature
 branches. Docs-only changes (`docs/**`, `**/*.md`) run nothing. Superseded PR runs are cancelled. The pnpm store is
 cached by `actions/setup-node`.
 

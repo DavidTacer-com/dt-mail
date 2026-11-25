@@ -36,8 +36,9 @@ git fetch --prune origin && git checkout -B <branch> origin/dev
 corepack enable            # pnpm version comes from package.json "packageManager"
 pnpm install --frozen-lockfile
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
+pnpm env:up && pnpm env:seed && pnpm test:int    # needs Docker
 ```
-Node 22 required. No Docker services yet (TASK-002 adds `docker compose up -d` and `pnpm test:int`).
+Node 22 required. In a cloud session start Docker first (see Git and CI specifics).
 Quirk: `next dev` reads workspace packages from `dist`, so run `pnpm build` once before it.
 
 ## Repo / environments
@@ -58,7 +59,8 @@ Repo: `DavidTacer-com/dt-mail`. Environments: `local`, `dev`, `prod` only. None 
 - 2026-11-25: PR #4 TASK-001 spec merged. PR #5 TASK-001 monorepo scaffold + CI merged to dev
   (CI `verify` run 45588943129: green, 42 s). TASK-001 status: Built (nothing deployed until TASK-003).
 
-- 2026-11-25: Owner chose Dovecot + Mailpit for local/CI mail (ADR-016). TASK-002 spec written.
+- 2026-11-25: Owner chose Dovecot + Mailpit for local/CI mail (ADR-016). PR #7 TASK-002 spec merged.
+  TASK-002 implemented (local environment, fixture mail, `integration` CI job), PR to dev.
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
@@ -72,8 +74,9 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-Implement TASK-002 per `docs/tasks/TASK-002-local-environment.md` (Dovecot + Mailpit, ADR-016).
-Latest TASK number: 029 (spec files: TASK-001). Latest ADR: ADR-016.
+Write the TASK-003 spec (deploy skeleton to dev). It needs Owner actions 4 below before it can be finished;
+TASK-004 (database baseline) does not need a server and can be built while waiting.
+Latest TASK number: 029 (spec files: TASK-001, TASK-002). Latest ADR: ADR-016.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.
