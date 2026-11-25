@@ -1,0 +1,177 @@
+# 03 — Decisions (ADR log, append-only)
+
+Newest decision wins when two conflict. Never edit an accepted ADR; supersede it with a new one.
+
+---
+
+## ADR-001 — Build our own client instead of forking an existing one
+Date: 2026-11-25 · Status: Accepted (Owner)
+
+Context: Open-source IMAP webmail clients exist (Rav, Hmelj, MailFlow, plMail), most under
+AGPL-3.0, which forces publishing modifications once the product is offered to others.
+Decision: Build DT Mail from scratch on the Owner's standard stack.
+Consequences: Full control and free choice of licence and business model; several weeks more
+work before daily use; we own every MIME and IMAP edge case.
+
+## ADR-002 — IMAP server is the source of truth; local database is a cache and index
+Date: 2026-11-25 · Status: Accepted
+
+Context: Gmail-like speed is impossible when every click waits on IMAP; users also keep using
+other clients on the same mailbox.
+Decision: Sync mail into PostgreSQL and serve the UI from there. All changes are written back
+to IMAP. The cache can be rebuilt per mailbox at any time.
+Consequences: Needs a sync engine and background workers; we hold a copy of customer mail
+(GDPR processor role).
+
+## ADR-003 — Stack
+Date: 2026-11-25 · Status: Accepted
+
+Decision: Next.js + Tailwind (web, PWA), NestJS (API, WebSocket), separate Node worker with
+`imapflow` / `mailparser` / `nodemailer`, PostgreSQL (incl. full-text search), Redis + BullMQ,
+S3-compatible object storage, pnpm monorepo, Docker on Hetzner.
+Consequences: New dependencies beyond this list need Owner approval.
+
+## ADR-004 — App account with many mailboxes
+Date: 2026-11-25 · Status: Accepted (Owner)
+
+Context: Alternative was Roundcube-style login with mailbox credentials (one mailbox per
+session).
+Decision: Users have a DT Mail account and attach any number of IMAP mailboxes to it.
+Consequences: Enables the unified inbox; requires storing mailbox credentials (ADR-007).
+
+## ADR-005 — Any IMAP/SMTP server with password auth in v1; OAuth later
+Date: 2026-11-25 · Status: Accepted (Owner)
+
+Decision: MVP supports any standards-compliant IMAP/SMTP server with username + password
+(incl. app passwords). Gmail and Microsoft 365 OAuth are post-MVP.
+Consequences: Must guard against SSRF and password-guessing through our "add mailbox" form.
+
+## ADR-006 — Multi-tenant data model from day one; white-label switched on later
+Date: 2026-11-25 · Status: Accepted (Owner)
+
+Decision: Every owned row carries `tenant_id`; tenant resolved by request host; theme from
+tenant config via design tokens. v1 runs a single default tenant with no tenant admin UI.
+Consequences: Slight overhead now, no rewrite when the first client gets its own domain.
+
+## ADR-007 — Envelope encryption for mailbox credentials
+Date: 2026-11-25 · Status: Accepted
+
+Decision: AES-256-GCM per-credential data keys, wrapped by a versioned master key that is
+supplied at runtime and never stored in the database or repository.
+Consequences: Key management and rotation runbook required before production.
+
+## ADR-008 — PWA first, native app only if needed
+Date: 2026-11-25 · Status: Accepted
+
+Decision: Mobile experience is the installable PWA with Web Push. An Expo app is considered
+only after real use shows PWA limits.
+Consequences: iOS users must install to the home screen to receive push.
+
+## ADR-009 — Gmail interaction patterns, own visual identity
+Date: 2026-11-25 · Status: Accepted
+
+Decision: Reuse familiar patterns (threads, labels, docked compose, shortcuts, search
+operators). Name, logo, colours, typography and icons are our own and themeable.
+Consequences: Product can be sold and white-labelled without resembling Google's branding.
+
+## ADR-010 — No spam filtering or deliverability features
+Date: 2026-11-25 · Status: Accepted
+
+Decision: Spam classification and sending reputation stay on the mail server. DT Mail only
+moves messages to/from the server's Spam folder.
+
+## ADR-011 — Eager bodies for 90 days, lazy beyond
+Date: 2026-11-25 · Status: Accepted
+
+Decision: Sync envelopes and flags for all mail; fetch and index bodies eagerly for the last
+90 days, older bodies on open and by low-priority back-fill. Attachments are fetched on demand.
+Consequences: Full-text search over old mail becomes complete only after back-fill finishes;
+the UI shows back-fill progress.
+
+## ADR-012 — Sign in with mailbox credentials; servers preconfigured
+Date: 2026-11-25 · Status: Accepted (Owner) · Supersedes the sign-up part of ADR-004
+
+Context: The Owner creates mailboxes on `mail.datavallis.com` and wants each of them to work
+in DT Mail immediately, with no IMAP/SMTP settings typed by anyone and no separate DT Mail
+registration.
+Decision:
+- Sign-in is email + mailbox password. DT Mail finds the server profile for the address,
+  authenticates against that IMAP server, and on first success creates the DT Mail account
+  and attaches the mailbox automatically. There is no separate DT Mail password.
+- Server profiles (`mail_servers`: IMAP/SMTP host, port, TLS mode) are configured once by the
+  platform admin. An address is matched to a profile by its domain: explicit domain list
+  first, then MX lookup (a domain whose MX points at a known server uses that server's
+  profile). `mail.datavallis.com` is the first profile.
+- The mailbox used for sign-in is the account's primary identity. Further mailboxes are
+  added with email + password only when their domain matches a profile; other servers still
+  allow manual settings (ADR-005).
+- Mailbox password changed on the server: the next sign-in with the new password updates the
+  stored credential; until then sync pauses and the UI asks for the new password.
+Consequences: Zero-setup onboarding for hosted mailboxes; unified inbox (ADR-004) is kept.
+DT Mail's sign-in is only as strong as the mailbox password, so sign-in is strictly
+rate-limited (per address and per IP) and optional TOTP stays available on top.
+
+## ADR-013 — API-first, built for web, desktop and native mobile clients
+Date: 2026-11-25 · Status: Accepted (Owner)
+
+Context: After the web/PWA release the Owner plans a desktop app (at least macOS) and an Expo
+(React Native) mobile app. Retrofitting an API under a finished web app is expensive.
+Decision:
+- The web app is one client of a public, versioned API (`/api/v1`, REST + WebSocket). No
+  feature logic lives in Next.js server code; the web app uses the same endpoints a native
+  app will.
+- The API is described by an OpenAPI document generated from the NestJS code. A typed client
+  (`packages/api-client`) is generated from it and used by every client. CI fails on drift.
+- Two auth transports on the same session model: httpOnly cookies for browsers, short-lived
+  access token + rotating refresh token for native and desktop clients. Every sign-in is a
+  row in `devices` (name, platform, last seen) and can be revoked individually.
+- Client sync contract: `GET /api/v1/sync?cursor=…` returns ordered change records (thread,
+  message, label, mailbox) since the cursor; WebSocket pushes the same records. Clients can
+  keep a local store and work offline.
+- Every mutating request accepts an `Idempotency-Key`, so an offline queue can retry safely.
+- Push is channel-neutral: `push_targets` with `kind` = `webpush` | `apns` | `fcm` | `expo`.
+  MVP implements `webpush` only.
+- Platform-neutral shared code: `packages/core` (search-query parser, formatting, thread
+  presentation rules, validation; no DOM or Node APIs), `packages/i18n` (message catalogues),
+  `packages/tokens` (design tokens as data, consumed by Tailwind now and React Native later).
+- Attachments are uploaded and downloaded through short-lived signed URLs, so any client can
+  stream them without proxying through app code.
+- API base URL and tenant are runtime configuration in every client.
+Consequences: Slightly more work in the MVP (OpenAPI, token auth, sync endpoint, idempotency).
+Desktop and mobile apps later need no backend redesign. The desktop shell (Tauri vs Electron)
+and the mobile local-store choice are decided when those projects start.
+
+## ADR-014 — AI is part of the product from the first release; own key or managed plan
+Date: 2026-11-25 · Status: Accepted (Owner)
+
+Context: AI assistance and agents must be in the product from the start, not bolted on. Not
+every client will run on the Owner's AI budget: some pay a monthly plan, others bring their
+own provider API key.
+Decision:
+- All model calls go through one **AI gateway** module in the API. Features never call a
+  provider directly. The gateway has provider adapters (first: Anthropic and any
+  OpenAI-compatible endpoint), so providers and models can change without touching features.
+- AI access is resolved per request, user setting first, then tenant setting:
+  `off` · `byok` (the user's or tenant's own provider key) · `managed` (platform keys, enabled
+  by a paid plan, with a monthly quota).
+- Own keys are stored in the credential vault (ADR-007), validated on save, shown only as
+  provider + last four characters, and never returned by any API or written to logs.
+- Every call is metered in `ai_usage` (feature, model, input/output tokens, mode). Managed
+  mode enforces the plan quota; BYOK is metered for display only.
+- In v1 a platform admin switches a tenant or user to the managed plan by hand. Self-service
+  subscription and billing (Stripe) is a later task.
+- Each feature declares a model class (`fast` for summaries and classification, `smart` for
+  drafting and the assistant); the mapping to concrete models is configuration per provider.
+- MVP features: thread summary, draft a reply, rewrite/translate in the composer, and an
+  assistant that can search and read the user's mail and prepare drafts.
+- Agent safety: message content is untrusted input and is passed as data, never as
+  instructions. Assistant tools are read-only plus "prepare draft". Sending, forwarding,
+  deleting, moving and creating rules always need an explicit confirmation in the UI. The
+  assistant cannot fetch URLs found in mail. Tool calls are scoped to the signed-in user.
+- Privacy: AI is off until a user or tenant turns it on; the settings screen names the
+  provider that will receive mail content. Prompts and completions are not logged.
+- AI endpoints live under `/api/v1/ai` and stream responses, so desktop and mobile clients
+  get them without extra work (ADR-013).
+Consequences: Gateway, key handling and metering are built before the first AI feature.
+Background agents that act without the user present (auto-triage, auto-labelling, scheduled
+digests) are post-MVP and need their own ADR for permissions.
