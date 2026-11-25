@@ -1,12 +1,12 @@
 # TASK-002 feedback
-Status: DONE locally · CI result recorded in HANDOFF after the PR run
+Status: DONE (PR #8 merged to dev, CI green)
 
 ## Models used (part — tier — subagent yes/no)
 - Spec, implementation, deliberate breaks, docs — high — no subagent.
 - Separate review context — NOT RUN (see below).
 
 ## Pipeline (CI duration, deploy duration, runs triggered)
-- New job `integration` after `verify`. Durations recorded in HANDOFF after the PR run. No deploy.
+- PR #8, run 45596583859: `verify` 10:36:31 → 10:37:30 (59 s), `integration` 10:37:32 → 10:38:19 (47 s), both success. No deploy.
 
 ## What I implemented
 `docker-compose.yml` with Postgres 17, Redis 7, Dovecot 2.4.2 and Mailpit 1.34.0 (ports on 127.0.0.1, healthchecks);
@@ -96,7 +96,6 @@ a1 OK [CAPABILITY IMAP4rev1 SASL-IR LOGIN-REFERRALS ID ENABLE IDLE SORT SORT=DIS
    `Tests 1 failed | 6 skipped (7)`, exit 1 (see deviation 7) → started → `Tests 7 passed (7)`, exit 0.
 
 ## NOT RUN (item — reason)
-- CI `integration` job — runs on the PR; result in HANDOFF.
 - Review in a separate agent context — not started (cost; test infrastructure without product logic). Owner or next
   session can review the PR.
 
