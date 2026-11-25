@@ -1,17 +1,17 @@
 # TASK-003 — Deploy skeleton to dev
 Depends on: TASK-001, TASK-002
-Read first: docs/00-MANIFEST.md, docs/03-DECISIONS.md (ADR-003, ADR-013, ADR-015, ADR-017), docs/02-ARCHITECTURE.md §12,
+Read first: docs/00-MANIFEST.md, docs/03-DECISIONS.md (ADR-003, ADR-013, ADR-015, ADR-017, ADR-018), **docs/SERVER.md (whole file)**, docs/02-ARCHITECTURE.md §12,
 docs/DEVELOPMENT-RULES.md §8, §9, §16, docs/technical/monorepo.md, docs/technical/local-environment.md,
 docs/tasks/TASK-002.feedback.md, `.github/workflows/ci.yml`, `apps/*/src/main.ts`
 
 ## Goal
 Every merge to `dev` builds one image per app once, pushes it to GHCR, deploys it to the dev server and proves
-it with a smoke check: `https://<dev host>/healthz` (web) and `https://<dev host>/api/v1/health` (API) answer with
+it with a smoke check: `https://mail-dev.davidtacer.com/healthz` (web, host name proposed) and `https://mail-dev.davidtacer.com/api/v1/health` (API) answer with
 the merge SHA, and the worker reports healthy with the same SHA. Empty skeleton, no features (DEVELOPMENT-RULES §4).
 
 The task is split in two PRs so the part without a server can ship while the Owner prepares one:
 - **TASK-003a — images and health** (no server needed): §1–§5.
-- **TASK-003b — deploy to dev** (needs Owner actions in §8): §6–§7.
+- **TASK-003b — deploy to dev** (needs the Owner actions below): §6–§7.
 
 ## Scope
 
@@ -48,13 +48,16 @@ pure function; no Node APIs):
 - Size targets (record actual sizes in feedback): api and worker < 250 MB, web < 300 MB.
 
 ### 3. Production-like compose — `infra/dev/compose.yml` (TASK-003a)
-Same file runs on the dev server and locally for proof.
+Same file runs on the dev server and locally for proof. It is also copied into the api image at
+`/app/deploy/compose.yml` (ADR-018: the deploy hook reads it from there).
+- `name: dt-mail-dev` at the top (own compose project on the shared server, `docs/SERVER.md` §A.6).
 - Services `web`, `api`, `worker`, `postgres` (`postgres:17-alpine`, same tag as local), `redis` (`redis:7-alpine`).
 - App images from `${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-<app>:${DT_IMAGE_TAG}`;
   `DT_IMAGE_TAG` required (`${DT_IMAGE_TAG:?}`), never `latest`.
-- Only `web` (3000) and `api` (3001) publish ports, and only on `127.0.0.1` (host Nginx in front). Postgres, Redis and
-  the worker health port stay on the internal network.
-- `env_file: .env` (on the server: `/opt/dt-mail/dev/.env`, mode 600, created by the Owner). Postgres password from
+- Only `web` and `api` publish ports, only on `127.0.0.1`: `${DT_WEB_PORT:-3200}:3000`, `${DT_API_PORT:-3201}:3001`
+  (Caddy in front, `docs/SERVER.md` §B). Postgres, Redis and the worker health port stay on the project network.
+- `mem_limit` on every service from `docs/SERVER.md` §B.
+- `env_file: .env` (on the server: `/opt/dt-mail-dev/.env`, mode 600, created by the Owner). Postgres password from
   `DT_PG_PASSWORD` (required, `:?`). `restart: unless-stopped`, healthchecks on every service, named volumes for
   Postgres and Redis, log rotation (`json-file`, `max-size: 10m`, `max-file: 3`).
 - `infra/dev/env.example` lists every variable name the server `.env` needs (names only, one comment each).
@@ -77,67 +80,69 @@ DEVELOPMENT-RULES §16.2: the PR run is the validation; the push to `dev` stops 
 - `concurrency`: PRs cancel in progress; the dev workflow never cancels (`cancel-in-progress: false`).
 - Every job keeps a `timeout-minutes`. Record PR CI and push durations before/after in feedback (§16.5).
 
-### 6. Deploy job and server scripts (TASK-003b)
+### 6. Deploy job and deploy hook (TASK-003b)
 - `infra/deploy/guard.sh <ref> <environment>`: allows only `refs/heads/dev → dev` and `refs/heads/main → prod`;
   anything else exits 1 with a message. Tested by `infra/deploy/guard.test.sh` (run in CI `verify`): the two
   allowed pairs pass, `dev → prod`, `main → dev`, a feature branch and empty input fail.
 - `deploy-dev.yml` job `deploy` (`needs: images`, GitHub environment `dev`, `timeout-minutes: 10`):
   guard → write `DEV_SSH_PRIVATE_KEY` to a 600 file and `DEV_SSH_KNOWN_HOSTS` to `known_hosts`
-  (`StrictHostKeyChecking=yes`, pinned host key) → `scp` `infra/dev/compose.yml` and `infra/dev/remote-deploy.sh`
-  to `/opt/dt-mail/dev/` → `ssh deploy@<host> /opt/dt-mail/dev/remote-deploy.sh <sha>` with the job's
-  `GITHUB_TOKEN` piped on stdin for a pull-only `docker login ghcr.io` → `smoke.sh $DEV_BASE_URL <sha>`.
-- `remote-deploy.sh <sha>` (runs as `deploy`, no sudo): login from stdin → `DT_IMAGE_TAG=<sha> docker compose pull`
-  → `docker compose up -d --wait --remove-orphans` → assert the worker container's `/healthz` reports `<sha>`
-  (`docker compose exec worker wget -qO- …`) → `docker logout ghcr.io` (always) → write `<sha>` to
-  `/opt/dt-mail/dev/DEPLOYED_SHA`, the previous one to `PREVIOUS_SHA`. Migrations: placeholder comment; TASK-004 adds
-  the migrate step between `pull` and `up`.
-- Rollback: `deploy-dev.yml` also has `workflow_dispatch` with input `sha` (default: none). Dispatch with a previous
-  SHA skips `images` and deploys that existing tag. Written in the cheat sheet; practised once on dev and pasted in
-  feedback.
-- No long-lived registry token on the server: the GHCR login lives only for the duration of one deploy.
+  (`StrictHostKeyChecking=yes`) → `ssh root@$DEV_SSH_HOST <sha>` with the job's `GITHUB_TOKEN` on stdin
+  (the forced command runs the hook whatever is sent) → `smoke.sh $DEV_BASE_URL <sha>`.
+- `infra/dev/deploy-hook` (POSIX sh, installed once by the Owner at `/opt/dt-mail-dev/deploy-hook`, mode 700):
+  - refuses anything but `SSH_ORIGINAL_COMMAND` = exactly 40 lowercase hex, and refuses if `hostname` is not
+    `rendera-crm`; works only inside `/opt/dt-mail-dev`, every docker call has `-p dt-mail-dev` or names our images;
+  - `docker login ghcr.io --password-stdin` (token from stdin) → pull the three `dt-mail-*:<sha>` images →
+    `docker logout ghcr.io` (always, via `trap`);
+  - copies `/app/deploy/compose.yml` out of the api image (`docker create` + `docker cp` + `docker rm` of that one
+    temporary container) to `/opt/dt-mail-dev/compose.yml`;
+  - `DT_IMAGE_TAG=<sha> docker compose -p dt-mail-dev up -d --wait --remove-orphans` → asserts the worker's
+    `/healthz` reports `<sha>` → writes `DEPLOYED_SHA` / `PREVIOUS_SHA`; migrations: placeholder, TASK-004 adds them;
+  - removes only `dt-mail-*` images older than the previous two SHAs, by name; never a prune command;
+  - tested locally by `infra/dev/deploy-hook.test.sh` with `docker` replaced by a stub on `PATH` (wrong SHA,
+    command injection attempt `abc; rm -rf /`, wrong hostname → refused before any docker call; valid SHA → the
+    expected docker calls in order, all scoped to `dt-mail-dev`).
+- Rollback: `deploy-dev.yml` also has `workflow_dispatch` with input `sha`; it skips `images` and deploys that
+  existing tag. Written in the cheat sheet; practised once on dev and pasted in feedback.
+- No long-lived registry token on the server: the GHCR login lives only for one deploy.
 
-### 7. Server bootstrap — `infra/dev/bootstrap.sh` (TASK-003b, **run by the Owner**, never by the agent)
-Idempotent, `--dry-run` prints every change without making it, refuses to run if not root or not Ubuntu 24.04.
-- Creates user `deploy` (no password, in group `docker`, `authorized_keys` from a file path argument).
-- Installs Docker Engine + compose plugin from Docker's apt repo, Nginx, certbot (`python3-certbot-nginx`),
-  `unattended-upgrades`.
-- Firewall (ufw): 22, 80, 443 only. SSH: `PermitRootLogin no`, `PasswordAuthentication no`.
-- Creates `/opt/dt-mail/dev` (owner `deploy`, mode 750). Does **not** create `.env` (Owner does, from `env.example`).
-- Installs `infra/dev/nginx/dt-mail-dev.conf` with the host name as an argument: `/api/` → `127.0.0.1:3001`
-  (WebSocket upgrade headers ready for TASK-017), `/` → `127.0.0.1:3000`, `client_max_body_size 30m`
-  (attachments later), HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `X-Robots-Tag: noindex` (dev is not
-  for search engines), request log without query strings. Then `certbot --nginx -d <host>`.
+### 7. Server setup (TASK-003b, **run by the Owner**, never by the agent)
+Complete copy-paste blocks in `docs/SERVER.md`, each starting with the wrong-server check, each waiting for the
+Owner's "ok", each ending with the Rendera check (§A.7):
+1. Step 0 read-only output (§A.5) → confirm ports, memory limits, disk.
+2. `mkdir -p /opt/dt-mail-dev && chmod 700 /opt/dt-mail-dev`; create `.env` (600) from `infra/dev/env.example`.
+3. Install `deploy-hook` (content shown in full, from the merged `dev` branch) and append **one new line** to
+   `/root/.ssh/authorized_keys` with the dt-mail public key and
+   `command="/opt/dt-mail-dev/deploy-hook",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding`.
+4. Caddyfile: backup, append block §B.1, `caddy validate`, `systemctl reload caddy`.
+5. First deploy from CI, then `docs/SERVER.md` §B.2 change log row.
 
 ### 8. Docs (both PRs, each its own part)
 - `docs/technical/deployment.md` (new): images, tags, compose, health contract, CI/deploy flow diagram, guard,
   rollback, what runs where. Status Built → Live on dev after the first green deploy.
 - `docs/technical/README.md` maintenance map (`Dockerfile`, `.dockerignore`, `infra/dev/**`, `infra/deploy/**`,
-  `.github/workflows/deploy-dev.yml`), `docs/technical/monorepo.md` (web route-handler exception, CI jobs),
+  `.github/workflows/deploy-dev.yml`), `docs/SERVER.md` §B (ports, change log), `docs/technical/monorepo.md` (web route-handler exception, CI jobs),
   `docs/CHEATSHEET.md` (dev URL, rollback, where each secret lives), `.env.example` (`DT_GIT_SHA`,
   `DT_WORKER_HEALTH_PORT`), `docs/02-ARCHITECTURE.md` §12 (MinIO wording corrected per ADR-016, dev topology),
   `docs/HANDOFF.md`, `docs/tasks/TASK-003.feedback.md`, `docs/tasks/README.md`, DEVELOPMENT-RULES §13 deploy duration.
 
 ## Owner actions (needed for TASK-003b only)
-1. **Dev server:** Hetzner Cloud VPS, Ubuntu 24.04, proposal CX22 (2 vCPU, 4 GB) in a German location; enough for
-   dev with Postgres and Redis on the same host.
-2. **Host name + DNS:** proposal `mail-dev.davidtacer.com`, A (and AAAA) record to the server.
-3. **Deploy key:** generate an ed25519 key pair on your own machine; the public half goes to `bootstrap.sh`, the
-   private half into GitHub.
-4. **Run** `infra/dev/bootstrap.sh --dry-run`, then without it, on the server as root (exact command in
-   `deployment.md`).
-5. **Server `.env`:** create `/opt/dt-mail/dev/.env` (mode 600, owner `deploy`) from `infra/dev/env.example`;
-   the only secret today is `DT_PG_PASSWORD` (choose a long random value, keep your own copy).
-6. **GitHub environment `dev`** (Settings → Environments → New environment `dev`, deployment branch `dev` only):
-   secrets `DEV_SSH_HOST`, `DEV_SSH_PRIVATE_KEY`, `DEV_SSH_KNOWN_HOSTS` (output of `ssh-keyscan -t ed25519 <host>`,
-   checked against the Hetzner console fingerprint); variable `DEV_BASE_URL` (`https://<host>`).
-7. **GHCR package visibility:** after the first push, the three `dt-mail-*` packages stay **private** (default) and
-   linked to the repository; no action unless they show as unlinked.
+Server: the shared Rendera server (`docs/SERVER.md`, ADR-018) — no new VPS.
+1. **Step 0:** run the read-only block in `docs/SERVER.md` §A.5 and paste the output (ports, RAM, disk decide §B).
+2. **DNS:** confirm the host name (proposal `mail-dev.davidtacer.com`) and create the A record → `178.105.246.70`.
+3. **Deploy key:** generate an ed25519 key pair on your own machine (`ssh-keygen -t ed25519 -C dt-mail-dev-deploy
+   -f dt-mail-dev-deploy`); the public half goes into step 7.3, the private half into GitHub (5).
+4. **Server steps** in §7 above, one block at a time, after you say "ok".
+5. **GitHub environment `dev`** (Settings → Environments → New environment `dev`, deployment branch `dev` only):
+   secrets `DEV_SSH_HOST` (`178.105.246.70`), `DEV_SSH_PRIVATE_KEY`, `DEV_SSH_KNOWN_HOSTS` (output of
+   `ssh-keyscan -t ed25519 178.105.246.70`, checked against the server's own fingerprint); variable `DEV_BASE_URL`.
+6. **GHCR packages** stay private and linked to the repository (default); no action unless they show as unlinked.
 
 ## Decisions already made (do not re-decide)
-- Registry GHCR, SSH deploy from GitHub Actions, Docker Compose on one Hetzner VPS, host Nginx + certbot (ADR-017).
+- Registry GHCR and SSH deploy from GitHub Actions (ADR-017); dev on the shared Rendera server behind its Caddy,
+  forced-command deploy key, no server packages or firewall changes (ADR-018, `docs/SERVER.md`).
 - Images built once per merge; prod promotion later re-tags the same digest (DEVELOPMENT-RULES §16.2, ADR-015).
   The prod workflow is **not** part of this task.
-- Postgres and Redis on dev run in containers on the dev server; managed services are a prod question.
+- Postgres and Redis on dev run in our own containers in project `dt-mail-dev`; never Rendera's database.
 - Agent never runs anything on the server (`.claude/settings.json` denies ssh/scp/rsync); only CI and the Owner do.
 - No `jq`, no third-party SSH or deploy actions; `docker/*` and `actions/*` official actions only.
 
@@ -149,7 +154,7 @@ Idempotent, `--dry-run` prints every change without making it, refuses to run if
 - Local proof (TASK-003a): `docker build` of all three targets; `DT_IMAGE_REGISTRY=local DT_IMAGE_TAG=<sha>
   docker compose -f infra/dev/compose.yml up -d --wait` with locally tagged images;
   `smoke.sh http://127.0.0.1:3000 <sha> http://127.0.0.1:3001` passes (optional third argument = API base URL, because
-  locally there is no Nginx joining the two; default = `<base-url>`); outputs pasted.
+  locally there is no Caddy joining the two; default = `<base-url>`); outputs pasted.
 - Exact boundaries: SHA mismatch fails smoke; unset `DT_IMAGE_TAG` or `DT_PG_PASSWORD` makes compose refuse to start;
   worker health on an unknown path is 404, not 200.
 
@@ -157,7 +162,8 @@ Idempotent, `--dry-run` prints every change without making it, refuses to run if
 1. Smoke with a wrong expected SHA → fails after timeout with the last response; correct SHA → passes.
 2. Worker health server returns 200 for every path → 404 test fails; restore → passes.
 3. Guard: change the allow-list to accept `dev → prod` → `guard.test.sh` fails; restore → passes.
-4. (TASK-003b) Deploy a tag that does not exist via `workflow_dispatch` → deploy job fails at `pull`, the running
+4. `deploy-hook` accepts a non-hex argument → `deploy-hook.test.sh` injection case fails; restore → passes.
+5. (TASK-003b) Deploy a tag that does not exist via `workflow_dispatch` → deploy job fails at `pull`, the running
    version keeps serving (smoke against the old SHA still passes); record it.
 
 ## Must not touch
@@ -173,6 +179,6 @@ None new in `package.json`. CI actions: `docker/setup-buildx-action`, `docker/lo
 - TASK-003a: PR CI green with `verify`, `integration`, `images`; local compose + smoke output pasted; image sizes
   recorded; push to `dev` runs only the image build + push (run ID and duration recorded); merge-to-dev ≤ 5 min.
 - TASK-003b: merge to `dev` deploys and the smoke check passes in CI (run ID); the Owner sees
-  `https://<dev host>/api/v1/health` show `"status":"ok"` and the SHA of the latest `dev` commit; rollback practised once.
-- Four deliberate breaks shown; every PR ≤ ~800 changed lines; feedback written, docs in §8 updated.
+  `https://mail-dev.davidtacer.com/api/v1/health` show `"status":"ok"` and the SHA of the latest `dev` commit; rollback practised once.
+- Five deliberate breaks shown; every PR ≤ ~800 changed lines; feedback written, docs in §8 updated.
 - Status: TASK-003a **Built**; TASK-003 **PARTIAL** until the Owner actions are done, then **Live on dev**.
