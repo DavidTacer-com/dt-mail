@@ -208,3 +208,26 @@ Decision:
   Storage (ADR-003).
 Consequences: Tests meet a real IMAP implementation close to the production server. Two extra images in CI.
 TASK-002 scope changes from "Postgres, Redis, MinIO, IMAP/SMTP" to "Postgres, Redis, IMAP, SMTP capture".
+
+## ADR-017 — Dev deployment: GHCR images, SSH deploy from CI, Compose on one Hetzner VPS
+Date: 2026-11-25 · Status: Accepted (agent, within ADR-003; Owner may override before TASK-003b)
+
+Context: TASK-003 needs a way to get the three app images onto the dev server and prove them. ADR-003 fixes Docker,
+Nginx and Hetzner but not the registry or deploy mechanism. The agent may not touch servers or secrets.
+Decision:
+- Images: one multi-stage `Dockerfile`, targets `web`, `api`, `worker`; pushed to GitHub Container Registry
+  (`ghcr.io/davidtacer-com/dt-mail-<app>`) with the job's `GITHUB_TOKEN`, tagged with the commit SHA (and a moving
+  `dev` tag for humans; deploys always use the SHA). No extra account or registry secret.
+- Deploy: GitHub Actions job in environment `dev` connects over SSH (pinned host key, dedicated `deploy` user, key in
+  the environment's secrets) and runs a script that pulls by SHA and runs `docker compose up -d --wait`. The registry
+  login on the server uses the job's short-lived `GITHUB_TOKEN` and is removed after the pull.
+- Dev host: one Hetzner VPS with Docker Compose (web, api, worker, Postgres, Redis); host Nginx with certbot in
+  front; only 22/80/443 open; Postgres and Redis not published.
+- Health contract: `GET /healthz` (web, worker) and `GET /api/v1/health` (API) return `status`, `service`, `sha`,
+  `startedAt`; the smoke check compares `sha` with the deployed commit. The web `/healthz` route handler is the one
+  allowed route handler in `apps/web`: it is operational, not feature logic, so ADR-013 is not weakened.
+- Rollback: re-run the deploy workflow with a previous SHA (`workflow_dispatch`); images are never rebuilt for it.
+- Push to `dev` builds and deploys only; tests run once on the PR (DEVELOPMENT-RULES §16.2).
+Consequences: No third-party deploy service or long-lived registry token. Deploys need the server reachable over
+SSH from GitHub runners. A squash merge changes the SHA, so the merge build is a second build of the same tree
+(served mostly from the layer cache); promotion to prod later re-tags the dev digest instead of rebuilding.

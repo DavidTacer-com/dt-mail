@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-25 12:00 CET
+# Handoff — state as of 2026-11-25 13:00 CET
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -62,21 +62,27 @@ Repo: `DavidTacer-com/dt-mail`. Environments: `local`, `dev`, `prod` only. None 
 - 2026-11-25: Owner chose Dovecot + Mailpit for local/CI mail (ADR-016). PR #7 TASK-002 spec merged.
   PR #8 TASK-002 merged to dev (CI run 45596583859: `verify` 59 s, `integration` 47 s, green). Status: Built.
 
+- 2026-11-25: TASK-003 spec written (split 003a / 003b), ADR-017 (GHCR + SSH deploy + Compose on Hetzner).
+
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
 2. Confirm product name ("DT Mail") and production domain.
 3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
-4. Before dev deploy (TASK-003): Hetzner server for dev, DNS record, runtime secrets (names listed by TASK-003).
+4. Before dev deploy (TASK-003b): the seven steps in `docs/tasks/TASK-003-deploy-skeleton.md` "Owner actions":
+   Hetzner VPS (proposal CX22, Ubuntu 24.04), DNS name (proposal `mail-dev.davidtacer.com`), ed25519 deploy key,
+   run `infra/dev/bootstrap.sh`, server `.env` with `DT_PG_PASSWORD`, GitHub environment `dev` with secrets
+   `DEV_SSH_HOST`, `DEV_SSH_PRIVATE_KEY`, `DEV_SSH_KNOWN_HOSTS` and variable `DEV_BASE_URL`.
 
 ## Parked ideas
 Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAuth mailboxes,
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-Write the TASK-003 spec (deploy skeleton to dev). It needs Owner actions 4 below before it can be finished;
-TASK-004 (database baseline) does not need a server and can be built while waiting.
-Latest TASK number: 029 (spec files: TASK-001, TASK-002). Latest ADR: ADR-016.
+Build TASK-003a (images, health endpoints, prod-like compose, smoke script, image CI) from
+`docs/tasks/TASK-003-deploy-skeleton.md`; no server needed. TASK-003b waits for Owner action 4.
+TASK-004 (database baseline) can follow 003a while waiting.
+Latest TASK number: 029 (spec files: TASK-001, TASK-002, TASK-003). Latest ADR: ADR-017.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.
