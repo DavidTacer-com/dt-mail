@@ -1,0 +1,75 @@
+# Production stack for dt-mail on the shared Rendera server (TASK-003, ADR-018, ADR-019, docs/SERVER.md §B).
+# Also used locally to run the built images:
+#   DT_IMAGE_REGISTRY=local DT_IMAGE_TAG=<sha> DT_PG_PASSWORD=<any> docker compose -f infra/prod/compose.yml up -d --wait
+# Never edit on the server: the deploy hook copies this file out of the api image of the deployed SHA.
+name: dt-mail
+
+x-app: &app
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  web:
+    <<: *app
+    image: ${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-web:${DT_IMAGE_TAG:?set DT_IMAGE_TAG to the commit SHA}
+    ports:
+      - "127.0.0.1:${DT_WEB_PORT:-3200}:3000"
+    mem_limit: 384m
+    depends_on:
+      api: { condition: service_healthy }
+
+  api:
+    <<: *app
+    image: ${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-api:${DT_IMAGE_TAG:?set DT_IMAGE_TAG to the commit SHA}
+    ports:
+      - "127.0.0.1:${DT_API_PORT:-3201}:3001"
+    mem_limit: 384m
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *app
+    image: ${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-worker:${DT_IMAGE_TAG:?set DT_IMAGE_TAG to the commit SHA}
+    mem_limit: 256m
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  postgres:
+    <<: *app
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: dtmail
+      POSTGRES_USER: dtmail
+      POSTGRES_PASSWORD: ${DT_PG_PASSWORD:?set DT_PG_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dtmail -d dtmail"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    <<: *app
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:
+  redisdata:

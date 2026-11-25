@@ -38,6 +38,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@dt-mail/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@nestjs/common':
         specifier: ^12.6.1
         version: 12.6.1(reflect-metadata@0.2.2)(rxjs@7.8.2)
@@ -60,6 +63,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@dt-mail/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@dt-mail/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
@@ -92,7 +98,11 @@ importers:
         specifier: ^4.3.5
         version: 4.3.5
 
-  apps/worker: {}
+  apps/worker:
+    dependencies:
+      '@dt-mail/core':
+        specifier: workspace:*
+        version: link:../../packages/core
 
   packages/api-client: {}
 
