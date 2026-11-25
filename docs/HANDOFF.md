@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-25 10:55 CET
+# Handoff — state as of 2026-11-25 12:00 CET
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -17,6 +17,8 @@ Ask the Owner only for: keys/secrets, accounts, server actions, product decision
   2026-11-25). The agent cannot delete remote branches from the cloud session (403). Start a session with
   `git fetch --prune`.
 - No CI yet (TASK-001). Until then only docs PRs are merged.
+- Cloud sessions may be bound to one branch name (`claude/*`) by the session; that branch is then used
+  instead of `docs/*`/`feat/*`, recreated fresh from `origin/dev` for every PR.
 - From this environment `gh pr create` does not work (GraphQL blocked); use
   `gh api repos/DavidTacer-com/dt-mail/pulls -f title=… -f head=… -f base=dev -f body=…`.
 
@@ -42,6 +44,8 @@ Repo: `DavidTacer-com/dt-mail`. Environments: `local`, `dev`, `prod` only. None 
 - 2026-11-25: PR #2 merged by the agent (mode B). Owner deleted the two merged branches and enabled
   automatic branch deletion.
 
+- 2026-11-25: TASK-001 spec written (`docs/tasks/TASK-001-monorepo-scaffold.md`), docs PR.
+
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
@@ -54,9 +58,11 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-TASK-001 Monorepo scaffold — spec to be written as `docs/tasks/TASK-001-monorepo-scaffold.md`.
-Latest TASK number: 029 (index only, no spec files yet). Latest ADR: ADR-015.
-Model tiers in use: not recorded yet (set at the first implementation session).
+Implement TASK-001 Monorepo scaffold per `docs/tasks/TASK-001-monorepo-scaffold.md`.
+Latest TASK number: 029 (spec files: TASK-001). Latest ADR: ADR-015.
+Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
+in the session. Concrete model names are not written into the repo (cloud session rule); the
+feedback file records the tier per part.
 
 ## Open items
 - Post-login IMAP capabilities and connection limit of `mail.datavallis.com` (confirmed at first test connection).
