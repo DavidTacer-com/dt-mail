@@ -76,8 +76,7 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 2. Confirm product name ("DT Mail"). Production domain: `dtmail.davidtacer.com` (Owner, 2026-11-25).
 3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
 4. Before the first prod deploy (TASK-003b), see `docs/tasks/TASK-003-deploy-skeleton.md` "Owner actions":
-   a. log in to the server (`ssh root@178.105.246.70`) and run the read-only step 0 block (`docs/SERVER.md` §A.5)
-      there, paste the output (the first try ran on the Owner's Mac and stopped correctly);
+   a. step 0 done 2026-11-25 (`docs/SERVER.md` §B.0): ports 3200/3201 free, 5.3 GiB RAM and 125 GB disk free;
    b. deploy key, server blocks, GitHub environment `prod`, branch `main` — when TASK-003b is built.
    DNS `dtmail` → `178.105.246.70` is done (2026-11-25), Cloudflare proxy stays off (`docs/SERVER.md` §B.3).
 

@@ -112,7 +112,7 @@ project only) and tell the Owner.
 
 ## B. What dt-mail uses on this server (ADR-018, ADR-019)
 
-Values marked *proposed* are confirmed only after the step 0 output (A.5) is pasted and the Owner says ok.
+Values confirmed from the step 0 output (A.5) of 2026-11-25 13:10 UTC (see B.0).
 Step 0 must run **on the server** (after `ssh root@178.105.246.70`), never on the Owner's own computer; the first
 line of every block detects the wrong machine (a run on the Owner's Mac on 2026-11-25 correctly printed
 `WRONG SERVER — STOP`).
@@ -123,14 +123,36 @@ line of every block detects the wrong machine (a run on the Owner's Mac on 2026-
 | Domain | `dtmail.davidtacer.com` → A `178.105.246.70` (Owner, 2026-11-25). Cloudflare proxy **off** (DNS only), see B.3. |
 | Folder | `/opt/dt-mail` (`chmod 700`, owner root) |
 | Compose project | `name: dt-mail` → resources prefixed `dt-mail_` / `dt-mail-` |
-| Ports (host, `127.0.0.1` only) | web `3200`, api `3201` — *proposed* |
+| Ports (host, `127.0.0.1` only) | web `3200`, api `3201` (free in step 0) |
 | Unpublished | worker health 3002, Postgres 5432, Redis 6379 (project network only) |
 | Volumes | `dt-mail_pgdata`, `dt-mail_redisdata` |
-| Memory limits | web 384m, api 384m, worker 256m, postgres 512m, redis 128m (≈ 1.6 GB total) — *proposed*, adjusted to step 0 |
+| Memory limits | web 384m, api 384m, worker 256m, postgres 512m, redis 128m (≈ 1.6 GB total; 5.3 GiB was available in step 0) |
 | Caddy | one appended block (B.1) |
 | Secrets | `/opt/dt-mail/.env` (`chmod 600`): `DT_PG_PASSWORD`. Names in `infra/prod/env.example`. |
 | Deploy key | own ed25519 key, forced command `/opt/dt-mail/deploy-hook`; private half only in GitHub environment `prod` (`PROD_SSH_PRIVATE_KEY`) |
 | Backups | `/opt/dt-mail/backup.sh` → `/opt/dt-mail/backups/`, 14 days; root crontab line at 03:15 (Rendera: 02:30) |
+
+### B.0 Step 0 result (2026-11-25 13:10 UTC, read-only, run by the Owner on the server)
+| Item | Value |
+|---|---|
+| Wrong-server check | `OK: Rendera server` |
+| OS / kernel | Ubuntu 26.04 LTS, Linux 7.0.0-43 ("System restart required" and 67 pending updates shown at login — Owner's call, not ours) |
+| CPU / RAM / swap | 4 vCPU / 7.6 GiB total, 2.3 GiB used, 5.3 GiB available / **no swap** |
+| Disk `/` | 150 GB, 19 GB used (14 %) |
+| Docker / Compose | 29.5.3 / v5.1.4 |
+| Compose projects | `rendera` (3 containers), `twenty` (4 containers) |
+| Listening ports | 22, 53 (resolver, local), 80, 443 (Caddy), 2019 (Caddy admin, 127.0.0.1), 3000 (Twenty, **all interfaces**), 3100 (Rendera, 127.0.0.1), 3333 (push-server, all interfaces) |
+| Volumes | `rendera_pgdata`, `twenty_db-data`, `twenty_server-local-data` |
+| Networks | `bridge`, `host`, `none`, `rendera_default`, `twenty_default` |
+| Caddyfile | three blocks: `crm.rendera.si`, `crm-push.rendera.si`, `app.rendera.si` |
+| Root crontab | one line, Rendera backup at 02:30 |
+| pm2 | `push-server` online |
+| `/opt` | `containerd`, `push-server`, `rendera`, `twenty` — no `dt-mail` yet |
+
+Consequences for dt-mail: ports 3200/3201 are free; memory limits as in the table above leave room for Rendera and
+Twenty; no swap means a container over its `mem_limit` is killed instead of slowing the host — the limits are the
+safety net. Ports 3000 and 3333 listen on all interfaces, outside Caddy; that belongs to Twenty and the push server,
+is reported to the Owner, and is not changed by us.
 
 ### B.1 Caddy block (appended at the end, never editing other blocks)
 ```
@@ -158,6 +180,7 @@ Caddy proxies WebSocket upgrades without extra configuration (needed from TASK-0
 | Date | Change | By | Rendera check (A.7) |
 |---|---|---|---|
 | 2026-11-25 | DNS A record `dtmail` → `178.105.246.70`, Cloudflare proxy off | Owner | not needed (no server change) |
+| 2026-11-25 | Step 0 read-only inspection (B.0) | Owner | not needed (read-only) |
 
 ### B.3 Cloudflare proxy: keep it off
 Decision (agent, 2026-11-25): leave `dtmail` as **DNS only** (grey cloud).
