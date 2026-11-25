@@ -1,12 +1,9 @@
 name: CI
 
+# The PR run is the only validation; merges do not re-run tests (DEVELOPMENT-RULES §16.2, ADR-019).
+# The deploy on merge to main is a separate workflow (TASK-003b).
 on:
   pull_request:
-    branches: [dev, main]
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
-  push:
     branches: [dev, main]
     paths-ignore:
       - "docs/**"
@@ -17,7 +14,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   NEXT_TELEMETRY_DISABLED: "1"
@@ -61,3 +58,41 @@ jobs:
         run: docker compose logs --no-color
       - if: always()
         run: pnpm env:down
+
+  images:
+    name: images
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # Proves the Dockerfile on every PR; nothing is pushed. The layer cache (scope dt-mail) is shared by the
+      # three targets and reused by the deploy build (TASK-003b).
+      - name: Build api image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: api
+          push: false
+          build-args: GIT_SHA=${{ github.event.pull_request.head.sha }}
+          cache-from: type=gha,scope=dt-mail
+          cache-to: type=gha,scope=dt-mail,mode=max
+      - name: Build worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: worker
+          push: false
+          build-args: GIT_SHA=${{ github.event.pull_request.head.sha }}
+          cache-from: type=gha,scope=dt-mail
+          cache-to: type=gha,scope=dt-mail,mode=max
+      - name: Build web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: web
+          push: false
+          build-args: GIT_SHA=${{ github.event.pull_request.head.sha }}
+          cache-from: type=gha,scope=dt-mail
+          cache-to: type=gha,scope=dt-mail,mode=max

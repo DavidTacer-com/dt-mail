@@ -17,8 +17,8 @@ Ask the Owner only for: keys/secrets, accounts, server actions, product decision
   2026-11-25). The agent cannot delete remote branches from the cloud session (403). Start a session with
   `git fetch --prune`.
 - CI: `.github/workflows/ci.yml`, job `verify` (details in `docs/technical/monorepo.md`). Docs-only PRs run no CI.
-  PR run ≈ 1 min 50 s (`verify` ≈ 1 min, then `integration` ≈ 47 s). The push to `dev` currently reruns the full `verify` job; TASK-003 replaces that with
-  build + deploy + smoke only (DEVELOPMENT-RULES §16.2).
+  PR run: `verify`, then `integration` and `images` in parallel. Since TASK-003a nothing runs on a push to `dev`
+  (ADR-019); the merge to `main` will build + deploy + smoke (TASK-003b).
 - Branch names always follow the repo rules (`feat/TASK-XXX-name`, `docs/name`, `fix/name`), also when a cloud
   session suggests a `claude/*` branch. Owner, 2026-11-25: "delaj kot je treba". PRs #4–#6 used one
   `claude/*` name before this was settled.
@@ -40,6 +40,8 @@ pnpm env:up && pnpm env:seed && pnpm test:int    # needs Docker
 ```
 Node 22 required. In a cloud session start Docker first (see Git and CI specifics).
 Quirk: `next dev` reads workspace packages from `dist`, so run `pnpm build` once before it.
+Quirk: in a cloud session `docker build` needs `--secret id=ca,src=/root/.ccr/ca-bundle.crt` (TLS proxy).
+Quirk: run the prod compose locally only with `-p dt-mail-prodtest` (`docs/technical/deployment.md`).
 
 ## Repo / environments
 Repo: `DavidTacer-com/dt-mail`. Environments: `local` and `prod` (ADR-019). `dev` is the integration branch,
@@ -70,6 +72,10 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 - 2026-11-25: Owner: no deployed dev, merge to `main` deploys prod at `dtmail.davidtacer.com` (ADR-019); DNS done.
   TASK-003 spec rewritten for prod (adds backups).
 
+- 2026-11-25: Owner closed Twenty's public port 3000 with a Hetzner Cloud Firewall (PR #14 records it).
+  TASK-003a built on `feat/TASK-003a-images-health`: health endpoints, `Dockerfile`, `infra/prod/compose.yml`,
+  `smoke.sh`, PR-only CI with `images` job. Local proof in `docs/tasks/TASK-003.feedback.md`.
+
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
@@ -85,9 +91,9 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-Build TASK-003a (images, health endpoints, prod-like compose, smoke script, image CI) from
-`docs/tasks/TASK-003-deploy-skeleton.md`; no server needed. TASK-003b (prod deploy) waits for Owner action 4.
-TASK-004 (database baseline) can follow 003a while waiting.
+Merge TASK-003a when CI is green, record CI durations. Then TASK-003b (prod deploy: `deploy-prod.yml`, deploy
+hook, guard, backups) can be built and tested locally without the server; it goes live only after Owner action 4.
+TASK-004 (database baseline) can run in parallel.
 Latest TASK number: 029 (spec files: TASK-001, TASK-002, TASK-003). Latest ADR: ADR-019.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the

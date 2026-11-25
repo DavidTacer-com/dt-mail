@@ -1,14 +1,14 @@
 # Monorepo
 
-Status: **Built** (TASK-001). Nothing is deployed yet.
+Status: **Built** (TASK-001, health endpoints TASK-003a). Nothing is deployed yet.
 
 ## Layout
 
 | Path | Package | What it is |
 |---|---|---|
-| `apps/web` | `@dt-mail/web` | Next.js (App Router) + Tailwind 4. Presentation only; no server actions or route handlers (ADR-013) |
-| `apps/api` | `@dt-mail/api` | NestJS. Global prefix `api/v1`, port from `PORT` (default 3001). No routes yet |
-| `apps/worker` | `@dt-mail/worker` | Node process; logs JSON lines, stops on SIGTERM/SIGINT. Sync and queues come later |
+| `apps/web` | `@dt-mail/web` | Next.js (App Router) + Tailwind 4. Presentation only; no server actions; one route handler, `/healthz` (ADR-017, `deployment.md`) |
+| `apps/api` | `@dt-mail/api` | NestJS. Global prefix `api/v1`, port from `PORT` (default 3001). Only route: `GET /api/v1/health` |
+| `apps/worker` | `@dt-mail/worker` | Node process; logs JSON lines, health server on `DT_WORKER_HEALTH_PORT` (3002), stops on SIGTERM/SIGINT. Sync and queues come later |
 | `packages/core` | `@dt-mail/core` | Platform-neutral logic (no DOM, Node, React or framework APIs) |
 | `packages/i18n` | `@dt-mail/i18n` | `sl.json`, `en.json`, typed `t(locale, key)`; default locale `sl` |
 | `packages/tokens` | `@dt-mail/tokens` | Design tokens as data; `cssVariables(theme)` gives `--dt-color-*` |
@@ -48,7 +48,7 @@ Enforced twice:
 |---|---|
 | `pnpm lint` | ESLint over the repo, zero warnings allowed |
 | `pnpm typecheck` | `tsc --noEmit` in every package |
-| `pnpm test` | Vitest, all `{apps,packages}/*/src/**/*.test.ts`; fails if no test is found |
+| `pnpm test` | Vitest, all `{apps,packages}/*/src/**/*.test.ts` and `apps/web/app/**/*.test.ts`; fails if no test is found |
 | `pnpm build` | `tsc` for packages, api and worker; `next build` for web |
 
 Per app: `pnpm --filter @dt-mail/<web|api|worker> dev` and `start`.
@@ -63,9 +63,10 @@ Per app: `pnpm --filter @dt-mail/<web|api|worker> dev` and `start`.
 ## CI
 
 `.github/workflows/ci.yml`, job `verify` (timeout 10 min): install with frozen lockfile → lint → typecheck →
-test → build; then job `integration` (`needs: verify`, timeout 10 min): `env:up` → `env:seed` → `test:int` →
-service logs on failure → `env:down`. Runs on `pull_request` to `dev`/`main` and on `push` to `dev`/`main`; never on pushes to feature
-branches. Docs-only changes (`docs/**`, `**/*.md`) run nothing. Superseded PR runs are cancelled. The pnpm store is
+test → build; then, in parallel, job `integration` (`needs: verify`, timeout 10 min): `env:up` → `env:seed` →
+`test:int` → service logs on failure → `env:down`, and job `images` (`needs: verify`, timeout 15 min): builds the
+three Docker images without pushing (`deployment.md`). Runs only on `pull_request` to `dev`/`main`; a merge or a push
+runs nothing (DEVELOPMENT-RULES §16.2, ADR-019). Docs-only changes (`docs/**`, `**/*.md`) run nothing. Superseded PR runs are cancelled. The pnpm store is
 cached by `actions/setup-node`.
 
 ## Agent guard rails

@@ -1,6 +1,8 @@
 # Production stack for dt-mail on the shared Rendera server (TASK-003, ADR-018, ADR-019, docs/SERVER.md §B).
-# Also used locally to run the built images:
-#   DT_IMAGE_REGISTRY=local DT_IMAGE_TAG=<sha> DT_PG_PASSWORD=<any> docker compose -f infra/prod/compose.yml up -d --wait
+# Also used locally to run the built images, ALWAYS with its own project name (the local services of
+# docker-compose.yml are also project "dt-mail" and share volume names):
+#   DT_IMAGE_REGISTRY=local DT_IMAGE_TAG=<sha> DT_PG_PASSWORD=<any> \
+#     docker compose -p dt-mail-prodtest -f infra/prod/compose.yml up -d --wait
 # Never edit on the server: the deploy hook copies this file out of the api image of the deployed SHA.
 name: dt-mail
 

@@ -271,11 +271,12 @@ flowchart LR
 
 ## 12. Environments and deployment
 
-- `local` (Docker Compose: Postgres, Redis, MinIO, and a disposable IMAP/SMTP server for
-  tests), `dev`, `prod` (no uat, ADR-015). Runtime env configuration, one image per app; the
-  image tested on dev is the image promoted to prod.
-- Hetzner VPS, Nginx reverse proxy, Docker. Daily Postgres backups with a tested restore;
-  object storage versioning.
+- `local` (Docker Compose: Postgres, Redis, Dovecot IMAP/submission, Mailpit; ADR-016) and `prod`
+  (ADR-019: no deployed dev; `dev` is the integration branch). Runtime env configuration, one image per app
+  (web, api, worker from one `Dockerfile`); merge to `main` builds, pushes to GHCR and deploys by SHA.
+- prod: shared Rendera server on Hetzner, Docker Compose project `dt-mail`, Caddy in front at
+  `https://dtmail.davidtacer.com` (ADR-018, `docs/SERVER.md`). Daily Postgres backups with a tested restore;
+  object storage versioning. Details: `docs/technical/deployment.md`.
 - CI: lint, typecheck, unit tests, integration tests against real Postgres and a real IMAP
   server container, build. Playwright end-to-end on the core flows.
 - Observability: structured logs without mail content or addresses, per-mailbox sync status

@@ -24,8 +24,11 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 
 FROM deps AS build
 COPY . .
+# `pnpm deploy` resolves the production subset again, so this step may reach the registry (store cache first).
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --frozen-lockfile --offline \
+    --mount=type=secret,id=ca,required=false \
+    if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi \
+ && pnpm install --frozen-lockfile --offline \
  && pnpm build \
  && pnpm --filter @dt-mail/api deploy --prod --legacy /out/api \
  && pnpm --filter @dt-mail/worker deploy --prod --legacy /out/worker

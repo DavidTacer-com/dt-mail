@@ -9,5 +9,7 @@ Every PR that changes a path below updates the doc next to it in the same PR.
 | `.github/workflows/*` | `monorepo.md` §CI | Built |
 | `.claude/settings.json` | `monorepo.md` §Agent guard rails | Built |
 | `docker-compose.yml`, `infra/local/**`, `packages/test-mail/**`, `vitest.int.config.ts` | `local-environment.md` | Built |
+| `Dockerfile`, `.dockerignore`, `infra/prod/**`, `infra/deploy/**`, health endpoints, `.github/workflows/deploy-*.yml` | `deployment.md` | Built (TASK-003a) |
+| Server facts, ports, change log | `../SERVER.md` | Planned |
 
 Status labels: **Live** (in use on an environment) · **Built** (in the repo) · **Planned** (spec/ADR only).
