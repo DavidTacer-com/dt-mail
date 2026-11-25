@@ -17,7 +17,7 @@ Ask the Owner only for: keys/secrets, accounts, server actions, product decision
   2026-11-25). The agent cannot delete remote branches from the cloud session (403). Start a session with
   `git fetch --prune`.
 - CI: `.github/workflows/ci.yml`, job `verify` (details in `docs/technical/monorepo.md`). Docs-only PRs run no CI.
-  PR run ≈ 42 s. The push to `dev` currently reruns the full `verify` job; TASK-003 replaces that with
+  PR run ≈ 1 min 50 s (`verify` ≈ 1 min, then `integration` ≈ 47 s). The push to `dev` currently reruns the full `verify` job; TASK-003 replaces that with
   build + deploy + smoke only (DEVELOPMENT-RULES §16.2).
 - Branch names always follow the repo rules (`feat/TASK-XXX-name`, `docs/name`, `fix/name`), also when a cloud
   session suggests a `claude/*` branch. Owner, 2026-11-25: "delaj kot je treba". PRs #4–#6 used one
@@ -60,7 +60,7 @@ Repo: `DavidTacer-com/dt-mail`. Environments: `local`, `dev`, `prod` only. None 
   (CI `verify` run 45588943129: green, 42 s). TASK-001 status: Built (nothing deployed until TASK-003).
 
 - 2026-11-25: Owner chose Dovecot + Mailpit for local/CI mail (ADR-016). PR #7 TASK-002 spec merged.
-  TASK-002 implemented (local environment, fixture mail, `integration` CI job), PR to dev.
+  PR #8 TASK-002 merged to dev (CI run 45596583859: `verify` 59 s, `integration` 47 s, green). Status: Built.
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
