@@ -190,3 +190,21 @@ Consequences: Acceptance testing by the Owner happens on dev, so dev must stay d
 use realistic (synthetic) data. Checks that a uat stage would have caught run before
 promotion to prod: full E2E suite, migration check against a copy of the prod schema, and a
 written rollback step.
+
+## ADR-016 — Local and CI mail servers: Dovecot + Mailpit; S3 stand-in deferred
+Date: 2026-11-25 · Status: Accepted (Owner: Dovecot + Mailpit; agent: S3 deferral)
+
+Context: TASK-002 needs a disposable IMAP/SMTP server for local work and CI. The sync engine depends on
+IDLE, CONDSTORE/QRESYNC, MOVE and SPECIAL-USE, so a test-only server without them would hide real behaviour.
+The task index also named MinIO as the S3 stand-in, but MinIO no longer publishes community Docker images
+(`minio/minio` pull fails as of 2026-11-25).
+Decision:
+- IMAP and SMTP submission: official `dovecot/dovecot` image (2.4.x), configured from the repo, seeded with
+  synthetic fixture mail over IMAP APPEND.
+- Outgoing mail: Dovecot submission relays to Mailpit (`axllent/mailpit`), which captures every message and
+  exposes an API for tests. Nothing can reach a real recipient.
+- S3-compatible storage is not part of TASK-002. The first task that stores blobs (attachments, TASK-010/016)
+  picks the local stand-in (candidates: Garage, RustFS, SeaweedFS) by ADR; production stays Hetzner Object
+  Storage (ADR-003).
+Consequences: Tests meet a real IMAP implementation close to the production server. Two extra images in CI.
+TASK-002 scope changes from "Postgres, Redis, MinIO, IMAP/SMTP" to "Postgres, Redis, IMAP, SMTP capture".
