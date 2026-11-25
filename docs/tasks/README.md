@@ -4,7 +4,7 @@ One task = one branch = one PR (~800 changed lines max). Order follows the lifec
 scaffold → infra + deploy skeleton → features. Each task gets its own `TASK-XXX.md` spec
 before work starts; this file is the index.
 
-Specs written: TASK-001 (`TASK-001-monorepo-scaffold.md`, status: Built).
+Specs written: TASK-001 (`TASK-001-monorepo-scaffold.md`, status: Built), TASK-002 (`TASK-002-local-environment.md`, status: Planned).
 
 Status labels: Planned / Built / Live.
 
@@ -13,7 +13,7 @@ Status labels: Planned / Built / Live.
 | ID | Title | Scope | Proof |
 |---|---|---|---|
 | TASK-001 | Monorepo scaffold | pnpm workspaces, `apps/web`, `apps/api`, `apps/worker`, `packages/core`, `packages/api-client`, `packages/i18n`, `packages/tokens`, `packages/db`; lint rule keeping `packages/core` free of DOM/Node imports; lint, typecheck, test runner, CI; docs skeleton, DEVELOPMENT-RULES, HANDOFF | CI green on an empty app; one test that can fail |
-| TASK-002 | Local environment | Docker Compose: Postgres, Redis, MinIO, disposable IMAP/SMTP server seeded with fixture mail | `docker compose up` + a script lists the seeded inbox over IMAP |
+| TASK-002 | Local environment | Docker Compose: Postgres, Redis, Dovecot IMAP seeded with fixture mail, Mailpit SMTP capture (ADR-016; S3 stand-in deferred) | `docker compose up` + a script lists the seeded inbox over IMAP |
 | TASK-003 | Deploy skeleton to dev | Dockerfiles, Nginx, runtime env config, health endpoints, deploy guard | Health check of web, API and worker on dev |
 | TASK-004 | Database baseline | Migration tooling; `tenants`, `users`, `sessions`, `audit_log`; default tenant seed | Migrations up/down on a clean DB in CI |
 | TASK-004b | API foundation | `/api/v1` conventions: OpenAPI generation, generated `packages/api-client`, CI drift check, error format, cursor pagination, `Idempotency-Key` middleware, `changes` log + `GET /sync` skeleton | Drift check fails when an endpoint changes without regenerating; replayed mutation with the same key runs once |

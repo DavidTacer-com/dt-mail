@@ -19,8 +19,11 @@ Ask the Owner only for: keys/secrets, accounts, server actions, product decision
 - CI: `.github/workflows/ci.yml`, job `verify` (details in `docs/technical/monorepo.md`). Docs-only PRs run no CI.
   PR run ≈ 42 s. The push to `dev` currently reruns the full `verify` job; TASK-003 replaces that with
   build + deploy + smoke only (DEVELOPMENT-RULES §16.2).
-- Cloud sessions may be bound to one branch name (`claude/*`) by the session; that branch is then used
-  instead of `docs/*`/`feat/*`, recreated fresh from `origin/dev` for every PR.
+- Branch names always follow the repo rules (`feat/TASK-XXX-name`, `docs/name`, `fix/name`), also when a cloud
+  session suggests a `claude/*` branch. Owner, 2026-11-25: "delaj kot je treba". PRs #4–#6 used one
+  `claude/*` name before this was settled.
+- Docker in a cloud session: the daemon is not running at start; start it with `dockerd` in the background.
+  Docker Hub pulls are unauthenticated and can hit 429 rate limits; retry later.
 - From this environment `gh pr create` does not work (GraphQL blocked); use
   `gh api repos/DavidTacer-com/dt-mail/pulls -f title=… -f head=… -f base=dev -f body=…`.
 
@@ -55,6 +58,8 @@ Repo: `DavidTacer-com/dt-mail`. Environments: `local`, `dev`, `prod` only. None 
 - 2026-11-25: PR #4 TASK-001 spec merged. PR #5 TASK-001 monorepo scaffold + CI merged to dev
   (CI `verify` run 45588943129: green, 42 s). TASK-001 status: Built (nothing deployed until TASK-003).
 
+- 2026-11-25: Owner chose Dovecot + Mailpit for local/CI mail (ADR-016). TASK-002 spec written.
+
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
@@ -67,9 +72,8 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-Write the TASK-002 spec (local environment: Docker Compose with Postgres, Redis, MinIO and a disposable
-IMAP/SMTP server) as `docs/tasks/TASK-002-local-environment.md`, then implement it.
-Latest TASK number: 029 (spec files: TASK-001). Latest ADR: ADR-015.
+Implement TASK-002 per `docs/tasks/TASK-002-local-environment.md` (Dovecot + Mailpit, ADR-016).
+Latest TASK number: 029 (spec files: TASK-001). Latest ADR: ADR-016.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.
