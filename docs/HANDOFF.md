@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-25 10:45 CET
+# Handoff — state as of 2026-11-25 10:55 CET
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -13,7 +13,9 @@ Ask the Owner only for: keys/secrets, accounts, server actions, product decision
 - Default branch `dev` (set by the Owner 2026-11-25). `main` = production, created by the Owner at the first release.
 - Flow `feat/* → dev → main`. No uat (ADR-015).
 - Every PR is a new branch from the latest `origin/dev`; never reuse or re-push a merged branch.
-- Branches are deleted after merge to `dev`. Start a session with `git fetch --prune`.
+- Branches are deleted after merge to `dev`: GitHub "Automatically delete head branches" is on (Owner,
+  2026-11-25). The agent cannot delete remote branches from the cloud session (403). Start a session with
+  `git fetch --prune`.
 - No CI yet (TASK-001). Until then only docs PRs are merged.
 - From this environment `gh pr create` does not work (GraphQL blocked); use
   `gh api repos/DavidTacer-com/dt-mail/pulls -f title=… -f head=… -f base=dev -f body=…`.
@@ -37,13 +39,15 @@ Repo: `DavidTacer-com/dt-mail`. Environments: `local`, `dev`, `prod` only. None 
 - 2026-11-25: PR #1 (project bootstrap) merged by the Owner. PR #2: mode B, dev + prod only (ADR-015),
   branch rules.
 
+- 2026-11-25: PR #2 merged by the agent (mode B). Owner deleted the two merged branches and enabled
+  automatic branch deletion.
+
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
-2. Optional: GitHub → Settings → General → "Automatically delete head branches" on.
-3. Confirm product name ("DT Mail") and production domain.
-4. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
-5. Before dev deploy (TASK-003): Hetzner server for dev, DNS record, runtime secrets (names listed by TASK-003).
+2. Confirm product name ("DT Mail") and production domain.
+3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
+4. Before dev deploy (TASK-003): Hetzner server for dev, DNS record, runtime secrets (names listed by TASK-003).
 
 ## Parked ideas
 Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAuth mailboxes,
