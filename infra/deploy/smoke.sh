@@ -14,13 +14,16 @@ api=${3:-$base}
 api=${api%/}
 timeout=${SMOKE_TIMEOUT:-90}
 interval=${SMOKE_INTERVAL:-3}
+case "$timeout$interval" in
+  *[!0-9]*) echo "SMOKE_TIMEOUT and SMOKE_INTERVAL must be whole seconds" >&2; exit 2 ;;
+esac
 
 # check <url>: succeeds when the URL answers 200 with status ok and the expected SHA. Sets $last.
 check() {
   last=$(curl -sS -m 5 -w '\nHTTP %{http_code}' "$1" 2>&1) || return 1
   printf '%s' "$last" | grep -q '^HTTP 200$' || return 1
-  printf '%s' "$last" | grep -q '"status":"ok"' || return 1
-  printf '%s' "$last" | grep -q "\"sha\":\"$sha\"" || return 1
+  printf '%s' "$last" | grep -qF '"status":"ok"' || return 1
+  printf '%s' "$last" | grep -qF "\"sha\":\"$sha\"" || return 1
 }
 
 start=$(date +%s)

@@ -8,9 +8,6 @@ name: dt-mail
 
 x-app: &app
   restart: unless-stopped
-  env_file:
-    - path: .env
-      required: false
   logging:
     driver: json-file
     options: { max-size: "10m", max-file: "3" }
@@ -27,6 +24,9 @@ services:
 
   api:
     <<: *app
+    env_file:
+      - path: .env
+        required: false
     image: ${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-api:${DT_IMAGE_TAG:?set DT_IMAGE_TAG to the commit SHA}
     ports:
       - "127.0.0.1:${DT_API_PORT:-3201}:3001"
@@ -38,6 +38,7 @@ services:
   worker:
     <<: *app
     image: ${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-worker:${DT_IMAGE_TAG:?set DT_IMAGE_TAG to the commit SHA}
+    # Gets its own env_file when it needs configuration (TASK-004+); no secret today.
     mem_limit: 256m
     depends_on:
       postgres: { condition: service_healthy }

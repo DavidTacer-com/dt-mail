@@ -1,17 +1,18 @@
 # TASK-003 feedback
-Status: TASK-003a **DONE** (Built; PR pending CI at the time of writing). TASK-003b not started (waits for Owner
+Status: TASK-003a **DONE** (Built, PR #15). TASK-003b not started (waits for Owner
 actions in the spec). TASK-003 overall: PARTIAL.
 
 ## TASK-003a — images and health
 
 ### Models used (part — tier — subagent yes/no)
 - Spec reading, implementation, local proof, deliberate breaks, docs — high — no subagent.
-- Separate review context — see "Review round 1" below once it has run.
+- Separate review context (fresh agent, read the diff and files) — high — yes (one subagent, read-only).
 
 ### Pipeline (CI duration, deploy duration, runs triggered)
 - Before: PR CI ≈ 1 min 50 s (`verify` + `integration`), plus a full `verify` rerun on every push to `dev`.
-- After: PR CI = `verify` → `integration` ∥ `images`; push to `dev` runs nothing. PR run ID and durations: filled in
-  after the PR run (HANDOFF).
+- After: PR CI = `verify` → `integration` ∥ `images`; push to `dev` runs nothing.
+- PR #15 first run (commit 92621ca → head of first push): `verify` 13:51:29 → 13:52:30 (61 s), `integration`
+  13:52:33 → 13:53:21 (48 s), `images` 13:52:32 → 13:54:31 (119 s, cold cache); whole PR CI 3 min 02 s (budget 10 min).
 
 ### What I implemented
 - `HealthReport` + `healthReport()` in `packages/core` (pure, no Node APIs).
@@ -41,8 +42,10 @@ actions in the spec). TASK-003 overall: PARTIAL.
    Alpine base is most of it (the worker adds almost nothing); the api app part is ~24 MB `node_modules`. Not worth
    a distroless base now; revisit if pulls get slow.
 2. **Local run uses `-p dt-mail-prodtest`:** the local services of TASK-002 are also compose project `dt-mail` with
-   the same volume name `dt-mail_pgdata`. Running the prod compose locally without a separate project name would
-   share and, on `down -v`, delete the local database. Documented in `deployment.md` and in the compose header. The
+   services of the same names (`postgres`, `redis`). Running the prod compose locally without a separate project
+   name would replace those containers, and `env:down` / `--remove-orphans` would act on the other stack. (The
+   volumes differ: local `dt-mail_pg-data`, prod `dt-mail_pgdata`; the first draft of this note claimed they were
+   shared — corrected after review.) Documented in `deployment.md` and in the compose header. The
    server is unaffected (only one `dt-mail` project there).
 3. **Optional build secret `ca`** in the Dockerfile: this session reaches npm through a TLS-inspecting proxy, so the
    network steps read `NODE_EXTRA_CA_CERTS` from an optional secret. CI does not pass it; nothing changes there.
@@ -97,7 +100,6 @@ worker: /, /health, /healthz/extra, /healthz?x=1, POST /healthz → 404 (tests)
 
 ### NOT RUN (item — reason)
 - Push to GHCR, deploy, guard, deploy hook, rollback, backups — TASK-003b.
-- `images` job in CI — runs on the PR (result recorded in HANDOFF after the run).
 
 ### Docs updated
 `docs/technical/deployment.md` (new), `docs/technical/monorepo.md`, `docs/technical/README.md`,
@@ -106,3 +108,19 @@ worker: /, /health, /healthz/extra, /healthz?x=1, POST /healthz → 404 (tests)
 ### Open questions / risks
 - The squash merge to `main` will build the images a second time (cache mostly hits); accepted in ADR-017/019.
 - No swap on the server: a container over its `mem_limit` is killed; idle usage is far below the limits.
+
+### Review round 1 (fresh-context reviewer, 2026-11-25)
+| # | Finding | Verdict | Action |
+|---|---|---|---|
+| 1 | Docs claimed the deploy build on `main` reuses the PR's Actions cache; GitHub scopes a PR's cache to that PR | correct, must-fix | Comment and `deployment.md` corrected; TASK-003b writes its own cache on `main` and measures the cold build |
+| 2 | Feedback/docs said local and prod share volume `dt-mail_pgdata`; local volume is `dt-mail_pg-data` | correct | Reason reworded: same project and service names, not volumes. `-p dt-mail-prodtest` stays |
+| 3 | Empty `DT_WORKER_HEALTH_PORT` (as in `.env.example`) became port 0 → random port, HEALTHCHECK fails | correct | `healthPortFromEnv()`: empty → 3002, non-integer or out of 1–65535 throws; 12 boundary tests |
+| 4 | App files owned by `node` (writable by the process) | correct | `COPY` without `--chown`; proof: `touch /app/dist/x` → `Permission denied` as `node` |
+| 5 | Every service got the whole `.env` (`DT_PG_PASSWORD` in web, worker, redis) | correct | `env_file` only on `api`; postgres takes the password by interpolation; proof: `env` in web and worker has no `DT_PG_PASSWORD` |
+| 6 | smoke: SHA used as regex, non-numeric timeout | correct | `grep -F`; timeout/interval validated (`SMOKE_TIMEOUT=abc` → exit 2). `GET /` without redirects kept: the spec requires 200 on `/` |
+| 7 | `error` listener stays after `listen` | correct | removed on success |
+| 8 | Three builds write `mode=max` to one cache scope | correct | one scope per target |
+| 9 | Image label used PR head SHA while CI builds the merge commit | correct | `GIT_SHA=${{ github.sha }}` |
+
+After the fixes: `pnpm test` → Tests 42 passed (42); images rebuilt; production stack healthy; `smoke OK` (tag
+`090732…-review`); `pnpm lint`, `pnpm typecheck` clean.

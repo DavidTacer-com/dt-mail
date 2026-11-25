@@ -67,32 +67,33 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      # Proves the Dockerfile on every PR; nothing is pushed. The layer cache (scope dt-mail) is shared by the
-      # three targets and reused by the deploy build (TASK-003b).
+      # Proves the Dockerfile on every PR; nothing is pushed. One cache scope per target (mode=max would otherwise
+      # overwrite). A PR's cache is readable by that PR only; the deploy on main keeps its own (TASK-003b).
+      # GIT_SHA = the merge commit actually built.
       - name: Build api image
         uses: docker/build-push-action@v6
         with:
           context: .
           target: api
           push: false
-          build-args: GIT_SHA=${{ github.event.pull_request.head.sha }}
-          cache-from: type=gha,scope=dt-mail
-          cache-to: type=gha,scope=dt-mail,mode=max
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=dt-mail-api
+          cache-to: type=gha,scope=dt-mail-api,mode=max
       - name: Build worker image
         uses: docker/build-push-action@v6
         with:
           context: .
           target: worker
           push: false
-          build-args: GIT_SHA=${{ github.event.pull_request.head.sha }}
-          cache-from: type=gha,scope=dt-mail
-          cache-to: type=gha,scope=dt-mail,mode=max
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=dt-mail-worker
+          cache-to: type=gha,scope=dt-mail-worker,mode=max
       - name: Build web image
         uses: docker/build-push-action@v6
         with:
           context: .
           target: web
           push: false
-          build-args: GIT_SHA=${{ github.event.pull_request.head.sha }}
-          cache-from: type=gha,scope=dt-mail
-          cache-to: type=gha,scope=dt-mail,mode=max
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=dt-mail-web
+          cache-to: type=gha,scope=dt-mail-web,mode=max

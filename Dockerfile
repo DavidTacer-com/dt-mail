@@ -33,7 +33,8 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
  && pnpm --filter @dt-mail/api deploy --prod --legacy /out/api \
  && pnpm --filter @dt-mail/worker deploy --prod --legacy /out/worker
 
-# Shared settings of the three runtime images.
+# Shared settings of the three runtime images. App files stay root-owned; the process runs as `node` and cannot
+# modify them.
 FROM ${NODE_IMAGE} AS runtime
 ARG GIT_SHA=local
 ENV NODE_ENV=production \
@@ -46,8 +47,8 @@ STOPSIGNAL SIGTERM
 USER node
 
 FROM runtime AS api
-COPY --from=build --chown=node:node /out/api /app
-COPY --chown=node:node infra/prod/compose.yml /app/deploy/compose.yml
+COPY --from=build /out/api /app
+COPY infra/prod/compose.yml /app/deploy/compose.yml
 ENV PORT=3001
 EXPOSE 3001
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
@@ -55,7 +56,7 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
 CMD ["node", "dist/main.js"]
 
 FROM runtime AS worker
-COPY --from=build --chown=node:node /out/worker /app
+COPY --from=build /out/worker /app
 ENV DT_WORKER_HEALTH_PORT=3002
 EXPOSE 3002
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
@@ -63,8 +64,8 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=3 \
 CMD ["node", "dist/main.js"]
 
 FROM runtime AS web
-COPY --from=build --chown=node:node /repo/apps/web/.next/standalone /app
-COPY --from=build --chown=node:node /repo/apps/web/.next/static /app/apps/web/.next/static
+COPY --from=build /repo/apps/web/.next/standalone /app
+COPY --from=build /repo/apps/web/.next/static /app/apps/web/.next/static
 ENV PORT=3000 \
     HOSTNAME=0.0.0.0
 EXPOSE 3000

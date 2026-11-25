@@ -1,6 +1,6 @@
 import { createServer } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { startWorker, type Worker } from "./worker.js";
+import { healthPortFromEnv, startWorker, type Worker } from "./worker.js";
 
 const sha = "0123456789abcdef0123456789abcdef01234567";
 let worker: Worker | undefined;
@@ -14,6 +14,18 @@ afterEach(async () => {
 function start(entries: Record<string, unknown>[] = []): Promise<Worker> {
   return startWorker({ log: (e) => entries.push(e), healthPort: 0, healthHost: "127.0.0.1" });
 }
+
+describe("healthPortFromEnv", () => {
+  it.each([undefined, "", "  "])("defaults to 3002 for %j", (value) => {
+    expect(healthPortFromEnv(value)).toBe(3002);
+  });
+  it.each([["1", 1], ["3002", 3002], ["65535", 65535]])("accepts %s", (value, port) => {
+    expect(healthPortFromEnv(value)).toBe(port);
+  });
+  it.each(["0", "65536", "-1", "abc", "3002x", "1.5"])("rejects %j", (value) => {
+    expect(() => healthPortFromEnv(value)).toThrow(/DT_WORKER_HEALTH_PORT/);
+  });
+});
 
 describe("worker", () => {
   it("logs start and stop as structured entries", async () => {

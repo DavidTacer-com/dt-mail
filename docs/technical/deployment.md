@@ -48,7 +48,8 @@ One `Dockerfile` at the repo root, base `node:22.23.5-alpine3.24` (digest in the
 | `worker` | `dist` + prod `node_modules` |
 | `web` | Next.js `output: "standalone"` (traced from the repo root) + `.next/static`; `node apps/web/server.js` |
 
-Each runtime image has a `HEALTHCHECK` (busybox `wget` against its health endpoint).
+Each runtime image has a `HEALTHCHECK` (busybox `wget` against its health endpoint). App files are owned by root
+and read-only for the `node` user the process runs as.
 `api` and `worker` (and `packages/core`) declare `"files": ["dist"]`, because `pnpm deploy` copies only packed files
 and `dist` is git-ignored.
 
@@ -72,13 +73,14 @@ Project `dt-mail`: `web`, `api`, `worker`, `postgres` (17-alpine), `redis` (7-al
 | Images | `${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-<app>:${DT_IMAGE_TAG}`; `DT_IMAGE_TAG` required |
 | Published ports | web `127.0.0.1:${DT_WEB_PORT:-3200}`, api `127.0.0.1:${DT_API_PORT:-3201}`; nothing else |
 | Memory limits | web 384m, api 384m, worker 256m, postgres 512m, redis 128m (`docs/SERVER.md` §B) |
-| Secrets | `.env` next to the compose file (server: `/opt/dt-mail/.env`); `DT_PG_PASSWORD` required; names in `infra/prod/env.example` |
+| Secrets | `.env` next to the compose file (server: `/opt/dt-mail/.env`); `DT_PG_PASSWORD` required; names in `infra/prod/env.example`. Only `api` and `postgres` receive it (web, worker and redis get no `env_file`) |
 | Start order | postgres + redis healthy → api + worker → web after api is healthy |
 | Logs | `json-file`, 10 MB × 3 per container |
 
 Run the production stack locally with the images built above. Always pass `-p dt-mail-prodtest`: the local
-services (`docker-compose.yml`, TASK-002) are also compose project `dt-mail`, so without it the two stacks would
-share the volume `dt-mail_pgdata` and `down -v` would delete the local database.
+services (`docker-compose.yml`, TASK-002) are also compose project `dt-mail` with services of the same names
+(`postgres`, `redis`), so without it `up` would replace the local Postgres and Redis containers, and
+`pnpm env:down` or `--remove-orphans` would act on the other stack.
 
 ```bash
 export DT_IMAGE_REGISTRY=local DT_IMAGE_TAG=$(git rev-parse HEAD) DT_PG_PASSWORD=local-only
@@ -98,5 +100,8 @@ usage exits 2. POSIX `sh` + `curl` + `grep` only. In prod the API base URL is th
 ## CI
 
 `ci.yml` (pull requests to `dev` and `main` only): `verify` → `integration` and `images` in parallel. `images` builds
-the three targets with `docker/build-push-action` and the GitHub Actions cache (scope `dt-mail`), without pushing.
+the three targets with `docker/build-push-action` and the GitHub Actions cache (one scope per target,
+`dt-mail-<target>`), without pushing. GitHub keeps a PR's cache to that PR's ref: later PRs can read caches written
+on `dev`/`main`, but the deploy build on `main` cannot read a PR's cache, so TASK-003b writes its own cache on `main`
+and measures the cold build.
 Details of `verify` and `integration`: `monorepo.md` §CI.

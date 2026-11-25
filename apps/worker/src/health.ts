@@ -25,7 +25,10 @@ export async function startHealthServer(port: number, startedAt: Date, host = "0
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, host, () => resolve());
+    server.listen(port, host, () => {
+      server.off("error", reject);
+      resolve();
+    });
   });
   return {
     port: (server.address() as AddressInfo).port,
