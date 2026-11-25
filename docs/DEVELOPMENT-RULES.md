@@ -376,7 +376,7 @@ Status values: Proposed · Accepted · Superseded by ADR-XXX · Open.
 | Repo | `DavidTacer-com/dt-mail`, default branch `dev` |
 | Stack | Node LTS + TypeScript, pnpm monorepo; Next.js + Tailwind (web/PWA); NestJS (API, WebSocket, OpenAPI); worker with imapflow / mailparser / nodemailer; PostgreSQL; Redis + BullMQ; S3-compatible storage; AI gateway with provider adapters; Vitest, Playwright; Docker on Hetzner (ADR-003, ADR-013, ADR-014) |
 | Environments and URLs | dev: TBD · prod: TBD (proposal `mail.davidtacer.com`) |
-| Test commands | lint: `pnpm lint` · typecheck: `pnpm typecheck` · unit: `pnpm test` · integration: `pnpm test:int` · e2e: `pnpm test:e2e` (created in TASK-001) |
+| Test commands | lint: `pnpm lint` · typecheck: `pnpm typecheck` · unit: `pnpm test` · build: `pnpm build` (TASK-001) · integration: `pnpm test:int` (created in TASK-002) · e2e: `pnpm test:e2e` (created in TASK-014) |
 | CI duration / deploy duration | TBD after TASK-001 / TASK-003 |
 | PR size guideline | ~800 changed lines |
 | AI-use policy | trailer + `Prompt:` line: yes |

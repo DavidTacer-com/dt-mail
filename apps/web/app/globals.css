@@ -1,0 +1,8 @@
+@import "tailwindcss";
+
+/* Tailwind colours map to CSS variables set from @dt-mail/tokens in layout.tsx. */
+@theme inline {
+  --color-brand: var(--dt-color-brand);
+  --color-surface: var(--dt-color-surface);
+  --color-text: var(--dt-color-text);
+}

@@ -1,0 +1,72 @@
+# Monorepo
+
+Status: **Built** (TASK-001). Nothing is deployed yet.
+
+## Layout
+
+| Path | Package | What it is |
+|---|---|---|
+| `apps/web` | `@dt-mail/web` | Next.js (App Router) + Tailwind 4. Presentation only; no server actions or route handlers (ADR-013) |
+| `apps/api` | `@dt-mail/api` | NestJS. Global prefix `api/v1`, port from `PORT` (default 3001). No routes yet |
+| `apps/worker` | `@dt-mail/worker` | Node process; logs JSON lines, stops on SIGTERM/SIGINT. Sync and queues come later |
+| `packages/core` | `@dt-mail/core` | Platform-neutral logic (no DOM, Node, React or framework APIs) |
+| `packages/i18n` | `@dt-mail/i18n` | `sl.json`, `en.json`, typed `t(locale, key)`; default locale `sl` |
+| `packages/tokens` | `@dt-mail/tokens` | Design tokens as data; `cssVariables(theme)` gives `--dt-color-*` |
+| `packages/api-client` | `@dt-mail/api-client` | Empty; generated from OpenAPI in TASK-004b |
+| `packages/db` | `@dt-mail/db` | Empty; migrations and query layer in TASK-004 |
+
+All packages are ESM (`"type": "module"`), TypeScript strict (`tsconfig.base.json`), Node 22 (`.nvmrc`),
+pnpm 10 (`packageManager` in the root `package.json`). Internal dependencies use `workspace:*`.
+
+## How packages resolve each other
+
+Each library's `exports` has three conditions:
+
+```json
+{ "@dt-mail/source": "./src/index.ts", "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+```
+
+- Typecheck (`customConditions` in `tsconfig.base.json`), Vitest (`resolve.conditions`) and the
+  `dev` scripts of api/worker (`tsx --conditions=@dt-mail/source`) read the TypeScript source, so no build is
+  needed for them.
+- `next build`, `next dev` and `node dist/...` read `dist`. `pnpm build` builds packages before apps
+  (pnpm runs workspace scripts in dependency order). Run `pnpm build` once before `pnpm --filter @dt-mail/web dev`.
+
+## `packages/core` guard (ADR-013)
+
+Enforced twice:
+- ESLint (`eslint.config.js`): `no-restricted-imports` for Node built-ins (`node:*` and bare names), `react`,
+  `react-dom`, `react-native`, `next`, `next/*`, `@nestjs/*`; `no-restricted-globals` for `window`, `document`,
+  `navigator`, `localStorage`, `sessionStorage`, `process`, `Buffer`, `__dirname`, `__filename`, `require`, `global`.
+- TypeScript: `packages/core/tsconfig.json` has `lib: ["ES2022"]` and `types: []`. Tests are excluded from it
+  and checked by `tsconfig.test.json` (they need Node and Vitest types).
+
+## Scripts (root)
+
+| Command | Does |
+|---|---|
+| `pnpm lint` | ESLint over the repo, zero warnings allowed |
+| `pnpm typecheck` | `tsc --noEmit` in every package |
+| `pnpm test` | Vitest, all `{apps,packages}/*/src/**/*.test.ts`; fails if no test is found |
+| `pnpm build` | `tsc` for packages, api and worker; `next build` for web |
+
+Per app: `pnpm --filter @dt-mail/<web|api|worker> dev` and `start`.
+`test:int` arrives with TASK-002 and `test:e2e` with TASK-014; they do not exist before there is something to run.
+
+## Adding a package
+
+1. `packages/<name>/` with `package.json` (copy `packages/tokens`), `tsconfig.json`, `tsconfig.build.json`, `src/index.ts`.
+2. Name it `@dt-mail/<name>`, add it to consumers with `workspace:*`.
+3. New runtime or dev dependencies outside the fixed stack need Owner approval (ADR-003).
+
+## CI
+
+`.github/workflows/ci.yml`, one job `verify` (timeout 10 min): install with frozen lockfile → lint → typecheck →
+test → build. Runs on `pull_request` to `dev`/`main` and on `push` to `dev`/`main`; never on pushes to feature
+branches. Docs-only changes (`docs/**`, `**/*.md`) run nothing. Superseded PR runs are cancelled. The pnpm store is
+cached by `actions/setup-node`.
+
+## Agent guard rails
+
+`.claude/settings.json` denies `ssh`, `scp`, `rsync`, `sudo`, force-push, `git reset --hard`, `git clean`, and reading
+`.env` files other than `.env.example` (DEVELOPMENT-RULES §8).

@@ -1,0 +1,12 @@
+# Technical docs — maintenance map
+
+Every PR that changes a path below updates the doc next to it in the same PR.
+
+| Path | Doc | Status |
+|---|---|---|
+| `package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `eslint.config.js`, `vitest.config.ts` | `monorepo.md` | Built |
+| `apps/*`, `packages/*` (layout, package rules) | `monorepo.md` | Built |
+| `.github/workflows/*` | `monorepo.md` §CI | Built |
+| `.claude/settings.json` | `monorepo.md` §Agent guard rails | Built |
+
+Status labels: **Live** (in use on an environment) · **Built** (in the repo) · **Planned** (spec/ADR only).
