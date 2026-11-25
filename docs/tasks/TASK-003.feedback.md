@@ -1,6 +1,6 @@
 # TASK-003 feedback
-Status: TASK-003a **DONE** (Built, PR #15). TASK-003b not started (waits for Owner
-actions in the spec). TASK-003 overall: PARTIAL.
+Status: TASK-003a **DONE** (Built, PR #15). TASK-003b **Built**, not live: waits for the Owner's server steps
+(`docs/SERVER.md` §B.4) and GitHub environment `prod`. TASK-003 overall: PARTIAL.
 
 ## TASK-003a — images and health
 
@@ -127,3 +127,74 @@ worker: /, /health, /healthz/extra, /healthz?x=1, POST /healthz → 404 (tests)
 
 After the fixes: `pnpm test` → Tests 42 passed (42); images rebuilt; production stack healthy; `smoke OK` (tag
 `090732…-review`); `pnpm lint`, `pnpm typecheck` clean.
+
+## TASK-003b — deploy to prod (built and tested locally; not live)
+
+### Models used
+- Implementation, local tests, deliberate breaks, docs — high — no subagent. Separate review — see round 1 (003b).
+
+### What I implemented
+- `infra/deploy/guard.sh` + `guard.test.sh` (9 cases).
+- `infra/prod/deploy-hook` (forced-command target) + `deploy-hook.test.sh` (20 cases, stub `docker`/`hostname`).
+- `infra/prod/backup.sh` (pg_dump, 14-day retention, `.part` + rename, logs name and size only).
+- `.github/workflows/deploy-prod.yml` (push to `main` → images → deploy → smoke; manual rollback with `sha`).
+- `pnpm test:sh`, run in CI `verify`.
+- `docs/SERVER.md` §B.4 install blocks generated from the scripts (exact copies, checksums printed) and §B.5
+  operations (status, logs, rollback, restore).
+
+### Deviations from the task (and why)
+1. The deploy key line uses `command="…",restrict` instead of listing `no-pty,no-port-forwarding,…`: `restrict`
+   disables all of those plus any future forwarding option.
+2. stdin carries two lines (registry user, token) instead of only the token, so `docker login` gets the actor name.
+3. Backup reaches Postgres with `docker exec dt-mail-postgres-1` instead of `docker compose exec`: compose would need
+   `DT_IMAGE_TAG` for interpolation just to run `pg_dump`.
+4. The restore was tested here against a scratch container, not yet on the server (needs the install first).
+5. Rollback and the real GHCR pull are NOT RUN (need the server and the GitHub environment).
+
+### Test results (real outputs)
+```
+pnpm test:sh → guard.test: all passed (9) · deploy-hook.test: all passed (20)
+  refused before any docker call: empty, short, 41 chars, uppercase, "abc; rm -rf /",
+  "<sha>; docker system prune -af", SHA + newline + command, wrong hostname, no credentials, no token, missing .env
+  valid SHA: exact docker call sequence; every compose call has -p dt-mail; no prune/system/volume/network;
+  token never in arguments; pull failure → nothing started, DEPLOYED_SHA unchanged, logged out;
+  worker SHA mismatch → fails, DEPLOYED_SHA unchanged; same SHA twice keeps PREVIOUS_SHA
+```
+Real Docker run of the hook (14:24:57 → 14:25:22 UTC; GHCR login/pull replaced by a wrapper that checks the image
+exists locally, everything else real; images tagged `ghcr.io/davidtacer-com/dt-mail-*:b2970e63…`):
+```
+deploy-hook: b2970e63bf0da48e0c540cad91e607d768446e72 deployed (previous: none)   exit=0
+dt-mail-web-1 (healthy) 127.0.0.1:3200 · dt-mail-api-1 (healthy) 127.0.0.1:3201 · worker, postgres, redis (healthy)
+/opt-equivalent: .env 600, DEPLOYED_SHA 600, compose.yml copied from the api image
+smoke OK: web, api and / at http://127.0.0.1:3200 report sha b2970e63bf0da48e0c540cad91e607d768446e72
+```
+Note from that run: the local services of TASK-002 (also project `dt-mail`) were still present after a Docker
+daemon restart, so `--remove-orphans` removed `imap`/`mailpit` and replaced `postgres`/`redis` containers (their
+data volume `dt-mail_pg-data` stayed). This is the project-name collision documented in TASK-003a deviation 2; it
+cannot happen on the server, where no other `dt-mail` project exists (B.0). Local env restored with `pnpm env:up`.
+
+Backup (14:25:35):
+```
+backup ok dtmail-20261125T142534Z.dump 1327 bytes; kept 2 files   (20-day-old dummy deleted, 10-day-old kept)
+restore into a scratch postgres:17-alpine: pg_restore exit 0 → "1|synthetic row for restore test"
+postgres stopped → "backup FAILED (pg_dump)", exit 1, no .part left behind
+```
+Install blocks: B.4.1 and B.4.2 run here with the server check replaced by `true`: folder 700, `.env` 600 with a
+64-hex password (`1`), `syntax ok`, checksums equal to the repo files (`cmp` identical), refusal test exit 1. All ten
+bash blocks in `docs/SERVER.md` pass `bash -n`.
+
+### Deliberate breaks
+3. Guard also accepts `dev → prod` → `FAIL refs/heads/dev -> prod: exit 0, want 1`, `guard.test: 1 failed` →
+   restored → `all passed`.
+4. Hook without the non-hex check → `FAIL refused: upper (rc=0, docker calls: 15)` → restored → `all passed`.
+   (The injection cases stayed refused even then, by the length check: two independent guards.)
+5. Deploy of a SHA without images (`fff…f`) on the real-Docker run → `pull of dt-mail-web:fff… failed; running
+   version unchanged`, exit 1; `DEPLOYED_SHA` still `b2970e6…`; smoke against the old SHA → `smoke OK`.
+
+6. Extra drift guard `infra/prod/server-doc.test.sh`: `docs/SERVER.md` §B.4.2 must hold byte-identical copies of
+   `deploy-hook` and `backup.sh`. Break: one changed line in the hook → `server-doc.test: 1 failed` → restored →
+   `all passed`.
+
+### NOT RUN
+- Real GHCR push/pull, `deploy-prod.yml` run, rollback dispatch, Caddy block, cron line, restore on the server —
+  need the Owner's steps (B.4) and the `main` branch.

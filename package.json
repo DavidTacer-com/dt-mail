@@ -10,6 +10,7 @@
     "lint": "eslint . --max-warnings=0",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
+    "test:sh": "sh infra/deploy/guard.test.sh && sh infra/prod/deploy-hook.test.sh && sh infra/prod/server-doc.test.sh",
     "build": "pnpm -r build",
     "test:int": "vitest run --config vitest.int.config.ts",
     "env:up": "docker compose up -d --wait",

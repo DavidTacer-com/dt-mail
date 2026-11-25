@@ -1,6 +1,6 @@
 # Server — shared Rendera server (prod host for dt-mail)
 
-Status: **Planned** — nothing of dt-mail is on the server yet. Section A is the Owner's shared-server guide
+Status: **Planned** — nothing of dt-mail is on the server yet; install steps are in B.4 (TASK-003b). Section A is the Owner's shared-server guide
 (received 2026-11-25), kept here because git is the source of truth. Section B is what dt-mail takes on the server.
 Update section B in the same PR as every server change. **Read all of it before giving the Owner any server command.**
 
@@ -183,6 +183,244 @@ Caddy proxies WebSocket upgrades without extra configuration (needed from TASK-0
 | 2026-11-25 | DNS A record `dtmail` → `178.105.246.70`, Cloudflare proxy off | Owner | not needed (no server change) |
 | 2026-11-25 | Step 0 read-only inspection (B.0) | Owner | not needed (read-only) |
 | 2026-11-25 | Hetzner Cloud Firewall `rendera-crm-web` attached to `rendera-crm`: inbound only TCP 22/80/443, UDP 443, ICMP (any IPv4/IPv6); outbound unrestricted. Closes Twenty's port 3000, which was reachable from the internet (HTTP 200) because Docker-published ports bypass the host firewall. Port 3333 was already closed. Rollback: detach the firewall in the Hetzner console. | Owner (agent wrote the steps) | from outside: 3000 and 3333 timeout; `app.rendera.si/api/health` ok, db ok; `crm.rendera.si` 200; `crm-push.rendera.si` 404 (answers) |
+
+### B.4 Install steps (Owner runs them; each block only after he says "ok")
+
+Order: B.4.1 → B.4.2 → B.4.3 → B.4.4 on the server, then B.4.5 in GitHub, then the first deploy (B.4.6), then the
+cron line (B.4.7). Every block runs only on `rendera-crm` (the `if` refuses anywhere else) and is followed by the
+Rendera check (A.7). Paste each block's output back to the agent; it records the result in B.2.
+
+**B.4.1 Folder and `.env`** (the database password is generated on the server and never shown in chat; to keep
+your own copy, read it once with `cat /opt/dt-mail/.env` and store it in your password manager):
+```bash
+if hostname -I | grep -q 178.105.246.70; then echo "OK: Rendera server"
+  mkdir -p /opt/dt-mail/backups && chmod 700 /opt/dt-mail /opt/dt-mail/backups
+  if [ ! -f /opt/dt-mail/.env ]; then
+    (umask 077; printf 'DT_PG_PASSWORD=%s\n' "$(openssl rand -hex 32)" > /opt/dt-mail/.env)
+  fi
+  chmod 600 /opt/dt-mail/.env
+  ls -la /opt/dt-mail; grep -c '^DT_PG_PASSWORD=.\{64\}$' /opt/dt-mail/.env
+else echo "WRONG SERVER — STOP"; fi
+```
+Expected: the folder listing and `1`.
+
+**B.4.2 Deploy hook and backup script** (exact copies of `infra/prod/deploy-hook` and `infra/prod/backup.sh` from
+`dev`; when those files change, this block is regenerated and run again):
+```bash
+if hostname -I | grep -q 178.105.246.70; then echo "OK: Rendera server"
+cat > /opt/dt-mail/deploy-hook <<'DTMAIL_EOF'
+#!/bin/sh
+# dt-mail deploy hook (TASK-003b, ADR-018). Installed by the Owner at /opt/dt-mail/deploy-hook (root, mode 700) and
+# run ONLY as the forced command of the dt-mail deploy key in /root/.ssh/authorized_keys.
+#   Input: SSH_ORIGINAL_COMMAND = the 40-hex commit SHA; stdin line 1 = registry user, line 2 = registry token.
+#   It touches only compose project "dt-mail", images ghcr.io/davidtacer-com/dt-mail-* and files in /opt/dt-mail.
+#   Never a prune command, never another project's containers (docs/SERVER.md §A.4).
+set -eu
+umask 077
+
+DIR=${DT_DEPLOY_DIR:-/opt/dt-mail}
+PROJECT=dt-mail
+REGISTRY=ghcr.io/davidtacer-com
+EXPECTED_HOST=rendera-crm
+APPS="web api worker"
+
+fail() { echo "deploy-hook: $*" >&2; exit 1; }
+
+sha=${SSH_ORIGINAL_COMMAND:-}
+case "$sha" in
+  "" | *[!0-9a-f]*) fail "refused: expected a 40-character lowercase hex SHA" ;;
+esac
+[ "${#sha}" -eq 40 ] || fail "refused: expected a 40-character lowercase hex SHA"
+[ "$(hostname)" = "$EXPECTED_HOST" ] || fail "refused: this is not $EXPECTED_HOST"
+[ -d "$DIR" ] || fail "refused: $DIR does not exist"
+[ -f "$DIR/.env" ] || fail "refused: $DIR/.env is missing"
+cd "$DIR"
+
+IFS= read -r reg_user || true
+IFS= read -r reg_token || true
+[ -n "${reg_user:-}" ] && [ -n "${reg_token:-}" ] || fail "refused: registry credentials missing on stdin"
+
+echo "deploy-hook: deploying $sha"
+trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+printf '%s' "$reg_token" | docker login ghcr.io -u "$reg_user" --password-stdin >/dev/null
+unset reg_token
+for app in $APPS; do
+  docker pull -q "$REGISTRY/dt-mail-$app:$sha" >/dev/null || fail "pull of dt-mail-$app:$sha failed; running version unchanged"
+done
+docker logout ghcr.io >/dev/null 2>&1 || true
+
+# The compose file of this exact SHA ships inside the api image (ADR-018).
+cid=$(docker create "$REGISTRY/dt-mail-api:$sha")
+docker cp "$cid:/app/deploy/compose.yml" "$DIR/compose.yml.new" || { docker rm "$cid" >/dev/null; fail "compose.yml not found in the api image"; }
+docker rm "$cid" >/dev/null
+mv "$DIR/compose.yml.new" "$DIR/compose.yml"
+
+previous=$(cat "$DIR/DEPLOYED_SHA" 2>/dev/null || true)
+
+# Migrations run here, before `up`, from TASK-004 on.
+DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" up -d --wait --remove-orphans
+
+health=$(DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" exec -T worker wget -qO- http://127.0.0.1:3002/healthz) \
+  || fail "worker health check failed"
+case "$health" in
+  *"\"sha\":\"$sha\""*) ;;
+  *) fail "worker reports a different SHA: $health" ;;
+esac
+
+if [ -n "$previous" ] && [ "$previous" != "$sha" ]; then echo "$previous" > "$DIR/PREVIOUS_SHA"; fi
+echo "$sha" > "$DIR/DEPLOYED_SHA"
+
+# Keep the deployed and the previous images (rollback); remove older dt-mail-* tags by name.
+docker image ls --filter "reference=$REGISTRY/dt-mail-*" --format '{{.Repository}}:{{.Tag}}' | while IFS= read -r ref; do
+  tag=${ref##*:}
+  if [ "$tag" != "$sha" ] && [ "$tag" != "$previous" ]; then
+    docker image rm "$ref" >/dev/null 2>&1 || true
+  fi
+done
+
+echo "deploy-hook: $sha deployed (previous: ${previous:-none})"
+DTMAIL_EOF
+cat > /opt/dt-mail/backup.sh <<'DTMAIL_EOF'
+#!/bin/sh
+# dt-mail database backup (TASK-003b). Installed at /opt/dt-mail/backup.sh (root, mode 700); root crontab at 03:15:
+#   15 3 * * * /opt/dt-mail/backup.sh >> /opt/dt-mail/backups/backup.log 2>&1
+# Writes /opt/dt-mail/backups/dtmail-<UTC>.dump (pg_dump custom format, mode 600), keeps 14 days.
+# Logs only file names and sizes. Restore: docs/SERVER.md §B.5.
+set -eu
+umask 077
+
+DIR=${DT_DEPLOY_DIR:-/opt/dt-mail}
+PROJECT=${DT_COMPOSE_PROJECT:-dt-mail}
+KEEP_DAYS=${DT_BACKUP_KEEP_DAYS:-14}
+backups="$DIR/backups"
+mkdir -p "$backups"
+
+file="$backups/dtmail-$(date -u +%Y%m%dT%H%M%SZ).dump"
+if ! docker exec "$PROJECT-postgres-1" pg_dump -U dtmail -d dtmail -Fc > "$file.part"; then
+  rm -f "$file.part"
+  echo "$(date -u +%FT%TZ) backup FAILED (pg_dump)" >&2
+  exit 1
+fi
+[ -s "$file.part" ] || { rm -f "$file.part"; echo "$(date -u +%FT%TZ) backup FAILED (empty dump)" >&2; exit 1; }
+mv "$file.part" "$file"
+
+find "$backups" -maxdepth 1 -name 'dtmail-*.dump' -type f -mtime +"$KEEP_DAYS" -exec rm -f {} +
+echo "$(date -u +%FT%TZ) backup ok $(basename "$file") $(wc -c < "$file") bytes; kept $(find "$backups" -maxdepth 1 -name 'dtmail-*.dump' | wc -l) files"
+DTMAIL_EOF
+  chmod 700 /opt/dt-mail/deploy-hook /opt/dt-mail/backup.sh
+  sh -n /opt/dt-mail/deploy-hook && sh -n /opt/dt-mail/backup.sh && echo "syntax ok"
+  sha256sum /opt/dt-mail/deploy-hook /opt/dt-mail/backup.sh
+  SSH_ORIGINAL_COMMAND="not-a-sha" /opt/dt-mail/deploy-hook < /dev/null; echo "refusal test exit=$?"
+else echo "WRONG SERVER — STOP"; fi
+```
+Expected: `syntax ok`, two checksums (the agent compares them with the repo), and
+`deploy-hook: refused: expected a 40-character lowercase hex SHA` with `refusal test exit=1`.
+
+**B.4.3 Deploy key** — first on your Mac (creates a new key pair used only by GitHub Actions for dt-mail):
+```bash
+ssh-keygen -t ed25519 -N "" -C dt-mail-prod-deploy -f ~/.ssh/dt-mail-prod-deploy
+cat ~/.ssh/dt-mail-prod-deploy.pub
+```
+Then on the server, with the **whole** `.pub` line pasted between the quotes (it starts with `ssh-ed25519` and ends
+with `dt-mail-prod-deploy`; the public half is not a secret). This appends one new line and changes no other line:
+```bash
+if hostname -I | grep -q 178.105.246.70; then echo "OK: Rendera server"
+  PUB='PASTE-THE-PUB-LINE-HERE'
+  case "$PUB" in "ssh-ed25519 "*" dt-mail-prod-deploy") ;; *) echo "PUB is not the dt-mail key — nothing changed"; PUB="";; esac
+  if [ -n "$PUB" ]; then
+    cp /root/.ssh/authorized_keys /root/.ssh/authorized_keys.bak-$(date +%Y%m%d-%H%M)
+    grep -q 'dt-mail-prod-deploy$' /root/.ssh/authorized_keys \
+      || printf 'command="/opt/dt-mail/deploy-hook",restrict %s\n' "$PUB" >> /root/.ssh/authorized_keys
+    wc -l /root/.ssh/authorized_keys; grep -c 'opt/rendera/deploy-hook' /root/.ssh/authorized_keys
+    tail -n 1 /root/.ssh/authorized_keys | cut -c1-60
+  fi
+else echo "WRONG SERVER — STOP"; fi
+```
+Expected: line count one higher than before, `1` (Rendera's key line still there), and the new line starting with
+`command="/opt/dt-mail/deploy-hook",restrict ssh-ed25519`. `restrict` turns off port, agent and X11 forwarding and
+the terminal; the key can only run the hook. Test from your Mac (must print the refusal, not a shell):
+```bash
+ssh -i ~/.ssh/dt-mail-prod-deploy -o IdentitiesOnly=yes root@178.105.246.70 "ls /" < /dev/null; echo "exit=$?"
+```
+Expected: `deploy-hook: refused: expected a 40-character lowercase hex SHA`, `exit=1`.
+
+**B.4.4 Caddy block** (backup, append, validate, reload only if valid; otherwise restore):
+```bash
+if hostname -I | grep -q 178.105.246.70; then echo "OK: Rendera server"
+  bak=/etc/caddy/Caddyfile.bak-$(date +%Y%m%d-%H%M)
+  cp /etc/caddy/Caddyfile "$bak"
+  if grep -q '^dtmail.davidtacer.com ' /etc/caddy/Caddyfile; then echo "block already present"; else
+cat >> /etc/caddy/Caddyfile <<'DTMAIL_EOF'
+
+dtmail.davidtacer.com {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+	request_body {
+		max_size 30MB
+	}
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3201
+	}
+	handle {
+		reverse_proxy 127.0.0.1:3200
+	}
+}
+DTMAIL_EOF
+  fi
+  if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile; then systemctl reload caddy && echo "caddy reloaded";
+  else cp "$bak" /etc/caddy/Caddyfile; echo "INVALID — restored $bak, not reloaded"; fi
+curl -fsS https://app.rendera.si/api/health; echo
+curl -sS -o /dev/null -w 'crm: %{http_code}\n' https://crm.rendera.si
+docker ps --format '{{.Names}}\t{{.Status}}' | grep rendera
+pm2 ls
+else echo "WRONG SERVER — STOP"; fi
+```
+Expected: `Valid configuration`, `caddy reloaded`, and the Rendera checks as in A.7. Until the first deploy
+`https://dtmail.davidtacer.com` answers 502 (nothing listens on 3200 yet); that is expected.
+
+**B.4.5 GitHub environment `prod`** (browser): repository → Settings → Environments → New environment `prod` →
+Deployment branches and tags: *Selected branches* → add `main`. Then add environment secrets:
+
+| Secret | Value |
+|---|---|
+| `PROD_SSH_HOST` | `178.105.246.70` |
+| `PROD_SSH_PRIVATE_KEY` | the whole content of `~/.ssh/dt-mail-prod-deploy` on your Mac (`pbcopy < ~/.ssh/dt-mail-prod-deploy`), including the BEGIN/END lines |
+| `PROD_SSH_KNOWN_HOSTS` | output of `ssh-keyscan -t ed25519 178.105.246.70 2>/dev/null` on your Mac |
+
+Check the host key before saving it: `ssh-keyscan -t ed25519 178.105.246.70 2>/dev/null | ssh-keygen -lf -` on the
+Mac must print the same fingerprint as `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server.
+Afterwards you may delete the private key from the Mac (`rm ~/.ssh/dt-mail-prod-deploy`); a new key is cheap.
+
+**B.4.6 First deploy:** create branch `main` from `dev` (GitHub → Branches → New branch `main`, source `dev`). The
+push starts the workflow *Deploy prod*; the agent watches it and reports the run. Later releases: merge a PR
+`dev → main`.
+
+**B.4.7 Backup cron line** (after the first deploy; appends one line, changes no other):
+```bash
+if hostname -I | grep -q 178.105.246.70; then echo "OK: Rendera server"
+  crontab -l > /root/crontab.bak-$(date +%Y%m%d-%H%M)
+  crontab -l | grep -q '/opt/dt-mail/backup.sh' \
+    || (crontab -l; echo '15 3 * * * /opt/dt-mail/backup.sh >> /opt/dt-mail/backups/backup.log 2>&1') | crontab -
+  crontab -l
+  /opt/dt-mail/backup.sh && ls -l /opt/dt-mail/backups
+else echo "WRONG SERVER — STOP"; fi
+```
+Expected: Rendera's 02:30 line unchanged plus the new 03:15 line, `backup ok dtmail-<time>.dump …` and the file.
+
+### B.5 Operations
+| Task | How |
+|---|---|
+| Deployed version | `cat /opt/dt-mail/DEPLOYED_SHA` (previous: `PREVIOUS_SHA`), or `https://dtmail.davidtacer.com/api/v1/health` |
+| Rollback | GitHub → Actions → *Deploy prod* → Run workflow on `main` with the SHA from `PREVIOUS_SHA`. No rebuild. |
+| Status | `cd /opt/dt-mail && DT_IMAGE_TAG=$(cat DEPLOYED_SHA) docker compose -p dt-mail ps` |
+| Logs | `docker logs --tail 200 dt-mail-api-1` (also `-web-1`, `-worker-1`); logs carry no mail content |
+| Backup now | `/opt/dt-mail/backup.sh` |
+| Restore (overwrites the dt-mail database) | `docker exec -i dt-mail-postgres-1 pg_restore -U dtmail -d dtmail --clean --if-exists --no-owner < /opt/dt-mail/backups/<file>.dump` — only with the Owner's "ok" |
+| Stop dt-mail only | `cd /opt/dt-mail && DT_IMAGE_TAG=$(cat DEPLOYED_SHA) docker compose -p dt-mail down` (never `-v`, never another project) |
 
 ### B.3 Cloudflare proxy: keep it off
 Decision (agent, 2026-11-25): leave `dtmail` as **DNS only** (grey cloud).

@@ -1,0 +1,70 @@
+#!/bin/sh
+# dt-mail deploy hook (TASK-003b, ADR-018). Installed by the Owner at /opt/dt-mail/deploy-hook (root, mode 700) and
+# run ONLY as the forced command of the dt-mail deploy key in /root/.ssh/authorized_keys.
+#   Input: SSH_ORIGINAL_COMMAND = the 40-hex commit SHA; stdin line 1 = registry user, line 2 = registry token.
+#   It touches only compose project "dt-mail", images ghcr.io/davidtacer-com/dt-mail-* and files in /opt/dt-mail.
+#   Never a prune command, never another project's containers (docs/SERVER.md §A.4).
+set -eu
+umask 077
+
+DIR=${DT_DEPLOY_DIR:-/opt/dt-mail}
+PROJECT=dt-mail
+REGISTRY=ghcr.io/davidtacer-com
+EXPECTED_HOST=rendera-crm
+APPS="web api worker"
+
+fail() { echo "deploy-hook: $*" >&2; exit 1; }
+
+sha=${SSH_ORIGINAL_COMMAND:-}
+case "$sha" in
+  "" | *[!0-9a-f]*) fail "refused: expected a 40-character lowercase hex SHA" ;;
+esac
+[ "${#sha}" -eq 40 ] || fail "refused: expected a 40-character lowercase hex SHA"
+[ "$(hostname)" = "$EXPECTED_HOST" ] || fail "refused: this is not $EXPECTED_HOST"
+[ -d "$DIR" ] || fail "refused: $DIR does not exist"
+[ -f "$DIR/.env" ] || fail "refused: $DIR/.env is missing"
+cd "$DIR"
+
+IFS= read -r reg_user || true
+IFS= read -r reg_token || true
+[ -n "${reg_user:-}" ] && [ -n "${reg_token:-}" ] || fail "refused: registry credentials missing on stdin"
+
+echo "deploy-hook: deploying $sha"
+trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+printf '%s' "$reg_token" | docker login ghcr.io -u "$reg_user" --password-stdin >/dev/null
+unset reg_token
+for app in $APPS; do
+  docker pull -q "$REGISTRY/dt-mail-$app:$sha" >/dev/null || fail "pull of dt-mail-$app:$sha failed; running version unchanged"
+done
+docker logout ghcr.io >/dev/null 2>&1 || true
+
+# The compose file of this exact SHA ships inside the api image (ADR-018).
+cid=$(docker create "$REGISTRY/dt-mail-api:$sha")
+docker cp "$cid:/app/deploy/compose.yml" "$DIR/compose.yml.new" || { docker rm "$cid" >/dev/null; fail "compose.yml not found in the api image"; }
+docker rm "$cid" >/dev/null
+mv "$DIR/compose.yml.new" "$DIR/compose.yml"
+
+previous=$(cat "$DIR/DEPLOYED_SHA" 2>/dev/null || true)
+
+# Migrations run here, before `up`, from TASK-004 on.
+DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" up -d --wait --remove-orphans
+
+health=$(DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" exec -T worker wget -qO- http://127.0.0.1:3002/healthz) \
+  || fail "worker health check failed"
+case "$health" in
+  *"\"sha\":\"$sha\""*) ;;
+  *) fail "worker reports a different SHA: $health" ;;
+esac
+
+if [ -n "$previous" ] && [ "$previous" != "$sha" ]; then echo "$previous" > "$DIR/PREVIOUS_SHA"; fi
+echo "$sha" > "$DIR/DEPLOYED_SHA"
+
+# Keep the deployed and the previous images (rollback); remove older dt-mail-* tags by name.
+docker image ls --filter "reference=$REGISTRY/dt-mail-*" --format '{{.Repository}}:{{.Tag}}' | while IFS= read -r ref; do
+  tag=${ref##*:}
+  if [ "$tag" != "$sha" ] && [ "$tag" != "$previous" ]; then
+    docker image rm "$ref" >/dev/null 2>&1 || true
+  fi
+done
+
+echo "deploy-hook: $sha deployed (previous: ${previous:-none})"

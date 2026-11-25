@@ -1,8 +1,8 @@
 # Deployment
 
-Status: **Built** (TASK-003a: images, health endpoints, production compose, smoke check, image build on PRs).
-**Planned** (TASK-003b: push to GHCR and deploy on merge to `main`, deploy hook, guard, rollback, backups).
-Nothing is deployed yet. Decisions: ADR-017 (GHCR, SSH deploy), ADR-018 (shared Rendera server, Caddy, forced
+Status: **Built** (TASK-003a: images, health endpoints, production compose, smoke check, image build on PRs;
+TASK-003b: `deploy-prod.yml`, deploy hook, guard, rollback, backups). Nothing is deployed yet: the server steps in
+`docs/SERVER.md` §B.4 and the GitHub environment `prod` are Owner actions. Decisions: ADR-017 (GHCR, SSH deploy), ADR-018 (shared Rendera server, Caddy, forced
 command), ADR-019 (no deployed dev; `main` → prod at `https://dtmail.davidtacer.com`). Server rules: `docs/SERVER.md`.
 
 ## Flow
@@ -97,6 +97,39 @@ then requires `GET /` = 200. On timeout it prints the URL that failed and its la
 usage exits 2. POSIX `sh` + `curl` + `grep` only. In prod the API base URL is the same as the web one (Caddy routes
 `/api/*`); locally pass the API port as the third argument.
 
+## Deploy — `.github/workflows/deploy-prod.yml` (TASK-003b)
+
+| Trigger | Jobs |
+|---|---|
+| push to `main` (code paths) | `images`: build + push `ghcr.io/davidtacer-com/dt-mail-<app>:<sha>` (own cache scopes `main-<app>`) → `deploy` |
+| manual run on `main` with input `sha` (rollback) | `images` skipped → `deploy` of the existing tag |
+
+`deploy` runs in GitHub environment `prod` (deployment branch `main` only), `concurrency: deploy-prod` (never
+cancelled), 10 min timeout:
+1. `infra/deploy/guard.sh "$GITHUB_REF" prod` — only `refs/heads/main → prod` passes.
+2. SHA check (40 lowercase hex), the input is passed through `env`, never interpolated into the script.
+3. `ssh root@$PROD_SSH_HOST <sha>` with the key from `PROD_SSH_PRIVATE_KEY`, host key pinned by
+   `PROD_SSH_KNOWN_HOSTS` (`StrictHostKeyChecking=yes`); stdin carries the actor and the job's `GITHUB_TOKEN`
+   (`packages: read`). The key's forced command runs `/opt/dt-mail/deploy-hook` whatever is sent.
+4. `smoke.sh https://dtmail.davidtacer.com <sha>`. The key file is removed in an `always()` step.
+
+### Deploy hook — `infra/prod/deploy-hook` (installed at `/opt/dt-mail/deploy-hook`)
+- Refuses (before any Docker call): a SHA that is not exactly 40 lowercase hex characters, a host other than
+  `rendera-crm`, a missing `/opt/dt-mail` or `.env`, missing registry credentials on stdin.
+- `docker login` with the token from stdin → pull the three images (a failed pull stops here; the running version
+  keeps serving) → `docker logout` (also on any exit).
+- Copies `compose.yml` out of the api image of the same SHA, so a rollback also restores the matching compose file.
+- `docker compose -p dt-mail up -d --wait --remove-orphans` → the worker's `/healthz` must report the SHA →
+  writes `DEPLOYED_SHA` and `PREVIOUS_SHA`.
+- Removes `dt-mail-*` images other than the deployed and previous SHA, by name. No prune, no other project.
+- Migrations will run before `up` from TASK-004 on.
+- Tested by `infra/prod/deploy-hook.test.sh` (stub `docker`/`hostname`, 20 cases) in CI `verify` (`pnpm test:sh`).
+
+### Backups — `infra/prod/backup.sh` (installed at `/opt/dt-mail/backup.sh`, cron 03:15)
+`pg_dump -Fc` through `docker exec dt-mail-postgres-1` to `/opt/dt-mail/backups/dtmail-<UTC>.dump` (mode 600,
+written as `.part` and renamed only when non-empty), deletes dumps older than 14 days, logs file name and size only.
+Restore and other operations: `docs/SERVER.md` §B.5. Off-server copies: TASK-024.
+
 ## CI
 
 `ci.yml` (pull requests to `dev` and `main` only): `verify` → `integration` and `images` in parallel. `images` builds
@@ -104,4 +137,4 @@ the three targets with `docker/build-push-action` and the GitHub Actions cache (
 `dt-mail-<target>`), without pushing. GitHub keeps a PR's cache to that PR's ref: later PRs can read caches written
 on `dev`/`main`, but the deploy build on `main` cannot read a PR's cache, so TASK-003b writes its own cache on `main`
 and measures the cold build.
-Details of `verify` and `integration`: `monorepo.md` §CI.
+`verify` also runs `pnpm test:sh` (guard and deploy-hook tests). Details: `monorepo.md` §CI.

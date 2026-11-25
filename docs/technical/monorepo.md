@@ -49,6 +49,7 @@ Enforced twice:
 | `pnpm lint` | ESLint over the repo, zero warnings allowed |
 | `pnpm typecheck` | `tsc --noEmit` in every package |
 | `pnpm test` | Vitest, all `{apps,packages}/*/src/**/*.test.ts` and `apps/web/app/**/*.test.ts`; fails if no test is found |
+| `pnpm test:sh` | Shell tests: `infra/deploy/guard.test.sh`, `infra/prod/deploy-hook.test.sh`, `infra/prod/server-doc.test.sh` (SERVER.md copies match the scripts) |
 | `pnpm build` | `tsc` for packages, api and worker; `next build` for web |
 
 Per app: `pnpm --filter @dt-mail/<web|api|worker> dev` and `start`.
@@ -63,7 +64,7 @@ Per app: `pnpm --filter @dt-mail/<web|api|worker> dev` and `start`.
 ## CI
 
 `.github/workflows/ci.yml`, job `verify` (timeout 10 min): install with frozen lockfile → lint → typecheck →
-test → build; then, in parallel, job `integration` (`needs: verify`, timeout 10 min): `env:up` → `env:seed` →
+test → `test:sh` (shell tests of `infra/`) → build; then, in parallel, job `integration` (`needs: verify`, timeout 10 min): `env:up` → `env:seed` →
 `test:int` → service logs on failure → `env:down`, and job `images` (`needs: verify`, timeout 15 min): builds the
 three Docker images without pushing (`deployment.md`). Runs only on `pull_request` to `dev`/`main`; a merge or a push
 runs nothing (DEVELOPMENT-RULES §16.2, ADR-019). Docs-only changes (`docs/**`, `**/*.md`) run nothing. Superseded PR runs are cancelled. The pnpm store is
