@@ -17,11 +17,21 @@ Never contains secret values: only names and where they live.
 | Build images | `docs/technical/deployment.md` §Images |
 | Production stack locally + smoke | `docs/technical/deployment.md` §Production compose |
 | Health | web `/healthz`, API `/api/v1/health`, worker `:3002/healthz` (inside the container network) |
+| Shell tests (guard, deploy hook) | `pnpm test:sh` |
+| Release to prod | merge a PR `dev → main` → workflow *Deploy prod* |
+| Rollback | Actions → *Deploy prod* → Run workflow on `main` with the previous SHA (`docs/SERVER.md` §B.5) |
+| Restore a backup | `docs/SERVER.md` §B.5 (only with the Owner's ok) |
 
 ## URLs
 - Local Mailpit (caught outgoing mail): http://127.0.0.1:8025
 - Local test IMAP: `127.0.0.1:1143`, users `alice@dt-mail.test` / `bob@dt-mail.test`, password `dtmail-local` (local test value)
 - dev: not deployed, runs locally (ADR-019). prod: `https://dtmail.davidtacer.com` (not deployed yet, TASK-003b); server and rules in `docs/SERVER.md`.
 
-## Secrets
-None yet (the local test passwords above are not secrets). `.env.example` lists variable names as they are added.
+## Secrets (names and where they live, never values)
+| Name | Where |
+|---|---|
+| `DT_PG_PASSWORD` | `/opt/dt-mail/.env` on the server (generated there, B.4.1); Owner's password manager |
+| `PROD_SSH_HOST`, `PROD_SSH_PRIVATE_KEY`, `PROD_SSH_KNOWN_HOSTS` | GitHub → Settings → Environments → `prod` |
+| Registry login for deploys | none stored: the deploy job's own `GITHUB_TOKEN`, valid for one run |
+
+Local test passwords above are not secrets. `.env.example` lists variable names as they are added.

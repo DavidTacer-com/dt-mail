@@ -4,7 +4,7 @@ One task = one branch = one PR (~800 changed lines max). Order follows the lifec
 scaffold → infra + deploy skeleton → features. Each task gets its own `TASK-XXX.md` spec
 before work starts; this file is the index.
 
-Specs written: TASK-001 (`TASK-001-monorepo-scaffold.md`, status: Built), TASK-002 (`TASK-002-local-environment.md`, status: Built), TASK-003 (`TASK-003-deploy-skeleton.md`; 003a images + health: Built; 003b deploy: Planned).
+Specs written: TASK-001 (`TASK-001-monorepo-scaffold.md`, status: Built), TASK-002 (`TASK-002-local-environment.md`, status: Built), TASK-003 (`TASK-003-deploy-skeleton.md`; 003a images + health: Built; 003b deploy: Built, not live — Owner steps in `docs/SERVER.md` §B.4).
 
 Status labels: Planned / Built / Live.
 

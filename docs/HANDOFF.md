@@ -77,6 +77,9 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   CI with `images` job; one review round, 9 findings fixed). PR CI 2 min 35 s; merge started no workflow.
   Status: Built. Proof in `docs/tasks/TASK-003.feedback.md`.
 
+- 2026-11-25: TASK-003b built on `feat/TASK-003b-prod-deploy` (deploy-prod.yml, deploy hook, guard, backup.sh,
+  install blocks in `docs/SERVER.md` §B.4). Hook run against real Docker locally; backup + restore tested.
+
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
@@ -84,7 +87,9 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
 4. Before the first prod deploy (TASK-003b), see `docs/tasks/TASK-003-deploy-skeleton.md` "Owner actions":
    a. step 0 done 2026-11-25 (`docs/SERVER.md` §B.0): ports 3200/3201 free, 5.3 GiB RAM and 125 GB disk free;
-   b. deploy key, server blocks, GitHub environment `prod`, branch `main` — when TASK-003b is built.
+   b. run the install blocks `docs/SERVER.md` §B.4.1–B.4.4 on the server (one at a time, after "ok"), create the
+      GitHub environment `prod` with three secrets (B.4.5), create branch `main` from `dev` (B.4.6, first deploy),
+      then the cron line (B.4.7).
    DNS `dtmail` → `178.105.246.70` is done (2026-11-25), Cloudflare proxy stays off (`docs/SERVER.md` §B.3).
 
 ## Parked ideas
@@ -92,9 +97,9 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-TASK-003b (prod deploy: `deploy-prod.yml`, deploy hook, guard, backups) can be built and tested locally without
-the server; it goes live only after Owner action 4. Its deploy build must write its own Actions cache on `main`
-(a PR's cache is not readable there).
+TASK-003b is built (deploy workflow, hook, guard, backups; tested locally). Next: the Owner's install steps
+(action 4b), then watch the first *Deploy prod* run, record it, flip TASK-003 to Live on prod, update
+`docs/SERVER.md` §B.2. While waiting: TASK-004 (database baseline; adds migrations to the deploy hook).
 TASK-004 (database baseline) can run in parallel.
 Latest TASK number: 029 (spec files: TASK-001, TASK-002, TASK-003). Latest ADR: ADR-019.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
