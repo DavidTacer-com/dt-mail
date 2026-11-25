@@ -14,6 +14,9 @@ Never contains secret values: only names and where they live.
 | Local services | `pnpm env:up`, then `pnpm env:seed`; stop with `pnpm env:down` (`env:reset` also deletes data) |
 | Show a test inbox | `pnpm env:list -- alice@dt-mail.test` |
 | Integration tests | `pnpm test:int` (services must be up) |
+| Build images | `docs/technical/deployment.md` §Images |
+| Production stack locally + smoke | `docs/technical/deployment.md` §Production compose |
+| Health | web `/healthz`, API `/api/v1/health`, worker `:3002/healthz` (inside the container network) |
 
 ## URLs
 - Local Mailpit (caught outgoing mail): http://127.0.0.1:8025

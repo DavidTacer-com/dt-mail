@@ -1,0 +1,17 @@
+# Keep the build context small and free of secrets (TASK-003).
+**/node_modules
+**/dist
+**/.next
+**/coverage
+**/*.tsbuildinfo
+**/*.log
+**/.env
+**/.env.*
+!.env.example
+.git
+.github
+.claude
+docs
+**/*.md
+Dockerfile
+.dockerignore

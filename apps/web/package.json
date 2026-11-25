@@ -10,6 +10,7 @@
     "start": "next start --port 3000"
   },
   "dependencies": {
+    "@dt-mail/core": "workspace:*",
     "@dt-mail/i18n": "workspace:*",
     "@dt-mail/tokens": "workspace:*",
     "next": "^16.4.6",
