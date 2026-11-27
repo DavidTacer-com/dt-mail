@@ -261,6 +261,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/messages/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MessagesController_act"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/messages/{id}/body": {
         parameters: {
             query?: never;
@@ -319,6 +335,22 @@ export interface paths {
         get: operations["ThreadsController_list"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ThreadsController_act"];
         delete?: never;
         options?: never;
         head?: never;
@@ -613,6 +645,18 @@ export interface components {
             /** @description Display name of the primary mailbox */
             name: string | null;
         };
+        MessageActionsBodyDto: {
+            /** @enum {string} */
+            action: "markRead" | "markUnread" | "star" | "unstar" | "restore";
+            /** @description Required except for `restore` */
+            messageIds?: string[];
+            /** @description `restore`: the `undo.token` of an earlier action */
+            undoToken?: string;
+        };
+        MessageActionsResponseDto: {
+            items: components["schemas"]["MessageMetaDto"][];
+            undo: components["schemas"]["UndoDto"] | null;
+        };
         MessageBodyDto: {
             /** @description Sanitised HTML; render it in a sandboxed iframe. Blocked remote images keep their URL in data-dt-src */
             html: string | null;
@@ -755,6 +799,28 @@ export interface components {
                 [key: string]: string;
             };
         };
+        ThreadActionsBodyDto: {
+            /**
+             * @description Moves (archive, trash, spam, move, …) arrive with TASK-013-2
+             * @enum {string}
+             */
+            action: "markRead" | "markUnread" | "star" | "unstar" | "archive" | "moveToInbox" | "trash" | "untrash" | "spam" | "notSpam" | "move" | "restore";
+            /**
+             * Format: uuid
+             * @description Target folder of `move` (same mailbox)
+             */
+            folderId?: string;
+            /** @description Required except for `restore` */
+            threadIds?: string[];
+            /** @description `restore`: the `undo.token` of an earlier action */
+            undoToken?: string;
+        };
+        ThreadActionsResponseDto: {
+            /** @description The affected threads after the change (local; IMAP follows) */
+            items: components["schemas"]["ThreadSummaryDto"][];
+            /** @description null when nothing changed, and for `restore` */
+            undo: components["schemas"]["UndoDto"] | null;
+        };
         ThreadDetailDto: {
             folderIds: string[];
             /** Format: uuid */
@@ -794,6 +860,12 @@ export interface components {
             refreshExpiresAt: string;
             /** @description One use: POST /auth/refresh returns a new pair; reusing an old one revokes the device */
             refreshToken: string;
+        };
+        UndoDto: {
+            /** Format: date-time */
+            expiresAt: string;
+            /** @description Opaque; send it with action `restore` to undo exactly this action (single use) */
+            token: string;
         };
         UploadDto: {
             filename: string;
@@ -1991,6 +2063,95 @@ export interface operations {
             };
         };
     };
+    MessagesController_act: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageActionsBodyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageActionsResponseDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
     MessagesController_body: {
         parameters: {
             query?: {
@@ -2296,6 +2457,95 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    ThreadsController_act: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadActionsBodyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadActionsResponseDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

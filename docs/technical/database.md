@@ -161,6 +161,15 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 |---|---|---|
 | `mailbox_leases` | `mailbox_id` (PK), `tenant_id`, `owner`, `acquired_at`, `expires_at` | `owner` a random worker id (1–100 chars, nothing personal); FK (`tenant_id`, `mailbox_id`) → mailboxes, cascade; index on `owner`. Written only by the worker (`apps/worker/src/runner/lease.ts`) |
 
+## `0018_flag_writeback` (TASK-013-1, ADR-030)
+| Table | Columns | Rules |
+|---|---|---|
+| `pending_flag_ops` | `folder_id`, `uid`, `flag` (`\Seen`/`\Flagged`), `tenant_id`, `mailbox_id`, `message_id`, `value`, `previous`, `seq`, `created_at` | PK (`folder_id`, `uid`, `flag`); FK → `message_locations` (cascade) and mailboxes (cascade); `previous` = the server's value before the first pending change; `created_at` moves with every new value (the worker deletes only unchanged rows) |
+| `undo_snapshots` | `id`, `tenant_id`, `user_id`, `entries` (jsonb `[{ folderId, uid, flag, value }]`), `created_at`, `expires_at` (+10 min), `used_at` | FK → users (cascade); ids and flags only |
+
+Shared mail-state helpers (`src/mail-state.ts`, moved from the worker): `lockThreads`, `refreshDerivedFlags`,
+`refreshThreads`, `threadsOf`, `recordMailChanges`, `applyLocalFlagChanges` (sync-engine.md §Write-back).
+
 These tables hold mail data (subjects, addresses): they are the cache of ADR-002. Nothing from them goes into logs.
 `messages.mailbox_id` gets its FK to `mailboxes` together with `folders.mailbox_id`.
 

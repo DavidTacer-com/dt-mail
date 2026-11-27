@@ -1,7 +1,8 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 import { recordMailChanges, type MailChanges } from "../changes.js";
 import type { MailboxRef } from "../folders/store.js";
-import { lockThreads, refreshThreads, threadsOf } from "../threads/assign.js";
+import { lockThreads, refreshDerivedFlags, refreshThreads, threadsOf } from "@dt-mail/db";
+export { refreshDerivedFlags } from "@dt-mail/db";
 import type { EnvelopeRow } from "./parse.js";
 
 /** Server state of a folder when the initial pass (re)starts on it. */
@@ -253,8 +254,9 @@ export async function storeEnvelopeBatch(
           oc.columns(["folder_id", "uid"]).doUpdateSet((eb) => ({
             message_id: eb.ref("excluded.message_id"),
             modseq: eb.ref("excluded.modseq"),
-            seen: eb.ref("excluded.seen"),
-            flagged: eb.ref("excluded.flagged"),
+            // A pending user change keeps its local value until the write-back (TASK-013-1).
+            seen: sql<boolean>`case when exists (select 1 from pending_flag_ops p where p.folder_id = message_locations.folder_id and p.uid = message_locations.uid and p.flag = ${"\\Seen"}) then message_locations.seen else excluded.seen end`,
+            flagged: sql<boolean>`case when exists (select 1 from pending_flag_ops p where p.folder_id = message_locations.folder_id and p.uid = message_locations.uid and p.flag = ${"\\Flagged"}) then message_locations.flagged else excluded.flagged end`,
             answered: eb.ref("excluded.answered"),
             draft: eb.ref("excluded.draft"),
             keywords: eb.ref("excluded.keywords"),
@@ -332,25 +334,6 @@ async function linkDrafts(trx: Kysely<Database>, mailbox: MailboxRef, rows: read
   return res.rows.map((r) => r.id);
 }
 
-/**
- * `messages.seen` = seen in every location; flagged / answered = in any; draft = in every location (a sent message
- * whose earlier version is still in Drafts under the same Message-ID is not a draft).
- */
-export async function refreshDerivedFlags(trx: Kysely<Database>, messageIds: readonly string[]): Promise<string[]> {
-  if (!messageIds.length) return [];
-  const rows = await sql<{ id: string }>`
-    update messages m set
-      seen = agg.seen, flagged = agg.flagged, answered = agg.answered, draft = agg.draft, updated_at = now()
-    from (
-      select message_id, bool_and(seen) as seen, bool_or(flagged) as flagged,
-             bool_or(answered) as answered, bool_and(draft) as draft
-      from message_locations where message_id = any(${messageIds}::uuid[]) group by message_id
-    ) agg
-    where m.id = agg.message_id
-      and (m.seen, m.flagged, m.answered, m.draft) is distinct from (agg.seen, agg.flagged, agg.answered, agg.draft)
-    returning m.id`.execute(trx);
-  return rows.rows.map((r) => r.id);
-}
 
 /** Location flags as the server reports them (FETCH FLAGS). */
 export interface FlagRow {
@@ -382,7 +365,16 @@ export async function applyFlagChanges(
     await lockThreads(trx, mailbox.mailboxId);
     const current = await trx.selectFrom("folders").select("uidvalidity").where("id", "=", folder.id).executeTakeFirst();
     if (!current || current.uidvalidity !== folder.uidvalidity) throw new FolderChangedError("uidvalidity changed");
-    const sorted = [...new Map(rows.map((r) => [r.uid, r])).values()].sort((a, b) => a.uid - b.uid);
+    // A flag the user changed that the worker has not written to IMAP yet keeps its local value (TASK-013-1,
+    // ADR-030): the server still shows the old one until the write-back ran.
+    const pendingRows = await trx.selectFrom("pending_flag_ops").select(["uid", "flag", "value"]).where("folder_id", "=", folder.id).execute();
+    const pending = new Map<string, boolean>(pendingRows.map((p) => [`${p.uid}|${p.flag}`, p.value]));
+    const keep = (r: FlagRow): FlagRow => {
+      const seen = pending.get(`${r.uid}|\\Seen`);
+      const flagged = pending.get(`${r.uid}|\\Flagged`);
+      return seen === undefined && flagged === undefined ? r : { ...r, seen: seen ?? r.seen, flagged: flagged ?? r.flagged };
+    };
+    const sorted = [...new Map(rows.map((r) => [r.uid, keep(r)])).values()].sort((a, b) => a.uid - b.uid);
     const changed = new Set<string>();
     for (let i = 0; i < sorted.length; i += 2000) {
       const part = sorted.slice(i, i + 2000);

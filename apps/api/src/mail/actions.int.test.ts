@@ -1,0 +1,203 @@
+import { randomUUID } from "node:crypto";
+import { DEFAULT_TENANT_ID } from "@dt-mail/db";
+import { createTestMailbox } from "@dt-mail/db/test-util";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Principal } from "../auth/principal.js";
+import { createIntApp, type IntApp } from "../int.test-util.js";
+import { asPrincipal } from "../test-app.test-util.js";
+
+// POST /threads/actions and /messages/actions, flag actions (TASK-013-1). Synthetic rows as the sync stores them.
+
+let t: IntApp;
+let alice: Principal;
+let bob: Principal;
+let aliceMb = "";
+let bobMb = "";
+let inbox = "";
+let sent = "";
+let bobInbox = "";
+let uid = 1;
+const day = 86_400_000;
+const base = Date.UTC(2026, 9, 1);
+
+type Body = Record<string, unknown> & { error?: { code: string; details?: { field: string; issue: string }[] } };
+async function post(as: Principal | null, path: string, body: unknown): Promise<{ status: number; body: Body }> {
+  const res = await fetch(`${t.url}/api/v1${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(as ? asPrincipal(as) : {}) }, body: JSON.stringify(body) });
+  return { status: res.status, body: (await res.json()) as Body };
+}
+
+const principalOf = async (mb: string): Promise<Principal> => ({
+  tenantId: DEFAULT_TENANT_ID,
+  userId: (await t.t.db.selectFrom("mailboxes").select("user_id").where("id", "=", mb).executeTakeFirstOrThrow()).user_id,
+});
+
+async function folder(mb: string, path: string, role: "inbox" | "sent" | null): Promise<string> {
+  return (
+    await t.t.db
+      .insertInto("folders")
+      .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mb, path, name: path, special_use: role, special_use_source: role ? "server" : null, uidvalidity: 1 })
+      .returning("id")
+      .executeTakeFirstOrThrow()
+  ).id;
+}
+
+/** A thread of messages (each with the given folders, unread unless `seen`). */
+async function thread(mb: string, msgs: { at: number; in: string[]; seen?: boolean; flagged?: boolean }[]) {
+  const th = await t.t.db
+    .insertInto("threads")
+    .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mb, last_message_at: new Date(base + Math.max(...msgs.map((m) => m.at)) * day), message_count: msgs.length })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const ids: string[] = [];
+  for (const m of msgs) {
+    const row = await t.t.db
+      .insertInto("messages")
+      .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mb, identity_key: `m:${randomUUID()}`, received_at: new Date(base + m.at * day), size: 1, seen: m.seen ?? false, flagged: m.flagged ?? false, thread_id: th.id })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    ids.push(row.id);
+    for (const f of m.in) await t.t.db.insertInto("message_locations").values({ folder_id: f, uid: uid++, tenant_id: DEFAULT_TENANT_ID, message_id: row.id, seen: m.seen ?? false, flagged: m.flagged ?? false }).execute();
+  }
+  return { id: th.id, messages: ids };
+}
+
+const flagsOf = async (messageId: string) =>
+  (await t.t.db.selectFrom("message_locations").select(["seen", "flagged"]).where("message_id", "=", messageId).execute()).map((r) => `${r.seen ? "S" : "-"}${r.flagged ? "F" : "-"}`);
+const pendingOf = async (mb: string) => t.t.db.selectFrom("pending_flag_ops").select(["flag", "value", "previous"]).where("mailbox_id", "=", mb).execute();
+const jobsOf = async (mb: string) => t.t.db.selectFrom("mail_jobs").select(["kind", "state"]).where("mailbox_id", "=", mb).execute();
+
+beforeAll(async () => {
+  t = await createIntApp();
+  aliceMb = await createTestMailbox(t.t.db);
+  bobMb = await createTestMailbox(t.t.db);
+  alice = await principalOf(aliceMb);
+  bob = await principalOf(bobMb);
+  inbox = await folder(aliceMb, "INBOX", "inbox");
+  sent = await folder(aliceMb, "Sent", "sent");
+  bobInbox = await folder(bobMb, "INBOX", "inbox");
+});
+afterAll(async () => {
+  await t?.close();
+});
+
+describe("POST /api/v1/threads/actions (flags)", () => {
+  it("markRead marks every location of every message read, locally at once, with one write-back job and an undo", async () => {
+    const th = await thread(aliceMb, [{ at: 1, in: [inbox] }, { at: 2, in: [inbox, sent] }]);
+    const res = await post(alice, "/threads/actions", { threadIds: [th.id], action: "markRead" });
+    expect(res.status).toBe(200);
+    expect((res.body.items as { id: string; unreadCount: number }[]).map((i) => [i.id, i.unreadCount])).toEqual([[th.id, 0]]);
+    expect(await flagsOf(th.messages[0]!)).toEqual(["S-"]);
+    expect(await flagsOf(th.messages[1]!)).toEqual(["S-", "S-"]);
+    expect(await pendingOf(aliceMb)).toHaveLength(3);
+    expect((await pendingOf(aliceMb)).every((p) => p.flag === "\\Seen" && p.value && !p.previous)).toBe(true);
+    expect(await jobsOf(aliceMb)).toEqual([{ kind: "writeback.flags", state: "queued" }]);
+    const undo = res.body.undo as { token: string; expiresAt: string };
+    expect(Date.parse(undo.expiresAt) - Date.now()).toBeGreaterThan(9 * 60_000);
+    // Change records for the client sync: the messages and the thread.
+    const changes = await t.t.db.selectFrom("changes").select(["entity", "entity_id"]).where("user_id", "=", alice.userId).execute();
+    expect(changes.map((c) => c.entity_id)).toEqual(expect.arrayContaining([th.id, ...th.messages]));
+
+    // A second action on the same mailbox reuses the queued job (one write-back for both).
+    await post(alice, "/threads/actions", { threadIds: [th.id], action: "star" });
+    expect(await jobsOf(aliceMb)).toEqual([{ kind: "writeback.flags", state: "queued" }]);
+
+    // Undo puts back exactly the previous state, once.
+    const back = await post(alice, "/threads/actions", { action: "restore", undoToken: undo.token });
+    expect(back.status).toBe(200);
+    expect(back.body.undo).toBeNull();
+    expect(await flagsOf(th.messages[0]!)).toEqual(["--"]);
+    // Only what the undone action changed: \Seen back to unread; the later star (latest message, both folders) stays.
+    expect(await flagsOf(th.messages[1]!)).toEqual(["-F", "-F"]);
+    expect((await post(alice, "/threads/actions", { action: "restore", undoToken: undo.token })).status).toBe(404);
+  });
+
+  it("markUnread and star act on the latest message, unstar on all (Gmail)", async () => {
+    const th = await thread(aliceMb, [{ at: 1, in: [inbox], seen: true, flagged: true }, { at: 3, in: [inbox], seen: true }]);
+    await post(alice, "/threads/actions", { threadIds: [th.id], action: "markUnread" });
+    expect([await flagsOf(th.messages[0]!), await flagsOf(th.messages[1]!)]).toEqual([["SF"], ["--"]]);
+    await post(alice, "/threads/actions", { threadIds: [th.id], action: "star" });
+    expect(await flagsOf(th.messages[1]!)).toEqual(["-F"]);
+    await post(alice, "/threads/actions", { threadIds: [th.id], action: "unstar" });
+    expect([await flagsOf(th.messages[0]!), await flagsOf(th.messages[1]!)]).toEqual([["S-"], ["--"]]);
+    // A flag changed twice before the write-back keeps its first `previous` (the server's value).
+    const p = await t.t.db.selectFrom("pending_flag_ops").select(["value", "previous"]).where("message_id", "=", th.messages[1]!).where("flag", "=", "\\Flagged").executeTakeFirstOrThrow();
+    expect(p).toEqual({ value: false, previous: false });
+  });
+
+  it("nothing to change: 200, no pending row, no job, no undo", async () => {
+    const mb = await createTestMailbox(t.t.db);
+    const who = await principalOf(mb);
+    const f = await folder(mb, "INBOX", "inbox");
+    const th = await thread(mb, [{ at: 1, in: [f], seen: true }]);
+    const res = await post(who, "/threads/actions", { threadIds: [th.id], action: "markRead" });
+    expect(res.status).toBe(200);
+    expect(res.body.undo).toBeNull();
+    expect(await pendingOf(mb)).toEqual([]);
+    expect(await jobsOf(mb)).toEqual([]);
+  });
+
+  it("another user's thread (alone or with own ones) is 404 for the whole request and changes nothing", async () => {
+    const mine = await thread(aliceMb, [{ at: 5, in: [inbox] }]);
+    const theirs = await thread(bobMb, [{ at: 5, in: [bobInbox] }]);
+    for (const ids of [[theirs.id], [mine.id, theirs.id], [randomUUID()]]) {
+      const res = await post(alice, "/threads/actions", { threadIds: ids, action: "markRead" });
+      expect(res.status, JSON.stringify(ids)).toBe(404);
+    }
+    expect(await flagsOf(mine.messages[0]!)).toEqual(["--"]);
+    expect(await flagsOf(theirs.messages[0]!)).toEqual(["--"]);
+    expect(await pendingOf(bobMb)).toEqual([]);
+    // Bob cannot use Alice's undo token either.
+    const done = await post(alice, "/threads/actions", { threadIds: [mine.id], action: "markRead" });
+    const token = (done.body.undo as { token: string }).token;
+    expect((await post(bob, "/threads/actions", { action: "restore", undoToken: token })).status).toBe(404);
+    expect(await flagsOf(mine.messages[0]!)).toEqual(["S-"]);
+  });
+
+  it("validation: ids 1..500 unique lower-case UUIDs, a known action, an undo token for restore; moves not yet", async () => {
+    const th = await thread(aliceMb, [{ at: 6, in: [inbox] }]);
+    const bad: [unknown, string][] = [
+      [{ threadIds: [], action: "markRead" }, "threadIds"],
+      [{ threadIds: Array.from({ length: 501 }, () => randomUUID()), action: "markRead" }, "threadIds"],
+      [{ threadIds: [th.id, th.id], action: "markRead" }, "threadIds"],
+      [{ threadIds: [th.id.toUpperCase()], action: "markRead" }, "threadIds"],
+      [{ threadIds: [th.id], action: "explode" }, "action"],
+      [{ action: "restore" }, "undoToken"],
+      [{ threadIds: [th.id], action: "markRead", extra: 1 }, "extra"],
+    ];
+    for (const [body, field] of bad) {
+      const res = await post(alice, "/threads/actions", body);
+      expect(res.status, JSON.stringify(body).slice(0, 80)).toBe(400);
+      expect(res.body.error?.details?.[0]?.field).toBe(field);
+    }
+    expect((await post(alice, "/threads/actions", { threadIds: [th.id], action: "markRead" })).status).toBe(200);
+    const move = await post(alice, "/threads/actions", { threadIds: [th.id], action: "archive" });
+    expect(move.body.error).toMatchObject({ code: "validation_failed", details: [{ field: "action", issue: "not_supported" }] });
+    // 500 ids is fine (validation-wise; unknown ids → 404).
+    expect((await post(alice, "/threads/actions", { threadIds: Array.from({ length: 500 }, () => randomUUID()), action: "markRead" })).status).toBe(404);
+  });
+
+  it("an expired undo token is 404", async () => {
+    const th = await thread(aliceMb, [{ at: 7, in: [inbox] }]);
+    const res = await post(alice, "/threads/actions", { threadIds: [th.id], action: "markRead" });
+    const token = (res.body.undo as { token: string }).token;
+    await t.t.db.updateTable("undo_snapshots").set({ expires_at: new Date(Date.now() - 1000) }).where("id", "=", token).execute();
+    expect((await post(alice, "/threads/actions", { action: "restore", undoToken: token })).status).toBe(404);
+    expect(await flagsOf(th.messages[0]!)).toEqual(["S-"]);
+  });
+});
+
+describe("POST /api/v1/messages/actions", () => {
+  it("star one message, MessageMeta back, undo; another user's message 404; 401 without a principal", async () => {
+    const th = await thread(aliceMb, [{ at: 8, in: [inbox] }, { at: 9, in: [inbox] }]);
+    const res = await post(alice, "/messages/actions", { messageIds: [th.messages[0]], action: "star" });
+    expect(res.status).toBe(200);
+    expect((res.body.items as { id: string; flagged: boolean }[]).map((m) => [m.id, m.flagged])).toEqual([[th.messages[0], true]]);
+    expect(await flagsOf(th.messages[1]!)).toEqual(["--"]);
+    const back = await post(alice, "/messages/actions", { action: "restore", undoToken: (res.body.undo as { token: string }).token });
+    expect((back.body.items as { flagged: boolean }[]).map((m) => m.flagged)).toEqual([false]);
+    const theirs = await thread(bobMb, [{ at: 9, in: [bobInbox] }]);
+    expect((await post(alice, "/messages/actions", { messageIds: [theirs.messages[0]], action: "markRead" })).status).toBe(404);
+    expect((await post(null, "/messages/actions", { messageIds: [th.messages[0]], action: "markRead" })).status).toBe(401);
+    expect((await post(null, "/threads/actions", { threadIds: [th.id], action: "markRead" })).status).toBe(401);
+  });
+});

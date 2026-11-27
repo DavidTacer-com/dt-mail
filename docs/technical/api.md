@@ -217,6 +217,21 @@ unknown id is 404 `not_found`, a malformed id 400.
   writers do). A requested body whose message has no location in a listed, selectable folder stays `pending` (the body
   run cannot reach it); `body_requested_at` is not cleared after the fetch.
 
+## Thread and message actions (TASK-013-1, ADR-030)
+| Endpoint | What |
+|---|---|
+| `POST /api/v1/threads/actions` | `{ threadIds[1..500], action, folderId?, undoToken? }` → 200 `{ items: ThreadSummary[], undo: { token, expiresAt } \| null }` |
+| `POST /api/v1/messages/actions` | `{ messageIds[1..500], action, undoToken? }` → 200 `{ items: MessageMeta[], undo }` |
+- Actions now: `markRead`, `markUnread`, `star`, `unstar`, `restore`; on threads `markUnread` and `star` act on the latest
+  message, `markRead` and `unstar` on all (Gmail). Move actions (`archive`, `moveToInbox`, `trash`, `untrash`, `spam`,
+  `notSpam`, `move`) are in the contract and answer 400 `validation_failed` / `not_supported` until TASK-013-2.
+- Ids: unique lower-case UUIDs; any foreign or unknown id → 404 for the whole request and nothing changes. Mutating, so
+  CSRF (cookie) and `Idempotency-Key` apply as everywhere.
+- The change is local in one transaction (locations, derived flags, thread aggregates, change records) and the response
+  shows it; the worker writes it to IMAP (`sync-engine.md` §Write-back). `undo` is null when nothing changed;
+  `{ action: "restore", undoToken }` puts back exactly the flags that action changed — once, within 10 minutes, only
+  the caller's (else 404); its response has `undo: null`.
+
 ## Image proxy and attachment content (TASK-030c)
 Both are `@Public()`: the capability token is the permission (`apps/api/src/media/`). Every token failure (bad
 signature, expired, other kind, a tenant other than the request host's, a user no longer active, a message or

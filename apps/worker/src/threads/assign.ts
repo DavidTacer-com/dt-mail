@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { sql, type Database, type Kysely, type MailAddress } from "@dt-mail/db";
-import { recordMailChanges } from "../changes.js";
+import { lockThreads, recordMailChanges, refreshThreads, sql, threadsOf, type Database, type Kysely, type MailAddress } from "@dt-mail/db";
 import type { MailboxRef } from "../folders/store.js";
 import { isReplySubject, normalizeSubject } from "./subject.js";
 
@@ -8,12 +7,9 @@ import { isReplySubject, normalizeSubject } from "./subject.js";
 export const SUBJECT_WINDOW_DAYS = 30;
 const CHUNK = 500;
 
-/**
- * Per-mailbox lock for everything that changes thread membership or aggregates. Lock order: envelope mailbox lock
- * (if taken) → this lock → row locks. Take it before touching `messages` rows in the same transaction.
- */
-export const lockThreads = (trx: Kysely<Database>, mailboxId: string) =>
-  sql`select pg_advisory_xact_lock(hashtextextended(${`threads:${mailboxId}`}, 0))`.execute(trx);
+// Moved to @dt-mail/db (TASK-013-1); re-exported for the sync code.
+export { lockThreads, refreshThreads, threadsOf, type ThreadRefresh } from "@dt-mail/db";
+
 
 export interface ThreadingResult {
   /** Messages given a thread. */
@@ -289,60 +285,6 @@ async function threadChunk(
   return { threads: [...new Set(pairs.map((p) => p[1]))], messages: [...pairs.map((p) => p[0]), ...moved], removed: mergedExisting };
 }
 
-/** Threads whose list columns were recomputed, and threads deleted because no message was left. */
-export interface ThreadRefresh {
-  upserted: string[];
-  deleted: string[];
-}
-
-/**
- * Recomputes the list columns of the given threads from their messages and deletes threads left without messages.
- * Call with the thread lock held (`lockThreads`). The caller records the returned ids as change records
- * (`recordMailChanges`, last in its transaction).
- */
-export async function refreshThreads(trx: Kysely<Database>, mailbox: MailboxRef, threadIds: readonly string[]): Promise<ThreadRefresh> {
-  if (!threadIds.length) return { upserted: [], deleted: [] };
-  const ids = [...new Set(threadIds)];
-  const updated = await sql<{ id: string }>`
-    update threads t set
-      message_count = agg.c,
-      unread_count = agg.u,
-      first_message_at = agg.f,
-      last_message_at = agg.l,
-      has_attachments = agg.att,
-      flagged = agg.fl,
-      snippet = (select m.snippet from messages m where m.thread_id = t.id and m.snippet is not null
-                 order by m.received_at desc, m.id limit 1),
-      participants = coalesce((
-        select jsonb_agg(p.addr order by p.last desc) from (
-          select addr, last from (
-            select distinct on (lower(e.addr->>'address')) e.addr as addr, m.received_at as last
-            from messages m, jsonb_array_elements(m.from_addrs) as e(addr)
-            where m.thread_id = t.id
-            order by lower(e.addr->>'address'), m.received_at desc
-          ) d order by last desc limit 10
-        ) p), '[]'::jsonb),
-      updated_at = now()
-    from (
-      select thread_id, count(*)::int as c, (count(*) filter (where not seen))::int as u,
-             min(received_at) as f, max(received_at) as l, bool_or(has_attachments) as att, bool_or(flagged) as fl
-      from messages where thread_id = any(${ids}::uuid[]) group by thread_id
-    ) agg
-    where t.id = agg.thread_id and t.mailbox_id = ${mailbox.mailboxId}
-    returning t.id`.execute(trx);
-  const deleted = await sql<{ id: string }>`delete from threads t where t.id = any(${ids}::uuid[]) and t.mailbox_id = ${mailbox.mailboxId}
-    and not exists (select 1 from messages m where m.thread_id = t.id) returning t.id`.execute(trx);
-  return { upserted: updated.rows.map((r) => r.id), deleted: deleted.rows.map((r) => r.id) };
-}
-
-/** Threads of the given messages (for callers that change messages and then refresh). One array parameter. */
-export async function threadsOf(trx: Kysely<Database>, mailbox: MailboxRef, messageIds: readonly string[]): Promise<string[]> {
-  if (!messageIds.length) return [];
-  const rows = await sql<{ thread_id: string }>`
-    select distinct thread_id from messages
-    where mailbox_id = ${mailbox.mailboxId} and id = any(${[...messageIds]}::uuid[]) and thread_id is not null`.execute(trx);
-  return rows.rows.map((r) => r.thread_id);
-}
 
 /** Threads with a message in one of the given folders (before those folders' locations are removed). */
 export async function threadsOfFolders(trx: Kysely<Database>, mailbox: MailboxRef, folderIds: readonly string[]): Promise<string[]> {

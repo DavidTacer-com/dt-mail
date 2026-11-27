@@ -1,4 +1,5 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { revertPendingFlagsIn } from "./writeback.js";
 import { finishFailedSend } from "./send.js";
 
 // The worker side of `mail_jobs` (TASK-018-2, sync-engine.md §Mail jobs): claim a due job (at most one running per
@@ -34,10 +35,12 @@ export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[
       .set({ state: sql`case when attempts >= ${MAX_ATTEMPTS} then 'failed' else 'queued' end`, last_error_code: "lease_expired", updated_at: sql`now()` })
       .where("state", "=", "running")
       .where("updated_at", "<", sql<Date>`now() - make_interval(secs => ${RUNNING_LEASE_MS / 1000})`)
-      .returning(["kind", "state", "payload"])
+      .returning(["kind", "state", "payload", "tenant_id", "mailbox_id"])
       .execute();
     // A send failed this way ends its outbox row too (TASK-019-2), so the draft does not stay frozen.
     for (const j of recovered) if (j.state === "failed" && j.kind === "outbox.send") await finishFailedSend(trx, j.payload.outboxId, "lease_expired");
+    // A flag write-back given up this way: the cache goes back to the server's state (TASK-013-1).
+    for (const j of recovered) if (j.state === "failed" && j.kind === "writeback.flags") await revertPendingFlagsIn(trx, j.tenant_id, j.mailbox_id);
     let pick = trx
       .selectFrom("mail_jobs as j")
       .select("j.id")

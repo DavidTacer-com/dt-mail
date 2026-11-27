@@ -1,4 +1,4 @@
-import { Controller, Get, Header, Inject, Param, Query } from "@nestjs/common";
+import { Body, Controller, Get, Header, HttpCode, Inject, Param, Post, Query } from "@nestjs/common";
 import { ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { rewriteMailImages } from "@dt-mail/core";
 import { sql, type Database, type Kysely } from "@dt-mail/db";
@@ -8,7 +8,9 @@ import { CapabilityUrls } from "../capability/capability-urls.js";
 import { ApiErrors } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
 import { IdParam, MessageBodyDto, MessageBodyQueryDto } from "./mail.dto.js";
-import { notFound, scopeOf } from "./mail.queries.js";
+import { MessageActionsBodyDto, MessageActionsResponseDto } from "./actions.dto.js";
+import { MailActions } from "./actions.service.js";
+import { messageMetas, notFound, scopeOf } from "./mail.queries.js";
 
 /** null instead of a throw: an image that cannot be signed (bad URL, vault key not loaded) stays blocked. */
 function attempt(sign: () => string): string | null {
@@ -26,7 +28,19 @@ export class MessagesController {
   constructor(
     @Inject(DB) private readonly db: Kysely<Database>,
     @Inject(CapabilityUrls) private readonly caps: CapabilityUrls,
+    @Inject(MailActions) private readonly actions: MailActions,
   ) {}
+
+  /** Read/unread and star on single messages; same rules as `POST /threads/actions` (local now, IMAP by the worker, undo). */
+  @Post("actions")
+  @HttpCode(200)
+  @ApiOkResponse({ type: MessageActionsResponseDto })
+  @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found")
+  async act(@CurrentPrincipal() p: Principal, @Body() body: MessageActionsBodyDto): Promise<MessageActionsResponseDto> {
+    const outcome = await this.actions.onMessages(p, body.action, body.messageIds, body.undoToken);
+    const scope = await scopeOf(this.db, p);
+    return { items: await messageMetas(this.db, p, scope, { messageIds: outcome.messageIds }, this.caps), undo: outcome.undo };
+  }
 
   /**
    * The message body. `pending`: not downloaded yet — this request asks the worker for it (lazy fetch, any age); the
