@@ -120,7 +120,7 @@ describe("GET /api/v1/attachments/:id/content", () => {
     expect(res.headers.get("content-disposition")).toBe(`attachment; filename="data.bin"; filename*=UTF-8''data.bin`);
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
-    expect(res.headers.get("cache-control")).toBe("private, max-age=3600");
+    expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
   it("an inline image is inline; HTML asked inline is still a download (never rendered on our origin)", async () => {
@@ -131,6 +131,7 @@ describe("GET /api/v1/attachments/:id/content", () => {
     const html = await get(caps.signAttachmentUrl(f, f.att.html, "inline"));
     expect(html.status).toBe(200);
     expect(await html.text()).toBe(HTML);
+    expect(html.headers.get("content-type")).toBe("application/octet-stream");
     expect(html.headers.get("content-disposition")).toBe(`attachment; filename="poro_ilo.html"; filename*=UTF-8''poro%C4%8Dilo.html`);
     expect(html.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
   });
@@ -180,6 +181,10 @@ describe("GET /api/v1/attachments/:id/content", () => {
     expect((await get(caps.signAttachmentUrl(h, h.att.bin, "attachment"))).status).toBe(404);
     await t.t.db.updateTable("folders").set({ path: "Gone" }).where("id", "=", h.folderId).execute();
     expect((await get(caps.signAttachmentUrl(h, h.att.bin, "attachment"))).status).toBe(404);
+    const j = await fixture();
+    await t.t.db.updateTable("mailboxes").set({ status: "auth_failed" }).where("id", "=", j.mailboxId).execute();
+    const refused = await get(caps.signAttachmentUrl(j, j.att.bin, "attachment"));
+    expect([refused.status, await code(refused)]).toEqual([503, "unavailable"]); // no login with a known-bad password
     const i = await fixture();
     const { id: dead } = await t.t.db
       .insertInto("mail_servers")

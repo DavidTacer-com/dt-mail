@@ -9,8 +9,8 @@ import { DB } from "../db/db.module.js";
 import { TenantResolver } from "../tenant/tenant.js";
 import { KeyedLimiter } from "./limiter.js";
 import { ImageTokenParam } from "./media.dto.js";
-import { assertTokenContext, NOT_FOUND } from "./owner.js";
-import { fetchRemoteImage, ImageFetchError } from "./safe-fetch.js";
+import { abortOnClose, assertTokenContext, NOT_FOUND } from "./owner.js";
+import { fetchRemoteImage } from "./safe-fetch.js";
 import { sniffImage } from "./sniff.js";
 import { IMAGE_FETCH_POLICY, type FetchPolicy } from "./ssrf.js";
 
@@ -31,8 +31,10 @@ export const IMAGE_HEADERS: Record<string, string> = {
 @Public()
 @Controller()
 export class ImageProxyController {
-  // Per user: a mail with hundreds of images must not open hundreds of upstream fetches at once.
-  private readonly limiter = new KeyedLimiter(6, 200);
+  // Per user: a mail with hundreds of images must not open hundreds of upstream fetches at once; per process: many
+  // users together stay within 32 fetches (≤ 320 MB of buffers) and 500 waiting requests.
+  private readonly perUser = new KeyedLimiter(6, 200);
+  private readonly total = new KeyedLimiter(32, 500);
 
   constructor(
     @Inject(DB) private readonly db: Kysely<Database>,
@@ -43,7 +45,7 @@ export class ImageProxyController {
 
   @Get("img/:token")
   @ApiOkResponse({ description: "The image; its type is recognised from the bytes (never SVG)", content: { "image/*": { schema: { type: "string", format: "binary" } } } })
-  @ApiErrors("validation_failed", "forbidden", "not_found", "rate_limited")
+  @ApiErrors("validation_failed", "not_found", "rate_limited")
   async image(@Param() params: ImageTokenParam, @Req() req: HttpRequest, @Res() res: HttpResponse): Promise<void> {
     const claims = this.capabilities.verify(params.token, "img");
     if (!claims) throw NOT_FOUND();
@@ -59,15 +61,20 @@ export class ImageProxyController {
       .executeTakeFirst();
     if (!own) throw NOT_FOUND();
 
-    const image = await this.limiter.run(claims.userId, async () => {
-      try {
-        return await fetchRemoteImage(claims.url, this.policy);
-      } catch (error) {
-        const reason = error instanceof ImageFetchError ? error.reason : "upstream";
-        if (reason === "blocked") throw new ApiException("forbidden", "Image address not allowed");
-        throw new ApiException("not_found", "Image not available");
-      }
-    });
+    const signal = abortOnClose(req, res);
+    const image = await this.perUser.run(claims.userId, () =>
+      this.total.run("all", async () => {
+        if (signal.aborted) return null; // the client left while this waited
+        try {
+          return await fetchRemoteImage(claims.url, this.policy, { signal });
+        } catch {
+          // One answer for every failure: a refused (internal) target must not be told apart from an unreachable one,
+          // or signed URLs would map the server's internal DNS names.
+          return null;
+        }
+      }),
+    );
+    if (!image) throw new ApiException("not_found", "Image not available");
     const mime = sniffImage(image.body);
     if (!mime) throw new ApiException("not_found", "Image not available");
     res.statusCode = 200;

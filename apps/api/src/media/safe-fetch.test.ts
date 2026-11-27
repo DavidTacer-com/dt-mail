@@ -109,6 +109,19 @@ describe("fetchRemoteImage", () => {
     for (const path of ["/to-internal", "/to-literal", "/to-mapped", "/to-file"]) await fails(fetchRemoteImage(`http://img.test:${port}${path}`, p), "blocked");
   });
 
+  it("an aborted signal (client gone) stops the fetch", async () => {
+    routes["/slow2"] = () => undefined;
+    const ctl = new AbortController();
+    const p = fetchRemoteImage(`http://img.test:${port}/slow2`, policy({ "img.test": ["127.0.0.1"] }), { signal: ctl.signal });
+    setTimeout(() => ctl.abort(), 50);
+    await fails(p, "upstream");
+  });
+
+  it("pins an IPv4 answer when the host has both", async () => {
+    const got = await fetchRemoteImage(`http://dual.test:${port}/a.png`, policy({ "dual.test": ["2606:4700:4700::1111", "127.0.0.1"] }));
+    expect(got.body.equals(PNG)).toBe(true);
+  });
+
   it("size and time caps; non-200 answers", async () => {
     const p = policy({ "img.test": ["127.0.0.1"] });
     routes["/big-declared"] = (res) => res.writeHead(200, { "content-length": "2000" }).end(Buffer.alloc(2000));

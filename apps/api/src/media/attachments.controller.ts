@@ -14,9 +14,13 @@ import { TenantResolver } from "../tenant/tenant.js";
 import { OPEN_PART, type OpenPart, type PartStream } from "./imap-part.js";
 import { KeyedLimiter } from "./limiter.js";
 import { AttachmentContentQueryDto, AttachmentIdParam } from "./media.dto.js";
-import { assertTokenContext, NOT_FOUND } from "./owner.js";
+import { assertTokenContext, clientGone, NOT_FOUND } from "./owner.js";
 
-/** Types a browser may show inline from our origin. Anything else is always served as a download. */
+/**
+ * Types a browser may show inline from our origin. Anything else is a download, served as application/octet-stream.
+ * Not PDF (a built-in viewer on our origin is a large attack surface and does not run under `sandbox`) and not
+ * text/plain (the original charset is unknown here).
+ */
 export const INLINE_SAFE = new Set([
   "image/png",
   "image/jpeg",
@@ -24,8 +28,6 @@ export const INLINE_SAFE = new Set([
   "image/webp",
   "image/bmp",
   "image/avif",
-  "text/plain",
-  "application/pdf",
   "audio/mpeg",
   "audio/ogg",
   "audio/wav",
@@ -47,7 +49,9 @@ export function safeMime(mime: string): string {
  */
 export function contentDisposition(disposition: "inline" | "attachment", filename: string | null): string {
   // eslint-disable-next-line no-control-regex -- control characters are exactly what is removed
-  const clean = (filename ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").replace(/[/\\]/g, "_").trim().slice(0, 255) || "attachment";
+  const trimmed = (filename ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "").replace(/[/\\]/g, "_").trim();
+  // By code points: slicing UTF-16 units could split a surrogate pair, and encodeURIComponent throws on a lone one.
+  const clean = Array.from(trimmed.replace(/[\uD800-\uDFFF]/gu, "\uFFFD")).slice(0, 255).join("") || "attachment";
   const ascii = clean.replace(/[^\x20-\x7e]/g, "_").replace(/["%]/g, "_");
   const encoded = encodeURIComponent(clean).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return `${disposition}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
@@ -88,8 +92,11 @@ export class AttachmentsController {
       .where("a.tenant_id", "=", claims.tenantId)
       .where("mb.tenant_id", "=", claims.tenantId)
       .where("mb.user_id", "=", claims.userId)
+      .select("mb.status")
       .executeTakeFirst();
     if (!row) throw NOT_FOUND();
+    // A password the server already refused is not tried again on every click (fail2ban would ban the api's address).
+    if (row.status !== "active") throw new ApiException("unavailable", "Service unavailable");
     const location = await this.db
       .selectFrom("message_locations as l")
       .innerJoin("folders as f", "f.id", "l.folder_id")
@@ -105,10 +112,21 @@ export class AttachmentsController {
     const profile = await getServerProfile(this.db, { id: row.mail_server_id, tenantId: claims.tenantId });
     if (!profile) throw new ApiException("unavailable", "Service unavailable");
 
-    const mime = safeMime(row.mime);
-    const disposition = claims.disposition === "inline" && INLINE_SAFE.has(mime) ? "inline" : "attachment";
+    const stored = safeMime(row.mime);
+    const disposition = claims.disposition === "inline" && INLINE_SAFE.has(stored) ? "inline" : "attachment";
+    // All header values are built before the first is set: nothing can fail half-way with a stored type on the error.
+    const headers: [string, string][] = [
+      ["X-Content-Type-Options", "nosniff"],
+      ["Content-Security-Policy", "default-src 'none'; sandbox"],
+      ["Content-Type", disposition === "inline" ? stored : "application/octet-stream"],
+      ["Content-Disposition", contentDisposition(disposition, row.filename)],
+      // Mail content stays out of the browser's disk cache (shared computers, after sign-out).
+      ["Cache-Control", "no-store"],
+      ["Referrer-Policy", "no-referrer"],
+    ];
 
     await this.limiter.run(row.mailbox_id, async () => {
+      if (clientGone(req, res)) return; // waited in the queue while the client left
       let part: PartStream | null;
       try {
         const password = await readCredential(this.db, this.vault.get(), { id: row.credential_id, tenantId: claims.tenantId, userId: claims.userId });
@@ -119,13 +137,7 @@ export class AttachmentsController {
       if (!part) throw NOT_FOUND();
       try {
         res.statusCode = 200;
-        res.setHeader("Content-Type", mime);
-        res.setHeader("Content-Disposition", contentDisposition(disposition, row.filename));
-        res.setHeader("X-Content-Type-Options", "nosniff");
-        // A PDF viewer does not run under `sandbox`; it gets no other rights on this origin either.
-        res.setHeader("Content-Security-Policy", mime === "application/pdf" ? "default-src 'none'; object-src 'self'" : "default-src 'none'; sandbox");
-        res.setHeader("Cache-Control", "private, max-age=3600");
-        res.setHeader("Referrer-Policy", "no-referrer");
+        for (const [k, v] of headers) res.setHeader(k, v);
         // Headers are out: a failure from here on can only cut the response short.
         await pipeline(part.content, res).catch(() => res.destroy());
       } finally {

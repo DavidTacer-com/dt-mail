@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contentDisposition, safeMime } from "./attachments.controller.js";
+import { contentDisposition, INLINE_SAFE, safeMime } from "./attachments.controller.js";
 import { KeyedLimiter } from "./limiter.js";
 import { sniffImage } from "./sniff.js";
 
@@ -33,6 +33,18 @@ describe("contentDisposition (RFC 5987)", () => {
     expect(h).toBe(`attachment; filename="x_Set-Cookie: a=b_..__etc_passwd"; filename*=UTF-8''x%22Set-Cookie%3A%20a%3Db_..__etc_passwd`);
     expect(contentDisposition("attachment", null)).toBe(`attachment; filename="attachment"; filename*=UTF-8''attachment`);
     expect(contentDisposition("attachment", "\u0000\u0007 ")).toBe(`attachment; filename="attachment"; filename*=UTF-8''attachment`);
+  });
+
+  it("long names are cut by code points: an emoji at the limit never throws (review finding 1)", () => {
+    const h = contentDisposition("attachment", `${"a".repeat(254)}😀😀`);
+    expect(h.endsWith(`filename*=UTF-8''${"a".repeat(254)}%F0%9F%98%80`)).toBe(true); // 255 code points
+    expect(() => contentDisposition("attachment", "x\uD800y")).not.toThrow();
+    expect(contentDisposition("attachment", "x\uD800y")).toContain("filename*=UTF-8''x%EF%BF%BDy");
+  });
+
+  it("only passive types are inline: never HTML, SVG, PDF or text", () => {
+    for (const m of ["text/html", "image/svg+xml", "application/pdf", "text/plain", "application/xhtml+xml", "text/xml", "application/javascript"]) expect(INLINE_SAFE.has(m), m).toBe(false);
+    expect(INLINE_SAFE.has("image/png")).toBe(true);
   });
 
   it("safeMime keeps type/subtype only", () => {

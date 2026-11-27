@@ -115,11 +115,14 @@ describe("GET /api/v1/img/:token", () => {
     expect((await get(img(o, "/x.svg"))).status).toBe(404);
     expect((await get(img(o, "/page"))).status).toBe(404);
     const r = await get(img(o, "/to-evil"));
-    expect(r.status).toBe(403);
-    expect(((await r.json()) as { error: { code: string } }).error.code).toBe("forbidden");
+    expect(r.status).toBe(404); // the same answer as an unreachable host: no map of internal names
+    expect(((await r.json()) as { error: { code: string } }).error.code).toBe("not_found");
     expect(hits.map((h) => h.url)).toEqual(["/x.svg", "/page", "/to-evil"]);
     // A signed URL naming an internal address directly (the signer does not judge targets; the proxy does).
     const direct = caps.signImageUrl(o, o.messageId, "http://169.254.169.254/latest/meta-data/");
-    expect((await get(direct)).status).toBe(403);
+    expect((await get(direct)).status).toBe(404);
+    const unknown = caps.signImageUrl(o, o.messageId, `http://nowhere.test:${port}/a.png`);
+    const body = async (path: string) => (await (await get(path)).text()).replace(/"requestId":"[^"]+"/, "");
+    expect(await body(unknown)).toBe(await body(direct));
   });
 });

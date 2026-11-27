@@ -28,6 +28,8 @@ export interface FetchLimits {
   idleTimeoutMs?: number;
   /** Whole fetch, all hops (default 15 s). */
   totalTimeoutMs?: number;
+  /** Aborts the fetch (the client went away). */
+  signal?: AbortSignal;
 }
 
 export interface FetchedImage {
@@ -63,7 +65,8 @@ async function target(url: URL, policy: FetchPolicy): Promise<ResolvedAddress> {
   }
   // Every answer must be allowed: a host that also resolves to an internal address is refused as a whole.
   if (addresses.length === 0 || !addresses.every((a) => policy.isAllowedAddress(a.address))) throw new ImageFetchError("blocked");
-  return addresses[0]!;
+  // IPv4 first: most hosts without working IPv6 still publish AAAA records. Every answer passed the check above.
+  return addresses.find((a) => a.family === 4) ?? addresses[0]!;
 }
 
 const canonicalIp = (ip: string): string => (isIP(ip) === 6 ? new URL(`http://[${ip}]/`).hostname : ip);
@@ -87,7 +90,7 @@ function oneHop(url: URL, pinned: ResolvedAddress, policy: FetchPolicy, idleMs: 
       timeout: idleMs,
     });
     req.on("socket", (socket: Socket) => {
-      // Second line of defence: the peer must be the pinned address (also for IP literals, where lookup is not used).
+      // Defence in depth only (the pinned lookup is the guard): the request may already be written when this runs.
       socket.once("connect", () => {
         const peer = socket.remoteAddress;
         if (!peer || canonicalIp(peer) !== canonicalIp(pinned.address) || !policy.isAllowedAddress(peer)) req.destroy(new ImageFetchError("blocked"));
@@ -123,7 +126,8 @@ async function readCapped(res: IncomingMessage, maxBytes: number): Promise<Buffe
 export async function fetchRemoteImage(href: string, policy: FetchPolicy, limits: FetchLimits = {}): Promise<FetchedImage> {
   const maxBytes = limits.maxBytes ?? MAX_IMAGE_BYTES;
   const maxRedirects = limits.maxRedirects ?? MAX_REDIRECTS;
-  const signal = AbortSignal.timeout(limits.totalTimeoutMs ?? 15_000);
+  const timeout = AbortSignal.timeout(limits.totalTimeoutMs ?? 15_000);
+  const signal = limits.signal ? AbortSignal.any([timeout, limits.signal]) : timeout;
   let url: URL;
   try {
     url = new URL(href);
@@ -155,7 +159,8 @@ export async function fetchRemoteImage(href: string, policy: FetchPolicy, limits
     }
   } catch (error) {
     if (error instanceof ImageFetchError) throw error;
-    if (signal.aborted) throw new ImageFetchError("timeout");
+    if (timeout.aborted) throw new ImageFetchError("timeout");
+    if (signal.aborted) throw new ImageFetchError("upstream");
     throw new ImageFetchError("upstream");
   }
 }
