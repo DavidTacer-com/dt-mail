@@ -30,16 +30,18 @@ export interface FakeOptions {
   /** Make every call fail, to exercise error states. */
   fail?: boolean;
   now?: () => number;
+  /** Tenant colour overrides returned by me(), to exercise white-label theming. */
+  tenantTokens?: Record<string, string>;
 }
 
 export function createFakeApi(options: FakeOptions = {}): MailApi {
-  const { delay = 0, fail = false, now = Date.now } = options;
+  const { delay = 0, fail = false, now = Date.now, tenantTokens } = options;
   const respond = <T>(value: () => T) =>
     new Promise<T>((resolve, reject) =>
       setTimeout(() => (fail ? reject(new Error("fake api failure")) : resolve(structuredClone(value()))), delay),
     );
   return {
-    me: () => respond(() => me),
+    me: () => respond(() => (tenantTokens ? { ...me, tenant: { ...me.tenant, theme: { logoUrl: null, tokens: tenantTokens } } } : me)),
     mailboxes: () => respond(() => mailboxes(now())),
     viewCounts: () => respond(() => counts),
   };

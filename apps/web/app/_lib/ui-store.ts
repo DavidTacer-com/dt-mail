@@ -27,6 +27,8 @@ interface UiState {
   /** null = follow the user's account locale */
   locale: Locale | null;
   drawerOpen: boolean;
+  /** false until the stored preferences are read; ThemeSync waits for it so the bootstrap theme is kept. */
+  hydrated: boolean;
   hydrate(): void;
   setThemePref(pref: ThemePref): void;
   setLocale(locale: Locale): void;
@@ -37,12 +39,14 @@ export const useUi = create<UiState>((set) => ({
   themePref: "system",
   locale: null,
   drawerOpen: false,
+  hydrated: false,
   hydrate() {
     const theme = read(THEME_KEY);
     const locale = read(LOCALE_KEY);
     set({
       themePref: theme === "light" || theme === "dark" ? theme : "system",
       locale: isLocale(locale) ? locale : null,
+      hydrated: true,
     });
   },
   setThemePref(themePref) {

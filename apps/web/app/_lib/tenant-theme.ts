@@ -10,7 +10,8 @@ export function tenantCss(overrides: unknown): string {
   const decl = (entries: [string, string][]) => entries.map(([k, v]) => `--dt-color-${kebab(k)}: ${v};`).join(" ");
   const { brand, ...rest } = valid;
   const rules: string[] = [];
-  if (brand) rules.push(`:root { ${decl([["brand", brand]])} }`);
+  // Same specificity as the base theme rules (layout.tsx); this <style> comes later in the document, so it wins.
+  if (brand) rules.push(`:root[data-theme="light"], :root[data-theme="dark"] { ${decl([["brand", brand]])} }`);
   if (Object.keys(rest).length) rules.push(`:root[data-theme="light"] { ${decl(Object.entries(rest) as [string, string][])} }`);
   return rules.join("\n");
 }

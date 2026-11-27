@@ -20,14 +20,24 @@ function SyncStatus({ mailboxes }: { mailboxes: Mailbox[] }) {
   return oldest ? <span>{t("shell.synced", { time: relativeTime(locale, oldest) })}</span> : null;
 }
 
+/** ARIA radio group: one tab stop (the checked option), arrow keys move and select. */
 function Segmented<T extends string>({ label, value, options, onChange }: {
   label: string;
   value: T;
   options: { value: T; label: string; content: React.ReactNode }[];
   onChange: (v: T) => void;
 }) {
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const i = options.findIndex((o) => o.value === value);
+    const next = (i + step + options.length) % options.length;
+    onChange(options[next]!.value);
+    e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=radio]")[next]?.focus();
+  };
   return (
-    <div role="radiogroup" aria-label={label} className="flex rounded-control border border-line p-0.5">
+    <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className="flex rounded-control border border-line p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
@@ -36,8 +46,9 @@ function Segmented<T extends string>({ label, value, options, onChange }: {
           aria-checked={value === o.value}
           aria-label={o.label}
           title={o.label}
+          tabIndex={value === o.value ? 0 : -1}
           onClick={() => onChange(o.value)}
-          className="flex h-8 min-w-8 items-center justify-center rounded-[4px] px-2 text-sm font-semibold text-muted hover:text-ink aria-checked:bg-selected aria-checked:text-ink"
+          className="flex h-8 min-w-8 items-center justify-center rounded-[4px] border border-transparent px-2 text-sm font-semibold text-muted hover:text-ink aria-checked:border-ink aria-checked:bg-surface aria-checked:text-ink"
         >
           {o.content}
         </button>
@@ -124,21 +135,12 @@ export function Sidebar({ current, onNavigate }: { current: View; onNavigate?: (
         <ul className="flex flex-col">
           {mailboxes.data?.map((m) => (
             <li key={m.id} className="flex items-center gap-3 px-3 py-1.5 text-sm" title={m.displayName ?? undefined}>
-              <span aria-hidden className="size-2.5 shrink-0 bg-muted" />
+              <span aria-hidden className="size-2.5 shrink-0 bg-ink dark:bg-muted" />
               <span className="truncate">{m.address}</span>
             </li>
           ))}
         </ul>
       </section>
-
-      {(counts.isError || mailboxes.isError) && (
-        <div role="alert" className="mx-3 text-sm">
-          <p className="text-danger">{t("shell.loadError")}</p>
-          <button type="button" className="mt-1 font-semibold underline underline-offset-4" onClick={() => { void counts.refetch(); void mailboxes.refetch(); }}>
-            {t("shell.retry")}
-          </button>
-        </div>
-      )}
 
       <div className="mt-auto flex flex-col gap-3 px-3 pt-4 text-sm text-muted">
         {mailboxes.data && <SyncStatus mailboxes={mailboxes.data} />}

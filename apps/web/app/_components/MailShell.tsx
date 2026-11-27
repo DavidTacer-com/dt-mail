@@ -40,8 +40,8 @@ function Drawer({ view }: { view: View }) {
   if (!drawerOpen) return null;
   return (
     <div className="fixed inset-0 z-30 md:hidden">
-      <button type="button" aria-label={t("shell.closeMenu")} className="absolute inset-0 bg-black/40" onClick={() => setDrawerOpen(false)} />
-      <div ref={panel} role="dialog" aria-modal="true" aria-label={t("shell.menu")} className="absolute inset-y-0 left-0 w-[min(300px,85vw)] shadow-xl">
+      <button type="button" aria-label={t("shell.closeMenu")} className="absolute inset-0 bg-[rgb(30_28_23/0.45)] dark:bg-black/60" onClick={() => setDrawerOpen(false)} />
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={t("shell.menu")} className="absolute inset-y-0 left-0 w-[min(300px,85vw)] border-r border-line shadow-2xl">
         <Sidebar current={view} onNavigate={() => setDrawerOpen(false)} />
       </div>
     </div>
@@ -52,7 +52,9 @@ function ListPane({ view }: { view: View }) {
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
+  const mailboxes = useQuery({ queryKey: ["mailboxes"], queryFn: () => api.mailboxes() });
   const unread = counts.data?.find((c) => c.view === view)?.unreadCount ?? 0;
+  const failed = counts.isError || mailboxes.isError;
   return (
     <section aria-labelledby="list-title" className="flex min-h-0 flex-col bg-surface md:border-r md:border-line">
       <SearchField className="mx-4 mt-4 mb-2 hidden md:flex" />
@@ -60,8 +62,24 @@ function ListPane({ view }: { view: View }) {
         <h1 id="list-title" className="font-read text-[26px] font-semibold">{t(`view.${view}`)}</h1>
         {unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>}
       </header>
-      {/* The thread list arrives with TASK-015. */}
-      <p className="border-t border-line px-5 py-6 text-muted">{t("list.placeholder")}</p>
+      {failed ? (
+        <div role="alert" className="border-t border-line px-5 py-6">
+          <p className="text-danger">{t("shell.loadError")}</p>
+          <button
+            type="button"
+            className="mt-2 font-semibold underline underline-offset-4"
+            onClick={() => {
+              void counts.refetch();
+              void mailboxes.refetch();
+            }}
+          >
+            {t("shell.retry")}
+          </button>
+        </div>
+      ) : (
+        /* The thread list arrives with TASK-015. */
+        <p className="border-t border-line px-5 py-6 text-muted">{t("list.placeholder")}</p>
+      )}
     </section>
   );
 }
@@ -79,13 +97,13 @@ function ReadingPane() {
 
 export function MailShell({ view }: { view: View }) {
   const { t } = useT();
-  const setDrawerOpen = useUi((s) => s.setDrawerOpen);
+  const { drawerOpen, setDrawerOpen } = useUi();
   return (
     <>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-ink focus:px-4 focus:py-2 focus:text-inverse">
         {t("shell.skip")}
       </a>
-      <div className="grid h-dvh grid-rows-[auto_1fr] md:grid-cols-[248px_1fr] md:grid-rows-1 xl:grid-cols-[248px_minmax(360px,440px)_1fr]">
+      <div inert={drawerOpen} className="grid h-dvh grid-rows-[auto_1fr] md:grid-cols-[248px_1fr] md:grid-rows-1">
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-surface px-4 py-3 md:hidden">
           <button type="button" aria-label={t("shell.menu")} onClick={() => setDrawerOpen(true)} className="-m-2 p-2">
             <Icon name="menu" />
@@ -96,7 +114,7 @@ export function MailShell({ view }: { view: View }) {
         <aside className="hidden min-h-0 md:block">
           <Sidebar current={view} />
         </aside>
-        <main id="main" className="contents">
+        <main id="main" tabIndex={-1} className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
           <ListPane view={view} />
           <ReadingPane />
         </main>
@@ -104,6 +122,7 @@ export function MailShell({ view }: { view: View }) {
       <Drawer view={view} />
       <button
         type="button"
+        inert={drawerOpen}
         className="fixed right-4 bottom-5 z-10 flex items-center gap-2.5 rounded-control bg-ink px-5 py-4 font-bold text-inverse shadow-lg md:hidden"
       >
         <Icon name="compose" />

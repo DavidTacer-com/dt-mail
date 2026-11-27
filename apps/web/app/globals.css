@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* `dark:` follows the app theme (data-theme on <html>), not only the system setting. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /* Tailwind maps to the CSS variables from @dt-mail/tokens (set per theme in layout.tsx). */
 @theme inline {
   --color-paper: var(--dt-color-paper);

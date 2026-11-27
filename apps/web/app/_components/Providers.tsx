@@ -10,13 +10,15 @@ import { resolveTheme, useUi } from "../_lib/ui-store";
 /** Keeps <html data-theme> in step with the preference and the system setting. */
 function ThemeSync() {
   const pref = useUi((s) => s.themePref);
+  const hydrated = useUi((s) => s.hydrated);
   useEffect(() => {
+    if (!hydrated) return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => (document.documentElement.dataset.theme = resolveTheme(pref, media.matches));
     apply();
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [pref]);
+  }, [pref, hydrated]);
   return null;
 }
 

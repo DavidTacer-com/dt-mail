@@ -23,7 +23,7 @@ describe("tenantCss", async () => {
   const { tenantCss } = await import("./tenant-theme");
   it("puts brand in both themes and the rest in light only", () => {
     expect(tenantCss({ brand: "#FF6600", ink: "#102030" })).toBe(
-      ':root { --dt-color-brand: #FF6600; }\n:root[data-theme="light"] { --dt-color-ink: #102030; }',
+      ':root[data-theme="light"], :root[data-theme="dark"] { --dt-color-brand: #FF6600; }\n:root[data-theme="light"] { --dt-color-ink: #102030; }',
     );
   });
   it("emits nothing for empty or invalid input", () => {
