@@ -4,6 +4,7 @@ import { connectMailbox, ImapConnectError, isRefusedPassword } from "../imap/con
 import { type MailboxDirectory, MailboxNotFoundError } from "../mailbox/account.js";
 import type { Log } from "../worker.js";
 import { DraftTooLargeError, runDraftJob } from "./drafts.js";
+import { revertPendingFlags, runFlagWriteback, WRITEBACK_FLAGS } from "./writeback.js";
 import { ClaimLostError, finishFailedSend, nodemailerSubmit, NotDueError, runSendJob, SendInvalidError, SmtpAuthError, SmtpRejectedError, SmtpUnknownError, type SmtpSubmit } from "./send.js";
 import { claimNextJob, completeJob, deferJob, heartbeat, retryOrFail, type ClaimedJob } from "./queue.js";
 
@@ -16,7 +17,7 @@ const HEARTBEAT_MS = 60_000;
 
 export const DRAFT_KINDS = ["draft.append", "draft.remove"] as const;
 export const SEND_KIND = "outbox.send";
-export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND] as const;
+export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS] as const;
 
 export interface RunnerDeps {
   db: Kysely<Database>;
@@ -37,6 +38,8 @@ async function failOrRetry(db: Kysely<Database>, job: ClaimedJob, code: string, 
   const outcome = await retryOrFail(db, job, code, permanent);
   // Only the run that still holds the claim may end the send: a run that lost it leaves the outbox to the new owner.
   if (outcome === "failed" && job.kind === SEND_KIND) await finishFailedSend(db, job.payload.outboxId, code);
+  // A flag write-back given up: the cache goes back to the server's state (ADR-031).
+  if (outcome === "failed" && job.kind === WRITEBACK_FLAGS) await revertPendingFlags(db, job.tenantId, job.mailboxId);
   return outcome;
 }
 
@@ -81,7 +84,10 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
   }
   const beat = setInterval(() => void heartbeat(db, job).catch(() => undefined), HEARTBEAT_MS);
   try {
-    const result = job.kind === SEND_KIND ? await runSendJob({ db, submit: deps.submit ?? nodemailerSubmit }, client, account, job) : await runDraftJob(db, client, account, job);
+    const result =
+      job.kind === SEND_KIND ? await runSendJob({ db, submit: deps.submit ?? nodemailerSubmit }, client, account, job)
+      : job.kind === WRITEBACK_FLAGS ? await runFlagWriteback(db, client, account, job)
+      : await runDraftJob(db, client, account, job);
     await completeJob(db, job);
     log({ msg: "mail job done", jobId: job.id, kind: job.kind, result });
   } catch (error) {

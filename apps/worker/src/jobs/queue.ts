@@ -1,4 +1,5 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { revertPendingFlags } from "./writeback.js";
 import { finishFailedSend } from "./send.js";
 
 // The worker side of `mail_jobs` (TASK-018-2, sync-engine.md §Mail jobs): claim a due job (at most one running per
@@ -6,6 +7,17 @@ import { finishFailedSend } from "./send.js";
 // queued again after the lease.
 
 export const RUNNING_LEASE_MS = 10 * 60_000;
+
+/**
+ * The state a job goes back to instead of `queued` when a queued twin (same mailbox and dedupe key, debounced work that
+ * arrived while this one ran) exists: the twin carries the work, this one ends `done` with code `superseded`. Without
+ * this the partial unique index on queued dedupe keys refused the update, the job stayed `running`, and after its lease
+ * the recovery in the claim transaction failed for every mailbox (TASK-013-1 review, blocker).
+ */
+const twin = sql<boolean>`(mail_jobs.dedupe_key is not null and exists (select 1 from mail_jobs q where q.mailbox_id = mail_jobs.mailbox_id
+  and q.dedupe_key = mail_jobs.dedupe_key and q.state = 'queued' and q.id <> mail_jobs.id))`;
+const requeueState = sql<"queued" | "done">`case when ${twin} then 'done' else 'queued' end`;
+const requeueCode = (code: string) => sql<string>`case when ${twin} then 'superseded' else ${code.slice(0, 100)} end`;
 export const MAX_ATTEMPTS = 5;
 /** 30 s, 1 min, 2 min, 4 min … */
 export const backoffMs = (attempts: number) => 30_000 * 2 ** Math.max(0, attempts - 1);
@@ -26,18 +38,26 @@ export interface ClaimedJob {
 export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[], mailboxIds?: readonly string[]): Promise<ClaimedJob | null> {
   // `mailboxIds`: only jobs of mailboxes this worker owns (TASK-012-2 leases); an empty list claims nothing.
   if (mailboxIds && !mailboxIds.length) return null;
-  return db.transaction().execute(async (trx) => {
+  const revert: [string, string][] = [];
+  const claimed = await db.transaction().execute(async (trx) => {
     await sql`select pg_advisory_xact_lock(hashtextextended('mail_jobs:claim', 0))`.execute(trx);
     // Abandoned by a dead worker (no heartbeat for the lease): back to the queue, or failed when its attempts are used.
     const recovered = await trx
       .updateTable("mail_jobs")
-      .set({ state: sql`case when attempts >= ${MAX_ATTEMPTS} then 'failed' else 'queued' end`, last_error_code: "lease_expired", updated_at: sql`now()` })
+      .set({
+        state: sql`case when attempts >= ${MAX_ATTEMPTS} then 'failed' when ${twin} then 'done' else 'queued' end`,
+        last_error_code: sql`case when attempts < ${MAX_ATTEMPTS} and ${twin} then 'superseded' else 'lease_expired' end`,
+        updated_at: sql`now()`,
+      })
       .where("state", "=", "running")
       .where("updated_at", "<", sql<Date>`now() - make_interval(secs => ${RUNNING_LEASE_MS / 1000})`)
-      .returning(["kind", "state", "payload"])
+      .returning(["kind", "state", "payload", "tenant_id", "mailbox_id"])
       .execute();
     // A send failed this way ends its outbox row too (TASK-019-2), so the draft does not stay frozen.
     for (const j of recovered) if (j.state === "failed" && j.kind === "outbox.send") await finishFailedSend(trx, j.payload.outboxId, "lease_expired");
+    // A flag write-back given up this way: reverted after this transaction (outside the global claim lock, which must not
+    // wait behind thread locks; review round 1).
+    for (const j of recovered) if (j.state === "failed" && j.kind === "writeback.flags") revert.push([j.tenant_id, j.mailbox_id]);
     let pick = trx
       .selectFrom("mail_jobs as j")
       .select("j.id")
@@ -61,6 +81,8 @@ export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[
       .executeTakeFirstOrThrow();
     return { id: row.id, tenantId: row.tenant_id, mailboxId: row.mailbox_id, kind: row.kind, payload: row.payload, attempts: row.attempts };
   });
+  for (const [tenantId, mailboxId] of revert) await revertPendingFlags(db, tenantId, mailboxId);
+  return claimed;
 }
 
 // Every update below names the claim (state running + the attempt number it was claimed with): a run whose lease
@@ -87,7 +109,7 @@ export async function heartbeat(db: Kysely<Database>, job: ClaimedJob): Promise<
 export async function deferJob(db: Kysely<Database>, job: ClaimedJob, code: string, delayMs: number): Promise<void> {
   await db
     .updateTable("mail_jobs")
-    .set({ state: "queued", attempts: sql<number>`attempts - 1`, last_error_code: code.slice(0, 100), run_after: sql<Date>`now() + make_interval(secs => ${delayMs / 1000})`, updated_at: sql`now()` })
+    .set({ state: requeueState, attempts: sql<number>`attempts - 1`, last_error_code: requeueCode(code), run_after: sql<Date>`now() + make_interval(secs => ${delayMs / 1000})`, updated_at: sql`now()` })
     .where("id", "=", job.id)
     .where("state", "=", "running")
     .where("attempts", "=", job.attempts)
@@ -101,8 +123,8 @@ export async function retryOrFail(db: Kysely<Database>, job: ClaimedJob, code: s
   const r = await db
     .updateTable("mail_jobs")
     .set({
-      state: failed ? "failed" : "queued",
-      last_error_code: code.slice(0, 100),
+      state: failed ? "failed" : requeueState,
+      last_error_code: failed ? code.slice(0, 100) : requeueCode(code),
       run_after: failed ? sql`run_after` : sql<Date>`now() + make_interval(secs => ${backoffMs(job.attempts) / 1000})`,
       updated_at: sql`now()`,
     })

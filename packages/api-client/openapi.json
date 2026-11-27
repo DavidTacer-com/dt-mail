@@ -825,6 +825,62 @@
         ],
         "type": "object"
       },
+      "MessageActionsBodyDto": {
+        "properties": {
+          "action": {
+            "enum": [
+              "markRead",
+              "markUnread",
+              "star",
+              "unstar",
+              "restore"
+            ],
+            "type": "string"
+          },
+          "messageIds": {
+            "description": "Required except for `restore`",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": "array"
+          },
+          "undoToken": {
+            "description": "`restore`: the `undo.token` of an earlier action",
+            "maxLength": 100,
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "MessageActionsResponseDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MessageMetaDto"
+            },
+            "type": "array"
+          },
+          "undo": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UndoDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "items",
+          "undo"
+        ],
+        "type": "object"
+      },
       "MessageBodyDto": {
         "properties": {
           "html": {
@@ -1270,6 +1326,77 @@
         ],
         "type": "object"
       },
+      "ThreadActionsBodyDto": {
+        "properties": {
+          "action": {
+            "description": "Moves (archive, trash, spam, move, …) arrive with TASK-013-2",
+            "enum": [
+              "markRead",
+              "markUnread",
+              "star",
+              "unstar",
+              "archive",
+              "moveToInbox",
+              "trash",
+              "untrash",
+              "spam",
+              "notSpam",
+              "move",
+              "restore"
+            ],
+            "type": "string"
+          },
+          "folderId": {
+            "description": "Target folder of `move` (same mailbox)",
+            "format": "uuid",
+            "type": "string"
+          },
+          "threadIds": {
+            "description": "Required except for `restore`",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": "array"
+          },
+          "undoToken": {
+            "description": "`restore`: the `undo.token` of an earlier action",
+            "maxLength": 100,
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "ThreadActionsResponseDto": {
+        "properties": {
+          "items": {
+            "description": "The affected threads after the change (local; IMAP follows)",
+            "items": {
+              "$ref": "#/components/schemas/ThreadSummaryDto"
+            },
+            "type": "array"
+          },
+          "undo": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UndoDto"
+              }
+            ],
+            "description": "null when nothing changed, and for `restore`",
+            "nullable": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "items",
+          "undo"
+        ],
+        "type": "object"
+      },
       "ThreadDetailDto": {
         "properties": {
           "folderIds": {
@@ -1400,6 +1527,23 @@
           "accessExpiresAt",
           "refreshToken",
           "refreshExpiresAt"
+        ],
+        "type": "object"
+      },
+      "UndoDto": {
+        "properties": {
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "token": {
+            "description": "Opaque; send it with action `restore` to undo exactly this action (single use)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "expiresAt"
         ],
         "type": "object"
       },
@@ -3025,6 +3169,127 @@
         ]
       }
     },
+    "/api/v1/messages/actions": {
+      "post": {
+        "operationId": "MessagesController_act",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageActionsBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageActionsResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "messages"
+        ]
+      }
+    },
     "/api/v1/messages/{id}/body": {
       "get": {
         "operationId": "MessagesController_body",
@@ -3520,6 +3785,127 @@
               }
             },
             "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/api/v1/threads/actions": {
+      "post": {
+        "operationId": "ThreadsController_act",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThreadActionsBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadActionsResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
           },
           "500": {
             "content": {

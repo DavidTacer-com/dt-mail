@@ -1,4 +1,4 @@
-import type { Database, Kysely } from "@dt-mail/db";
+import { sql, type Database, type Kysely } from "@dt-mail/db";
 import type { ExpungeEvent, FetchMessageObject, ImapFlow } from "imapflow";
 import { describeError } from "../folders/sync.js";
 import { connectMailbox } from "../imap/connect.js";
@@ -52,6 +52,8 @@ export interface FolderState {
   uidvalidity: string;
   uidnext: string;
   highestmodseq: string | null;
+  /** `folders.full_diff_requested_at` as text (exact) when this pass read it: a full diff is due (TASK-013-1). */
+  fullDiffRequested?: string | null;
 }
 
 /** What phase A saw: the SELECT's state, which phase B stores when it has finished. */
@@ -140,7 +142,10 @@ export async function applyServerChanges(
   // A HIGHESTMODSEQ below the stored one (index rebuild, server move with the same UIDVALIDITY) makes CHANGEDSINCE and
   // QRESYNC report nothing: this pass does a full diff and stores the server's value (review round 1).
   const regressed = folder.highestmodseq !== null && snap.highestmodseq !== null && BigInt(snap.highestmodseq) < BigInt(folder.highestmodseq);
-  const since = regressed ? null : folder.highestmodseq;
+  // A reverted write-back asked for a full diff: the cache was set back to values the server may never have had.
+  const forced = (folder.fullDiffRequested ?? null) !== null;
+  const since = regressed || forced ? null : folder.highestmodseq;
+  const advance = { exactModseq: regressed, clearFullDiff: folder.fullDiffRequested ?? null };
   const wantQresync = since !== null && client.enabled.has("QRESYNC") && client.capabilities.has("QRESYNC");
   const vanished = new Set<number>();
   const onExpunge = (e: ExpungeEvent) => {
@@ -163,7 +168,7 @@ export async function applyServerChanges(
     result.mode = qresync ? "qresync" : condstore ? "condstore" : "full";
     // Everything stored before phase A's SELECT, incl. phase A's new mail and mail stored by a crashed earlier pass.
     const upper = Number(snap.uidnext);
-    if (upper <= 1) return void (await advanceFolder(db, target, snap, { exactModseq: regressed }));
+    if (upper <= 1) return void (await advanceFolder(db, target, snap, advance));
 
     if (condstore) {
       if (now.highestmodseq !== since) {
@@ -200,7 +205,7 @@ export async function applyServerChanges(
     const removed = await removeLocations(db, mailbox, target, gone);
     result.expunged += removed.locations;
     result.deletedMessages += removed.messages;
-    await advanceFolder(db, target, snap, { exactModseq: regressed });
+    await advanceFolder(db, target, snap, advance);
   } finally {
     lock.release();
     client.off("expunge", onExpunge);
@@ -237,7 +242,7 @@ export async function syncMailboxIncremental(deps: EnvelopeSyncDeps, mailboxId: 
   };
   const folders = await deps.db
     .selectFrom("folders")
-    .select(["id", "path", "uidvalidity", "uidnext", "highestmodseq", "special_use"])
+    .select(["id", "path", "uidvalidity", "uidnext", "highestmodseq", "special_use", sql<string | null>`full_diff_requested_at::text`.as("full_diff")])
     .where("tenant_id", "=", account.tenantId)
     .where("mailbox_id", "=", account.mailboxId)
     .where("selectable", "=", true)
@@ -255,7 +260,7 @@ export async function syncMailboxIncremental(deps: EnvelopeSyncDeps, mailboxId: 
   try {
     for (const f of folders) {
       if (f.uidvalidity === null || f.uidnext === null) continue;
-      const folder: FolderState = { id: f.id, path: f.path, uidvalidity: f.uidvalidity, uidnext: f.uidnext, highestmodseq: f.highestmodseq };
+      const folder: FolderState = { id: f.id, path: f.path, uidvalidity: f.uidvalidity, uidnext: f.uidnext, highestmodseq: f.highestmodseq, fullDiffRequested: f.full_diff };
       const r = emptyResult();
       try {
         states.push({ folder, snap: await storeNewMail(deps.db, client, account, folder, r, { ...options, touched: thread }), r, failed: false });
