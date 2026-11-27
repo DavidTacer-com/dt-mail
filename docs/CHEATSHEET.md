@@ -25,7 +25,7 @@ Never contains secret values: only names and where they live.
 ## URLs
 - Local Mailpit (caught outgoing mail): http://127.0.0.1:8025
 - Local test IMAP: `127.0.0.1:1143`, users `alice@dt-mail.test` / `bob@dt-mail.test`, password `dtmail-local` (local test value)
-- dev: not deployed, runs locally (ADR-019). prod: `https://dtmail.davidtacer.com` (not deployed yet, TASK-003b); server and rules in `docs/SERVER.md`.
+- dev: not deployed, runs locally (ADR-019). prod: `https://dtmail.davidtacer.com` (live since 2026-11-27); health `https://dtmail.davidtacer.com/api/v1/health`; server and rules in `docs/SERVER.md`.
 
 ## Secrets (names and where they live, never values)
 | Name | Where |

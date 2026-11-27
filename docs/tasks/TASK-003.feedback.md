@@ -1,6 +1,6 @@
 # TASK-003 feedback
-Status: TASK-003a **DONE** (Built, PR #15). TASK-003b **Built**, not live: waits for the Owner's server steps
-(`docs/SERVER.md` §B.4) and GitHub environment `prod`. TASK-003 overall: PARTIAL.
+Status: **DONE — Live on prod** since 2026-11-27 (PR #15, PR #17, first deploy run 45994191598). Two acceptance
+items wait for a second release: a practised rollback and a restore on the server.
 
 ## TASK-003a — images and health
 
@@ -212,3 +212,25 @@ bash blocks in `docs/SERVER.md` pass `bash -n`.
 | 7 | Same-SHA redeploy deleted the real previous images | correct | previous taken from `PREVIOUS_SHA` when equal; test checks its images are kept |
 | 8 | Actions on major tags; credentials persisted; ssh could prompt | partly | `persist-credentials: false`, `BatchMode=yes`. SHA pinning still open (TASK-003a deviation 6) |
 | 9 | `DT_DEPLOY_DIR` override in a root hook | not exploitable (`restrict`, no user environment) | kept for tests; noted |
+
+## Go-live (2026-11-27)
+- Owner ran `docs/SERVER.md` §B.4.1–B.4.7 (outputs recorded in §B.2): files and checksums as in the repo, deploy key
+  refuses everything but a SHA, Caddy valid and reloaded, Rendera checks green after every step.
+- Branch `main` created from `dev`; the push started no run (new branch equal to the default branch), so the
+  documented fallback was used: *Deploy prod* by hand on `main`, SHA empty.
+- Run 45994191598: `images` 11:53:59 → 11:55:42 (1 m 43 s, cold `main` cache), `deploy` 11:55:47 → 11:56:33
+  (46 s). Log:
+  ```
+  guard: refs/heads/main -> prod allowed
+  deploy-hook: 1f65221693c9649e4bba59c606d5a02347a84c53 deployed (previous: none)
+  smoke OK: web, api and / at https://dtmail.davidtacer.com report sha 1f65221693c9649e4bba59c606d5a02347a84c53
+  ```
+- Owner checked `https://dtmail.davidtacer.com/api/v1/health` and the start page in the browser: working.
+- Backups: cron line at 03:15 added; first manual run `backup ok dtmail-20261127T120234Z.dump 831 bytes`.
+- Server after go-live: five `dt-mail-*` containers healthy; rendera and twenty containers unchanged and up.
+
+### Still open (acceptance items)
+- Rollback drill: needs a second deployed SHA; run *Deploy prod* with the `PREVIOUS_SHA` after the next release.
+- Restore drill on the server: restore the newest dump into a scratch Postgres container on the server (block to be
+  written with the first real data, TASK-004).
+- Deploy-duration budget (≤ 5 min) met on the first, cold run.

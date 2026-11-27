@@ -1,6 +1,6 @@
 # Server — shared Rendera server (prod host for dt-mail)
 
-Status: **Planned** — nothing of dt-mail is on the server yet; install steps are in B.4 (TASK-003b). Section A is the Owner's shared-server guide
+Status: **Live** — dt-mail prod runs on this server since 2026-11-27 (first deploy `1f65221`, TASK-003b). Section A is the Owner's shared-server guide
 (received 2026-11-25), kept here because git is the source of truth. Section B is what dt-mail takes on the server.
 Update section B in the same PR as every server change. **Read all of it before giving the Owner any server command.**
 
@@ -120,7 +120,7 @@ line of every block detects the wrong machine (a run on the Owner's Mac on 2026-
 | Item | Value |
 |---|---|
 | Environment on this server | `prod` only. There is no deployed dev (ADR-019). |
-| Domain | `dtmail.davidtacer.com` → A `178.105.246.70` (Owner, 2026-11-25). Cloudflare proxy **off** (DNS only), see B.3. |
+| Domain | `https://dtmail.davidtacer.com` (live 2026-11-27) → A `178.105.246.70` (Owner, 2026-11-25). Cloudflare proxy **off** (DNS only), see B.3. |
 | Folder | `/opt/dt-mail` (`chmod 700`, owner root) |
 | Compose project | `name: dt-mail` → resources prefixed `dt-mail_` / `dt-mail-` |
 | Ports (host, `127.0.0.1` only) | web `3200`, api `3201` (free in step 0) |
@@ -182,6 +182,13 @@ Caddy proxies WebSocket upgrades without extra configuration (needed from TASK-0
 |---|---|---|---|
 | 2026-11-25 | DNS A record `dtmail` → `178.105.246.70`, Cloudflare proxy off | Owner | not needed (no server change) |
 | 2026-11-25 | Step 0 read-only inspection (B.0) | Owner | not needed (read-only) |
+| 2026-11-27 11:39 | B.4.1: `/opt/dt-mail` (700), `backups/` (700), `.env` (600) with a generated 64-hex `DT_PG_PASSWORD` | Owner | not needed (new files only) |
+| 2026-11-27 | B.4.2: `/opt/dt-mail/deploy-hook` and `backup.sh` (700); sha256 `411cb6de…8634f04` and `98219e04…f655d022a` equal to the repo; refusal test exit 1 | Owner | not needed (new files only) |
+| 2026-11-27 | B.4.3: one line appended to `/root/.ssh/authorized_keys` (3 → 4 lines), `command="/opt/dt-mail/deploy-hook",restrict` + key `dt-mail-prod-deploy`; Rendera's line still present; test from the Mac: refused, exit 1. Backup `authorized_keys.bak-<date>` | Owner | not needed (append only) |
+| 2026-11-27 11:42 | B.4.4: Caddy block for `dtmail.davidtacer.com` appended, `Valid configuration`, reloaded (not restarted). Backup `Caddyfile.bak-<date>`. The `not formatted … line 2` warning is about Rendera's existing block, left as is | Owner | `app.rendera.si` ok, db ok; `crm.rendera.si` 200; rendera containers up; push-server online |
+| 2026-11-27 | B.4.5: GitHub environment `prod` (branch `main`), secrets `PROD_SSH_HOST`, `PROD_SSH_PRIVATE_KEY`, `PROD_SSH_KNOWN_HOSTS`; host key fingerprint on the Mac equal to the server's ED25519 key | Owner | not needed (GitHub only) |
+| 2026-11-27 11:53 | B.4.6: branch `main` created from `dev`; *Deploy prod* started by hand (run 45994191598): images 1 m 43 s, deploy 46 s, `deploy-hook: 1f65221… deployed`, `smoke OK` at `https://dtmail.davidtacer.com` | Owner + CI | five `dt-mail-*` containers healthy next to rendera/twenty (all up) |
+| 2026-11-27 12:02 | B.4.7: root crontab line `15 3 * * * /opt/dt-mail/backup.sh …` appended (Rendera's 02:30 line unchanged); first backup `dtmail-20261127T120234Z.dump` 831 bytes. Backup `crontab.bak-<date>` | Owner | `app.rendera.si` ok, db ok |
 | 2026-11-25 | Hetzner Cloud Firewall `rendera-crm-web` attached to `rendera-crm`: inbound only TCP 22/80/443, UDP 443, ICMP (any IPv4/IPv6); outbound unrestricted. Closes Twenty's port 3000, which was reachable from the internet (HTTP 200) because Docker-published ports bypass the host firewall. Port 3333 was already closed. Rollback: detach the firewall in the Hetzner console. | Owner (agent wrote the steps) | from outside: 3000 and 3333 timeout; `app.rendera.si/api/health` ok, db ok; `crm.rendera.si` 200; `crm-push.rendera.si` 404 (answers) |
 
 ### B.4 Install steps (Owner runs them; each block only after he says "ok")
