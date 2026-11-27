@@ -25,10 +25,10 @@ export interface ClaimedJob {
 export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[]): Promise<ClaimedJob | null> {
   return db.transaction().execute(async (trx) => {
     await sql`select pg_advisory_xact_lock(hashtextextended('mail_jobs:claim', 0))`.execute(trx);
-    // Abandoned by a dead worker: back to the queue (its attempt counted).
+    // Abandoned by a dead worker (no heartbeat for the lease): back to the queue, or failed when its attempts are used.
     await trx
       .updateTable("mail_jobs")
-      .set({ state: "queued", updated_at: sql`now()` })
+      .set({ state: sql`case when attempts >= ${MAX_ATTEMPTS} then 'failed' else 'queued' end`, last_error_code: "lease_expired", updated_at: sql`now()` })
       .where("state", "=", "running")
       .where("updated_at", "<", sql<Date>`now() - make_interval(secs => ${RUNNING_LEASE_MS / 1000})`)
       .execute();
@@ -56,8 +56,35 @@ export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[
   });
 }
 
-export async function completeJob(db: Kysely<Database>, id: string): Promise<void> {
-  await db.updateTable("mail_jobs").set({ state: "done", last_error_code: null, updated_at: sql`now()` }).where("id", "=", id).execute();
+// Every update below names the claim (state running + the attempt number it was claimed with): a run whose lease
+// expired and that was claimed again cannot overwrite the newer run's outcome.
+export async function completeJob(db: Kysely<Database>, job: ClaimedJob): Promise<void> {
+  await db
+    .updateTable("mail_jobs")
+    .set({ state: "done", last_error_code: null, updated_at: sql`now()` })
+    .where("id", "=", job.id)
+    .where("state", "=", "running")
+    .where("attempts", "=", job.attempts)
+    .execute();
+}
+
+/** Keeps the claim alive while a long job runs (APPEND of a large draft). */
+export async function heartbeat(db: Kysely<Database>, job: ClaimedJob): Promise<void> {
+  await db.updateTable("mail_jobs").set({ updated_at: sql`now()` }).where("id", "=", job.id).where("state", "=", "running").where("attempts", "=", job.attempts).execute();
+}
+
+/**
+ * Puts the job back without counting the attempt (its mailbox is paused or unavailable, nothing was tried on the
+ * server): it runs again after `delayMs`, and as soon as the mailbox works, however long that takes.
+ */
+export async function deferJob(db: Kysely<Database>, job: ClaimedJob, code: string, delayMs: number): Promise<void> {
+  await db
+    .updateTable("mail_jobs")
+    .set({ state: "queued", attempts: sql<number>`attempts - 1`, last_error_code: code.slice(0, 100), run_after: sql<Date>`now() + make_interval(secs => ${delayMs / 1000})`, updated_at: sql`now()` })
+    .where("id", "=", job.id)
+    .where("state", "=", "running")
+    .where("attempts", "=", job.attempts)
+    .execute();
 }
 
 /** Retries with backoff until MAX_ATTEMPTS, then `failed`. `code` is a short code, never server text. */
@@ -72,6 +99,8 @@ export async function retryOrFail(db: Kysely<Database>, job: ClaimedJob, code: s
       updated_at: sql`now()`,
     })
     .where("id", "=", job.id)
+    .where("state", "=", "running")
+    .where("attempts", "=", job.attempts)
     .execute();
   return failed ? "failed" : "retry";
 }

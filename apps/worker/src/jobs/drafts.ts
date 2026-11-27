@@ -13,8 +13,24 @@ const MESSAGE_ID = /^[^\s<>@]+@[^\s<>@]+$/;
 
 export type DraftJobOutcome = "appended" | "removed" | "skipped";
 
-/** The mailbox's Drafts folder path: synced special-use folder, else the server's `\Drafts`, else `Drafts` (created). */
-export async function draftsFolder(db: Kysely<Database>, client: ImapFlow, mailboxId: string): Promise<string> {
+/** A failed IMAP command whose result imapflow reports as `false` instead of rejecting. Retried. */
+export class ImapRefusedError extends Error {
+  override name = "ImapRefusedError";
+}
+
+/** The message is larger than the job sends (memory, typical server APPEND limits). Permanent. */
+export class DraftTooLargeError extends Error {
+  override name = "DraftTooLargeError";
+}
+
+/** Raw message cap for APPEND (also lower when the server announces APPENDLIMIT). */
+export const MAX_DRAFT_BYTES = 30 * 1024 * 1024;
+
+/**
+ * The mailbox's Drafts folder path: synced special-use folder, else the server's `\Drafts`, else a folder named
+ * `Drafts`; created only when `create` (an append), never for a remove.
+ */
+export async function draftsFolder(db: Kysely<Database>, client: ImapFlow, mailboxId: string, create: boolean): Promise<string | null> {
   const known = await db
     .selectFrom("folders")
     .select("path")
@@ -25,23 +41,52 @@ export async function draftsFolder(db: Kysely<Database>, client: ImapFlow, mailb
     .orderBy("path")
     .executeTakeFirst();
   if (known) return known.path;
+  return findDraftsFolder(client, create);
+}
+
+/** The server side of `draftsFolder` (unit-tested with a fake client). */
+export async function findDraftsFolder(client: Pick<ImapFlow, "list" | "mailboxCreate" | "mailboxSubscribe">, create: boolean): Promise<string | null> {
   const list = await client.list();
   const special = list.find((f) => f.specialUse === "\\Drafts");
   if (special) return special.path;
-  const named = list.find((f) => f.path.toLowerCase() === "drafts");
+  const named = list.find((f) => f.name.toLowerCase() === "drafts" && !f.flags.has("\\Noselect"));
   if (named) return named.path;
-  await client.mailboxCreate("Drafts");
-  return "Drafts";
+  if (!create) return null;
+  // The server may add its namespace prefix: use the path it reports.
+  const made = await client.mailboxCreate("Drafts");
+  await client.mailboxSubscribe(made.path).catch(() => undefined);
+  return made.path;
 }
 
-/** UIDs of every copy of the draft in the selected folder. */
+/**
+ * UIDs of every copy of the draft in the selected folder: SEARCH narrows (it matches substrings, case-insensitively,
+ * maybe from an index), then the header of each candidate is fetched and must equal the draft id exactly, and the
+ * message must carry `\Draft`. A refused command throws (never "no copies").
+ */
 async function copiesOf(client: ImapFlow, draftId: string): Promise<number[]> {
-  const found = await client.search({ header: { [DRAFT_HEADER]: draftId } }, { uid: true });
-  return Array.isArray(found) ? found : [];
+  const found = await client.search({ header: { [DRAFT_HEADER]: draftId }, draft: true }, { uid: true, strict: true });
+  if (found === false || found === undefined || !Array.isArray(found)) throw new ImapRefusedError("search refused");
+  if (found.length === 0) return [];
+  const exact: number[] = [];
+  for await (const m of client.fetch(found.map(String).join(","), { uid: true, flags: true, headers: [DRAFT_HEADER] }, { uid: true })) {
+    const value = /^x-dt-draft-id:\s*(.*?)\s*$/im.exec(m.headers?.toString("latin1").replace(/\r?\n[ \t]+/g, " ") ?? "")?.[1];
+    if (value === draftId && m.flags?.has("\\Draft")) exact.push(m.uid);
+  }
+  return exact;
 }
 
+/**
+ * Deletes exactly these UIDs. With UIDPLUS: `UID EXPUNGE` of them. Without it a plain EXPUNGE would also remove every
+ * other `\Deleted` message the user left in the folder (DEVELOPMENT-RULES §17), so the copies are only flagged
+ * `\Deleted` and the user's client expunges them.
+ */
 async function deleteUids(client: ImapFlow, uids: number[]): Promise<void> {
-  if (uids.length) await client.messageDelete(uids.map(String).join(","), { uid: true });
+  if (!uids.length) return;
+  const range = uids.map(String).join(",");
+  const ok = client.capabilities.has("UIDPLUS")
+    ? await client.messageDelete(range, { uid: true })
+    : await client.messageFlagsAdd(range, ["\\Deleted"], { uid: true });
+  if (!ok) throw new ImapRefusedError("delete refused");
 }
 
 /** The draft's MIME, as the user's own copy (Bcc kept), with threading headers of the replied message. */
@@ -117,8 +162,9 @@ export async function runDraftJob(db: Kysely<Database>, client: ImapFlow, accoun
   const draftId = typeof job.payload.draftId === "string" ? job.payload.draftId : null;
   if (!draftId) return "skipped";
   const live = draft && !draft.deleted_at && draft.mailbox_id === account.mailboxId;
-  const folder = await draftsFolder(db, client, account.mailboxId);
+  const folder = await draftsFolder(db, client, account.mailboxId, live === true && job.kind === "draft.append");
   if (!live) {
+    if (!folder) return "removed"; // no Drafts folder: nothing to remove
     // `draft.append` for a draft that has since moved or been deleted, or a `draft.remove`: clear this mailbox.
     const lock = await client.getMailboxLock(folder);
     try {
@@ -128,16 +174,19 @@ export async function runDraftJob(db: Kysely<Database>, client: ImapFlow, accoun
     }
     return "removed";
   }
-  if (job.kind !== "draft.append") return "skipped"; // a remove for a draft that is live here again: the append wins
+  if (job.kind !== "draft.append" || !folder) return "skipped"; // a remove for a draft that is live here again: the append wins
   const raw = await draftMime(db, draft);
+  const limit = client.capabilities.get("APPENDLIMIT");
+  if (raw.length > Math.min(MAX_DRAFT_BYTES, typeof limit === "number" && limit > 0 ? limit : Infinity)) throw new DraftTooLargeError("draft too large");
   const appended = await client.append(folder, raw, ["\\Draft", "\\Seen"]);
   const newUid = appended && typeof appended === "object" && typeof appended.uid === "number" ? appended.uid : null;
   const lock = await client.getMailboxLock(folder);
   try {
     const uids = await copiesOf(client, draftId);
-    // Without UIDPLUS the new copy has the highest UID among them (UIDs only grow).
+    // Without UIDPLUS the new copy has the highest UID among them (UIDs only grow). Only *older* copies go: if the
+    // same job ever ran twice at once, neither run can delete the other's newer copy.
     const keep = newUid ?? (uids.length ? Math.max(...uids) : null);
-    await deleteUids(client, uids.filter((u) => u !== keep));
+    if (keep !== null) await deleteUids(client, uids.filter((u) => u < keep));
   } finally {
     lock.release();
   }

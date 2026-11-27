@@ -13,7 +13,8 @@ export interface MailJobInput {
   payload: Record<string, unknown>;
   /**
    * Debounce key: while a job with the same key is queued (not yet running) for the mailbox, the new one is merged
-   * into it (payload replaced, `run_after` kept). A running job does not block a new queued one.
+   * into it (kind and payload replaced, attempts reset, the earlier `run_after` kept). A running job does not block a
+   * new queued one.
    */
   dedupeKey?: string;
   /** Earliest start (default now). */
@@ -39,7 +40,15 @@ export async function enqueueMailJob(db: Kysely<Database>, job: MailJobInput): P
         // Literal, not a parameter: Postgres infers the partial unique index from this predicate.
         .where("state", "=", sql.lit("queued"))
         .where("dedupe_key", "is not", null)
-        .doUpdateSet({ kind: (eb) => eb.ref("excluded.kind"), payload: (eb) => eb.ref("excluded.payload"), updated_at: sql`now()` }),
+        // The merged job is new work: its retry state starts over, and it runs no later than the new job would.
+        .doUpdateSet({
+          kind: (eb) => eb.ref("excluded.kind"),
+          payload: (eb) => eb.ref("excluded.payload"),
+          attempts: 0,
+          last_error_code: null,
+          run_after: sql`least(mail_jobs.run_after, excluded.run_after)`,
+          updated_at: sql`now()`,
+        }),
     )
     .returning("id")
     .executeTakeFirstOrThrow();

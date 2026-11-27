@@ -31,6 +31,10 @@ const addrs = (list: AddrDto[]): MailAddressInput[] =>
 /** Draft HTML: at most this many tags (sanitize-html is quadratic on deep unclosed nesting) and stored characters. */
 export const MAX_HTML_TAGS = 30_000;
 export const MAX_HTML_STORED = 2_000_000;
+/** All attachments of one draft together (encoded, the message grows by about a third). */
+export const MAX_ATTACHMENTS_BYTES = 25 * 1024 * 1024;
+/** Autosave debounce: an append waits this long, and later saves merge into it (one IMAP upload per pause). */
+export const APPEND_DELAY_MS = 10_000;
 /** Live (not deleted) drafts per user. */
 export const MAX_DRAFTS = 500;
 
@@ -69,8 +73,10 @@ export class DraftsService {
     }
     const ids = [...new Set(input.attachmentIds)];
     if (ids.length) {
-      const found = await db.selectFrom("uploads").select("id").where("id", "in", ids).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
+      const found = await db.selectFrom("uploads").select(["id", "size"]).where("id", "in", ids).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
       if (found.length !== ids.length) throw invalid("attachmentIds", "unknown");
+      // The whole message must stay APPENDable and sendable (servers commonly cap at 25–50 MB).
+      if (found.reduce((sum, u) => sum + u.size, 0) > MAX_ATTACHMENTS_BYTES) throw invalid("attachmentIds", "too_large");
     }
     return ids;
   }
@@ -91,7 +97,7 @@ export class DraftsService {
   }
 
   private async queueAppend(trx: Transaction<Database>, p: Principal, row: { id: string; mailbox_id: string; version: number }): Promise<void> {
-    await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: row.mailbox_id, kind: DRAFT_APPEND, payload: { draftId: row.id, version: row.version }, dedupeKey: draftJobKey(row.id) });
+    await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: row.mailbox_id, kind: DRAFT_APPEND, payload: { draftId: row.id, version: row.version }, dedupeKey: draftJobKey(row.id), runAfter: new Date(Date.now() + APPEND_DELAY_MS) });
   }
 
   async get(p: Principal, id: string): Promise<DraftDto> {

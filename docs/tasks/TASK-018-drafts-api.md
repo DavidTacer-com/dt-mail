@@ -28,6 +28,17 @@ authorization for draft, mailbox, message and upload ids, validation (addresses,
 fields, the 5 MB JSON limit), uploads (name cleaning, too large, missing, two files, 401, quota). Unit: filename
 cleaning, sanitiser `keep` option.
 
+## Scope (018-2)
+- `@dt-mail/mime`: `buildMessage` (nodemailer MailComposer, no file/URL access, line breaks refused in every header
+  value, Bcc kept only for drafts), `draftMessageId`.
+- Worker `jobs/`: claim/complete/retry/defer over `mail_jobs`, heartbeat and lease, runner loop; `draft.append` /
+  `draft.remove` (exact copies only, older copies only, UIDPLUS-aware delete); `DbMailboxDirectory`; runner started by
+  `main.ts` when the worker has a database and the vault key.
+- Tests (018-2): unit — MIME round trip, Bcc, injection refused, Drafts folder discovery without one; integration
+  against Dovecot — append/update/remove, threading headers, mailbox move, one running job per mailbox, lease, retry
+  and failure, deferral of a paused mailbox, refused password pauses the mailbox, exact-copy matching, a newer copy
+  made meanwhile survives, merge resets retry state.
+
 ## Must not touch
 `apps/web`; stream B's sync code (the sanitiser file becomes a re-export only); secrets.
 

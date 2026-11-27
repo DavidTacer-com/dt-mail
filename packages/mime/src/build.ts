@@ -44,8 +44,13 @@ const LINE_BREAK = /[\r\n\u2028\u2029]/;
 const HEADER_NAME = /^X-[A-Za-z0-9-]{1,60}$/;
 const MESSAGE_ID = /^[^\s<>@]+@[^\s<>@]+$/;
 
+/** The input cannot be built into a message; retrying the same input never helps. */
+export class MimeBuildError extends Error {
+  override name = "MimeBuildError";
+}
+
 function assertSingleLine(field: string, value: string): void {
-  if (LINE_BREAK.test(value)) throw new TypeError(`${field} must be a single line`);
+  if (LINE_BREAK.test(value)) throw new MimeBuildError(`${field} must be a single line`);
 }
 
 function addressList(field: string, list: MimeAddress[]): { name: string; address: string }[] {
@@ -62,15 +67,15 @@ export function draftMessageId(draftId: string, version: number, fromAddress: st
   return `dt-draft.${draftId}.${version}@${domain}`;
 }
 
-/** The complete message as bytes (CRLF line ends). Throws TypeError on a header value with a line break. */
+/** The complete message as bytes (CRLF line ends). Throws MimeBuildError on a header value with a line break. */
 export async function buildMessage(input: MimeMessageInput): Promise<Buffer> {
   assertSingleLine("subject", input.subject);
-  if (!MESSAGE_ID.test(input.messageId)) throw new TypeError("messageId must be local@domain");
+  if (!MESSAGE_ID.test(input.messageId)) throw new MimeBuildError("messageId must be local@domain");
   const ids = [input.inReplyTo, ...(input.references ?? [])].filter((x): x is string => !!x);
-  for (const id of ids) if (!MESSAGE_ID.test(id)) throw new TypeError("message ids must be local@domain");
+  for (const id of ids) if (!MESSAGE_ID.test(id)) throw new MimeBuildError("message ids must be local@domain");
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(input.headers ?? {})) {
-    if (!HEADER_NAME.test(name)) throw new TypeError("extra header names must be X- tokens");
+    if (!HEADER_NAME.test(name)) throw new MimeBuildError("extra header names must be X- tokens");
     assertSingleLine(name, value);
     headers[name] = value;
   }

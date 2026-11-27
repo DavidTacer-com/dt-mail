@@ -6,7 +6,8 @@ import { loadKeyRing, storeCredential, Vault } from "@dt-mail/vault";
 import { simpleParser } from "mailparser";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DbMailboxDirectory } from "../mailbox/db-directory.js";
-import { DRAFT_HEADER } from "./drafts.js";
+import { connectMailbox } from "../imap/connect.js";
+import { DRAFT_HEADER, runDraftJob } from "./drafts.js";
 import { claimNextJob, MAX_ATTEMPTS } from "./queue.js";
 import { DRAFT_KINDS, runNextJob } from "./runner.js";
 
@@ -74,7 +75,11 @@ async function draft(box: Box, over: Record<string, unknown> = {}): Promise<stri
 const queue = (box: Box, kind: "draft.append" | "draft.remove", draftId: string, extra: Record<string, unknown> = {}) =>
   enqueueMailJob(t.db, { tenantId: DEFAULT_TENANT_ID, mailboxId: box.mailboxId, kind, payload: { draftId, ...extra }, dedupeKey: `draft:${draftId}` });
 
+/** Jobs are queued with a debounce by the api; tests make them due at once. */
+const due = () => t.db.updateTable("mail_jobs").set({ run_after: sql`now()` }).where("state", "=", "queued").execute();
+
 async function drain(): Promise<number> {
+  await due();
   let n = 0;
   while (await runNextJob(deps())) n++;
   return n;
@@ -194,11 +199,9 @@ describe("draft jobs against Dovecot", () => {
     await drain();
     let [job] = await jobState(box);
     expect([job!.state, job!.attempts, job!.last_error_code]).toEqual(["queued", 1, "imap_network"]);
+    await due();
     expect(job!.run_after.getTime()).toBeGreaterThan(Date.now() + 20_000);
-    for (let i = 1; i < MAX_ATTEMPTS; i++) {
-      await t.db.updateTable("mail_jobs").set({ run_after: sql`now()` }).where("mailbox_id", "=", box.mailboxId).execute();
-      await drain();
-    }
+    for (let i = 1; i < MAX_ATTEMPTS; i++) await drain();
     [job] = await jobState(box);
     expect([job!.state, job!.attempts]).toEqual(["failed", MAX_ATTEMPTS]);
 
@@ -207,6 +210,94 @@ describe("draft jobs against Dovecot", () => {
     await queue(paused, "draft.append", await draft(paused), { version: 1 });
     await drain();
     const [p] = await jobState(paused);
-    expect([p!.state, p!.last_error_code]).toEqual(["queued", "mailbox_unavailable"]);
+    // Deferred without counting an attempt: it runs once a sign-in reactivates the mailbox.
+    expect([p!.state, p!.attempts, p!.last_error_code]).toEqual(["queued", 0, "mailbox_unavailable"]);
+    expect(p!.run_after.getTime()).toBeGreaterThan(Date.now() + 4 * 60_000);
+    await t.db.updateTable("mailboxes").set({ status: "active" }).where("id", "=", paused.mailboxId).execute();
+    await drain();
+    expect((await jobState(paused)).map((j) => j.state)).toEqual(["done"]);
+  });
+
+  it("a refused password pauses the mailbox instead of logging in again on every retry", async () => {
+    const box = await mailbox();
+    const wrong = await storeCredential(t.db, vault, { tenantId: DEFAULT_TENANT_ID, userId: box.userId, purpose: "mailbox_password", secret: "wrong-password" });
+    await t.db.updateTable("mailboxes").set({ credential_id: wrong }).where("id", "=", box.mailboxId).execute();
+    await queue(box, "draft.append", await draft(box), { version: 1 });
+    await drain();
+    const [j] = await jobState(box);
+    expect([j!.state, j!.attempts, j!.last_error_code]).toEqual(["queued", 0, "imap_auth"]);
+    expect((await t.db.selectFrom("mailboxes").select("status").where("id", "=", box.mailboxId).executeTakeFirstOrThrow()).status).toBe("auth_failed");
+  });
+
+  it("only exact copies are deleted: a forged list header, a copy without \\Draft and other folders stay", async () => {
+    const box = await mailbox();
+    const id = await draft(box);
+    await queue(box, "draft.append", id, { version: 1 });
+    await drain();
+    const client = await connectImap(box.imapUser);
+    const forged = (h: string) => `From: x@${FIXTURE_DOMAIN}\r\nSubject: kept\r\n${DRAFT_HEADER}: ${h}\r\n\r\nsynthetic\r\n`;
+    try {
+      const folder = (await client.list()).find((f) => f.specialUse === "\\Drafts" || f.path === "Drafts")!.path;
+      await client.append(folder, forged(`${id}, 00000000-0000-4000-8000-000000000000`), ["\\Draft"]);
+      await client.append(folder, forged(id), []); // exact header, no \Draft
+      await client.append(folder, forged(id.toUpperCase()), ["\\Draft"]); // other case
+      await client.append("INBOX", forged(id), ["\\Draft"]);
+    } finally {
+      await client.logout();
+    }
+    await t.db.updateTable("drafts").set({ deleted_at: sql`now()` }).where("id", "=", id).execute();
+    await queue(box, "draft.remove", id, { mailboxId: box.mailboxId });
+    await drain();
+    const check = await connectImap(box.imapUser);
+    try {
+      const folder = (await check.list()).find((f) => f.specialUse === "\\Drafts" || f.path === "Drafts")!.path;
+      await check.mailboxOpen(folder);
+      const left = await check.search({ subject: "kept" }, { uid: true });
+      expect(left).toHaveLength(3);
+      expect(await check.search({ subject: "Draft one" }, { uid: true })).toEqual([]); // our copy went
+      await check.mailboxOpen("INBOX");
+      expect(await check.search({ subject: "kept" }, { uid: true })).toHaveLength(1);
+    } finally {
+      await check.logout();
+    }
+  });
+
+  it("an append deletes only older copies: a newer copy made meanwhile (the same job running twice) stays", async () => {
+    const box = await mailbox();
+    const id = await draft(box);
+    const account = await new DbMailboxDirectory(t.db, vault).get(box.mailboxId);
+    const client = await connectMailbox(account);
+    const other = await connectImap(box.imapUser);
+    // Right after our APPEND, a second run's APPEND lands (higher UID): ours must not delete it.
+    const append = client.append.bind(client);
+    client.append = (async (...args: Parameters<typeof append>) => {
+      const res = await append(...args);
+      await other.append(args[0], `From: x@${FIXTURE_DOMAIN}\r\nSubject: newer run\r\n${DRAFT_HEADER}: ${id}\r\n\r\nsynthetic\r\n`, ["\\Draft"]);
+      return res;
+    }) as typeof client.append;
+    try {
+      await runDraftJob(t.db, client, account, { kind: "draft.append", payload: { draftId: id } });
+    } finally {
+      await client.logout();
+      await other.logout();
+    }
+    expect((await copies(box, id)).map((c) => c.mail.subject).sort()).toEqual(["Draft one", "newer run"]);
+    await queue(box, "draft.append", id, { version: 1 });
+    await drain();
+    expect((await copies(box, id)).map((c) => c.mail.subject)).toEqual(["Draft one"]); // the next append keeps only its own
+  });
+
+  it("a merge resets retry state; an expired lease with no attempts left fails", async () => {
+    const box = await mailbox();
+    const id = await draft(box);
+    await queue(box, "draft.append", id, { version: 1 });
+    await t.db.updateTable("mail_jobs").set({ attempts: 3, last_error_code: "imap_command", run_after: sql`now() + interval '4 minutes'` }).where("mailbox_id", "=", box.mailboxId).execute();
+    await enqueueMailJob(t.db, { tenantId: DEFAULT_TENANT_ID, mailboxId: box.mailboxId, kind: "draft.append", payload: { draftId: id, version: 2 }, dedupeKey: `draft:${id}`, runAfter: new Date(Date.now() + 10_000) });
+    const [j] = await jobState(box);
+    expect([j!.attempts, j!.last_error_code]).toEqual([0, null]);
+    expect(j!.run_after.getTime()).toBeLessThan(Date.now() + 60_000);
+    await t.db.updateTable("mail_jobs").set({ state: "running", attempts: MAX_ATTEMPTS, updated_at: sql`now() - interval '11 minutes'` }).where("mailbox_id", "=", box.mailboxId).execute();
+    expect(await claimNextJob(t.db, DRAFT_KINDS)).toBeNull();
+    expect((await jobState(box)).map((x) => [x.state, x.last_error_code])).toEqual([["failed", "lease_expired"]]);
   });
 });

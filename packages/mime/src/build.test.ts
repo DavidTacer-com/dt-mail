@@ -1,6 +1,6 @@
 import { simpleParser } from "mailparser";
 import { describe, expect, it } from "vitest";
-import { buildMessage, draftMessageId, type MimeMessageInput } from "./build.js";
+import { buildMessage, draftMessageId, MimeBuildError, type MimeMessageInput } from "./build.js";
 
 const base: MimeMessageInput = {
   from: { name: "Ana Novak", address: "ana@dt-mail.test" },
@@ -52,7 +52,7 @@ describe("buildMessage", () => {
       { ...base, headers: { "Bcc": "evil@x.test" } },
       { ...base, headers: { "X-Ok": "v\r\nBcc: evil@x.test" } },
     ]) {
-      await expect(buildMessage(bad)).rejects.toThrow(TypeError);
+      await expect(buildMessage(bad)).rejects.toThrow(MimeBuildError);
     }
   });
 

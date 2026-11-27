@@ -174,14 +174,42 @@ change, run by the worker. One table for every kind:
 |---|---|
 | `kind` | `draft.append`, `draft.remove` (TASK-018); stream B adds its kinds (`flags.*`, `move`, `delete` …) |
 | `payload` | jsonb, kind-specific (`{ draftId, version }`, `{ draftId, mailboxId }`); never mail content or addresses |
-| `dedupe_key` | debounce: at most one **queued** job per `(mailbox_id, dedupe_key)`; a new one merges into it (kind and payload replaced), a **running** one never blocks the next |
+| `dedupe_key` | debounce: at most one **queued** job per `(mailbox_id, dedupe_key)`; a new one merges into it (kind and payload replaced, attempts reset, the earlier `run_after` kept), a **running** one never blocks the next |
 | `state` | `queued` → `running` → `done` / `failed`; `attempts`, `run_after` (backoff), `last_error_code` (a code, never server text) |
-Writers: `enqueueMailJob(trx, { tenantId, mailboxId, kind, payload, dedupeKey? })` from `@dt-mail/db`. Consumer rules
-(the worker loop, TASK-018-2): claim due jobs with `for update skip locked`, at most one running job per mailbox, the
-handler reads the current data (e.g. the latest draft version) rather than trusting the payload alone. Drafts:
-`draft.append` replaces every copy with the same `X-DT-Draft-Id` in the mailbox's Drafts folder (so an append merged
-over a queued remove is still correct); `draft.remove` deletes the copies in the job's mailbox unless the draft is
-live in that mailbox.
+Writers: `enqueueMailJob(trx, { tenantId, mailboxId, kind, payload, dedupeKey?, runAfter? })` from `@dt-mail/db`.
+
+Consumer (`apps/worker/src/jobs/`, TASK-018-2):
+- `claimNextJob`: one claim at a time per database (transaction advisory lock), oldest due job of the runner's kinds
+  whose mailbox has no running job; `attempts + 1`. A running job without a heartbeat for 10 minutes is queued again
+  (or failed when its attempts are used, `lease_expired`). The handler heartbeats every minute.
+- Every later update names the claim (`state = running` and the claimed `attempts`): a run whose lease expired cannot
+  overwrite the newer run's outcome.
+- Outcomes: `completeJob`; `retryOrFail` (backoff 30 s, 1, 2, 4 min, `failed` after 5 attempts or at once for a
+  permanent error); `deferJob` (no attempt counted, again in 5 minutes) when the mailbox is paused, missing or its
+  credential unreadable. A refused password sets the mailbox `auth_failed` (as the sync does, ADR-012) and defers: no
+  login per retry; the next sign-in reactivates the mailbox and the job runs.
+- `last_error_code`: `mailbox_unavailable`, `credential_unavailable`, `imap_auth|network|tls|protocol`, `imap_command`,
+  `invalid_message`, `message_too_large`, `lease_expired`. Log lines: job id, kind, code, error class only.
+- `startMailJobRunner` (in `main.ts` when `PGHOST` and `DT_VAULT_KEYS_FILE` are set; the prod compose gives the worker
+  neither yet): drains due jobs, then waits 2 s; one pass at a time. One job and one IMAP connection at a time.
+- Mailboxes: `DbMailboxDirectory` (mailbox row, active server profile, password from the vault; only `active`
+  mailboxes).
+
+Drafts (`jobs/drafts.ts`):
+- `draft.append` (queued by the api 10 s after the first save of a pause, later saves merge): builds the current version
+  with `@dt-mail/mime` (Bcc kept: the user's own copy; In-Reply-To/References from the replied message; uploads as
+  attachments; Message-ID `dt-draft.<id>.<version>@<sender domain>`), refuses messages over 30 MB or the server's
+  APPENDLIMIT (`message_too_large`, permanent), APPENDs with `\Draft \Seen` and `X-DT-Draft-Id`, then deletes only
+  the **older** copies (lower UIDs) of that draft: a second run of the same job never deletes the other's newer copy.
+- `draft.remove`, or an append whose draft is deleted or now lives in another mailbox: deletes the copies in the job's
+  mailbox; never creates a Drafts folder.
+- Copies: SEARCH `HEADER X-DT-Draft-Id <id>` + `DRAFT` (strict), then each candidate's header is fetched and must equal
+  the id exactly, with `\Draft` set: a forged list value, a copy without `\Draft`, other folders are never touched.
+  A refused SEARCH/STORE/EXPUNGE throws (retried), never counts as "no copies".
+- Delete: `UID EXPUNGE` of exactly those UIDs with UIDPLUS; without it only `\Deleted` is set (a plain EXPUNGE would also
+  remove other `\Deleted` messages the user left there).
+- Folder: synced `drafts` special-use folder, else the server's `\Drafts`, else a selectable folder named `Drafts`, else
+  (append only) created at the path the server reports and subscribed.
 
 ## Change records (TASK-031-2)
 Every change a client can see becomes a record for `GET /api/v1/sync` (`changes`, ADR-013), written by
