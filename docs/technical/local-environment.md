@@ -93,6 +93,29 @@ http://localhost:3001/api/v1/auth/sign-in`, then `curl -b jar http://localhost:3
 `__Host-` cookie to `localhost` over http). Stop the worker with Ctrl-C (leases are released); a killed worker's
 mailboxes are taken over by the next worker after 60 s.
 
+## Stack E2E (TASK-032)
+`STACK_E2E_RESET=1 pnpm test:e2e:stack` runs the beta flows in a real browser against the whole local stack
+(`infra/local/stack-e2e.sh`). It starts from **empty volumes: the local dt-mail database and test mailboxes are wiped**
+(`pnpm env:reset`; a reseed gives the fixture mail new UIDs, and a cache left from an earlier run would let the browser
+act on messages the sync is still replacing). Without `STACK_E2E_RESET=1` it asks (y/N) on a terminal and refuses
+otherwise; it refuses a remote Docker engine (`DOCKER_HOST` or a docker context) and unsets `PG*` and `DT_TEST_*`, so it
+only ever touches this repository's local compose services. Then `env:up`, `env:seed`, `db:migrate`, `env:profile`,
+`pnpm build` (skip with `STACK_SKIP_BUILD=1` when every `dist` is current: the spec loads `@dt-mail/test-mail` and the
+servers from `dist`), and `apps/web/playwright.stack.config.ts`: Playwright starts the built api (:3001), the worker
+(health :3002), the standalone web server (:3100) and `apps/web/e2e-stack/proxy.mjs` (:3200), which gives them one
+origin like Caddy in prod (`/api/*` → api, Host kept). The browser uses `http://localhost:3200`: the api picks the
+tenant by host, and Chromium keeps the `Secure` `__Host-dt_session` cookie on `http://localhost`. Ports 3001, 3002,
+3100, 3200 must be free (stop a dev api or worker first). Extra arguments go to Playwright (`… test:e2e:stack -g reply`).
+Flows (`apps/web/e2e-stack/beta.spec.ts`, Chromium desktop, one worker; a test fails on any page or console error, an
+api answer ≥ 500 or a request to the remote image host): sign in as alice, the seeded threads listed; an HTML message
+appended by a second IMAP client is synced (listed after a reload: no live push before TASK-017), opens sandboxed with
+remote images blocked and its script inert; star and mark unread reach Dovecot (read back by a second client) and are
+put back; archive moves the message to Archive on Dovecot and undo by the server's token moves it back; a reply is sent, Mailpit receives it with `In-Reply-To`, the Sent copy appears; a send undone in the window
+never reaches Mailpit, and the reopened draft sent again does.
+Measured 2026-11-27 in a cloud session: 6 tests in about 80 s, about 92 s with the stack set-up (without the build).
+Not in CI: it needs the full build and every service for a minute of browser time on top of the `e2e` job and depends
+on the worker's timing (IDLE, lease, job ticks); run it before each release and after changes to sync, send or sign-in.
+
 ## Known differences from `mail.datavallis.com`
 
 - Not yet compared: the production server's post-login capabilities and connection limit are an open item in
