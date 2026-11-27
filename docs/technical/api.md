@@ -233,15 +233,23 @@ attachment that is not that user's) answers the same 404 `not_found`, so a token
 attachmentIds, attachments: [{ id, filename, mime, size }], createdAt, updatedAt }`.
 - Ownership: `mailboxId`, the reply/forward message and every upload must be the caller's, else 400
   `validation_failed` with `details: [{ field, issue: "unknown" }]`; another user's draft is 404.
-- Limits: ≤ 100 recipients per list (address checked, name without line breaks), subject ≤ 998 (line breaks become
-  spaces), HTML ≤ 2 000 000 and text ≤ 1 000 000 characters, ≤ 50 attachments; JSON bodies up to 5 MB (all routes).
-  Upload ≤ 25 MB (`details: [{ field: "file", issue: "too_large" }]`), one file, no other fields, filename without
-  path or control characters, type/subtype only; ≤ 250 MB stored per user (`issue: "quota"`).
+- Addresses: a plain `local@domain.tld` (Unicode allowed; no quoted local part, spaces, controls, quotes, commas,
+  angle brackets, semicolons, backslashes or brackets; a dot in the domain) — these values go into MIME headers.
+  Names: no CR/LF (400); other control characters and U+2028/2029 in names and the subject become spaces.
+- Limits: ≤ 100 recipients per list, subject ≤ 998, text ≤ 1 000 000 characters, ≤ 50 attachments, ≤ 500 live
+  drafts per user (`details: [{ field: "drafts", issue: "quota" }]`). HTML ≤ 2 000 000 characters in and stored (after
+  sanitising, which can grow it: `issue: "max_length"`), ≤ 30 000 tags (`issue: "too_complex"`; the sanitiser is
+  quadratic on deep unclosed nesting). JSON bodies up to 5 MB on `/api/v1/drafts` only; every other route keeps 100 KB.
+- Uploads: ≤ 25 MB (`details: [{ field: "file", issue: "too_large" }]`, also when the declared length is larger, before
+  the body is read), one file, no other fields; at most 2 uploads per user and 8 in all at once in a process (multer
+  buffers the file), beyond the queue 429; filename without path, control or bidi characters, raw UTF-8 names
+  re-decoded; type/subtype only; ≤ 250 MB stored per user (`issue: "quota"`). An `Idempotency-Key` on an upload does not
+  cover the file (the hash is taken before multer reads it): reuse a key only to retry the same file.
 - HTML is sanitised with the mail sanitiser (`@dt-mail/mail-html`, ADR-025) before it is stored; the user's own
   remote images stay in `src` (`remoteImages: "keep"`).
-- IMAP (ADR-002): every create/update queues `draft.append` and DELETE `draft.remove` in `mail_jobs`, in the same
-  transaction, key `draft:<id>` (a queued append is merged with the next write or replaced by the remove). Moving a
-  draft to another mailbox also queues `draft.remove` for the old one. The worker writes the Drafts folder (TASK-018-2).
+- IMAP (ADR-002): every create/update queues `draft.append` (`{ draftId, version }`) and DELETE `draft.remove`
+  (`{ draftId, mailboxId }`) in `mail_jobs`, in the same transaction, key `draft:<id>` (a queued job is merged with the
+  next one: kind and payload replaced). Moving a draft to another mailbox also queues `draft.remove` for the old one. The worker writes the Drafts folder (TASK-018-2).
 - Drafts are not yet in `changes`/`GET /sync`.
 
 ## Pagination

@@ -5,6 +5,12 @@ import { ArrayMaxSize, IsArray, IsEmail, IsInt, IsOptional, IsString, Matches, M
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const MAX_RECIPIENTS = 100;
 export const MAX_ATTACHMENTS = 50;
+/**
+ * A plain `local@domain.tld`: no quoted local part, no spaces, controls, quotes, commas, angle brackets, semicolons,
+ * backslashes or brackets (IsEmail accepts `"a\r\nBcc: x"@b.c`), a dot in the domain. Unicode is allowed (IDN, SMTPUTF8).
+ */
+// eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
+export const PLAIN_ADDRESS = /^[^\s\u0000-\u001f\u007f-\u009f"(),:;<>@[\\\]\u2028\u2029]+@[^\s\u0000-\u001f\u007f-\u009f"(),:;<>@[\\\]\u2028\u2029]+\.[^\s\u0000-\u001f\u007f-\u009f"(),:;<>@.[\\\]\u2028\u2029]{2,}$/u;
 
 export class AddrDto {
   @ApiProperty({ type: String, nullable: true, required: false, maxLength: 200 })
@@ -17,7 +23,8 @@ export class AddrDto {
   @ApiProperty({ type: String, format: "email", maxLength: 254 })
   @IsString()
   @MaxLength(254)
-  @IsEmail({ allow_display_name: false, allow_ip_domain: false, require_tld: false })
+  @IsEmail({ allow_display_name: false, allow_ip_domain: false, allow_utf8_local_part: true })
+  @Matches(PLAIN_ADDRESS)
   address!: string;
 }
 

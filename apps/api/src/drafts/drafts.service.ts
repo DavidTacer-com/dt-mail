@@ -18,8 +18,32 @@ export const draftJobKey = (id: string) => `draft:${id}`;
 const NOT_FOUND = () => new ApiException("not_found", "Draft not found");
 const invalid = (field: string, issue: string) => new ApiException("validation_failed", "Request validation failed", [{ field, issue }]);
 
+/** Control and line/paragraph separator characters become spaces: these values end up in MIME headers. */
+// eslint-disable-next-line no-control-regex -- control characters are exactly what is replaced
+export const headerSafe = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
+
 const addrs = (list: AddrDto[]): MailAddressInput[] =>
-  list.map((a) => ({ name: a.name?.trim() ? a.name.trim() : null, address: a.address.trim() }));
+  list.map((a) => {
+    const name = a.name ? headerSafe(a.name) : "";
+    return { name: name || null, address: a.address.trim() };
+  });
+
+/** Draft HTML: at most this many tags (sanitize-html is quadratic on deep unclosed nesting) and stored characters. */
+export const MAX_HTML_TAGS = 30_000;
+export const MAX_HTML_STORED = 2_000_000;
+/** Live (not deleted) drafts per user. */
+export const MAX_DRAFTS = 500;
+
+function cleanHtml(html: string): string {
+  if (!html) return "";
+  let tags = 0;
+  for (let i = html.indexOf("<"); i !== -1; i = html.indexOf("<", i + 1)) if (++tags > MAX_HTML_TAGS) throw invalid("html", "too_complex");
+  // The user's own content: remote images stay (the recipient's client decides), the rest is cleaned (ADR-025).
+  const clean = sanitizeMailHtml(html, { remoteImages: "keep" }).html;
+  // Escaping can make the output several times longer than the input (`&` → `&amp;`).
+  if (clean.length > MAX_HTML_STORED) throw invalid("html", "max_length");
+  return clean;
+}
 
 
 @Injectable()
@@ -59,9 +83,8 @@ export class DraftsService {
       to_addrs: JSON.stringify(addrs(input.to)),
       cc_addrs: JSON.stringify(addrs(input.cc)),
       bcc_addrs: JSON.stringify(addrs(input.bcc)),
-      subject: input.subject.replace(/[\r\n]+/g, " "),
-      // The user's own content: remote images stay (the recipient's client decides), the rest is cleaned (ADR-025).
-      html: input.html ? sanitizeMailHtml(input.html, { remoteImages: "keep" }).html : "",
+      subject: headerSafe(input.subject),
+      html: cleanHtml(input.html),
       text: input.text,
       attachment_ids: attachmentIds,
     };
@@ -80,6 +103,9 @@ export class DraftsService {
   async create(p: Principal, input: DraftInputDto): Promise<DraftDto> {
     const row = await this.db.transaction().execute(async (trx) => {
       const ids = await this.checkRefs(trx, p, input);
+      await sql`select pg_advisory_xact_lock(hashtextextended(${`drafts:${p.userId}`}, 0))`.execute(trx);
+      const live = await trx.selectFrom("drafts").select(sql<string>`count(*)`.as("n")).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("deleted_at", "is", null).executeTakeFirstOrThrow();
+      if (Number(live.n) >= MAX_DRAFTS) throw invalid("drafts", "quota");
       const created = await trx.insertInto("drafts").values({ tenant_id: p.tenantId, user_id: p.userId, ...this.fields(input, ids) }).returningAll().executeTakeFirstOrThrow();
       await this.queueAppend(trx, p, created);
       return created;
@@ -109,7 +135,7 @@ export class DraftsService {
         .executeTakeFirstOrThrow();
       // Moved to another mailbox: the copy in the old one's Drafts folder goes.
       if (current.mailbox_id !== updated.mailbox_id) {
-        await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: current.mailbox_id, kind: DRAFT_REMOVE, payload: { draftId: id }, dedupeKey: draftJobKey(id) });
+        await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: current.mailbox_id, kind: DRAFT_REMOVE, payload: { draftId: id, mailboxId: current.mailbox_id }, dedupeKey: draftJobKey(id) });
       }
       await this.queueAppend(trx, p, updated);
       return updated;
@@ -129,7 +155,7 @@ export class DraftsService {
         .returning(["id", "mailbox_id"])
         .executeTakeFirst();
       if (!row) throw NOT_FOUND();
-      await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: row.mailbox_id, kind: DRAFT_REMOVE, payload: { draftId: id }, dedupeKey: draftJobKey(id) });
+      await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: row.mailbox_id, kind: DRAFT_REMOVE, payload: { draftId: id, mailboxId: row.mailbox_id }, dedupeKey: draftJobKey(id) });
     });
   }
 

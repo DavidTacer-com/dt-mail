@@ -109,7 +109,10 @@ describe("drafts", () => {
     const d = await call(a.p, "POST", "drafts", input(a.mailbox));
     await t.t.db.updateTable("mail_jobs").set({ state: "done" }).where("mailbox_id", "=", a.mailbox).execute();
     await call(a.p, "PUT", `drafts/${d.body.id}`, { ...input(other), version: 1 });
-    expect((await jobs(a.mailbox)).map((j) => [j.kind, j.state])).toEqual([["draft.append", "done"], ["draft.remove", "queued"]]);
+    expect((await jobs(a.mailbox)).map((j) => [j.kind, j.state, j.payload])).toEqual([
+      ["draft.append", "done", { draftId: d.body.id, version: 1 }],
+      ["draft.remove", "queued", { draftId: d.body.id, mailboxId: a.mailbox }], // names its mailbox: the draft now lives elsewhere
+    ]);
     expect((await jobs(other)).map((j) => j.kind)).toEqual(["draft.append"]);
   });
 
@@ -138,6 +141,9 @@ describe("drafts", () => {
     const a = await user();
     for (const bad of [
       input(a.mailbox, { to: [{ address: "not an address" }] }),
+      input(a.mailbox, { to: [{ address: '"a\r\nBcc: x"@b.example' }] }), // review round 1: IsEmail alone accepts it
+      input(a.mailbox, { cc: [{ address: '"a,b<c>"@x.example' }] }),
+      input(a.mailbox, { bcc: [{ address: "a@localhost" }] }),
       input(a.mailbox, { to: [{ name: "x\r\nBcc: evil@x.example", address: "a@b.example" }] }),
       input(a.mailbox, { to: Array.from({ length: 101 }, (_, i) => ({ address: `r${i}@x.example` })) }),
       input(a.mailbox, { subject: "x".repeat(999) }),
@@ -148,12 +154,34 @@ describe("drafts", () => {
       const r = await call(a.p, "POST", "drafts", bad);
       expect(r.status, JSON.stringify(bad).slice(0, 80)).toBe(400);
     }
-    const crlf = await call(a.p, "POST", "drafts", input(a.mailbox, { subject: "a\r\nBcc: evil@x.example" }));
-    expect(crlf.body.subject).toBe("a Bcc: evil@x.example");
+    const crlf = await call(a.p, "POST", "drafts", input(a.mailbox, { subject: "a\r\nBcc: evil@x.example\u0000\u2028x", to: [{ name: "N\u0000\u2028\u0085M", address: "ä@ö.example" }] }));
+    expect([crlf.status, crlf.body.subject, crlf.body.to]).toEqual([201, "a Bcc: evil@x.example x", [{ name: "N M", address: "ä@ö.example" }]]);
+    // Tag count and stored length (escaping grows the output) are checked; both are 400, never a 500.
+    const deep = await call(a.p, "POST", "drafts", input(a.mailbox, { html: "<b>".repeat(30_001) }));
+    expect([deep.status, (deep.body.error as { details: Json[] }).details]).toEqual([400, [{ field: "html", issue: "too_complex" }]]);
+    const amp = await call(a.p, "POST", "drafts", input(a.mailbox, { html: "&".repeat(400_001) }));
+    expect([amp.status, (amp.body.error as { details: Json[] }).details]).toEqual([400, [{ field: "html", issue: "max_length" }]]);
     // 2 million characters of HTML fit (5 MB JSON limit); more is refused.
     const big = await call(a.p, "POST", "drafts", input(a.mailbox, { html: `<p>${"x".repeat(1_999_000)}</p>` }));
     expect(big.status).toBe(201);
     expect((await call(a.p, "POST", "drafts", input(a.mailbox, { html: "x".repeat(2_000_001) }))).status).toBe(400);
+    // Other routes keep the 100 KB limit, also the public sign-in.
+    // The parser runs before routing: an unknown path answers 404 with a small body, 400 (413 mapped) with a large one.
+    expect((await call(null, "POST", "no-such-route", { x: "x".repeat(50_000) })).status).toBe(404);
+    const large = await call(null, "POST", "no-such-route", { x: "x".repeat(200_000) });
+    expect([large.status, large.body.error]).toEqual([400, expect.objectContaining({ code: "validation_failed", message: "Malformed request" })]);
+    const signIn = await call(null, "POST", "auth/sign-in", { email: "a@b.example", password: "x".repeat(200_000) });
+    expect([signIn.status, (signIn.body.error as Json).details]).toEqual([400, undefined]); // refused by size, not by the DTO
+    expect((await call(null, "POST", "drafts", input(a.mailbox, { html: "x".repeat(500_000) }))).status).toBe(401);
+  });
+
+  it("at most 500 live drafts per user", async () => {
+    const a = await user();
+    const row = { tenant_id: DEFAULT_TENANT_ID, user_id: a.p.userId, mailbox_id: a.mailbox };
+    await t.t.db.insertInto("drafts").values(Array.from({ length: 499 }, () => row)).execute();
+    expect((await call(a.p, "POST", "drafts", input(a.mailbox))).status).toBe(201);
+    const over = await call(a.p, "POST", "drafts", input(a.mailbox));
+    expect([over.status, (over.body.error as { details: Json[] }).details]).toEqual([400, [{ field: "drafts", issue: "quota" }]]);
   });
 });
 
@@ -167,6 +195,8 @@ describe("POST /api/v1/uploads", () => {
 
     const tooBig = await upload(a.p, "big.bin", Buffer.alloc(MAX_UPLOAD_BYTES + 1));
     expect([tooBig.status, tooBig.body.error]).toEqual([400, expect.objectContaining({ code: "validation_failed", details: [{ field: "file", issue: "too_large" }] })]);
+    const declared = await upload(a.p, "huge.bin", Buffer.alloc(MAX_UPLOAD_BYTES + 128 * 1024));
+    expect([declared.status, declared.body.error]).toEqual([400, expect.objectContaining({ details: [{ field: "file", issue: "too_large" }] })]);
     const none = await fetch(`${t.url}/api/v1/uploads`, { method: "POST", headers: asPrincipal(a.p), body: new FormData() });
     expect(none.status).toBe(400);
     const two = new FormData();

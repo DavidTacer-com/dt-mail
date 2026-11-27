@@ -36,7 +36,8 @@ export async function enqueueMailJob(db: Kysely<Database>, job: MailJobInput): P
     .onConflict((oc) =>
       oc
         .columns(["mailbox_id", "dedupe_key"])
-        .where("state", "=", "queued")
+        // Literal, not a parameter: Postgres infers the partial unique index from this predicate.
+        .where("state", "=", sql.lit("queued"))
         .where("dedupe_key", "is not", null)
         .doUpdateSet({ kind: (eb) => eb.ref("excluded.kind"), payload: (eb) => eb.ref("excluded.payload"), updated_at: sql`now()` }),
     )

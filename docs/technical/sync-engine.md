@@ -172,12 +172,15 @@ change, run by the worker. One table for every kind:
 | Column | Meaning |
 |---|---|
 | `kind` | `draft.append`, `draft.remove` (TASK-018); stream B adds its kinds (`flags.*`, `move`, `delete` …) |
-| `payload` | jsonb, kind-specific (`{ draftId, version }`, `{ draftId }`); never mail content or addresses |
+| `payload` | jsonb, kind-specific (`{ draftId, version }`, `{ draftId, mailboxId }`); never mail content or addresses |
 | `dedupe_key` | debounce: at most one **queued** job per `(mailbox_id, dedupe_key)`; a new one merges into it (kind and payload replaced), a **running** one never blocks the next |
 | `state` | `queued` → `running` → `done` / `failed`; `attempts`, `run_after` (backoff), `last_error_code` (a code, never server text) |
 Writers: `enqueueMailJob(trx, { tenantId, mailboxId, kind, payload, dedupeKey? })` from `@dt-mail/db`. Consumer rules
 (the worker loop, TASK-018-2): claim due jobs with `for update skip locked`, at most one running job per mailbox, the
-handler reads the current data (e.g. the latest draft version) rather than trusting the payload alone.
+handler reads the current data (e.g. the latest draft version) rather than trusting the payload alone. Drafts:
+`draft.append` replaces every copy with the same `X-DT-Draft-Id` in the mailbox's Drafts folder (so an append merged
+over a queued remove is still correct); `draft.remove` deletes the copies in the job's mailbox unless the draft is
+live in that mailbox.
 
 ## Next for stream B (open items, as of TASK-011)
 - **Change records** (`recordChange`, `packages/db/src/changes.ts`): not written by the worker yet. `mailboxes.user_id`
