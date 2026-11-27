@@ -21,6 +21,7 @@
     "env:reset": "docker compose down -v",
     "env:seed": "pnpm --filter @dt-mail/test-mail run seed",
     "env:list": "pnpm --filter @dt-mail/test-mail run list-folder",
+    "env:profile": "docker compose exec -T postgres psql -q -U dtmail -d dtmail -v ON_ERROR_STOP=1 < infra/local/dev-profile.sql",
     "db:migrate": "PGHOST=${PGHOST:-127.0.0.1} PGPORT=${PGPORT:-5432} PGUSER=${PGUSER:-dtmail} PGDATABASE=${PGDATABASE:-dtmail} PGPASSWORD=${PGPASSWORD:-${DT_LOCAL_PG_PASSWORD:-dtmail-local}} pnpm --filter @dt-mail/db run db latest",
     "db:down": "PGHOST=${PGHOST:-127.0.0.1} PGPORT=${PGPORT:-5432} PGUSER=${PGUSER:-dtmail} PGDATABASE=${PGDATABASE:-dtmail} PGPASSWORD=${PGPASSWORD:-${DT_LOCAL_PG_PASSWORD:-dtmail-local}} pnpm --filter @dt-mail/db run db down",
     "db:status": "PGHOST=${PGHOST:-127.0.0.1} PGPORT=${PGPORT:-5432} PGUSER=${PGUSER:-dtmail} PGDATABASE=${PGDATABASE:-dtmail} PGPASSWORD=${PGPASSWORD:-${DT_LOCAL_PG_PASSWORD:-dtmail-local}} pnpm --filter @dt-mail/db run db status"

@@ -26,9 +26,15 @@ deletes, moves) appears within seconds; a worker that dies hands its mailboxes t
 - Change records through the existing writers.
 
 ### 2. Running the engine (TASK-012-2)
-Specified in that PR: mailbox ownership with heartbeat and takeover, scheduling of folder discovery / initial /
-incremental / body runs, IDLE on INBOX and polling of other folders, the database-backed `MailboxDirectory`, lazy body
-requests, a size/time budget for received HTML before sanitising, the local-stack recipe for stream C.
+- Migration `0016_mailbox_leases`; `runner/lease.ts` (acquire, renew, release; 60 s lease, 20 s tick); ADR-029.
+- `runner/sync-runner.ts`: per owned mailbox a loop — discovery (every 10 min), initial pass, incremental pass (on IDLE
+  events and every 2 min), eager bodies; requested bodies every 3 s; IDLE on INBOX on a second connection; backoff;
+  a refused password → `auth_failed` + lease released; `withMailbox` shared with the mail job runner, which claims jobs
+  of owned mailboxes only.
+- `main.ts` starts both runners with `DbMailboxDirectory`; prod compose gives the worker `PG*` (+ the existing vault
+  mount); `DT_SYNC=off` keeps only the job runner.
+- Received HTML cut before its 30 001st tag before sanitising (`MAX_HTML_TAGS`).
+- `docs/technical/local-environment.md` §Web against the local api + `pnpm env:profile`.
 
 ## Decisions already made (do not re-decide)
 - IMAP is the source of truth (ADR-002); EXAMINE only in sync; no new dependencies in part 1.
@@ -44,7 +50,7 @@ requests, a size/time budget for received HTML before sanitising, the local-stac
 `docs/HANDOFF.md`, `docs/tasks/README.md`, `apps/web`, stream A's tables and endpoints, `infra/prod/**`.
 
 ## Allowed dependencies
-Part 1: none new.
+None new (both parts).
 
 ## Acceptance criteria
 - A change made by a second IMAP client is in the cache after the next pass (tests above, real output).

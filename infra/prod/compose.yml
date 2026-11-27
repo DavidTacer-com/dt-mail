@@ -68,8 +68,13 @@ services:
   worker:
     <<: *app
     image: ${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-worker:${DT_IMAGE_TAG:?set DT_IMAGE_TAG to the commit SHA}
-    # Gets its own env_file when it needs configuration; the vault keys for decrypting mailbox passwords (sync).
+    # Database and vault keys (decrypting mailbox passwords): the sync runner and the mail job runner start only with
+    # both (TASK-012-2, TASK-018-2). Same values as the api.
     environment:
+      PGHOST: postgres
+      PGUSER: dtmail
+      PGDATABASE: dtmail
+      PGPASSWORD: ${DT_PG_PASSWORD:?set DT_PG_PASSWORD in .env}
       DT_VAULT_KEYS_FILE: /run/dt-secrets/vault-keys
     volumes:
       - ./secrets:/run/dt-secrets:ro

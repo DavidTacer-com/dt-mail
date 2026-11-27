@@ -1,7 +1,7 @@
 import { rewriteMailImages } from "@dt-mail/core";
 import type { MessageStructureObject } from "imapflow";
 import { describe, expect, it } from "vitest";
-import { makeSnippet } from "./fetch.js";
+import { capTags, makeSnippet, MAX_HTML_TAGS } from "./fetch.js";
 import { sanitizeMailHtml } from "./sanitize.js";
 import { planBody } from "./structure.js";
 
@@ -167,5 +167,26 @@ describe("sanitised HTML through the API's image rewriter (@dt-mail/core rewrite
     expect(out).not.toMatch(/javascript:|forged/i);
     // The escaped text and attribute stay text: no new tag appeared.
     expect(out.match(/<img/g)).toHaveLength(6);
+  });
+});
+
+describe("received HTML budget (TASK-012-2)", () => {
+  it("capTags cuts before the tag over the limit; at the limit nothing is cut", () => {
+    expect(capTags("<a><b>x</b></a>", 4)).toBeNull();
+    expect(capTags("<a><b>x</b></a>", 3)).toBe("<a><b>x</b>");
+    expect(capTags("no tags", 0)).toBeNull();
+    expect(capTags("<i>", 0)).toBe("");
+  });
+
+  it("160 000 unclosed nested tags are cut to the budget and sanitised quickly", () => {
+    const hostile = "<b>".repeat(160_000) + "end";
+    const started = Date.now();
+    const capped = capTags(hostile, MAX_HTML_TAGS)!;
+    const { html } = sanitizeMailHtml(capped);
+    const ms = Date.now() - started;
+    expect(capped.length).toBe(MAX_HTML_TAGS * 3);
+    expect(html.startsWith("<b><b>")).toBe(true);
+    // Uncapped this takes ~10 s; the budget keeps one mail far below a body run's patience.
+    expect(ms).toBeLessThan(3000);
   });
 });

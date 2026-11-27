@@ -54,6 +54,7 @@ No S3 stand-in yet (ADR-016).
 | `pnpm env:seed` | Load fixture mail |
 | `pnpm env:list -- <user> [folder]` | Print count, UID, flags and subject of a folder |
 | `pnpm test:int` | Integration tests (`**/*.int.test.ts`, `vitest.int.config.ts`) |
+| `pnpm env:profile` | Server profile for `dt-mail.test` → the local Dovecot (`infra/local/dev-profile.sql`, idempotent) |
 | `pnpm env:down` / `pnpm env:reset` | Stop / stop and delete volumes |
 
 `pnpm test` excludes `*.int.test.ts`. Missing services make `pnpm test:int` fail with
@@ -61,6 +62,36 @@ No S3 stand-in yet (ADR-016).
 
 Overrides for tests (rarely needed): `DT_TEST_MAIL_HOST`, `DT_TEST_IMAP_PORT`, `DT_TEST_SUBMISSION_PORT`,
 `DT_TEST_MAILPIT_URL`.
+
+## Web against the local api (TASK-012-2)
+The whole stack on one machine: sign in as a fixture user, the worker syncs the local Dovecot, the web app shows it.
+Nothing here needs TLS: the profile uses plain IMAP on 1143, which the api and worker accept only outside
+`NODE_ENV=production`.
+```
+pnpm env:up && pnpm env:seed        # services + fixture mail (alice@dt-mail.test, bob@dt-mail.test)
+pnpm db:migrate && pnpm env:profile # schema + server profile for dt-mail.test
+pnpm build                          # the api and worker run from dist (api.md: never tsx)
+
+# shell 1 — api on :3001
+export PGHOST=127.0.0.1 PGUSER=dtmail PGDATABASE=dtmail PGPASSWORD=${DT_LOCAL_PG_PASSWORD:-dtmail-local}
+export DT_VAULT_KEYS_FILE=$PWD/infra/local/vault/vault-keys
+(cd apps/api && node dist/main.js)
+
+# shell 2 — worker (sync runner + mail job runner), same exports
+(cd apps/worker && node dist/main.js)
+
+# shell 3 — web on :3000, /api/v1 forwarded to the api
+DT_API_ORIGIN=http://localhost:3001 pnpm --filter @dt-mail/web dev
+```
+Open `http://localhost:3000` and sign in as `alice@dt-mail.test` with the test password (`DT_TEST_MAIL_PASSWORD`,
+default `dtmail-local`). The first sign-in creates the user and mailbox; the worker takes the mailbox within ~20 s (lease
+tick), syncs folders, envelopes and bodies, and keeps INBOX in IDLE. A change from a second client (`pnpm env:list`,
+Thunderbird on `localhost:1143`, or a script) shows up within about a second. Measured in this recipe: sign-in →
+`GET /api/v1/threads` lists alice's 5 inbox threads; an APPEND by a second IMAP client is in the list **700 ms** later.
+Without a browser: `curl -c jar -H 'Content-Type: application/json' -d '{"email":"alice@dt-mail.test","password":"dtmail-local"}'
+http://localhost:3001/api/v1/auth/sign-in`, then `curl -b jar http://localhost:3001/api/v1/threads` (curl sends the
+`__Host-` cookie to `localhost` over http). Stop the worker with Ctrl-C (leases are released); a killed worker's
+mailboxes are taken over by the next worker after 60 s.
 
 ## Known differences from `mail.datavallis.com`
 

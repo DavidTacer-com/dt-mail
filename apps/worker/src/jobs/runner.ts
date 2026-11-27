@@ -19,13 +19,19 @@ export interface RunnerDeps {
   db: Kysely<Database>;
   directory: MailboxDirectory;
   log: Log;
+  /**
+   * With the sync runner (TASK-012-2): only jobs of the mailboxes this process owns, each run under the same per-mailbox
+   * lock as the sync, so a job and a sync pass never work on one mailbox at the same time.
+   */
+  scope?: { owned(): string[]; withMailbox<T>(mailboxId: string, fn: () => Promise<T>): Promise<T> };
 }
 
 /** Runs one job; returns false when nothing was due. */
 export async function runNextJob(deps: RunnerDeps): Promise<boolean> {
-  const job = await claimNextJob(deps.db, DRAFT_KINDS);
+  const job = await claimNextJob(deps.db, DRAFT_KINDS, deps.scope?.owned());
   if (!job) return false;
-  await runClaimed(deps, job);
+  if (deps.scope) await deps.scope.withMailbox(job.mailboxId, () => runClaimed(deps, job));
+  else await runClaimed(deps, job);
   return true;
 }
 
