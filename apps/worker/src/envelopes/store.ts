@@ -74,12 +74,19 @@ export async function detachFolders(
   };
 }
 
-/** Deletes the messages of the mailbox that no longer have any location (their folder was purged or reset); their ids. */
-export async function deleteOrphanMessages(trx: Kysely<Database>, mailbox: MailboxRef): Promise<string[]> {
-  const rows = await trx
+/**
+ * Deletes the messages of the mailbox that no longer have any location (their folder was purged or reset, or they were
+ * expunged); their ids. `candidates` limits the check to those messages (an expunge of one message must not scan the
+ * whole mailbox).
+ */
+export async function deleteOrphanMessages(trx: Kysely<Database>, mailbox: MailboxRef, candidates?: readonly string[]): Promise<string[]> {
+  if (candidates && !candidates.length) return [];
+  let q = trx
     .deleteFrom("messages")
     .where("tenant_id", "=", mailbox.tenantId)
-    .where("mailbox_id", "=", mailbox.mailboxId)
+    .where("mailbox_id", "=", mailbox.mailboxId);
+  if (candidates) q = q.where(sql<boolean>`id = any(${[...candidates]}::uuid[])`);
+  const rows = await q
     .where(({ not, exists, selectFrom }) =>
       not(exists(selectFrom("message_locations").select("uid").whereRef("message_locations.message_id", "=", "messages.id"))),
     )
@@ -330,6 +337,129 @@ export async function refreshDerivedFlags(trx: Kysely<Database>, messageIds: rea
       and (m.seen, m.flagged, m.answered, m.draft) is distinct from (agg.seen, agg.flagged, agg.answered, agg.draft)
     returning m.id`.execute(trx);
   return rows.rows.map((r) => r.id);
+}
+
+/** Location flags as the server reports them (FETCH FLAGS). */
+export interface FlagRow {
+  uid: number;
+  modseq: string | null;
+  seen: boolean;
+  flagged: boolean;
+  answered: boolean;
+  draft: boolean;
+  keywords: string[];
+}
+
+/**
+ * Incremental sync (TASK-012): applies flag changes to the folder's existing locations (unknown UIDs are ignored —
+ * new mail goes through `storeEnvelopeBatch`), recomputes derived flags and the affected threads and records the
+ * visible changes, in one transaction. Applies nothing when the folder's UIDVALIDITY moved. Returns the messages whose
+ * stored state changed.
+ */
+export async function applyFlagChanges(
+  db: Kysely<Database>,
+  mailbox: MailboxRef,
+  folder: { id: string; uidvalidity: string },
+  rows: readonly FlagRow[],
+): Promise<string[]> {
+  if (!rows.length) return [];
+  return db.transaction().execute(async (trx) => {
+    await lockMailboxShared(trx, mailbox.mailboxId);
+    await lockFolder(trx, folder.id);
+    await lockThreads(trx, mailbox.mailboxId);
+    const current = await trx.selectFrom("folders").select("uidvalidity").where("id", "=", folder.id).executeTakeFirst();
+    if (!current || current.uidvalidity !== folder.uidvalidity) throw new FolderChangedError("uidvalidity changed");
+    const sorted = [...new Map(rows.map((r) => [r.uid, r])).values()].sort((a, b) => a.uid - b.uid);
+    const changed = new Set<string>();
+    for (let i = 0; i < sorted.length; i += 2000) {
+      const part = sorted.slice(i, i + 2000);
+      const res = await sql<{ message_id: string }>`
+        update message_locations l set
+          modseq = v.modseq, seen = v.seen, flagged = v.flagged, answered = v.answered, draft = v.draft,
+          keywords = coalesce(v.keywords, '{}'), updated_at = now()
+        from (
+          select unnest(${part.map((r) => String(r.uid))}::bigint[]) as uid,
+                 unnest(${part.map((r) => r.modseq)}::bigint[]) as modseq,
+                 unnest(${part.map((r) => r.seen)}::boolean[]) as seen,
+                 unnest(${part.map((r) => r.flagged)}::boolean[]) as flagged,
+                 unnest(${part.map((r) => r.answered)}::boolean[]) as answered,
+                 unnest(${part.map((r) => r.draft)}::boolean[]) as draft,
+                 unnest(${part.map((r) => JSON.stringify(r.keywords))}::jsonb[]) as kw
+        ) v0, lateral (select v0.*, array(select jsonb_array_elements_text(v0.kw)) as keywords) v
+        where l.folder_id = ${folder.id} and l.uid = v.uid
+          and (l.seen, l.flagged, l.answered, l.draft, l.keywords) is distinct from (v.seen, v.flagged, v.answered, v.draft, v.keywords)
+        returning l.message_id`.execute(trx);
+      for (const r of res.rows) changed.add(r.message_id);
+    }
+    for (const id of await refreshDerivedFlags(trx, [...changed])) changed.add(id);
+    const visible = changed.size
+      ? (await trx.selectFrom("messages").select("id").where("mailbox_id", "=", mailbox.mailboxId).where("id", "in", [...changed]).where("thread_id", "is not", null).execute()).map((r) => r.id)
+      : [];
+    const refreshed = await refreshThreads(trx, mailbox, await threadsOf(trx, mailbox, visible));
+    await recordMailChanges(trx, mailbox, { messageUpserts: visible, threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted });
+    return [...changed];
+  });
+}
+
+/**
+ * Incremental sync (TASK-012): removes the locations of expunged UIDs of one folder, deletes messages left without a
+ * location, refreshes the others and their threads and records the visible changes, in one transaction under the
+ * exclusive mailbox lock (it removes locations, see lockMailboxShared). Applies nothing when UIDVALIDITY moved.
+ */
+export async function removeLocations(
+  db: Kysely<Database>,
+  mailbox: MailboxRef,
+  folder: { id: string; uidvalidity: string },
+  uids: readonly number[],
+): Promise<{ locations: number; messages: number }> {
+  if (!uids.length) return { locations: 0, messages: 0 };
+  return db.transaction().execute(async (trx) => {
+    await lockMailboxExclusive(trx, mailbox.mailboxId);
+    await lockFolder(trx, folder.id);
+    await lockThreads(trx, mailbox.mailboxId);
+    const current = await trx.selectFrom("folders").select("uidvalidity").where("id", "=", folder.id).executeTakeFirst();
+    if (!current || current.uidvalidity !== folder.uidvalidity) throw new FolderChangedError("uidvalidity changed");
+    const gone = await sql<{ message_id: string; thread_id: string | null }>`
+      delete from message_locations l using messages m
+      where l.folder_id = ${folder.id} and l.uid = any(${uids.map(String)}::bigint[]) and m.id = l.message_id
+      returning l.message_id, m.thread_id`.execute(trx);
+    const affected = [...new Set(gone.rows.map((r) => r.message_id))];
+    const visible = new Set(gone.rows.filter((r) => r.thread_id !== null).map((r) => r.message_id));
+    const threads = [...new Set(gone.rows.map((r) => r.thread_id).filter((x): x is string => x !== null))];
+    const deleted = new Set(await deleteOrphanMessages(trx, mailbox, affected));
+    const kept = affected.filter((id) => !deleted.has(id));
+    await refreshDerivedFlags(trx, kept);
+    const refreshed = await refreshThreads(trx, mailbox, threads);
+    await recordMailChanges(trx, mailbox, {
+      messageUpserts: kept.filter((id) => visible.has(id)),
+      messageDeletes: [...deleted].filter((id) => visible.has(id)),
+      threadUpserts: refreshed.upserted,
+      threadDeletes: refreshed.deleted,
+    });
+    return { locations: gone.rows.length, messages: deleted.size };
+  });
+}
+
+/**
+ * Moves a folder's sync state forward after a complete incremental pass: UIDNEXT and HIGHESTMODSEQ as the server
+ * reported them when the pass opened the folder (changes after that are seen next time). Never backwards; nothing when
+ * UIDVALIDITY moved.
+ */
+export async function advanceFolder(db: Kysely<Database>, folder: { id: string; uidvalidity: string }, snap: { uidnext: string; highestmodseq: string | null }): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    await lockFolder(trx, folder.id);
+    await trx
+      .updateTable("folders")
+      .set({
+        uidnext: sql<string>`greatest(coalesce(uidnext, 0), ${snap.uidnext}::bigint)`,
+        highestmodseq: snap.highestmodseq === null ? null : sql<string>`greatest(coalesce(highestmodseq, 0), ${snap.highestmodseq}::bigint)`,
+        last_synced_at: sql<Date>`now()`,
+        updated_at: sql<Date>`now()`,
+      })
+      .where("id", "=", folder.id)
+      .where("uidvalidity", "=", folder.uidvalidity)
+      .execute();
+  });
 }
 
 /** Marks the initial pass of a folder complete (the floor reached its oldest message). */

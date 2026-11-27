@@ -15,6 +15,7 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/envelopes/parse.ts` | `ENVELOPE_QUERY`, `envelopeRow(msg)`, `normalizeMessageId`, `parseReferences`, `hasAttachment`, `identityKey` |
 | `src/envelopes/store.ts` | `beginFolderPass`, `storeEnvelopeBatch`, `finishFolderPass`, `refreshDerivedFlags`, `deleteOrphanMessages`, `FolderChangedError` |
 | `src/envelopes/sync.ts` | `syncEnvelopes(deps, mailboxId, { batchSize?, onBatch? })` → `{ folders, batches, messages, locations, resets }` |
+| `src/envelopes/incremental.ts` | `syncFolderIncremental`, `syncMailboxIncremental` → `{ folders, failedFolders, resets, newMessages, flagChanges, expunged, threadingFailures, modes }` (TASK-012-1) |
 | `src/bodies/structure.ts` | `planBody(bodyStructure)`: which text parts to download, attachment metadata |
 | `src/bodies/sanitize.ts` | `sanitizeMailHtml(html)` → `{ html, remoteImages }` (sanitize-html, ADR-025) |
 | `src/bodies/fetch.ts` | `fetchBody(client, uid)`, `makeSnippet(text)`, `BodyGoneError` |
@@ -103,6 +104,29 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
 - Messages that lose their last location (folder purged by discovery, UIDVALIDITY reset) are deleted with it.
 - Not yet: new mail, flag changes and expunges after the initial pass (TASK-012). Change records: §Change records.
 - Measured locally: 10 000 INBOX messages in 20 batches, both runs of the resume test together ≈ 3 s.
+
+## Incremental sync (TASK-012-1, architecture §4.3)
+Runs on folders whose initial pass is complete (`initial_synced_at` set), Inbox first, each opened read-only:
+1. **UIDVALIDITY** differs from the stored one → `beginFolderPass` reset: every location of the folder dropped,
+   orphans deleted, threads refreshed, the initial pass runs again (`resets`).
+2. **New mail**: strict `UID SEARCH <stored UIDNEXT>:<UIDNEXT of this SELECT − 1>`, then batches through
+   `storeEnvelopeBatch` (same upserts as the initial pass, so a repeated batch stores nothing twice), threaded after
+   each batch. A message moved here from another folder keeps its row when that folder is processed later; when it is
+   processed first, the row is deleted with its last location and stored again (never two rows).
+3. **Flags** of messages known before the pass (`applyFlagChanges`, only changed locations are written, derived flags
+   and threads refreshed, change records): with CONDSTORE `UID FETCH 1:<known> (FLAGS) (CHANGEDSINCE <stored
+   HIGHESTMODSEQ>)`, skipped when HIGHESTMODSEQ did not move; without CONDSTORE a full FLAGS fetch in windows of 5000
+   UIDs.
+4. **Expunges** of known messages (`removeLocations`, exclusive mailbox lock, orphans deleted, threads refreshed): with
+   QRESYNC the `VANISHED (EARLIER)` UIDs the SELECT reports for the stored HIGHESTMODSEQ (`connectMailbox` enables
+   QRESYNC); without it a strict `UID SEARCH 1:<known>` diff against the stored UIDs. A failed or truncated SEARCH
+   fails the folder: it never looks like mass deletion.
+5. **Advance**: `advanceFolder` stores UIDNEXT and HIGHESTMODSEQ as reported when this pass opened the folder, never
+   backwards, only after every step committed. A crash anywhere repeats the pass; changes after the SELECT are seen
+   next time.
+Mode per folder in `modes`: `qresync` / `condstore` / `full` (a server without those extensions is simulated in tests by
+hiding the capability from our code). Measured locally, no-op pass over a 10 000-message INBOX: 90 ms with QRESYNC,
+457 ms in full-diff mode. Not yet scheduled (TASK-012-2).
 
 ## Bodies (TASK-010, ADR-011, ADR-025)
 - **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the
@@ -213,8 +237,9 @@ entity's repeats collapse to its last op (`recordChanges`), deletes after upsert
 - **TASK-031** (read endpoints, change records): built — `GET /api/v1/threads`, `GET /api/v1/threads/:id`,
   `GET /api/v1/messages/:id/body` (TASK-031-1, `api.md` §Threads and messages); change records above (TASK-031-2).
   Follow-up TASK-031-3: `messages.draft_id` from the `X-DT-Draft-Id` header (for TASK-018's drafts).
-- **TASK-012**: scheduling (BullMQ), mailbox owner lock, IDLE, CONDSTORE/QRESYNC, flag changes and expunges after the
-  initial pass, lazy body fetch requested by the API; batch BODYSTRUCTURE fetches (TASK-010 review note).
+- **TASK-012-2**: scheduling, mailbox owner lease, IDLE, the database-backed mailbox directory, lazy body runs, a
+  budget for received HTML before sanitising, the local-stack recipe; batch BODYSTRUCTURE fetches (TASK-010 review
+  note). The incremental pass itself is built (TASK-012-1).
 - **TASK-013**: write-back queue, plus the action endpoints `POST /threads/actions` and `POST /messages/actions`
   (`{ threadIds[1..500], action, folderId? }` → `{ items: ThreadSummary[] }`, `{ messageIds[1..500], action }` →
   `{ items: MessageMeta[] }`; the read DTOs and queries are in `apps/api/src/mail`).
@@ -251,7 +276,8 @@ user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17;
   concurrent runs, UIDVALIDITY reset, purge with orphan cleanup), `bodies/sync.int.test.ts` (14-message regression
   corpus, fixture mailbox, 90-day rule, vanished message, lazy fetch by id), `threads/assign.int.test.ts` (arrival
   orders, merge, subject fallback, mailbox isolation, aggregates, concurrency, the fixture conversation end to end),
-  `changes.int.test.ts` (records of an initial sync, a no-op run, a flag-changing batch and the same batch again, bodies,
+  `envelopes/incremental.int.test.ts` (each in QRESYNC, CONDSTORE and full mode: new mail, flags, keywords, expunge, move,
+  no-op; UIDVALIDITY reset; failing SEARCH; crash before advance), `changes.int.test.ts` (records of an initial sync, a no-op run, a flag-changing batch and the same batch again, bodies,
   failures and retries, unthreaded messages, UIDVALIDITY reset, merge, folders missing and purged). The 10k mailbox is loaded with `bulkImportInbox`
   (`packages/test-mail`, `doveadm import` in the container) in about a second. Each test uses a fresh Dovecot user
   (static passdb: any user on `dt-mail.test` logs in with the shared test password), so tests never see each other's
