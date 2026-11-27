@@ -146,6 +146,35 @@ export interface CredentialsTable {
   updated_at: Timestamp;
 }
 
+export type TlsMode = "implicit" | "starttls" | "none";
+export type MailServerStatus = "active" | "disabled";
+export type MailServerMatchKind = "domain" | "mx";
+
+export interface MailServersTable {
+  id: Generated<string>;
+  tenant_id: string;
+  name: string;
+  imap_host: string;
+  imap_port: number;
+  /** `implicit`: TLS from the first byte; `starttls`: upgrade required; `none`: local test servers only. */
+  imap_tls: TlsMode;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_tls: TlsMode;
+  status: Generated<MailServerStatus>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+export interface MailServerMatchesTable {
+  tenant_id: string;
+  /** `domain`: the address's domain; `mx`: a host its MX record points at. */
+  kind: MailServerMatchKind;
+  /** Lower-case ASCII host name (IDN as punycode). */
+  value: string;
+  mail_server_id: string;
+}
+
 export interface Database {
   tenants: TenantsTable;
   users: UsersTable;
@@ -155,6 +184,8 @@ export interface Database {
   changes: ChangesTable;
   folders: FoldersTable;
   credentials: CredentialsTable;
+  mail_servers: MailServersTable;
+  mail_server_matches: MailServerMatchesTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -236,7 +267,25 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "created_at",
     "updated_at",
   ],
+  mail_servers: [
+    "id",
+    "tenant_id",
+    "name",
+    "imap_host",
+    "imap_port",
+    "imap_tls",
+    "smtp_host",
+    "smtp_port",
+    "smtp_tls",
+    "status",
+    "created_at",
+    "updated_at",
+  ],
+  mail_server_matches: ["tenant_id", "kind", "value", "mail_server_id"],
 };
+
+/** Fixed id of the `mail.datavallis.com` profile inserted by `0006_mail_servers`. */
+export const DATAVALLIS_SERVER_ID = "00000000-0000-4000-8000-000000000101";
 
 /** Fixed id of the default tenant inserted by `0001_baseline`. */
 export const DEFAULT_TENANT_ID = "00000000-0000-4000-8000-000000000001";

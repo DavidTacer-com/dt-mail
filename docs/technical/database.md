@@ -1,7 +1,7 @@
 # Database — `packages/db` (TASK-004, ADR-020)
 
 Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46002728437: `dt-db: up 0001_baseline: Success`).
-`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005); not yet released.
+`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005), `0006_mail_servers`: Built (TASK-006); not yet released.
 
 ## Package layout (`@dt-mail/db`)
 | File | What |
@@ -79,6 +79,16 @@ passwords (DEVELOPMENT-RULES §17).
 | Columns | Rules |
 |---|---|
 | `id` (chosen by the vault before sealing), `tenant_id`, `user_id`, `purpose`, `key_version`, `wrapped_dek`, `nonce`, `ciphertext`, `created_at`, `updated_at` | purpose `mailbox_password`/`ai_api_key`; `wrapped_dek` exactly 60 bytes, `nonce` 12, `ciphertext` 17–4112 (secret 1–4096 bytes + 16-byte tag); `key_version` 1–99999 (index, for rotation); FK (`tenant_id`, `user_id`) → users, cascade (null = tenant-level secret); unique (`tenant_id`, `id`) for later composite FKs from `mailboxes`. Only sealed values: written and read through `@dt-mail/vault` (`vault.md`) |
+
+## Tables `mail_servers`, `mail_server_matches` (`0006_mail_servers`, TASK-006)
+| Table | Columns | Rules |
+|---|---|---|
+| `mail_servers` | `id`, `tenant_id`, `name`, `imap_host`, `imap_port`, `imap_tls`, `smtp_host`, `smtp_port`, `smtp_tls`, `status`, `created_at`, `updated_at` | hosts lower-case DNS names ≤ 253; ports 1–65535; TLS `implicit`/`starttls`/`none`; status `active`/`disabled`; unique (`tenant_id`, `name`) and (`tenant_id`, `id`) |
+| `mail_server_matches` | `tenant_id`, `kind` (`domain`/`mx`), `value`, `mail_server_id` | PK (`tenant_id`, `kind`, `value`): one profile per domain and per MX host; FK (`tenant_id`, `mail_server_id`) → `mail_servers`, cascade |
+
+Seed (Owner, 2026-11-27): `mail.datavallis.com` for the default tenant, id `00000000-0000-4000-8000-000000000101`
+(`DATAVALLIS_SERVER_ID`), IMAP `mail.datavallis.com:993` implicit TLS, SMTP `mail.datavallis.com:465` implicit TLS, one
+match `mx:mail.datavallis.com`, no domain list. Profiles hold no secret.
 
 Helpers: `recordChange(db, change)` appends a change and returns its `seq` (a string: pg returns bigint as text). Call
 it inside the transaction of the data change; given a plain `Kysely` it opens one. It first takes
