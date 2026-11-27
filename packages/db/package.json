@@ -12,6 +12,20 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
-  }
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "db": "tsx --conditions=@dt-mail/source src/cli.ts"
+  },
+  "dependencies": {
+    "kysely": "^0.29.9",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  },
+  "bin": {
+    "dt-db": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ]
 }

@@ -274,3 +274,42 @@ Decision:
 Consequences: No server cost or upkeep for dev. Nothing is exercised on a real server before prod, so the local
 production-compose run and the smoke check are mandatory for every release. Images are built on the merge to
 `main` (not re-tagged from a dev build).
+
+## ADR-020 — Database layer: Kysely + pg; migrations run as a compose one-shot service
+Date: 2026-11-27 · Status: Accepted (Owner: library choice; agent: how migrations run)
+
+Context: TASK-004 needs migration tooling and a typed query layer for `packages/db` ("SQL migrations + typed query
+layer", architecture §2). ADR-003 fixes PostgreSQL but no library. Options shown to the Owner: Kysely + `pg`,
+Drizzle ORM + drizzle-kit (no down migrations), node-pg-migrate + raw `pg` (no typed queries). The deploy hook is
+installed by hand on the shared server, so a change to it costs an Owner server step.
+Decision:
+- `kysely` (typed SQL query builder and its `Migrator`) with the `pg` driver. No ORM, no code generator; table types
+  are written by hand and checked against `information_schema` by an integration test.
+- Migrations are TypeScript files with `up` and `down`, registered by a static import map. Kysely runs pending
+  migrations in one transaction and holds a lock against concurrent runs.
+- Connection settings are the standard libpq variables (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`);
+  no connection URL.
+- Prod: compose service `migrate` from the api image of the deployed SHA runs `latest`; `api` and `worker` depend on
+  it with `service_completed_successfully`. The deploy hook stays unchanged. `down` is for local and CI only and
+  refuses under `NODE_ENV=production`; a bad migration on prod is fixed forward.
+Consequences: Two runtime dependencies. Schema and types are kept in step by a test, not by generation. A failed
+migration stops `up` before the app containers are replaced. Migrations must stay backward compatible with the
+previous release, because a rollback runs old code on the new schema.
+
+## ADR-021 — The deploy hook runs migrations before `up`
+Date: 2026-11-27 · Status: Accepted (agent, from a measured failure) · Supersedes: ADR-020 "The deploy hook stays
+unchanged"
+
+Context: ADR-020 relied on `depends_on: migrate: service_completed_successfully` inside `docker compose up` to keep
+the running version serving when a migration fails. The local prod-compose run of TASK-004 showed otherwise: `up`
+stopped and replaced api, web and worker first; with the failed `migrate` they stayed "Created" and nothing served.
+Decision:
+- `infra/prod/deploy-hook` runs `docker compose run --rm --no-deps -T migrate` after pulling and before `up`, when the compose
+  file of the deployed SHA has a `migrate` service. A failure writes `FAILED_SHA` and exits before anything is
+  replaced. Compose files without the service (rollback to a SHA before TASK-004) skip the step.
+- The `migrate` service and the `depends_on` conditions stay in `compose.yml` as a second guard: inside `up` the
+  second run prints `nothing to do`.
+- The Owner installs the new hook once (`docs/SERVER.md` §B.4.2 again). Until then the old hook still deploys
+  TASK-004 correctly when the migration succeeds; only a failing migration would cause an outage.
+Consequences: One Owner server step per hook change. Every deploy starts the api image one extra time (a few
+seconds).

@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-25 13:00 CET
+# Handoff — state as of 2026-11-27 13:30 CET
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -45,8 +45,9 @@ Quirk: run the prod compose locally only with `-p dt-mail-prodtest` (`docs/techn
 
 ## Repo / environments
 Repo: `DavidTacer-com/dt-mail`. Environments: `local` and `prod` (ADR-019). `dev` is the integration branch,
-not deployed; acceptance runs locally. Merge `dev → main` (Owner) deploys prod at `https://dtmail.davidtacer.com`
-on the shared Rendera server `178.105.246.70` (not deployed yet).
+not deployed; acceptance runs locally. **prod is live** at `https://dtmail.davidtacer.com` (since 2026-11-27) on
+the shared Rendera server `178.105.246.70`. A release = PR `dev → main` merged by the Owner → *Deploy prod*.
+
 **Before any server work read `docs/SERVER.md` in full.** The server also runs another client's production;
 the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `178.104.83.252` (other server).
 
@@ -80,28 +81,37 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 - 2026-11-25: TASK-003b built on `feat/TASK-003b-prod-deploy` (deploy-prod.yml, deploy hook, guard, backup.sh,
   install blocks in `docs/SERVER.md` §B.4). Hook run against real Docker locally; backup + restore tested.
 
+- 2026-11-27: PR #17 TASK-003b merged. Owner ran the server install (`docs/SERVER.md` §B.4, log in §B.2), created
+  GitHub environment `prod` and branch `main`; first *Deploy prod* run 45994191598 green (2 m 39 s), smoke OK at
+  `https://dtmail.davidtacer.com`. Nightly backup at 03:15 live. TASK-003: Live on prod.
+
+- 2026-11-27: Owner approved Kysely + pg for the database layer (ADR-020). TASK-004 spec written
+  (`docs/tasks/TASK-004-database-baseline.md`), PR #19.
+- 2026-11-27: TASK-004 built (`@dt-mail/db`, migration `0001_baseline`, `migrate` compose service). A local
+  deliberate break showed a migration failing inside `up` leaves nothing serving, so the deploy hook now runs
+  `migrate` before `up` (ADR-021). PR #20 merged (CI 2 min 53 s, green; one review round, 8 findings fixed).
+  Status: Built; proof in `docs/tasks/TASK-004.feedback.md`.
+
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
 2. Confirm product name ("DT Mail"). Production domain: `dtmail.davidtacer.com` (Owner, 2026-11-25).
 3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
-4. Before the first prod deploy (TASK-003b), see `docs/tasks/TASK-003-deploy-skeleton.md` "Owner actions":
-   a. step 0 done 2026-11-25 (`docs/SERVER.md` §B.0): ports 3200/3201 free, 5.3 GiB RAM and 125 GB disk free;
-   b. run the install blocks `docs/SERVER.md` §B.4.1–B.4.4 on the server (one at a time, after "ok"), create the
-      GitHub environment `prod` with three secrets (B.4.5), create branch `main` from `dev` (B.4.6, first deploy),
-      then the cron line (B.4.7).
-   DNS `dtmail` → `178.105.246.70` is done (2026-11-25), Cloudflare proxy stays off (`docs/SERVER.md` §B.3).
+4. Release TASK-004: merge a PR `dev → main`; the *Deploy prod* log must show `dt-db: up 0001_baseline: Success`
+   (then TASK-004 is Live). Done before it, 2026-11-27: new deploy hook installed (B.4.2, checksums equal), server
+   Compose v5.1.4.
+5. Done 2026-11-27: server install (B.4.1–B.4.7), GitHub environment `prod`, branch `main`, first deploy.
 
 ## Parked ideas
 Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAuth mailboxes,
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-TASK-003b is built (deploy workflow, hook, guard, backups; tested locally). Next: the Owner's install steps
-(action 4b), then watch the first *Deploy prod* run, record it, flip TASK-003 to Live on prod, update
-`docs/SERVER.md` §B.2. While waiting: TASK-004 (database baseline; adds migrations to the deploy hook).
-TASK-004 (database baseline) can run in parallel.
-Latest TASK number: 029 (spec files: TASK-001, TASK-002, TASK-003). Latest ADR: ADR-019.
+TASK-004b (API foundation: OpenAPI, api-client, error format, pagination, idempotency, `changes` + `GET /sync`).
+Write its spec first. TASK-004 goes Live after Owner action 4 and the release.
+After the next release: rollback drill (dispatch *Deploy prod* with `PREVIOUS_SHA`) and a restore drill on the
+server — the two open acceptance items of TASK-003.
+Latest TASK number: 029 (spec files: TASK-001 to TASK-004). Latest ADR: ADR-021.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.
