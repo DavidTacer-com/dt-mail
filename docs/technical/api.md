@@ -298,12 +298,15 @@ attachmentIds, attachments: [{ id, filename, mime, size }], createdAt, updatedAt
 |---|---|
 | `POST /api/v1/drafts/:id/send` | `{ undoSeconds: 0..30 }` → 201 `{ outboxId, sendAt }` |
 | `GET /api/v1/outbox/:id` | `{ id, draftId, state: scheduled \| sending \| sent \| failed \| cancelled, sendAt, sentAt, errorCode }` |
-| `DELETE /api/v1/outbox/:id` | undo: 204 while `scheduled` and before `sendAt`; afterwards 409 `conflict` (`issue: "sending"` or `"cancelled"`) |
+| `DELETE /api/v1/outbox/:id` | undo: 204 while `scheduled` and before `sendAt`; otherwise 409 `conflict` with `issue` `expired` (window over), `sending`, `sent`, `failed` or `cancelled` |
 - A send freezes the draft: `PUT`/`DELETE /drafts/:id` and a second send answer 409 (`details: [{ field: "id", issue:
   "sending" }]`) while a send is scheduled or running; an undo unfreezes it. One active send per draft (unique index).
+  A draft whose send went out is never sent again (`issue: "sent"`; the worker deletes it after sending).
+- `undoSeconds`: a JSON integer 0–30 (no coercion: `"5"`, `""`, `true` are 400).
 - At least one recipient (`issue: "required"`), at most 100 in to + cc + bcc (`"too_many"`).
-- Rate limit per user (not counting cancelled sends): 100 per hour, 500 per day → 429 `rate_limited` with
-  `Retry-After` (seconds until the oldest counted send leaves the window); checked under a per-user advisory lock.
+- Rate limits per user over sliding windows (`SEND_LIMITS`): per hour 100 sends, 500 recipients, 300 requests
+  including cancelled ones; per day 500 sends, 2000 recipients, 1500 requests → 429 `rate_limited` with `Retry-After`
+  = the longest wait among the exceeded limits, computed on the database clock; checked under a per-user advisory lock.
 - The send request queues `outbox.send` in `mail_jobs` with `run_after = sendAt` in the same transaction; an undo marks
   that job done (`cancelled`). The worker moves the row `scheduled → sending` under the row lock (TASK-019-2), so an
   undo and a start never both succeed.

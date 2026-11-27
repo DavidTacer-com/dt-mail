@@ -1,10 +1,9 @@
 import { ApiProperty } from "@nestjs/swagger";
-import { Type } from "class-transformer";
 import { IsInt, Matches, Max, Min } from "class-validator";
 
 export class SendDraftDto {
   @ApiProperty({ type: Number, minimum: 0, maximum: 30, description: "Undo window in seconds; DELETE /outbox/:id cancels until it ends" })
-  @Type(() => Number)
+  // No @Type: a JSON body carries a number; "" or true must not become 0 or 1.
   @IsInt()
   @Min(0)
   @Max(30)

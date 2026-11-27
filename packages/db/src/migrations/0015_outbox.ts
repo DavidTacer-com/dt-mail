@@ -20,12 +20,15 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       smtp_accepted_at timestamptz,
       sent_at timestamptz,
       last_error_code text check (length(last_error_code) <= 100),
+      -- to + cc + bcc at request time, for the per-user recipient limit.
+      recipients integer not null check (recipients between 1 and 100),
       created_at timestamptz not null default now(),
       updated_at timestamptz not null default now(),
       unique (tenant_id, id),
       foreign key (tenant_id, user_id) references users (tenant_id, id) on delete cascade,
       foreign key (tenant_id, mailbox_id) references mailboxes (tenant_id, id) on delete cascade,
-      foreign key (tenant_id, draft_id) references drafts (tenant_id, id) on delete cascade
+      -- No cascade: the send history (and the rate limit counting it) outlives its draft; drafts are soft-deleted.
+      foreign key (tenant_id, draft_id) references drafts (tenant_id, id)
     )`.execute(db);
   // One send in flight per draft; the draft is frozen meanwhile.
   await sql`create unique index outbox_draft_active on outbox (draft_id) where state in ('scheduled', 'sending')`.execute(db);
