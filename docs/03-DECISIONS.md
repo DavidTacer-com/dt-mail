@@ -513,3 +513,32 @@ Consequences: About 100 kB more JavaScript, loaded with the mail shell. Quoted H
 know (tables, images, colours) when replying or forwarding; a richer quote (kept as HTML outside the editor) can follow
 with TASK-019. Native clients need their own editor producing the same subset.
 
+## ADR-031 — User actions: local first, IMAP write-back by mail jobs, pending changes protected from the sync, undo snapshots
+Date: 2026-11-27 · Status: Accepted (agent; undo shape agreed with stream C through the coordinator) · Refines:
+architecture §4.4
+
+Context: TASK-013 lets users mark read/unread, star and (TASK-013-2) move threads. The UI must show the change at once
+(Gmail-like), IMAP stays the source of truth (ADR-002), the sync must not undo a change the worker has not written yet,
+a refused change must not stay in the cache, and stream C needs an exact undo from any view.
+Decision:
+- `POST /threads/actions` and `POST /messages/actions` change the cache in one transaction (locations, derived message
+  flags, thread aggregates, change records — the same helpers as the sync, moved to `@dt-mail/db`), record each changed
+  flag in `pending_flag_ops` (wanted value + the server's previous one) and queue one `writeback.flags` mail job per
+  mailbox (stream A's `mail_jobs`, debounced). The response shows the new state.
+- The worker's job writes every pending flag of the mailbox (`UID STORE ±FLAGS`, grouped) under the mailbox lock and
+  removes a pending row only if it did not change meanwhile. While a row exists, the sync (incremental flag updates and
+  envelope upserts) keeps the local value of that flag.
+- Revert: when the job is given up (last attempt, lease expired at the last attempt), every pending change of the
+  mailbox goes back to its previous value and the folders do one full flag diff on their next pass
+  (`folders.full_diff_requested_at`, cleared only by a pass that read that request). Changes in a folder that cannot
+  be written (missing, not selectable, another UIDVALIDITY) are reverted the same way at once, for that folder only.
+- A job that would be queued again while a queued twin (same dedupe key) exists ends `done` / `superseded`.
+- Undo: the response carries `undo: { token, expiresAt }` — an `undo_snapshots` row (10 minutes, single use, the
+  caller's only) with the previous value and the folder's UIDVALIDITY of every flag the action changed; `restore`
+  applies it as a new local change, skipping folders that are not the caller's or were reset.
+- Gmail rules for threads: mark unread and star act on the latest message, mark read and unstar on all.
+Consequences: Two small tables. The user is not yet notified when a write-back is reverted (the change records update
+the UI; a message is a follow-up). Changes made while a job is running stay pending for the next job; a revert also
+undoes changes queued after the failed job's last attempt started (rare; the user sees the server's state). A twin job
+starts with fresh attempts, so a server that keeps refusing is retried for as long as the user keeps acting (accepted:
+each run is one STORE per flag and value and folder).

@@ -4,10 +4,8 @@ import { detachFolders } from "../envelopes/store.js";
 import { threadsOfFolders } from "../threads/assign.js";
 import { IncompleteFolderListError, type ServerFolder } from "./discover.js";
 
-export interface MailboxRef {
-  tenantId: string;
-  mailboxId: string;
-}
+import type { MailboxRef } from "@dt-mail/db";
+export type { MailboxRef };
 
 export interface FolderSyncResult {
   added: number;

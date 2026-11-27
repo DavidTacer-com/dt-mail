@@ -136,6 +136,8 @@ export interface FoldersTable {
   initial_sync_floor: ColumnType<string | null, string | number | null | undefined, string | number | null>;
   /** Set when the initial pass has reached the oldest message; incremental sync takes over (TASK-012). */
   initial_synced_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** A full flag diff is due on the next incremental pass (a reverted write-back; TASK-013-1). */
+  full_diff_requested_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   created_at: CreatedAt;
   updated_at: Timestamp;
 }
@@ -317,6 +319,39 @@ export interface MailServerMatchesTable {
 export type MailboxStatus = "active" | "auth_failed";
 export type DevicePlatform = "web" | "ios" | "android" | "macos" | "windows" | "linux" | "other";
 
+/** TASK-013-1: a flag change not yet written to IMAP (the sync leaves that flag of that location alone). */
+export interface PendingFlagOpsTable {
+  folder_id: string;
+  uid: ColumnType<string, string | number, string | number>;
+  flag: "\\Seen" | "\\Flagged";
+  tenant_id: string;
+  mailbox_id: string;
+  message_id: string;
+  value: boolean;
+  previous: boolean;
+  seq: ColumnType<string, never, never>;
+  created_at: CreatedAt;
+}
+
+export interface UndoEntry {
+  folderId: string;
+  /** The folder's UIDVALIDITY when the snapshot was taken: after a reset the UID means another message. */
+  uidvalidity: string;
+  uid: string;
+  flag: "\\Seen" | "\\Flagged";
+  value: boolean;
+}
+
+export interface UndoSnapshotsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  entries: ColumnType<UndoEntry[], string, string>;
+  created_at: CreatedAt;
+  expires_at: ColumnType<Date, Date | string | undefined, Date | string>;
+  used_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+}
+
 /** TASK-012-2: the worker that currently owns a mailbox (sync, IDLE, mail jobs). */
 export interface MailboxLeasesTable {
   mailbox_id: string;
@@ -458,6 +493,8 @@ export interface Database {
   mail_server_matches: MailServerMatchesTable;
   mailboxes: MailboxesTable;
   mailbox_leases: MailboxLeasesTable;
+  pending_flag_ops: PendingFlagOpsTable;
+  undo_snapshots: UndoSnapshotsTable;
   devices: DevicesTable;
   auth_attempts: AuthAttemptsTable;
   uploads: UploadsTable;
@@ -546,6 +583,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
     "initial_sync_floor",
     "initial_synced_at",
+    "full_diff_requested_at",
   ],
   messages: [
     "id",
@@ -640,6 +678,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   ],
   mail_server_matches: ["tenant_id", "kind", "value", "mail_server_id"],
   mailbox_leases: ["mailbox_id", "tenant_id", "owner", "acquired_at", "expires_at"],
+  pending_flag_ops: ["folder_id", "uid", "flag", "tenant_id", "mailbox_id", "message_id", "value", "previous", "seq", "created_at"],
+  undo_snapshots: ["id", "tenant_id", "user_id", "entries", "created_at", "expires_at", "used_at"],
   mailboxes: [
     "id",
     "tenant_id",

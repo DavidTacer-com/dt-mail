@@ -246,3 +246,18 @@ export async function threadExtras(db: Kysely<Database>, threadId: string): Prom
   const x = (await extrasOf(db, [threadId])).get(threadId);
   return { subject: x?.subject ?? null, folderIds: [...(x?.folder_ids ?? [])].sort() };
 }
+
+/** Summaries of the given threads of the caller (newest first), for action responses. */
+export async function summariesByIds(db: Kysely<Database>, p: Principal, scope: Scope, threadIds: string[]): Promise<ThreadSummaryDto[]> {
+  if (!threadIds.length || !scope.mailboxIds.length) return [];
+  const rows = await db
+    .selectFrom("threads as t")
+    .select([...THREAD_COLUMNS])
+    .where("t.tenant_id", "=", p.tenantId)
+    .where("t.mailbox_id", "in", scope.mailboxIds)
+    .where("t.id", "in", threadIds)
+    .orderBy("t.last_message_at", "desc")
+    .orderBy("t.id", "desc")
+    .execute();
+  return summaries(db, scope, rows);
+}
