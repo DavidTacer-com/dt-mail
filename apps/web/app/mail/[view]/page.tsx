@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { MailShell } from "../../_components/MailShell";
 import { views, type View } from "../../_lib/api/types";
 
@@ -9,5 +10,10 @@ export function generateStaticParams() {
 
 export default async function MailPage({ params }: { params: Promise<{ view: string }> }) {
   const { view } = await params;
-  return <MailShell view={view as View} />;
+  // The shell reads ?mailbox= (useSearchParams), which needs a boundary in a prerendered page.
+  return (
+    <Suspense>
+      <MailShell view={view as View} />
+    </Suspense>
+  );
 }

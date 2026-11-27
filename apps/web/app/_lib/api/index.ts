@@ -3,6 +3,7 @@ import { createLiveApi } from "./live";
 import type { MailApi } from "./types";
 
 export * from "./types";
+export * from "./threads";
 
 /**
  * Live API by default. A build with NEXT_PUBLIC_DT_API=fake uses synthetic data (UI work without a backend); there
