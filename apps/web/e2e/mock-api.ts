@@ -1,5 +1,5 @@
 import type { Page, Route } from "@playwright/test";
-import { fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "../app/_lib/api/fixtures";
+import { fixtureBody, fixtureMailboxes, fixtureMe, fixtureViews, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
 import type { ThreadAction } from "../app/_lib/api/threads";
 
 export interface MockOptions {
@@ -20,6 +20,8 @@ export interface MockOptions {
   noThreads?: boolean;
   /** Pages after the first answer 503. */
   failNextPages?: boolean;
+  /** Replace the body of every HTML message (security tests: what if the sanitiser let this through?). */
+  htmlOverride?: string;
 }
 
 export interface MockState {
@@ -33,6 +35,8 @@ export interface MockState {
   threads: ThreadStore;
   /** Query strings of GET /threads, in order. */
   listQueries: URLSearchParams[];
+  /** Paths of GET /img/<token> (proxied images actually loaded). */
+  imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
   actions: { threadIds: string[]; action: ThreadAction; csrf: string | null }[];
 }
@@ -44,7 +48,7 @@ const error = (route: Route, status: number, code: string) =>
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
-    threads: new ThreadStore(Date.now()), listQueries: [], actions: [],
+    threads: new ThreadStore(Date.now()), listQueries: [], actions: [], imageLoads: [],
   };
   const password = options.password ?? "pravilno-geslo";
   await page.route("**/api/v1/**", async (route) => {
@@ -92,6 +96,31 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         limit: Number(q.get("limit") ?? 50),
       });
       return route.fulfill({ json: page });
+    }
+    if (path.startsWith("/api/v1/attachments/") && path.endsWith("/content") && new URL(req.url()).searchParams.get("disposition") === "inline") {
+      state.imageLoads.push(path);
+      return route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(PIXEL_PNG_BASE64, "base64") });
+    }
+    if (path.startsWith("/api/v1/attachments/") && path.endsWith("/content")) {
+      return route.fulfill({ status: 200, contentType: "application/octet-stream", headers: { "content-disposition": 'attachment; filename="Ponudba_v2.pdf"' }, body: "%PDF-1.4 synthetic" });
+    }
+    if (path.startsWith("/api/v1/img/")) {
+      state.imageLoads.push(path);
+      return route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(PIXEL_PNG_BASE64, "base64") });
+    }
+    const threadMatch = path.match(/^\/api\/v1\/threads\/([0-9a-f-]{36})$/);
+    if (threadMatch && req.method() === "GET") {
+      const detail = state.threads.detail(threadMatch[1]!);
+      return detail ? route.fulfill({ json: detail }) : error(route, 404, "not_found");
+    }
+    const bodyMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/body$/);
+    if (bodyMatch) {
+      const meta = state.threads.message(bodyMatch[1]!);
+      if (!meta) return error(route, 404, "not_found");
+      const images = new URL(req.url()).searchParams.get("images") === "shown" ? "shown" : "blocked";
+      const body = fixtureBody(meta, images, new URL(req.url()).origin);
+      if (options.htmlOverride && body.html) body.html = options.htmlOverride;
+      return route.fulfill({ json: body });
     }
     if (path === "/api/v1/threads/actions" && req.method() === "POST") {
       const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction };

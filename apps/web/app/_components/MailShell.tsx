@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import type { View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
@@ -12,6 +12,7 @@ import { DtMark } from "./BrandMark";
 import { Icon } from "./Icon";
 import { Sidebar } from "./Sidebar";
 import { ThreadList } from "./ThreadList";
+import { ThreadView } from "./ThreadView";
 import { Toaster } from "./Toaster";
 
 /** Search entry; the search itself arrives with TASK-020. */
@@ -53,7 +54,7 @@ function Drawer({ view, mailboxId }: { view: View; mailboxId: string | undefined
   );
 }
 
-function ListPane({ view, mailboxId }: { view: View; mailboxId: string | undefined }) {
+function ListPane({ view, mailboxId, openId }: { view: View; mailboxId: string | undefined; openId: string | undefined }) {
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
@@ -63,7 +64,7 @@ function ListPane({ view, mailboxId }: { view: View; mailboxId: string | undefin
   const mailbox = mailboxes.data?.find((m) => m.id === mailboxId);
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
   return (
-    <section aria-labelledby="list-title" className="flex min-h-0 flex-col bg-surface md:border-r md:border-line">
+    <section aria-labelledby="list-title" className={`min-h-0 flex-col bg-surface md:border-r md:border-line ${openId ? "hidden xl:flex" : "flex"}`}>
       <SearchField className="mx-4 mt-4 mb-2 hidden md:flex" />
       <div className="relative">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 pt-4 pb-3 md:px-5 md:pt-2.5">
@@ -97,13 +98,19 @@ function ListPane({ view, mailboxId }: { view: View; mailboxId: string | undefin
           </button>
         </div>
       )}
-      <ThreadList key={`${view}-${mailboxId ?? "all"}`} view={view} mailboxId={mailboxId} barSlot={barSlot} />
+      <ThreadList key={`${view}-${mailboxId ?? "all"}`} view={view} mailboxId={mailboxId} barSlot={barSlot} openId={openId} />
     </section>
   );
 }
 
-function ReadingPane() {
+function ReadingPane({ view, openId, onClose }: { view: View; openId: string | undefined; onClose: () => void }) {
   const { t } = useT();
+  if (openId)
+    return (
+      <section aria-label={t("read.region")} className="flex min-h-0 flex-col bg-surface">
+        <ThreadView key={openId} id={openId} view={view} onClose={onClose} />
+      </section>
+    );
   return (
     <section aria-label={t("read.empty.title")} className="hidden min-h-0 flex-col items-center justify-center gap-2 bg-surface p-12 text-center xl:flex">
       <Icon name="read" size={32} />
@@ -116,7 +123,15 @@ function ReadingPane() {
 export function MailShell({ view }: { view: View }) {
   const { t } = useT();
   const { drawerOpen, setDrawerOpen } = useUi();
-  const mailboxId = useSearchParams().get("mailbox") ?? undefined;
+  const params = useSearchParams();
+  const mailboxId = params.get("mailbox") ?? undefined;
+  const openId = params.get("thread") ?? undefined;
+  const router = useRouter();
+  // Replace, not push: browser Back after closing must not reopen the conversation.
+  const closeThread = () => {
+    const q = mailboxId ? `?${new URLSearchParams({ mailbox: mailboxId })}` : "";
+    router.replace(`/mail/${view}${q}`);
+  };
   if (useRequireSession()) return null;
   return (
     <>
@@ -135,8 +150,8 @@ export function MailShell({ view }: { view: View }) {
           <Sidebar current={view} mailboxId={mailboxId} />
         </aside>
         <main id="main" tabIndex={-1} className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
-          <ListPane view={view} mailboxId={mailboxId} />
-          <ReadingPane />
+          <ListPane view={view} mailboxId={mailboxId} openId={openId} />
+          <ReadingPane view={view} openId={openId} onClose={closeThread} />
         </main>
       </div>
       <Drawer view={view} mailboxId={mailboxId} />

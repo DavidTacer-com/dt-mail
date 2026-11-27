@@ -14,6 +14,10 @@ export type Me = Schemas["MeDto"];
 export type Mailbox = Schemas["MailboxDto"];
 export type ViewCount = Schemas["ViewDto"];
 export type SignInResult = Schemas["SignInResponseDto"];
+export type ThreadDetail = Schemas["ThreadDetailDto"];
+export type MessageMeta = Schemas["MessageMetaDto"];
+export type MessageBody = Schemas["MessageBodyDto"];
+export type AttachmentMeta = Schemas["AttachmentMetaDto"];
 
 /** A failed /api/v1 call: HTTP status and the error code (`unauthenticated`, `rate_limited`, …). */
 export class ApiError extends Error {
@@ -38,4 +42,6 @@ export interface MailApi {
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;
   threadAction(threadIds: string[], action: ThreadAction): Promise<ThreadSummary[]>;
+  thread(id: string): Promise<ThreadDetail>;
+  messageBody(id: string, images: "blocked" | "shown"): Promise<MessageBody>;
 }

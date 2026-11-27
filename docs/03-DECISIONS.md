@@ -447,3 +447,33 @@ Decision:
 Consequences: Gmail-like behaviour for the beta without labels; a thread with one message in Trash shows in Trash and
 in Inbox. Sparse views (Trash, Junk) scan the thread index until a page is full; fine for the beta, a per-folder thread
 table is the option if it is slow.
+
+## ADR-028 — Message HTML in a sandboxed srcdoc iframe with allow-same-origin and a CSP
+Date: 2026-11-27 · Status: Accepted (agent; coordinator agreed 2026-11-27) · Refines: ADR-025 · Supersedes: docs/02-ARCHITECTURE.md §7.3 "no `allow-same-origin`"
+
+Context: TASK-016 renders the server-sanitised HTML (ADR-025) in the browser. The client is the second layer: it must
+hold even if the sanitiser lets something through. The frame must also grow to its content (no inner scrollbars), which
+the parent can only measure when the frame shares its origin.
+Decision: three layers:
+1. Server: sanitise-html allow-list at fetch time (ADR-025).
+2. Sandbox: no `allow-scripts`, so nothing in the frame executes (including event handlers), even with
+   `allow-same-origin`; no forms, no top navigation.
+3. CSP inside the frame: images only from our image proxy and attachment URLs (or `data:`), fonts from our origin,
+   nothing else loads or connects.
+Plus, in the browser before the document is built (`normalizeLinks`, an inert DOMParser pass): every link gets
+`target="_blank"` and `rel="noopener noreferrer nofollow"`, `referrerpolicy` and `ping` are removed. Without it a link's
+own `target="_self"` would load a third-party page inside the frame (outside our CSP) and its own `referrerpolicy`
+would send the app URL (both found in review and covered by `mail-security.spec.ts`).
+Details:
+- The HTML goes into an iframe `srcdoc` with `sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"`:
+  no `allow-scripts` (nothing in the frame runs, so same-origin access cannot be used from inside), no `allow-forms`, no
+  top navigation. `allow-same-origin` lets the parent read the document height; popups let links open in a new tab.
+- The CSP meta: `default-src 'none'; img-src <origin>/api/v1/img/ <origin>/api/v1/attachments/ data:; font-src <origin>;
+  style-src 'unsafe-inline'; media-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`, plus
+  `x-dns-prefetch-control: off`, `<base target="_blank">` and `referrer: no-referrer`. Remote images therefore load
+  only through the signed same-origin proxy (`images=shown`).
+- Mail is shown on a light page in both themes (mail brings its own colours); text-only mail uses our reading type.
+- E2E (`mail-security.spec.ts`) feeds hostile HTML through the mock and asserts nothing runs, loads from elsewhere,
+  submits or navigates; removing the CSP or adding `allow-scripts` makes it fail.
+Consequences: Our web fonts are not available inside the frame (HTML mail without its own fonts shows Georgia). A future
+need for scripts in mail (none planned) would require a separate origin instead.
