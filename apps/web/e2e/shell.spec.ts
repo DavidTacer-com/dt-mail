@@ -1,7 +1,10 @@
 import { expect, test as base } from "@playwright/test";
+import { mockApi, type MockState } from "./mock-api";
 
 /** Every test fails on console errors or uncaught page errors. */
-const test = base.extend<{ errors: string[] }>({
+const test = base.extend<{ errors: string[]; api: MockState }>({
+  // The live client talks to a mocked /api/v1 (shared fixtures); tests that need other answers re-route first.
+  api: [async ({ page }, use) => use(await mockApi(page)), { auto: true }],
   errors: [
     async ({ page }, use) => {
       const errors: string[] = [];
@@ -25,7 +28,7 @@ test.describe("desktop shell", () => {
     await expect(nav.getByRole("link", { name: /Prejeto/ })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: /Prejeto/ })).toContainText("4");
     await expect(page.getByText("4 neprebrana")).toBeVisible();
-    await expect(page.getByText("info@zgled-studio.si")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Nabiralniki" }).getByText("info@zgled-studio.si")).toBeVisible();
     await expect(page.getByText("Izberite pogovor")).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "sl");
   });
@@ -80,7 +83,9 @@ test.describe("desktop shell", () => {
   });
 
   test("tenant colours override the brand in both themes", async ({ page }) => {
-    await page.goto("/mail/inbox?fake=tenant");
+    await page.unrouteAll();
+    await mockApi(page, { tenantTokens: { brand: "#FF6600", ink: "#102030" } });
+    await page.goto("/mail/inbox");
     const brand = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--dt-color-brand").trim());
     const ink = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--dt-color-ink").trim());
     await page.getByRole("radio", { name: "Svetla" }).click();
@@ -102,6 +107,7 @@ test.describe("desktop shell", () => {
 
   test("skip link moves focus to the main content", async ({ page }) => {
     await page.goto("/mail/inbox");
+    await page.getByRole("heading", { level: 1 }).waitFor();
     await page.keyboard.press("Tab");
     const skip = page.getByRole("link", { name: "Preskoči na vsebino" });
     await expect(skip).toBeFocused();
@@ -119,13 +125,131 @@ test.describe("desktop shell", () => {
 });
 
 test.describe("both layouts", () => {
-  test("shows an error with a working retry when the api fails", async ({ page }) => {
-    await page.goto("/mail/inbox?fake=fail");
+  test("shows an error with a working retry when the api fails", async ({ page, errors }) => {
+    await page.unrouteAll();
+    await mockApi(page, { fail: true });
+    await page.goto("/mail/inbox");
     const alert = page.getByRole("alert").filter({ hasText: "Podatkov ni bilo mogoče naložiti." });
     await expect(alert).toBeVisible();
     await alert.getByRole("button", { name: "Poskusi znova" }).click();
-    // The fake keeps failing, so the alert comes back after the retry.
+    // The mock keeps failing, so the alert comes back after the retry.
     await expect(alert).toBeVisible();
+    // The browser logs each failed (500) response; those are the point of this test.
+    expect(errors.every((e) => e.includes("500"))).toBe(true);
+    errors.length = 0;
+  });
+});
+
+test.describe("sign-in", () => {
+  test.skip(({ isMobile }) => isMobile, "flow is layout-independent");
+
+  test("signed-out visitors go to sign-in and come back after signing in", async ({ page, api, errors }) => {
+    api.signedIn = false;
+    await page.goto("/mail/sent");
+    await expect(page).toHaveURL(/\/sign-in\?next=%2Fmail%2Fsent$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Prijava" })).toBeVisible();
+
+    await page.getByLabel("E-naslov").fill("info@zgled-studio.si");
+    await page.getByLabel("Geslo").fill("napacno");
+    await page.getByRole("button", { name: "Prijavi se" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Napačen e-naslov ali geslo." })).toBeVisible();
+
+    await page.getByLabel("Geslo").fill("pravilno-geslo");
+    await page.getByRole("button", { name: "Prijavi se" }).click();
+    await expect(page).toHaveURL(/\/mail\/sent$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Poslano" })).toBeVisible();
+    // 401 answers are logged by the browser; they are expected while signed out.
+    expect(errors.every((e) => e.includes("401"))).toBe(true);
+    errors.length = 0;
+  });
+
+  test("sign-out sends the CSRF token and returns to sign-in", async ({ page, api, errors }) => {
+    await page.goto("/mail/inbox");
+    await expect(page.getByText("info@zgled-studio.si").first()).toBeVisible();
+    await page.getByRole("button", { name: "Odjava" }).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
+    expect(api.signOutCsrf).toEqual(["fixture-csrf-token"]);
+    // The sign-in page checks /me (signed-in visitors skip it); that 401 is expected and may or may not be logged yet.
+    await page.waitForTimeout(300);
+    expect(errors.every((e) => e.includes("401"))).toBe(true);
+    errors.length = 0;
+  });
+
+  test("an outside next target is ignored", async ({ page, api, errors }) => {
+    api.signedIn = false;
+    await page.goto("/sign-in?next=https://evil.test/");
+    await page.getByLabel("E-naslov").fill("info@zgled-studio.si");
+    await page.getByLabel("Geslo").fill("pravilno-geslo");
+    await page.getByRole("button", { name: "Prijavi se" }).click();
+    await expect(page).toHaveURL(/\/mail\/inbox$/);
+    expect(errors.every((e) => e.includes("401"))).toBe(true);
+    errors.length = 0;
+  });
+
+  for (const [name, signInError, message] of [
+    ["rate limit", { status: 429, code: "rate_limited" }, "Preveč poskusov. Poskusite znova čez nekaj minut."],
+    ["server unreachable", { status: 503, code: "unavailable" }, "Poštni strežnik trenutno ni dosegljiv. Poskusite znova kasneje."],
+    ["network failure", "network", "Poštni strežnik trenutno ni dosegljiv. Poskusite znova kasneje."],
+    ["other error", { status: 500, code: "internal" }, "Prijava ni uspela. Poskusite znova."],
+  ] as const) {
+    test(`sign-in shows the ${name} message`, async ({ page, errors }) => {
+      await page.unrouteAll();
+      await mockApi(page, { signedIn: false, signInError });
+      await page.goto("/sign-in");
+      await page.getByLabel("E-naslov").fill("info@zgled-studio.si");
+      await page.getByLabel("Geslo").fill("pravilno-geslo");
+      await page.getByRole("button", { name: "Prijavi se" }).click();
+      await expect(page.getByRole("alert").filter({ hasText: message })).toBeVisible();
+      errors.length = 0;
+    });
+  }
+
+  test("a 401 is not retried and a signed-in visitor skips the form", async ({ page, api, errors }) => {
+    api.signedIn = false;
+    await page.goto("/mail/inbox");
+    await expect(page).toHaveURL(/\/sign-in/);
+    await page.waitForTimeout(1500);
+    expect(api.meCalls).toBeLessThanOrEqual(2); // shell + sign-in page, no retries
+    api.signedIn = true;
+    await page.goto("/sign-in?next=%2Fmail%2Fstarred");
+    await expect(page).toHaveURL(/\/mail\/starred$/);
+    errors.length = 0;
+  });
+
+  test("a failed sign-out says so and keeps the user in the app", async ({ page, errors }) => {
+    await page.unrouteAll();
+    await mockApi(page, { signOutFails: true });
+    await page.goto("/mail/inbox");
+    await page.getByRole("button", { name: "Odjava" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Odjava ni uspela. Poskusite znova." })).toBeVisible();
+    await expect(page).toHaveURL(/\/mail\/inbox$/);
+    errors.length = 0; // the 500 of the sign-out call is logged by the browser
+  });
+
+  test("the next user never sees the previous user's data", async ({ page, errors }) => {
+    await page.goto("/mail/inbox");
+    const box = page.getByRole("region", { name: "Nabiralniki" }).locator("..");
+    await expect(page.getByText("info@zgled-studio.si").last()).toBeVisible();
+    await page.getByRole("button", { name: "Odjava" }).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
+    await page.getByLabel("E-naslov").fill("drugi@primer.si");
+    await page.getByLabel("Geslo").fill("pravilno-geslo");
+    await page.getByRole("button", { name: "Prijavi se" }).click();
+    await expect(page).toHaveURL(/\/mail\/inbox$/);
+    await expect(box.getByText("drugi@primer.si")).toBeVisible();
+    errors.length = 0;
+  });
+
+  test("the password can be shown and hidden", async ({ page, api, errors }) => {
+    api.signedIn = false;
+    await page.goto("/sign-in");
+    const password = page.getByLabel("Geslo");
+    await expect(password).toHaveAttribute("type", "password");
+    await page.getByRole("button", { name: "Pokaži" }).click();
+    await expect(password).toHaveAttribute("type", "text");
+    await page.getByRole("button", { name: "Skrij" }).click();
+    await expect(password).toHaveAttribute("type", "password");
+    errors.length = 0;
   });
 });
 

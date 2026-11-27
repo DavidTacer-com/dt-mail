@@ -9,7 +9,7 @@ export function useLocale(): Locale {
   const chosen = useUi((s) => s.locale);
   const api = useApi();
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.me() });
-  return chosen ?? me.data?.user.locale ?? defaultLocale;
+  return chosen ?? me.data?.locale ?? defaultLocale;
 }
 
 export function useT() {

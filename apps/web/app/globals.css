@@ -9,6 +9,7 @@
   --color-surface: var(--dt-color-surface);
   --color-hover: var(--dt-color-hover);
   --color-line: var(--dt-color-line);
+  --color-field: var(--dt-color-field);
   --color-ink: var(--dt-color-ink);
   --color-muted: var(--dt-color-muted);
   --color-selected: var(--dt-color-selected);

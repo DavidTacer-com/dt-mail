@@ -87,6 +87,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@dt-mail/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
       '@dt-mail/core':
         specifier: workspace:*
         version: link:../../packages/core
