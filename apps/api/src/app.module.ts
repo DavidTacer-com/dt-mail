@@ -1,6 +1,9 @@
 import { Module } from "@nestjs/common";
+import { AuthModule } from "./auth/auth.module.js";
 import { DbModule } from "./db/db.module.js";
 import { HealthModule } from "./health/health.module.js";
+import { IdempotencyModule } from "./idempotency/idempotency.module.js";
+import { SyncModule } from "./sync/sync.module.js";
 
-@Module({ imports: [DbModule, HealthModule] })
+@Module({ imports: [DbModule, AuthModule, IdempotencyModule, HealthModule, SyncModule] })
 export class AppModule {}

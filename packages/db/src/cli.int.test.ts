@@ -45,11 +45,14 @@ describe("dt-db CLI", () => {
 
   it("applies, reports and refuses down in production", async () => {
     const latest = run(["latest"], t.env);
-    expect(latest).toEqual({ code: 0, out: "dt-db: up 0001_baseline: Success\n" });
+    expect(latest).toEqual({
+      code: 0,
+      out: "dt-db: up 0001_baseline: Success\ndt-db: up 0002_idempotency_keys: Success\ndt-db: up 0003_changes: Success\n",
+    });
     expect(run(["status"], t.env).out).toMatch(/^dt-db: 0001_baseline: applied \d{4}-/);
     const down = run(["down"], { ...t.env, NODE_ENV: "production" });
     expect(down.code).toBe(1);
     expect(down.out).toContain("down is refused in production");
-    expect(Object.keys(await columnsOf(t.db))).toContain("tenants");
+    expect(Object.keys(await columnsOf(t.db))).toContain("changes");
   });
 });

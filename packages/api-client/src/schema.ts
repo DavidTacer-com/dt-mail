@@ -21,6 +21,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["SyncController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -36,6 +52,21 @@ export interface components {
         };
         ApiErrorDto: {
             error: components["schemas"]["ApiErrorBodyDto"];
+        };
+        ChangeDto: {
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            entity: "thread" | "message" | "label" | "mailbox";
+            /** Format: uuid */
+            entityId: string;
+            /** @enum {string} */
+            op: "upsert" | "delete";
+            /**
+             * @description Position in the user's change log (decimal bigint)
+             * @example 42
+             */
+            seq: string;
         };
         ErrorDetailDto: {
             /** @example limit */
@@ -57,6 +88,13 @@ export interface components {
             startedAt: string;
             /** @enum {string} */
             status: "ok" | "degraded";
+        };
+        SyncResponseDto: {
+            changes: components["schemas"]["ChangeDto"][];
+            /** @description Send it as `cursor` next time; unchanged when there were no new changes */
+            cursor: string;
+            /** @description More changes are waiting; call again right away */
+            hasMore: boolean;
         };
     };
     responses: never;
@@ -100,6 +138,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthDto"];
+                };
+            };
+        };
+    };
+    SyncController_get: {
+        parameters: {
+            query?: {
+                /** @description Opaque; cursor of the previous response. Omit to start from the beginning */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncResponseDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
                 };
             };
         };
