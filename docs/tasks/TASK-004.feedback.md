@@ -1,6 +1,5 @@
 # TASK-004 feedback
-Status: PARTIAL — built and proven locally; Live only after the Owner reinstalls the deploy hook (`docs/SERVER.md`
-§B.4.2) and the next release runs the migration on prod.
+Status: DONE — Live on prod since 2026-11-27 (release PR #23, merge 9e66375, *Deploy prod* run 46002728437).
 
 ## Models used (part — tier — subagent yes/no)
 - Spec, ADR-020/021, implementation, tests, docs — high — no (one lead context; the task was small enough that
@@ -154,6 +153,16 @@ Prod compose re-run with the fixed api image (`…0004`, hook sequence with `--n
 rollback to old `exit=0`, health sha `…0001`.
 
 Hook test count unchanged (24); `server-doc.test` passes with the regenerated copy. New hook sha256 `b267532f…a405a07b5d4`.
+
+## Prod (release 2026-11-27)
+New deploy hook installed by the Owner before the release (checksums equal, Compose v5.1.4). *Deploy prod* run
+46002728437: `images` 12:55:47–12:58:00, `deploy` 12:58:04–12:58:39 UTC. Job log:
+```
+deploy-hook: deploying 9e66375f46f06987e152bb0c32ad5d0c770702e9
+dt-db: up 0001_baseline: Success
+deploy-hook: 9e66375f46f06987e152bb0c32ad5d0c770702e9 deployed (previous: 1f65221693c9649e4bba59c606d5a02347a84c53)
+smoke OK: web, api and / at https://dtmail.davidtacer.com report sha 9e66375f46f06987e152bb0c32ad5d0c770702e9
+```
 
 ## Suggested commit message
 `feat: database baseline with Kysely migrations, run by the deploy hook before up (TASK-004)`
