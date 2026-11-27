@@ -51,7 +51,7 @@ const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[
  * sync (review round 1).
  */
 export function cleanText(value: string): string {
-  return value.replace(/\u0000/g, "").replace(LONE_SURROGATE, "\ufffd");
+  return value.replaceAll("\u0000", "").replace(LONE_SURROGATE, "\ufffd");
 }
 
 /** `<abc@host>` → `abc@host`; empty or bracket-less garbage → null. Oversized ids are returned (see `fitsId`). */

@@ -1,7 +1,7 @@
 # Database — `packages/db` (TASK-004, ADR-020)
 
 Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46002728437: `dt-db: up 0001_baseline: Success`).
-`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), not yet released.
+`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005); not yet released.
 
 ## Package layout (`@dt-mail/db`)
 | File | What |
@@ -75,6 +75,11 @@ passwords (DEVELOPMENT-RULES §17).
 | `idempotency_keys` | `tenant_id`, `principal`, `key`, `method`, `route`, `request_hash`, `state`, `response_status`, `response_body` (json), `created_at`, `expires_at` | PK (`tenant_id`, `principal`, `key`); principal `user:<uuid>` or `anonymous`; key 1–255 printable ASCII; method POST/PUT/PATCH/DELETE; hash exactly 32 bytes; `completed` needs a status 100–499; `expires_at` default `now() + 24 h`; index on `expires_at`; cascade on tenant delete. `json`, not `jsonb`: jsonb reorders keys, so a replay would differ from the first response (found by the replay test). Bodies may hold personal data: 24 h, never logged |
 | `changes` | `seq` (bigint identity), `tenant_id`, `user_id`, `entity`, `entity_id`, `op`, `at` | entity `thread`/`message`/`label`/`mailbox`; op `upsert`/`delete`; FK (`tenant_id`, `user_id`) → users, cascade; index (`user_id`, `seq`) |
 
+## Table `credentials` (`0005_credentials`, TASK-005)
+| Columns | Rules |
+|---|---|
+| `id` (chosen by the vault before sealing), `tenant_id`, `user_id`, `purpose`, `key_version`, `wrapped_dek`, `nonce`, `ciphertext`, `created_at`, `updated_at` | purpose `mailbox_password`/`ai_api_key`; `wrapped_dek` exactly 60 bytes, `nonce` 12, `ciphertext` 17–4112 (secret 1–4096 bytes + 16-byte tag); `key_version` 1–99999 (index, for rotation); FK (`tenant_id`, `user_id`) → users, cascade (null = tenant-level secret); unique (`tenant_id`, `id`) for later composite FKs from `mailboxes`. Only sealed values: written and read through `@dt-mail/vault` (`vault.md`) |
+
 Helpers: `recordChange(db, change)` appends a change and returns its `seq` (a string: pg returns bigint as text). Call
 it inside the transaction of the data change; given a plain `Kysely` it opens one. It first takes
 `pg_advisory_xact_lock(0x0dc4, hashtext(user_id))`, so one user's changes commit in `seq` order and a sync client
@@ -91,7 +96,7 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 |---|---|---|
 | `folders` | `id`, `tenant_id`, `mailbox_id`, `path`, `name`, `parent_path`, `delimiter`, `special_use`, `special_use_source`, `subscribed`, `selectable`, `uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`, `missing_since`, `created_at`, `updated_at` | unique (`mailbox_id`, `path`); one folder per `special_use` per mailbox (partial unique index); `special_use` in inbox/drafts/sent/trash/junk/archive/all/flagged with `special_use_source` server/name, both or neither; no role when not `selectable` or `missing_since` set (missing folders are kept for a grace period, readers skip them); `delimiter` one character or null; `uidvalidity` > 0; bigint columns come back as strings; unique (`tenant_id`, `id`) |
 
-## Tables (`0005_messages`, TASK-009)
+## Tables (`0006_messages`, TASK-009)
 | Table | Columns | Rules |
 |---|---|---|
 | `messages` | `id`, `tenant_id`, `mailbox_id`, `identity_key`, `message_id_hdr`, `in_reply_to`, `references` (text[]), `subject`, `from_addrs`, `to_addrs`, `cc_addrs`, `bcc_addrs`, `reply_to_addrs` (jsonb arrays of `{name, address}`), `sent_at`, `received_at`, `size`, `has_attachments`, `seen`, `flagged`, `answered`, `draft`, `thread_id`, `created_at`, `updated_at` | unique (`mailbox_id`, `identity_key`) = de-duplication; flags derived from the locations; `thread_id` set by TASK-011; index (`mailbox_id`, `received_at` desc); unique (`tenant_id`, `id`) |

@@ -13,7 +13,7 @@ and changes after the initial pass (TASK-012) are not part of this task.
 
 ## Scope
 
-### 1. Migration `0005_messages` (`packages/db`)
+### 1. Migration `0006_messages` (`packages/db`)
 - `messages`: tenant, mailbox, `identity_key` (unique per mailbox), Message-ID, In-Reply-To, References (text[]),
   subject, from/to/cc/bcc/reply-to (jsonb arrays of `{name, address}`), `sent_at` (Date header), `received_at`
   (earliest INTERNALDATE), size, `has_attachments`, derived flags `seen`/`flagged`/`answered`/`draft`, `thread_id`

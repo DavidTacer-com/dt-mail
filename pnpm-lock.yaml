@@ -168,6 +168,12 @@ importers:
 
   packages/tokens: {}
 
+  packages/vault:
+    dependencies:
+      '@dt-mail/db':
+        specifier: workspace:*
+        version: link:../db
+
 packages:
 
   '@alloc/quick-lru@5.3.0':
