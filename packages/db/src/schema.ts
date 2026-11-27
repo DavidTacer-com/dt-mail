@@ -126,6 +126,26 @@ export interface FoldersTable {
   updated_at: Timestamp;
 }
 
+export type CredentialPurpose = "mailbox_password" | "ai_api_key";
+
+export interface CredentialsTable {
+  /** Chosen by the vault before sealing: the id is part of the sealed value's context. */
+  id: string;
+  tenant_id: string;
+  /** Owner of a user's secret (deleted with the user); null for tenant-level secrets. */
+  user_id: string | null;
+  purpose: CredentialPurpose;
+  /** Master key version that wraps `wrapped_dek`. */
+  key_version: number;
+  /** nonce ‖ encrypted data key ‖ tag (60 bytes). */
+  wrapped_dek: Buffer;
+  nonce: Buffer;
+  /** Encrypted secret ‖ tag. */
+  ciphertext: Buffer;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
 export interface Database {
   tenants: TenantsTable;
   users: UsersTable;
@@ -134,6 +154,7 @@ export interface Database {
   idempotency_keys: IdempotencyKeysTable;
   changes: ChangesTable;
   folders: FoldersTable;
+  credentials: CredentialsTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -200,6 +221,18 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "highestmodseq",
     "last_synced_at",
     "missing_since",
+    "created_at",
+    "updated_at",
+  ],
+  credentials: [
+    "id",
+    "tenant_id",
+    "user_id",
+    "purpose",
+    "key_version",
+    "wrapped_dek",
+    "nonce",
+    "ciphertext",
     "created_at",
     "updated_at",
   ],

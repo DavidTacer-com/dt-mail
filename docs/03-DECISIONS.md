@@ -362,3 +362,26 @@ Decision:
   tables by A.
 Consequences: Faster to the beta; more merge conflicts in shared files and more review load on the coordinator. A
 stream that is blocked on another reports it to the coordinator instead of building a workaround.
+
+## ADR-024 — Vault key file, sealed-value format and rotation by re-wrapping
+Date: 2026-11-27 · Status: Accepted (agent, within ADR-007) · Refines: ADR-007
+
+Context: ADR-007 fixes AES-256-GCM data keys wrapped by a versioned master key supplied at runtime, and asks for a
+rotation runbook before production. TASK-005 has to fix how keys reach the processes, what a row holds and how
+rotation works, without a new dependency or a secret manager on the shared server.
+Decision:
+- Master keys come from a file named by `DT_VAULT_KEYS_FILE`: one `v<version>:<base64 of 32 bytes>` per line, the
+  highest version wraps new data keys. On prod the file is mounted read-only into api and worker (from TASK-007, with
+  the Owner's server step); it is never in the database, the repository, an image or an env var value.
+- A committed, public development key (`infra/local/vault/vault-keys`) serves local and CI; `NODE_ENV=production`
+  refuses it by SHA-256 fingerprint.
+- Row = `key_version`, `wrapped_dek` (nonce ‖ sealed DEK ‖ tag), `nonce`, `ciphertext` (sealed secret ‖ tag). The
+  secret's AAD binds it to credential id, tenant and purpose; the DEK's AAD adds the key version. Swapped or
+  relabelled rows fail to open.
+- Rotation re-wraps only the data keys (`dt-vault rotate`), one row per short transaction with `for update`; secret
+  ciphertexts are untouched. An old key line is removed only after `dt-vault status` shows no row at its version.
+- Library: `node:crypto` only (no new dependency); package `@dt-mail/vault`.
+Consequences: One file to protect and back up off-server (losing every key version loses every stored password —
+users would sign in again). Rotation is cheap and online. A compromised master key needs rotation plus replacing the
+secrets themselves (users re-enter passwords), because re-wrapping keeps the old data keys.
+
