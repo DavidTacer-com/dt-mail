@@ -116,7 +116,7 @@ describe("outbox.send", () => {
     const wire: Buffer[] = [];
     const capture: SmtpSubmit = async (x) => {
       wire.push(x.raw);
-      await nodemailerSubmit(x);
+      return nodemailerSubmit(x);
     };
     // The draft's own copy in Drafts (as the draft jobs left it).
     await enqueueMailJob(t.db, { tenantId: DEFAULT_TENANT_ID, mailboxId: box.mailboxId, kind: "draft.append", payload: { draftId: s.draftId, version: 1 }, dedupeKey: `draft:${s.draftId}` });
@@ -145,10 +145,11 @@ describe("outbox.send", () => {
       const copies = await check.search({ header: { "Message-ID": `<${row.message_id}>` } }, { uid: true });
       expect(copies).toHaveLength(1);
       const copy = await check.fetchOne(String((copies as number[])[0]), { flags: true, source: true }, { uid: true });
-      expect(copy && [...copy.flags!]).toContain("\\Seen");
-      const sentMail = await simpleParser(copy!.source!);
+      if (!copy) throw new Error("no Sent copy");
+      expect([...copy.flags!]).toContain("\\Seen");
+      const sentMail = await simpleParser(copy.source!);
       expect(sentMail.bcc && "text" in sentMail.bcc ? sentMail.bcc.text : null).toBe(s.hidden); // the user's copy keeps Bcc
-      expect(copy!.source!.toString("latin1")).not.toMatch(/x-dt-draft-id/i);
+      expect(copy.source!.toString("latin1")).not.toMatch(/x-dt-draft-id/i);
       await check.mailboxOpen("INBOX");
       const answered = await check.fetchOne(String(uid), { flags: true }, { uid: true });
       expect(answered && [...answered.flags!]).toContain("\\Answered");
@@ -169,7 +170,7 @@ describe("outbox.send", () => {
     const calls: unknown[] = [];
     const s = await scheduled(box);
     await t.db.updateTable("outbox").set({ state: "cancelled" }).where("id", "=", s.outboxId).execute();
-    await drain(deps(async (x) => void calls.push(x)));
+    await drain(deps(async (x) => (calls.push(x), { rejected: 0 })));
     expect(calls).toEqual([]);
     expect((await outbox(s.outboxId)).state).toBe("cancelled");
   });
@@ -190,7 +191,7 @@ describe("outbox.send", () => {
     const calls: unknown[] = [];
     const counting: SmtpSubmit = async (x) => {
       calls.push(x);
-      await nodemailerSubmit(x);
+      return nodemailerSubmit(x);
     };
     const s = await scheduled(box);
     // First run: submitted and filed, then pretend the final step was lost.
@@ -234,8 +235,53 @@ describe("outbox.send", () => {
     const auth = await scheduled(box3);
     await drain(deps(async () => Promise.reject(classifySmtpError({ code: "EAUTH", responseCode: 535 }))));
     expect((await t.db.selectFrom("mailboxes").select("status").where("id", "=", box3.mailboxId).executeTakeFirstOrThrow()).status).toBe("auth_failed");
-    const job = await t.db.selectFrom("mail_jobs").select(["state", "attempts", "last_error_code"]).where("dedupe_key", "=", `outbox:${auth.outboxId}`).executeTakeFirstOrThrow();
-    expect([job.state, job.attempts, job.last_error_code]).toEqual(["queued", 0, "smtp_auth"]);
+    // Not held frozen until some later sign-in: the send fails, the draft can be sent again.
+    expect([(await outbox(auth.outboxId)).state, (await outbox(auth.outboxId)).last_error_code]).toEqual(["failed", "smtp_auth"]);
+  });
+
+  it("an interrupted submission (outcome unknown) is never submitted again", async () => {
+    const box = await mailbox();
+    const s = await scheduled(box);
+    let calls = 0;
+    // A socket error in the middle of DATA: not a definite refusal.
+    const cut: SmtpSubmit = async () => {
+      calls++;
+      throw Object.assign(classifySmtpError({ code: "ESOCKET" }), {});
+    };
+    await drain(deps(cut));
+    expect([(await outbox(s.outboxId)).state, (await outbox(s.outboxId)).submit_started_at !== null]).toEqual(["sending", true]);
+    await t.db.updateTable("mail_jobs").set({ run_after: sql`now()` }).where("dedupe_key", "=", `outbox:${s.outboxId}`).execute();
+    await drain(deps(cut));
+    expect(calls).toBe(1);
+    expect([(await outbox(s.outboxId)).state, (await outbox(s.outboxId)).last_error_code]).toEqual(["failed", "smtp_unknown"]);
+    // A definite refusal (an SMTP reply) clears the marker: the retry may submit again.
+    const s2 = await scheduled(box);
+    await drain(deps(async () => Promise.reject(classifySmtpError({ responseCode: 451 }))));
+    expect((await outbox(s2.outboxId)).submit_started_at).toBeNull();
+  });
+
+  it("partial recipient refusal is recorded; a missing attachment is never left out; a lost claim changes nothing", async () => {
+    const box = await mailbox();
+    const p = await scheduled(box);
+    await drain(deps(async () => ({ rejected: 1 })));
+    expect([(await outbox(p.outboxId)).state, (await outbox(p.outboxId)).last_error_code]).toEqual(["sent", "partial_rejected"]);
+
+    const calls: unknown[] = [];
+    const a = await scheduled(box, { attachment_ids: ["00000000-0000-4000-8000-000000000000"] });
+    await drain(deps(async (x) => (calls.push(x), { rejected: 0 })));
+    expect(calls).toEqual([]);
+    expect([(await outbox(a.outboxId)).state, (await outbox(a.outboxId)).last_error_code]).toEqual(["failed", "draft_missing"]);
+
+    // The lease ran out mid-submission and the row was ended elsewhere: the late run must not delete the draft.
+    const l = await scheduled(box);
+    await drain(
+      deps(async () => {
+        await t.db.updateTable("outbox").set({ state: "failed" }).where("id", "=", l.outboxId).execute();
+        return { rejected: 0 };
+      }),
+    );
+    expect((await outbox(l.outboxId)).state).toBe("failed");
+    expect((await t.db.selectFrom("drafts").select("deleted_at").where("id", "=", l.draftId).executeTakeFirstOrThrow()).deleted_at).toBeNull();
   });
 
   it("a send whose lease expired with no attempts left fails its outbox row (the draft is not frozen for good)", async () => {
@@ -251,6 +297,10 @@ describe("outbox.send", () => {
     await t.db.updateTable("mail_jobs").set({ state: "running", attempts: MAX_ATTEMPTS, updated_at: sql`now() - interval '11 minutes'` }).where("dedupe_key", "=", `outbox:${s2.outboxId}`).execute();
     await claimNextJob(t.db, JOB_KINDS);
     expect((await outbox(s2.outboxId)).state).toBe("sent");
+    // … and like a normal send: the draft is deleted and its Drafts copy queued for removal.
+    expect((await t.db.selectFrom("drafts").select("deleted_at").where("id", "=", s2.draftId).executeTakeFirstOrThrow()).deleted_at).not.toBeNull();
+    // (claimNextJob may already have picked it up, so any state)
+    expect(await t.db.selectFrom("mail_jobs").select("kind").where("dedupe_key", "=", `draft:${s2.draftId}`).execute()).toEqual([{ kind: "draft.remove" }]);
   });
 });
 
@@ -261,5 +311,7 @@ describe("classifySmtpError", () => {
     expect(classifySmtpError({ responseCode: 550, response: "550 bob@x.test" }).message).not.toContain("@");
     expect(classifySmtpError({ code: "ECONNECTION" }).name).toBe("SmtpTemporaryError");
     expect(classifySmtpError({ responseCode: 421 }).name).toBe("SmtpTemporaryError");
+    // Definite = the server certainly did not take the message; a cut socket or timeout is not.
+    expect([classifySmtpError({ responseCode: 550 }).definite, classifySmtpError({ code: "ECONNECTION" }).definite, classifySmtpError({ code: "ESOCKET" }).definite, classifySmtpError({ code: "ETIMEDOUT" }).definite]).toEqual([true, true, false, false]);
   });
 });

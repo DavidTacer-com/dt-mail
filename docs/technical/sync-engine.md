@@ -206,16 +206,24 @@ Send (`jobs/send.ts`, TASK-019-2), kind `outbox.send`:
 - A random Message-ID on the sender's domain is stored before the submission (never the draft id). The wire message has
   no Bcc header (Bcc recipients are envelope recipients only) and no `X-DT-Draft-Id`; the Sent copy keeps the Bcc header
   (the user's own copy) and has no `X-DT-Draft-Id` either. In-Reply-To/References from the replied message.
-- SMTP submission once (nodemailer, the mailbox's server profile, the vault password, logger off); `smtp_accepted_at` is
-  written right after the server accepted it, so a retry never submits again. A crash between the accept and that write
-  is the one window in which a retry could submit twice.
+- SMTP submission at most once (nodemailer, the mailbox's server profile, the vault password, logger off, TLS ≥ 1.2,
+  EHLO name = the sender's domain, plain SMTP refused in production): `submit_started_at` is set right before it and
+  cleared only on a definite refusal (an SMTP reply, or no connection); `smtp_accepted_at` is written right after the
+  server accepted it (retried 3 times). A run that finds `submit_started_at` without `smtp_accepted_at` does not submit
+  again: the outcome is unknown, the send ends `failed` (`smtp_unknown`) — never a second copy. Recipients the server
+  refused while accepting the rest: `last_error_code` `partial_rejected` on a `sent` row (a count is not stored).
+- Every outbox write of a run names `state = 'sending'`; a run that lost its claim (lease expired, the row ended by
+  recovery) stops without touching the row or the draft (`ClaimLostError`); `retryOrFail` reports `lost` and the
+  runner then leaves the outbox alone. A missing attachment fails the send (`draft_missing`) instead of sending without
+  it. The wire message is capped at 30 MB (`message_too_large`).
 - Then, each step safe to repeat: APPEND to Sent (`\Seen`) unless a copy with the Message-ID is there; `\Answered` on
   every location of the replied message in this mailbox (UIDVALIDITY checked); one transaction: outbox `sent`, the draft
   soft-deleted, `draft.remove` queued (same key as the draft's jobs, so a queued append is replaced).
-- Errors: refused SMTP login → mailbox `auth_failed`, deferred (`smtp_auth`); 5xx → failed at once (`smtp_rejected`);
-  4xx, network, a later step → retried (`send_step`); draft gone → `draft_missing`. Whenever a send job ends for good
-  (also by an expired lease with no attempts left) the outbox row ends too: `sent` if SMTP had accepted it (only the
-  bookkeeping is missing; code kept), else `failed` (the draft is editable and can be sent again).
+- Errors: refused SMTP login → mailbox `auth_failed` and the send `failed` (`smtp_auth`; not held until a later
+  sign-in); 5xx → failed at once (`smtp_rejected`); 4xx, network, a later step → retried (`send_step`); draft or
+  attachment gone → `draft_missing`; unknown outcome → `smtp_unknown`. Whenever a send job ends for good (also by an
+  expired lease with no attempts left) the outbox row ends too: `sent` if SMTP had accepted it (the draft deleted and
+  `draft.remove` queued, as on success; code kept), else `failed` (the draft is editable and can be sent again).
 
 Drafts (`jobs/drafts.ts`):
 - `draft.append` (queued by the api 10 s after the first save of a pause, later saves merge): builds the current version

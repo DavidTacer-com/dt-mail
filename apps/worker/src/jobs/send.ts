@@ -1,62 +1,102 @@
 import { randomUUID } from "node:crypto";
 import type { ImapFlow } from "imapflow";
 import { createTransport } from "nodemailer";
-import { enqueueMailJob, sql, type Database, type Kysely, type MailAddressInput } from "@dt-mail/db";
+import { enqueueMailJob, sql, type Database, type Kysely, type MailAddressInput, type Transaction } from "@dt-mail/db";
 import { type Endpoint, getServerProfile } from "@dt-mail/mail-servers";
 import { buildMessage } from "@dt-mail/mime";
 import type { MailboxAccount } from "../mailbox/account.js";
+import { DraftTooLargeError, MAX_DRAFT_BYTES } from "./drafts.js";
 
 // The send step of TASK-019-2. `outbox.send` takes the outbox row from `scheduled` to `sending` under its row lock
-// (an undo holds the same lock), submits the message once over SMTP (`smtp_accepted_at` is written right after the
-// server accepted it, so a retry never submits again), files the Sent copy, marks the replied message `\Answered`,
-// and finally sets `sent`, deletes the draft and queues the removal of its Drafts copy, all in one transaction.
-// The sent message carries no Bcc header and no `X-DT-Draft-Id` (stream B links draft copies by it), and gets a
-// random Message-ID (draft ids never reach recipients).
+// (an undo holds the same lock) and submits the message at most once over SMTP:
+// - `submit_started_at` is set right before the submission and cleared only on a definite refusal (an SMTP reply,
+//   or no connection at all); a retry that finds it set without `smtp_accepted_at` cannot know whether the server took
+//   the message and ends the send as `failed` (`smtp_unknown`) instead of submitting again;
+// - `smtp_accepted_at` is written right after the server accepted it.
+// Then it files the Sent copy, marks the replied message `\Answered`, and in one transaction sets `sent`, deletes the
+// draft and queues the removal of its Drafts copy. Every write names `state = 'sending'`: a run that lost its claim
+// (lease expired) changes nothing. The wire message has no Bcc header and no `X-DT-Draft-Id` (stream B links draft
+// copies by it) and a random Message-ID (draft ids never reach recipients).
 
 const MESSAGE_ID = /^[^\s<>@]+@[^\s<>@]+$/;
 
-/** The job ran before `send_at` (it is queued for `send_at`; a clock skew between api and worker). */
+/** The job ran before `send_at` (queued for `send_at`; clock skew between api and worker). */
 export class NotDueError extends Error {
   override name = "NotDueError";
   constructor(readonly delayMs: number) {
     super("send not due yet");
   }
 }
-/** The server refused the login: the mailbox is paused, like an IMAP auth failure. */
+/** The server refused the login: the mailbox is paused (ADR-012) and this send fails (`smtp_auth`). */
 export class SmtpAuthError extends Error {
   override name = "SmtpAuthError";
 }
-/** A permanent SMTP answer (5xx): the same message will not be accepted on a retry. */
+/** A permanent refusal (5xx, or plain SMTP in production): the same message will not go through on a retry. */
 export class SmtpRejectedError extends Error {
   override name = "SmtpRejectedError";
 }
-/** Temporary (4xx, network, timeout): retried with backoff. */
+/** Temporary (4xx, no connection): retried with backoff. */
 export class SmtpTemporaryError extends Error {
   override name = "SmtpTemporaryError";
 }
-/** The outbox row or its draft cannot be sent (draft gone). Permanent. */
+/** An earlier submission may or may not have been accepted: never submitted again. Permanent. */
+export class SmtpUnknownError extends Error {
+  override name = "SmtpUnknownError";
+}
+/** The draft or one of its attachments is gone. Permanent. */
 export class SendInvalidError extends Error {
   override name = "SendInvalidError";
+}
+/** The run lost its claim on the outbox row (lease expired, another run owns it): stop without side effects. */
+export class ClaimLostError extends Error {
+  override name = "ClaimLostError";
 }
 
 export interface SmtpSubmission {
   endpoint: Endpoint;
   username: string;
   password: string;
+  /** EHLO name: the sender's domain, so the worker's host name does not leave. */
+  ehloName: string;
   envelope: { from: string; to: string[] };
   raw: Buffer;
 }
+export interface SmtpResult {
+  /** Recipients the server refused while accepting the message for the others. */
+  rejected: number;
+}
 /** Injection point for tests; the default talks SMTP with nodemailer (logger off: it would log addresses). */
-export type SmtpSubmit = (s: SmtpSubmission) => Promise<void>;
+export type SmtpSubmit = (s: SmtpSubmission) => Promise<SmtpResult>;
+
+/** Error classes the submission throws; `definite` = the server certainly did not take the message. */
+type Classified = (SmtpAuthError | SmtpRejectedError | SmtpTemporaryError) & { definite: boolean };
+
+const NO_CONNECTION = new Set(["ECONNECTION", "EDNS", "ETLS", "ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH"]);
+
+/** Only the class leaves: nodemailer errors carry the server response, which can echo addresses. */
+export function classifySmtpError(error: unknown): Classified {
+  const e = (error ?? {}) as { code?: unknown; responseCode?: unknown };
+  const status = typeof e.responseCode === "number" ? e.responseCode : 0;
+  const code = typeof e.code === "string" ? e.code : "";
+  // Any SMTP reply before the message was accepted, or no connection at all: the message was not taken.
+  const definite = status > 0 || NO_CONNECTION.has(code) || code === "EAUTH";
+  let out: SmtpAuthError | SmtpRejectedError | SmtpTemporaryError;
+  if (code === "EAUTH") out = new SmtpAuthError("smtp auth failed");
+  else if (status >= 500) out = new SmtpRejectedError(`smtp rejected (${status})`);
+  else out = new SmtpTemporaryError(`smtp temporary (${status || code || "unknown"})`);
+  return Object.assign(out, { definite });
+}
 
 export const nodemailerSubmit: SmtpSubmit = async (s) => {
-  if (s.endpoint.tls === "none" && process.env.NODE_ENV === "production") throw new SmtpTemporaryError("plain SMTP refused in production");
+  if (s.endpoint.tls === "none" && process.env.NODE_ENV === "production") throw Object.assign(new SmtpRejectedError("plain SMTP refused in production"), { definite: true });
   const transport = createTransport({
     host: s.endpoint.host,
     port: s.endpoint.port,
+    name: s.ehloName,
     secure: s.endpoint.tls === "implicit",
     requireTLS: s.endpoint.tls === "starttls",
     ignoreTLS: s.endpoint.tls === "none",
+    tls: { minVersion: "TLSv1.2" },
     auth: { user: s.username, pass: s.password },
     logger: false,
     debug: false,
@@ -65,7 +105,8 @@ export const nodemailerSubmit: SmtpSubmit = async (s) => {
     socketTimeout: 60_000,
   });
   try {
-    await transport.sendMail({ envelope: s.envelope, raw: s.raw });
+    const info = await transport.sendMail({ envelope: s.envelope, raw: s.raw });
+    return { rejected: Array.isArray(info.rejected) ? info.rejected.length : 0 };
   } catch (error) {
     throw classifySmtpError(error);
   } finally {
@@ -73,18 +114,14 @@ export const nodemailerSubmit: SmtpSubmit = async (s) => {
   }
 };
 
-/** Only the class leaves: nodemailer errors carry the server response, which can echo addresses. */
-export function classifySmtpError(error: unknown): Error {
-  const e = (error ?? {}) as { code?: unknown; responseCode?: unknown };
-  if (e.code === "EAUTH") return new SmtpAuthError("smtp auth failed");
-  const status = typeof e.responseCode === "number" ? e.responseCode : 0;
-  if (status >= 500) return new SmtpRejectedError(`smtp rejected (${status})`);
-  return new SmtpTemporaryError(`smtp temporary (${status || (typeof e.code === "string" ? e.code : "unknown")})`);
-}
-
 export type SendOutcome = "sent" | "skipped";
 
-const all = (d: { to_addrs: MailAddressInput[]; cc_addrs: MailAddressInput[]; bcc_addrs: MailAddressInput[] }) => [...d.to_addrs, ...d.cc_addrs, ...d.bcc_addrs].map((a) => a.address);
+/** Envelope recipients, deduplicated without regard to case. */
+function recipients(d: { to_addrs: MailAddressInput[]; cc_addrs: MailAddressInput[]; bcc_addrs: MailAddressInput[] }): string[] {
+  const seen = new Map<string, string>();
+  for (const a of [...d.to_addrs, ...d.cc_addrs, ...d.bcc_addrs]) if (!seen.has(a.address.toLowerCase())) seen.set(a.address.toLowerCase(), a.address);
+  return [...seen.values()];
+}
 
 /** The Sent folder: synced special-use folder, else the server's `\Sent`, else a folder named `Sent` (created). */
 async function sentFolder(db: Kysely<Database>, client: ImapFlow, mailboxId: string): Promise<string> {
@@ -113,7 +150,7 @@ async function fileSentCopy(db: Kysely<Database>, client: ImapFlow, mailboxId: s
   if (!ok) throw new SmtpTemporaryError("sent append refused");
 }
 
-/** `\Answered` on every location of the replied message in this mailbox (UIDVALIDITY checked; gone folders skipped). */
+/** `\Answered` on every location of the replied message in this mailbox; only where UIDVALIDITY is known and equal. */
 async function markAnswered(db: Kysely<Database>, client: ImapFlow, mailboxId: string, messageId: string): Promise<void> {
   const locations = await db
     .selectFrom("message_locations as l")
@@ -122,21 +159,43 @@ async function markAnswered(db: Kysely<Database>, client: ImapFlow, mailboxId: s
     .where("l.message_id", "=", messageId)
     .where("f.mailbox_id", "=", mailboxId)
     .where("f.missing_since", "is", null)
+    .where("f.uidvalidity", "is not", null)
     .execute();
   for (const loc of locations) {
     let lock;
     try {
       lock = await client.getMailboxLock(loc.path);
-    } catch {
-      continue; // folder gone on the server: the sync will notice
+    } catch (error) {
+      if (!client.usable) throw error; // the connection dropped: retried
+      continue; // the folder is gone on the server: the sync will notice
     }
     try {
-      if (loc.uidvalidity !== null && String(client.mailbox && client.mailbox.uidValidity) !== loc.uidvalidity) continue;
+      if (String(client.mailbox && client.mailbox.uidValidity) !== loc.uidvalidity) continue;
       await client.messageFlagsAdd(String(loc.uid), ["\\Answered"], { uid: true });
     } finally {
       lock.release();
     }
   }
+}
+
+/** Updates the row only while this run still owns it (`sending`); otherwise the run stops. */
+async function whileSending(db: Kysely<Database> | Transaction<Database>, outboxId: string, set: Record<string, unknown>): Promise<void> {
+  const r = await db.updateTable("outbox").set({ ...set, updated_at: sql`now()` }).where("id", "=", outboxId).where("state", "=", "sending").executeTakeFirst();
+  if (Number(r.numUpdatedRows) === 0) throw new ClaimLostError("outbox row not sending");
+}
+
+/** The final step of a sent message: row `sent`, draft deleted, its Drafts copy queued for removal. */
+async function markSent(trx: Transaction<Database>, outboxId: string, code: string | null): Promise<void> {
+  const row = await trx
+    .updateTable("outbox")
+    .set({ state: "sent", sent_at: sql`coalesce(sent_at, now())`, last_error_code: code, updated_at: sql`now()` })
+    .where("id", "=", outboxId)
+    .where("state", "in", ["scheduled", "sending"])
+    .returning(["tenant_id", "mailbox_id", "draft_id"])
+    .executeTakeFirst();
+  if (!row) return;
+  await trx.updateTable("drafts").set({ deleted_at: sql`now()`, updated_at: sql`now()` }).where("id", "=", row.draft_id).where("deleted_at", "is", null).execute();
+  await enqueueMailJob(trx, { tenantId: row.tenant_id, mailboxId: row.mailbox_id, kind: "draft.remove", payload: { draftId: row.draft_id, mailboxId: row.mailbox_id }, dedupeKey: `draft:${row.draft_id}` });
 }
 
 export interface SendDeps {
@@ -154,7 +213,7 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
   const started = await db.transaction().execute(async (trx) => {
     const row = await trx
       .selectFrom("outbox")
-      .select(["id", "draft_id", "state", "message_id", "smtp_accepted_at", sql<number>`extract(epoch from (send_at - now())) * 1000`.as("due_in")])
+      .select(["id", "draft_id", "state", "message_id", "smtp_accepted_at", "submit_started_at", "created_at", sql<number>`extract(epoch from (send_at - now())) * 1000`.as("due_in")])
       .where("id", "=", outboxId)
       .where("tenant_id", "=", account.tenantId)
       .where("mailbox_id", "=", account.mailboxId)
@@ -168,23 +227,26 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
     return row;
   });
   if (!started) return "skipped";
+  // An earlier run started a submission and never learned the outcome: the message may be out. Never twice.
+  if (started.submit_started_at && !started.smtp_accepted_at) throw new SmtpUnknownError("earlier submission outcome unknown");
 
   const draft = await db
     .selectFrom("drafts")
     .select(["id", "tenant_id", "user_id", "reply_to_message_id", "to_addrs", "cc_addrs", "bcc_addrs", "subject", "html", "text", "attachment_ids"])
     .where("id", "=", started.draft_id)
     .where("tenant_id", "=", account.tenantId)
+    .where("mailbox_id", "=", account.mailboxId)
     .where("deleted_at", "is", null)
     .executeTakeFirst();
   if (!draft) throw new SendInvalidError("draft gone");
   const mailbox = await db.selectFrom("mailboxes").select(["address", "display_name", "mail_server_id"]).where("id", "=", account.mailboxId).executeTakeFirstOrThrow();
+  const domain = mailbox.address.slice(mailbox.address.lastIndexOf("@") + 1);
 
   // 2. A Message-ID fixed before the submission, so the Sent copy of a retry is recognised.
   let messageId = started.message_id;
   if (!messageId) {
-    const domain = mailbox.address.slice(mailbox.address.lastIndexOf("@") + 1);
     messageId = `${randomUUID()}@${domain}`;
-    await db.updateTable("outbox").set({ message_id: messageId, updated_at: sql`now()` }).where("id", "=", outboxId).execute();
+    await whileSending(db, outboxId, { message_id: messageId });
   }
   let inReplyTo: string | null = null;
   let references: string[] = [];
@@ -198,6 +260,8 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
   const uploads = draft.attachment_ids.length
     ? await db.selectFrom("uploads").select(["id", "filename", "mime", "content"]).where("id", "in", draft.attachment_ids).where("tenant_id", "=", draft.tenant_id).where("user_id", "=", draft.user_id).execute()
     : [];
+  // A message never goes out without an attachment the user added.
+  if (uploads.length !== new Set(draft.attachment_ids).size) throw new SendInvalidError("attachment gone");
   const byId = new Map(uploads.map((u) => [u.id, u]));
   const base = {
     from: { name: mailbox.display_name, address: mailbox.address },
@@ -207,55 +271,71 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
     subject: draft.subject,
     html: draft.html,
     text: draft.text,
-    attachments: draft.attachment_ids.flatMap((id) => {
-      const u = byId.get(id);
-      return u ? [{ filename: u.filename, mime: u.mime, content: u.content }] : [];
-    }),
+    attachments: draft.attachment_ids.map((id) => byId.get(id)!).map((u) => ({ filename: u.filename, mime: u.mime, content: u.content })),
     messageId,
     inReplyTo,
     references,
-    date: started.smtp_accepted_at ? new Date(started.smtp_accepted_at) : new Date(),
+    // One Date for both copies and for every retry.
+    date: new Date(started.created_at),
   };
   // On the wire Bcc recipients are envelope recipients only; the user's Sent copy keeps the Bcc header (as other
   // clients do), so the user still sees whom they sent a blind copy to.
   const raw = await buildMessage({ ...base, keepBcc: false });
+  if (raw.length > MAX_DRAFT_BYTES) throw new DraftTooLargeError("message too large");
   const sentCopy = await buildMessage({ ...base, keepBcc: true });
 
-  // 3. Submit once.
+  // 3. Submit at most once.
+  let partial: string | null = null;
   if (!started.smtp_accepted_at) {
     const profile = await getServerProfile(db, { id: mailbox.mail_server_id, tenantId: account.tenantId });
     if (!profile) throw new SmtpTemporaryError("server profile unavailable");
-    await deps.submit({ endpoint: profile.smtp, username: account.username, password: account.password, envelope: { from: mailbox.address, to: [...new Set(all(draft))] }, raw });
-    await db.updateTable("outbox").set({ smtp_accepted_at: sql`now()`, updated_at: sql`now()` }).where("id", "=", outboxId).execute();
+    await whileSending(db, outboxId, { submit_started_at: sql`now()` });
+    let result: SmtpResult;
+    try {
+      result = await deps.submit({ endpoint: profile.smtp, username: account.username, password: account.password, ehloName: domain, envelope: { from: mailbox.address, to: recipients(draft) }, raw });
+    } catch (error) {
+      // A definite refusal clears the marker (a retry may submit again); anything else leaves it (outcome unknown).
+      if ((error as { definite?: boolean }).definite) await db.updateTable("outbox").set({ submit_started_at: null, updated_at: sql`now()` }).where("id", "=", outboxId).where("state", "=", "sending").execute();
+      throw error;
+    }
+    if (result.rejected > 0) partial = "partial_rejected";
+    // Recorded with retries: losing this write is what could make a later run believe nothing was sent.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await whileSending(db, outboxId, { smtp_accepted_at: sql`now()`, last_error_code: partial });
+        break;
+      } catch (error) {
+        if (error instanceof ClaimLostError || attempt === 2) throw error;
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      }
+    }
   }
 
   // 4. Server-side bookkeeping (each step safe to repeat), then done.
   await fileSentCopy(db, client, account.mailboxId, messageId, sentCopy);
   if (draft.reply_to_message_id) await markAnswered(db, client, account.mailboxId, draft.reply_to_message_id);
   await db.transaction().execute(async (trx) => {
-    await trx.updateTable("outbox").set({ state: "sent", sent_at: sql`now()`, last_error_code: null, updated_at: sql`now()` }).where("id", "=", outboxId).where("state", "=", "sending").execute();
-    await trx.updateTable("drafts").set({ deleted_at: sql`now()`, updated_at: sql`now()` }).where("id", "=", draft.id).where("deleted_at", "is", null).execute();
-    await enqueueMailJob(trx, { tenantId: account.tenantId, mailboxId: account.mailboxId, kind: "draft.remove", payload: { draftId: draft.id, mailboxId: account.mailboxId }, dedupeKey: `draft:${draft.id}` });
+    const current = await trx.selectFrom("outbox").select(["state", "last_error_code"]).where("id", "=", outboxId).forUpdate().executeTakeFirstOrThrow();
+    if (current.state !== "sending") throw new ClaimLostError("outbox row not sending");
+    await markSent(trx, outboxId, partial ?? current.last_error_code);
   });
   return "sent";
 }
 
 /**
  * The send job ended for good (retries used up, a permanent error, an expired lease with no attempts left): the
- * outbox row must not stay `sending` (the draft would stay frozen). Accepted by SMTP → `sent` (the mail went out;
- * only the bookkeeping is missing, code kept); otherwise `failed` (the draft is editable and can be sent again).
+ * outbox row must not stay `sending` (the draft would stay frozen). Accepted by SMTP → `sent` with the draft deleted
+ * and its Drafts copy queued for removal (the mail went out; only bookkeeping is missing, code kept); otherwise
+ * `failed` (the draft is editable and can be sent again).
  */
 export async function finishFailedSend(db: Kysely<Database>, outboxId: unknown, code: string): Promise<void> {
   if (typeof outboxId !== "string") return;
-  await db
-    .updateTable("outbox")
-    .set({
-      state: sql`case when smtp_accepted_at is not null then 'sent' else 'failed' end`,
-      sent_at: sql`case when smtp_accepted_at is not null then coalesce(sent_at, smtp_accepted_at) else sent_at end`,
-      last_error_code: code.slice(0, 100),
-      updated_at: sql`now()`,
-    })
-    .where("id", "=", outboxId)
-    .where("state", "in", ["scheduled", "sending"])
-    .execute();
+  const run = async (trx: Transaction<Database>) => {
+    const row = await trx.selectFrom("outbox").select(["state", "smtp_accepted_at"]).where("id", "=", outboxId).where("state", "in", ["scheduled", "sending"]).forUpdate().executeTakeFirst();
+    if (!row) return;
+    if (row.smtp_accepted_at) await markSent(trx, outboxId, code.slice(0, 100));
+    else await trx.updateTable("outbox").set({ state: "failed", last_error_code: code.slice(0, 100), updated_at: sql`now()` }).where("id", "=", outboxId).execute();
+  };
+  if (db.isTransaction) await run(db as Transaction<Database>);
+  else await db.transaction().execute(run);
 }

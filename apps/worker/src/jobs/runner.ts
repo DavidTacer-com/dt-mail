@@ -4,7 +4,7 @@ import { connectMailbox, ImapConnectError } from "../imap/connect.js";
 import { type MailboxDirectory, MailboxNotFoundError } from "../mailbox/account.js";
 import type { Log } from "../worker.js";
 import { DraftTooLargeError, runDraftJob } from "./drafts.js";
-import { finishFailedSend, nodemailerSubmit, NotDueError, runSendJob, SendInvalidError, SmtpAuthError, SmtpRejectedError, type SmtpSubmit } from "./send.js";
+import { ClaimLostError, finishFailedSend, nodemailerSubmit, NotDueError, runSendJob, SendInvalidError, SmtpAuthError, SmtpRejectedError, SmtpUnknownError, type SmtpSubmit } from "./send.js";
 import { claimNextJob, completeJob, deferJob, heartbeat, retryOrFail, type ClaimedJob } from "./queue.js";
 
 /** A paused or unavailable mailbox is looked at again after this; attempts are not counted meanwhile. */
@@ -27,8 +27,9 @@ export interface RunnerDeps {
 }
 
 /** Retry or fail; a send that ends for good also ends its outbox row (never left `sending`, the draft frozen). */
-async function failOrRetry(db: Kysely<Database>, job: ClaimedJob, code: string, permanent = false): Promise<"retry" | "failed"> {
+async function failOrRetry(db: Kysely<Database>, job: ClaimedJob, code: string, permanent = false): Promise<"retry" | "failed" | "lost"> {
   const outcome = await retryOrFail(db, job, code, permanent);
+  // Only the run that still holds the claim may end the send: a run that lost it leaves the outbox to the new owner.
   if (outcome === "failed" && job.kind === SEND_KIND) await finishFailedSend(db, job.payload.outboxId, code);
   return outcome;
 }
@@ -81,19 +82,24 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
       await deferJob(db, job, "not_due", error.delayMs);
       return;
     }
-    if (error instanceof SmtpAuthError) {
-      // Same rule as a refused IMAP password: pause the mailbox, wait for the next sign-in, no login per retry.
-      await db.updateTable("mailboxes").set({ status: "auth_failed", updated_at: sql`now()` }).where("id", "=", job.mailboxId).execute();
-      await deferJob(db, job, "smtp_auth", DEFER_MS);
-      log({ msg: "mail job deferred", jobId: job.id, kind: job.kind, code: "smtp_auth" });
-      return;
+    if (error instanceof ClaimLostError) {
+      log({ msg: "mail job claim lost", jobId: job.id, kind: job.kind });
+      return; // another run owns the job and its outbox row now
     }
-    // A message that cannot be built, is too large, was refused by SMTP (5xx) or has no draft stays so on a retry.
-    const permanent = error instanceof MimeBuildError || error instanceof DraftTooLargeError || error instanceof SmtpRejectedError || error instanceof SendInvalidError;
+    if (error instanceof SmtpAuthError) {
+      // Same rule as a refused IMAP password: pause the mailbox (no login per retry), and end this send as failed
+      // rather than holding the draft frozen until some later sign-in (the user can send it again).
+      await db.updateTable("mailboxes").set({ status: "auth_failed", updated_at: sql`now()` }).where("id", "=", job.mailboxId).execute();
+    }
+    // A message that cannot be built, is too large, was refused by SMTP (5xx), may already be out (unknown outcome),
+    // has no draft or attachment, or a refused SMTP login: a retry does not help.
+    const permanent = error instanceof MimeBuildError || error instanceof DraftTooLargeError || error instanceof SmtpRejectedError || error instanceof SendInvalidError || error instanceof SmtpUnknownError || error instanceof SmtpAuthError;
     const code =
       error instanceof MimeBuildError ? "invalid_message"
       : error instanceof DraftTooLargeError ? "message_too_large"
       : error instanceof SmtpRejectedError ? "smtp_rejected"
+      : error instanceof SmtpUnknownError ? "smtp_unknown"
+      : error instanceof SmtpAuthError ? "smtp_auth"
       : error instanceof SendInvalidError ? "draft_missing"
       : job.kind === SEND_KIND ? "send_step"
       : "imap_command";

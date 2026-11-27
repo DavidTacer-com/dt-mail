@@ -92,9 +92,10 @@ export async function deferJob(db: Kysely<Database>, job: ClaimedJob, code: stri
 }
 
 /** Retries with backoff until MAX_ATTEMPTS, then `failed`. `code` is a short code, never server text. */
-export async function retryOrFail(db: Kysely<Database>, job: ClaimedJob, code: string, permanent = false): Promise<"retry" | "failed"> {
+/** `lost`: this run no longer holds the claim (lease expired, claimed again): nothing was changed. */
+export async function retryOrFail(db: Kysely<Database>, job: ClaimedJob, code: string, permanent = false): Promise<"retry" | "failed" | "lost"> {
   const failed = permanent || job.attempts >= MAX_ATTEMPTS;
-  await db
+  const r = await db
     .updateTable("mail_jobs")
     .set({
       state: failed ? "failed" : "queued",
@@ -105,6 +106,7 @@ export async function retryOrFail(db: Kysely<Database>, job: ClaimedJob, code: s
     .where("id", "=", job.id)
     .where("state", "=", "running")
     .where("attempts", "=", job.attempts)
-    .execute();
+    .executeTakeFirst();
+  if (Number(r.numUpdatedRows) === 0) return "lost";
   return failed ? "failed" : "retry";
 }

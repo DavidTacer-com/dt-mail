@@ -72,8 +72,8 @@ None.
 ## Deviations
 1. The Sent copy keeps the Bcc header (the user's own copy, as other clients do); only the wire message drops it. The
    brief said "no X-DT-Draft-Id on the message you send (SMTP and the Sent copy)" — both have none.
-2. The SMTP-accepted-but-not-recorded window (a crash between the server's accept and the `smtp_accepted_at` write) can
-   still lead to a second submission on retry; SMTP has no idempotency key. Documented.
+2. Migration `0016_outbox_submit_marker` (review finding 3): an interrupted submission is never repeated; such a send
+   ends `failed` with `smtp_unknown` (the user decides; the message may or may not have gone out).
 3. The Sent copy is always appended (Dovecot submission does not save one). Servers that save their own copy (Gmail)
    would get two — OAuth providers are post-MVP (ADR-005); a per-profile switch comes with them.
 
@@ -90,8 +90,31 @@ None.
 Found while writing the test: Mailpit adds its own `Bcc:` line for envelope recipients to the stored raw message; the
 test checks the bytes we submitted instead (captured at the submission).
 
-## Review round 1 (019-2)
-Filled in below.
+More breaks after the review:
+| # | Break | Failing output |
+|---|---|---|
+| X8 | resubmit after an unknown outcome | `× an interrupted submission (outcome unknown) is never submitted again`, `Tests 1 failed \| 8 passed (9)` |
+| X9 | final-step claim check off | not caught alone: the earlier claim-scoped write (`smtp_accepted_at`) already stops that run; with both checks off → `× partial recipient refusal …; a lost claim changes nothing`, `Tests 1 failed \| 8 passed (9)` |
+| X10 | sent without a missing attachment | same test fails, `Tests 1 failed \| 8 passed (9)` |
+| X11 | accepted-but-failed send keeps the draft | `× a send whose lease expired …`, `Tests 1 failed \| 8 passed (9)` |
+| X12 | partial refusal not recorded | `× partial recipient refusal …`, `Tests 1 failed \| 8 passed (9)` |
+| X13 | refused SMTP login retried | `× 5xx: failed at once, …`, `Tests 1 failed \| 8 passed (9)` |
+
+## Review round 1 (019-2; fresh-context high-tier review: 2 bugs, 6 risks, 4 nits)
+| # | Finding | Action |
+|---|---|---|
+| 1 | bug: final step not claim-checked: a run that lost its lease could delete the draft of a row recovery had set `failed` | every outbox write names `state = 'sending'` (`ClaimLostError`); the final transaction re-reads under lock; test (X9) |
+| 2 | bug: `retryOrFail` reported `failed` after losing the claim → outbox ended while another run sends | `retryOrFail` returns `lost` on 0 rows; only `failed` ends the send |
+| 3 | risk: accept not recorded (crash/DB error) → resubmission | `submit_started_at` marker (migration 0016), cleared only on definite refusals; unknown outcome → `smtp_unknown`, never resubmitted; accept write retried; tests (X8) |
+| 4 | risk: accepted-then-failed send leaves the draft and its Drafts copy | `finishFailedSend` does what success does (draft deleted, `draft.remove`); test (X11) |
+| 5 | risk: missing upload silently dropped | `draft_missing`, nothing sent; test (X10) |
+| 6 | risk: partial RCPT refusal reported as plain sent | `partial_rejected` on the sent row; test (X12) |
+| 7 | risk: auth failure deferred forever with the draft frozen | send ends `failed` (`smtp_auth`), the mailbox paused; test (X13) |
+| 8 | risk: servers that file their own Sent copy get two | deviation 3 (per-profile switch with OAuth providers, ADR-005) |
+| 9 | nit: TLS minimum, EHLO name, plain SMTP in prod retried | TLS ≥ 1.2, EHLO = sender domain, plain SMTP permanent; "EAUTH = no AUTH offered" stays `smtp_auth` (a profile problem the Owner sees) |
+| 10 | nit: `\Answered` without known UIDVALIDITY; dropped connection hidden | locations without UIDVALIDITY skipped; a dropped connection rethrows (retried) |
+| 11 | nit: case-sensitive recipient dedupe; Date differs on retry | case-insensitive; one Date (request time) for both copies and all retries |
+| 12 | nit: no size check before submitting | 30 MB cap (`message_too_large`) before the submission |
 
 ## Results 019-2
 Filled in below.

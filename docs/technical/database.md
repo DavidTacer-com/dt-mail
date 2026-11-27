@@ -179,7 +179,8 @@ Default tenant (inserted by the migration): id `00000000-0000-4000-8000-00000000
 ## Table `outbox` (`0015_outbox`, TASK-019)
 Send requests: user, mailbox (cascade), draft (no cascade: the send history and the rate limit outlive drafts, which are
 soft-deleted), `recipients` (to + cc + bcc, for the recipient limit), `state` (`scheduled` → `sending` → `sent` / `failed`, or `cancelled`),
-`send_at` (end of the undo window), `message_id` and `smtp_accepted_at` (set by the worker; a retry after an accepted
+`send_at` (end of the undo window), `message_id`, `submit_started_at` (`0016`, set before the SMTP submission, cleared on
+a definite refusal) and `smtp_accepted_at` (set by the worker; a retry after an accepted
 submission never submits again), `sent_at`, `last_error_code`. Unique: one `scheduled`/`sending` row per draft. Index
 `(user_id, created_at)` for the send rate limit.
 
