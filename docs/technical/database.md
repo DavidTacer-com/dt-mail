@@ -1,6 +1,6 @@
 # Database — `packages/db` (TASK-004, ADR-020)
 
-Status: **Built** (local and CI). Live on prod after the first release that contains TASK-004.
+Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46002728437: `dt-db: up 0001_baseline: Success`).
 
 ## Package layout (`@dt-mail/db`)
 | File | What |
@@ -17,7 +17,11 @@ Table types are written by hand. The integration test compares `expectedColumns`
 migration that adds or drops a column without updating `schema.ts` fails `pnpm test:int`.
 
 ## Connection
-Only the libpq variables: `PGHOST`, `PGPORT` (default 5432), `PGUSER`, `PGPASSWORD`, `PGDATABASE`. No URL (a random
+Only the libpq variables: `PGHOST`, `PGPORT` (default 5432), `PGUSER`, `PGPASSWORD`, `PGDATABASE`. An idle pooled
+connection that fails (server restart, `57P01`) goes to `onIdleError` (default: one JSON line with the error code);
+without it pg's pool would crash the process (found in TASK-004b-1; integration test). `sql` and `Kysely` are
+re-exported, so consumers use this package's Kysely. `statementTimeoutMs` (default 30 s, server-side, the
+connection stays usable; the api uses 10 s, the migration CLI 0 = PGOPTIONS) and TCP keepalive are set on every pool. No URL (a random
 password can contain `@`, `/`, `:`). `PGHOST` or `PGDATABASE` unset → `DbConfigError` before any connection. The CLI
 prints only migration names and outcomes, never connection settings (tested).
 

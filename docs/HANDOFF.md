@@ -91,15 +91,20 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   deliberate break showed a migration failing inside `up` leaves nothing serving, so the deploy hook now runs
   `migrate` before `up` (ADR-021). PR #20 merged (CI 2 min 53 s, green; one review round, 8 findings fixed).
   Status: Built; proof in `docs/tasks/TASK-004.feedback.md`.
+- 2026-11-27: release PR #23 (`dev → main`) merged by the Owner; *Deploy prod* run 46002728437 green (images 2 m 13 s,
+  deploy 35 s), `dt-db: up 0001_baseline: Success`, smoke OK. TASK-004: Live on prod. `PREVIOUS_SHA` = 1f65221.
+- 2026-11-27: Owner approved `@nestjs/swagger` + `class-validator` and `openapi-typescript` + `openapi-fetch`
+  (ADR-022). TASK-004b spec written (PR #25).
+- 2026-11-27: TASK-004b-1 built (database in the api, health 503, OpenAPI + generated client with `api:check` in CI,
+  validation, error format). Found and fixed: pg pool idle errors crashed the api when Postgres restarted. Proof in
+  `docs/tasks/TASK-004b.feedback.md`. PR #26 merged (CI 3 min 25 s; one review round, 4 findings fixed).
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
 2. Confirm product name ("DT Mail"). Production domain: `dtmail.davidtacer.com` (Owner, 2026-11-25).
 3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
-4. Release TASK-004: merge a PR `dev → main`; the *Deploy prod* log must show `dt-db: up 0001_baseline: Success`
-   (then TASK-004 is Live). Done before it, 2026-11-27: new deploy hook installed (B.4.2, checksums equal), server
-   Compose v5.1.4.
+4. Done 2026-11-27: new deploy hook installed (B.4.2, checksums equal, Compose v5.1.4); release PR #23 merged.
 5. Done 2026-11-27: server install (B.4.1–B.4.7), GitHub environment `prod`, branch `main`, first deploy.
 
 ## Parked ideas
@@ -107,11 +112,12 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-TASK-004b (API foundation: OpenAPI, api-client, error format, pagination, idempotency, `changes` + `GET /sync`).
-Write its spec first. TASK-004 goes Live after Owner action 4 and the release.
-After the next release: rollback drill (dispatch *Deploy prod* with `PREVIOUS_SHA`) and a restore drill on the
-server — the two open acceptance items of TASK-003.
-Latest TASK number: 029 (spec files: TASK-001 to TASK-004). Latest ADR: ADR-021.
+TASK-004b-2 (pagination, idempotency, `changes` + `GET /sync`), spec `docs/tasks/TASK-004b-api-foundation.md` §5–§7.
+Next time the deploy hook changes for another reason: start postgres with `up -d --wait --no-recreate postgres` before
+`run --no-deps migrate`, so a stopped or fresh stack deploys without the manual step (TASK-004b feedback). Open acceptance items of TASK-003, now possible: rollback drill (Owner dispatches *Deploy prod*
+on `main` with `sha` = 1f65221…, then again with 9e66375…; the old compose has no `migrate`, so this also proves the
+skip path of ADR-021 on prod) and a restore drill on the server.
+Latest TASK number: 029 (spec files: TASK-001 to TASK-004b). Latest ADR: ADR-022.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.

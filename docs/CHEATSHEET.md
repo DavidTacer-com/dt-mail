@@ -9,11 +9,12 @@ Never contains secret values: only names and where they live.
 | Install | `pnpm install` (Node 22, pnpm 10 via `corepack enable`) |
 | All checks | `pnpm lint && pnpm typecheck && pnpm test && pnpm build` |
 | Web dev server | `pnpm build` once, then `pnpm --filter @dt-mail/web dev` → http://localhost:3000 |
-| API dev server | `pnpm --filter @dt-mail/api dev` → http://localhost:3001/api/v1 (no routes yet) |
+| API dev server | `pnpm env:up`, then `pnpm --filter @dt-mail/api dev` → http://localhost:3001/api/v1/health, contract at `/api/v1/openapi.json` |
 | Worker | `pnpm --filter @dt-mail/worker dev` |
 | Local services | `pnpm env:up`, then `pnpm env:seed`; stop with `pnpm env:down` (`env:reset` also deletes data) |
 | Show a test inbox | `pnpm env:list -- alice@dt-mail.test` |
 | Database migrations (local) | `pnpm db:migrate`, `pnpm db:status`, `pnpm db:down` (`docs/technical/database.md`) |
+| Regenerate / check the API contract | `pnpm api:generate` / `pnpm api:check` (`docs/technical/api.md`) |
 | Integration tests | `pnpm test:int` (services must be up) |
 | Build images | `docs/technical/deployment.md` §Images |
 | Production stack locally + smoke | `docs/technical/deployment.md` §Production compose |

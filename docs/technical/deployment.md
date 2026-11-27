@@ -30,7 +30,7 @@ All three services answer with the same JSON, built by `healthReport()` in `pack
 | Service | Endpoint | Where | Notes |
 |---|---|---|---|
 | web | `GET /healthz` | `apps/web/app/healthz/route.ts` | Only route handler in the web app (ADR-017); `force-dynamic`, `no-store` |
-| api | `GET /api/v1/health` | `apps/api/src/health/` | No auth; a DB check comes with the first database-backed endpoint (TASK-004b) |
+| api | `GET /api/v1/health` | `apps/api/src/health/` | No auth; `select 1` (2 s timeout): 200 with `checks.db: ok`, or **503** `status: degraded`, `checks.db: fail` (TASK-004b) |
 | worker | `GET /healthz` on `DT_WORKER_HEALTH_PORT` (3002) | `apps/worker/src/health.ts` | `node:http`; every other path or method → 404; not published |
 
 `sha` is `DT_GIT_SHA`, set in the image from the build arg `GIT_SHA`; outside an image it is `local`.
@@ -74,7 +74,7 @@ Project `dt-mail`: `web`, `api`, `worker`, `migrate` (one-shot, api image, TASK-
 | Images | `${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-<app>:${DT_IMAGE_TAG}`; `DT_IMAGE_TAG` required |
 | Published ports | web `127.0.0.1:${DT_WEB_PORT:-3200}`, api `127.0.0.1:${DT_API_PORT:-3201}`; nothing else |
 | Memory limits | web 384m, api 384m, worker 256m, migrate 128m, postgres 512m, redis 128m (`docs/SERVER.md` §B) |
-| Secrets | `.env` next to the compose file (server: `/opt/dt-mail/.env`); `DT_PG_PASSWORD` required; names in `infra/prod/env.example`. Only `api` and `postgres` receive it (web, worker and redis get no `env_file`); `migrate` gets it as `PGPASSWORD` |
+| Secrets | `.env` next to the compose file (server: `/opt/dt-mail/.env`); `DT_PG_PASSWORD` required; names in `infra/prod/env.example`. Only `api` and `postgres` receive it (web, worker and redis get no `env_file`); `migrate` and `api` get it as `PGPASSWORD` with `PGHOST=postgres`, `PGUSER`/`PGDATABASE` `dtmail` (TASK-004b) |
 | Start order | postgres healthy → `migrate` exits 0 → api + worker (also need redis healthy) → web after api is healthy |
 | Logs | `json-file`, 10 MB × 3 per container |
 
