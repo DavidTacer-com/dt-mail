@@ -1,6 +1,7 @@
 # Database — `packages/db` (TASK-004, ADR-020)
 
 Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46002728437: `dt-db: up 0001_baseline: Success`).
+`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), not yet released.
 
 ## Package layout (`@dt-mail/db`)
 | File | What |
@@ -8,6 +9,7 @@ Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46
 | `src/schema.ts` | Kysely table types (`Database`), row types (`Tenant`, `NewUser`, …), `expectedColumns`, `DEFAULT_TENANT_ID` |
 | `src/client.ts` | `createDb({ max?, env? })` → `Kysely<Database>` on a `pg` pool; `DbConfigError` |
 | `src/migrations/NNNN_name.ts` | One migration per file (`up`, `down`) |
+| `src/changes.ts`, `src/idempotency.ts` | `recordChange`, `deleteExpiredIdempotencyKeys` |
 | `src/migrations/index.ts` | Static registry of all migrations (no file-system scanning) |
 | `src/migrate.ts` | `migrateToLatest`, `migrateDown` (one step), `migrationStatus`; `MigrationError` |
 | `src/cli.ts`, `src/cli-args.ts` | CLI `dt-db latest \| down \| status` |
@@ -66,6 +68,20 @@ passwords (DEVELOPMENT-RULES §17).
 | `users` | `id`, `tenant_id`, `primary_mailbox_id`, `locale`, `status`, `created_at`, `updated_at` | locale `sl`/`en` (default `sl`); unique (`tenant_id`, `id`); `primary_mailbox_id` FK added in TASK-007 |
 | `sessions` | `id`, `tenant_id`, `user_id`, `token_hash`, `user_agent`, `created_at`, `last_seen_at`, `expires_at`, `revoked_at` | FK (`tenant_id`, `user_id`) → users, cascade; `token_hash` = SHA-256 of the token, exactly 32 bytes, unique; `user_agent` ≤ 512; `expires_at > created_at` |
 | `audit_log` | `id` (bigint), `tenant_id`, `user_id`, `action`, `target`, `at` | `action` dotted (`session.created`); `target` an entity reference (`user:<uuid>`), ≤ 200; deleting a user keeps its entries with `user_id` null |
+
+## Tables (`0002_idempotency_keys`, `0003_changes`, TASK-004b-2)
+| Table | Columns | Rules |
+|---|---|---|
+| `idempotency_keys` | `tenant_id`, `principal`, `key`, `method`, `route`, `request_hash`, `state`, `response_status`, `response_body` (json), `created_at`, `expires_at` | PK (`tenant_id`, `principal`, `key`); principal `user:<uuid>` or `anonymous`; key 1–255 printable ASCII; method POST/PUT/PATCH/DELETE; hash exactly 32 bytes; `completed` needs a status 100–499; `expires_at` default `now() + 24 h`; index on `expires_at`; cascade on tenant delete. `json`, not `jsonb`: jsonb reorders keys, so a replay would differ from the first response (found by the replay test). Bodies may hold personal data: 24 h, never logged |
+| `changes` | `seq` (bigint identity), `tenant_id`, `user_id`, `entity`, `entity_id`, `op`, `at` | entity `thread`/`message`/`label`/`mailbox`; op `upsert`/`delete`; FK (`tenant_id`, `user_id`) → users, cascade; index (`user_id`, `seq`) |
+
+Helpers: `recordChange(db, change)` appends a change and returns its `seq` (a string: pg returns bigint as text). Call
+it inside the transaction of the data change; given a plain `Kysely` it opens one. It first takes
+`pg_advisory_xact_lock(0x0dc4, hashtext(user_id))`, so one user's changes commit in `seq` order and a sync client
+never skips a lower `seq` that committed late (tested: a second writer waits for the first transaction). Keep those
+transactions short; record several users in ascending user id order (no deadlock); never insert into
+`changes` directly. `deleteExpiredIdempotencyKeys(db)` removes rows past `expires_at`; scheduling it is TASK-024
+(open). Test helpers for other packages: `@dt-mail/db/test-util` (source condition only, never built).
 
 Escape trap: inside the `sql` template a backslash escape such as `\.` is lost (the template string is "cooked").
 Write regex classes as `[.]`, never `\.` (found in review; covered by the audit action test).

@@ -51,6 +51,47 @@
         ],
         "type": "object"
       },
+      "ChangeDto": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "entity": {
+            "enum": [
+              "thread",
+              "message",
+              "label",
+              "mailbox"
+            ],
+            "type": "string"
+          },
+          "entityId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "upsert",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "seq": {
+            "description": "Position in the user's change log (decimal bigint)",
+            "example": "42",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "entity",
+          "entityId",
+          "op",
+          "at"
+        ],
+        "type": "object"
+      },
       "ErrorDetailDto": {
         "properties": {
           "field": {
@@ -119,6 +160,30 @@
           "startedAt"
         ],
         "type": "object"
+      },
+      "SyncResponseDto": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeDto"
+            },
+            "type": "array"
+          },
+          "cursor": {
+            "description": "Send it as `cursor` next time; unchanged when there were no new changes",
+            "type": "string"
+          },
+          "hasMore": {
+            "description": "More changes are waiting; call again right away",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "changes",
+          "cursor",
+          "hasMore"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -180,6 +245,87 @@
         },
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/v1/sync": {
+      "get": {
+        "operationId": "SyncController_get",
+        "parameters": [
+          {
+            "description": "Opaque; cursor of the previous response. Omit to start from the beginning",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "sync"
         ]
       }
     }

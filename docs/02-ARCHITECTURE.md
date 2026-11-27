@@ -62,8 +62,8 @@ All tenant-owned rows carry `tenant_id`; every query is scoped by it (ADR-006).
 | `outbox` | id, mailbox_id, raw_ref, status, send_after, attempts, last_error | Queue of mail to send; enables undo and scheduled send |
 | `devices` | id, user_id, name, platform (web, macos, ios, android), refresh_token_hash, last_seen_at, revoked_at | One row per signed-in client (ADR-013) |
 | `push_targets` | id, user_id, device_id, kind (webpush, apns, fcm, expo), address, keys | Channel-neutral push; MVP sends `webpush` only |
-| `changes` | seq, user_id, entity, entity_id, op, at | Ordered change log behind the client sync cursor |
-| `idempotency_keys` | key, user_id, request_hash, response, expires_at | Safe retries from offline queues |
+| `changes` | seq, tenant_id, user_id, entity, entity_id, op, at | Ordered change log behind the client sync cursor (built in TASK-004b-2; `recordChange` takes a per-user lock so seq order = commit order) |
+| `idempotency_keys` | tenant_id, principal, key, method, route, request_hash, state, response_status, response_body, created_at, expires_at | Safe retries from offline queues (built in TASK-004b-2) |
 | `ai_settings` | scope (tenant or user), scope_id, mode (off, byok, managed), provider, credential_id, model_map (jsonb) | AI access resolution: user first, then tenant (ADR-014) |
 | `ai_plans` | tenant_id or user_id, monthly_token_quota, period_start, status | Managed plan; set by platform admin in v1 |
 | `ai_usage` | id, tenant_id, user_id, feature, provider, model, mode, input_tokens, output_tokens, at | Metering; no prompt or completion text |
