@@ -3,7 +3,7 @@ import type { ImapFlow } from "imapflow";
 import type { MailboxAccount } from "../mailbox/account.js";
 import type { ClaimedJob } from "./queue.js";
 
-// IMAP write-back of the user's flag changes (TASK-013-1, ADR-030). The job carries no data: it writes every pending
+// IMAP write-back of the user's flag changes (TASK-013-1, ADR-031). The job carries no data: it writes every pending
 // flag change of its mailbox (`pending_flag_ops`), so many clicks become a few STOREs. A change made while the job runs
 // stays pending for the next job (the row's `created_at` is compared). Runs under the mailbox's lock (sync runner).
 

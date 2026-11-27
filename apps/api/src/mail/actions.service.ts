@@ -6,7 +6,7 @@ import { DB } from "../db/db.module.js";
 import type { MessageAction, ThreadAction } from "./actions.dto.js";
 import { notFound, scopeOf } from "./mail.queries.js";
 
-// Thread and message actions (TASK-013-1, ADR-030): the change is local at once (the response already shows it), the
+// Thread and message actions (TASK-013-1, ADR-031): the change is local at once (the response already shows it), the
 // IMAP write-back is a `writeback.flags` mail job of the mailbox (worker, same per-mailbox lock as the sync), and the
 // previous state is kept as a single-use undo snapshot. Moves come with TASK-013-2.
 

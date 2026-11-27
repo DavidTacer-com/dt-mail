@@ -38,7 +38,7 @@ async function failOrRetry(db: Kysely<Database>, job: ClaimedJob, code: string, 
   const outcome = await retryOrFail(db, job, code, permanent);
   // Only the run that still holds the claim may end the send: a run that lost it leaves the outbox to the new owner.
   if (outcome === "failed" && job.kind === SEND_KIND) await finishFailedSend(db, job.payload.outboxId, code);
-  // A flag write-back given up: the cache goes back to the server's state (ADR-030).
+  // A flag write-back given up: the cache goes back to the server's state (ADR-031).
   if (outcome === "failed" && job.kind === WRITEBACK_FLAGS) await revertPendingFlags(db, job.tenantId, job.mailboxId);
   return outcome;
 }

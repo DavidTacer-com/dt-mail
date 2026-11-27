@@ -146,7 +146,7 @@ export interface FlagChange {
 const COLUMN: Record<WritableFlag, "seen" | "flagged"> = { "\\Seen": "seen", "\\Flagged": "flagged" };
 
 /**
- * A user's flag change (TASK-013-1, ADR-030), applied locally in the caller's transaction: the locations' flags, a
+ * A user's flag change (TASK-013-1, ADR-031), applied locally in the caller's transaction: the locations' flags, a
  * `pending_flag_ops` row per changed flag (the worker writes it to IMAP; the sync leaves it alone until then; the first
  * `previous` is kept when the flag changes again before the write-back), derived message flags, thread aggregates and
  * change records. Only locations whose flag differs change. Returns the changes made with their previous values, and

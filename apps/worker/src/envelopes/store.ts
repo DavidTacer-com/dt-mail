@@ -366,7 +366,7 @@ export async function applyFlagChanges(
     const current = await trx.selectFrom("folders").select("uidvalidity").where("id", "=", folder.id).executeTakeFirst();
     if (!current || current.uidvalidity !== folder.uidvalidity) throw new FolderChangedError("uidvalidity changed");
     // A flag the user changed that the worker has not written to IMAP yet keeps its local value (TASK-013-1,
-    // ADR-030): the server still shows the old one until the write-back ran.
+    // ADR-031): the server still shows the old one until the write-back ran.
     const pendingRows = await trx.selectFrom("pending_flag_ops").select(["uid", "flag", "value"]).where("folder_id", "=", folder.id).execute();
     const pending = new Map<string, boolean>(pendingRows.map((p) => [`${p.uid}|${p.flag}`, p.value]));
     const keep = (r: FlagRow): FlagRow => {

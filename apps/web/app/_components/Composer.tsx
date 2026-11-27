@@ -1,0 +1,483 @@
+"use client";
+import { useEffect, useId, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import type { Draft, Identity, Upload } from "../_lib/api";
+import { useApi } from "../_lib/api-context";
+import { fieldsFromDraft, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, type ComposeFields, type ComposeInit } from "../_lib/compose";
+import { useCompose, type ComposeWindow } from "../_lib/compose-store";
+import { useT } from "../_lib/i18n";
+import { useToast } from "../_lib/toast";
+import { useDraftSave, type SaveStatus } from "../_lib/use-draft";
+import { Icon } from "./Icon";
+import { RecipientField } from "./RecipientField";
+import { RichEditor } from "./RichEditor";
+import { fileSize } from "../_lib/format";
+
+interface Pending {
+  key: string;
+  name: string;
+  size: number;
+  error?: "too_large" | "too_many" | "failed";
+}
+
+function initialFields(init: ComposeInit | undefined, identities: Identity[]): ComposeFields {
+  const identity = identities.find((i) => i.mailboxId === init?.mailboxId) ?? identities.find((i) => i.isDefault) ?? identities[0];
+  // A new message starts with the sender's signature; replies and forwards start with the quote.
+  const html = init?.html ?? (identity?.signatureHtml ? `<p></p>${identity.signatureHtml}` : "");
+  return {
+    mailboxId: identity?.mailboxId ?? init?.mailboxId ?? "",
+    to: init?.to ?? [],
+    cc: init?.cc ?? [],
+    bcc: [],
+    subject: init?.subject ?? "",
+    html,
+    text: "",
+    attachments: [],
+    replyToMessageId: init?.replyToMessageId ?? null,
+    forwardOfMessageId: init?.forwardOfMessageId ?? null,
+  };
+}
+
+function StatusLine({ status, savedAt }: { status: SaveStatus; savedAt: Date | null }) {
+  const { t, locale } = useT();
+  const time = savedAt ? new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(savedAt) : "";
+  if (status === "error" || status === "invalid")
+    return (
+      <p role="alert" className="text-sm text-danger">
+        {t(status === "error" ? "compose.saveError" : "compose.saveInvalid")}
+      </p>
+    );
+  const saved = status === "saved" && time ? t("compose.saved", { time }) : "";
+  // Only "saved" is announced (politely); "saving" would speak on every pause in typing.
+  return (
+    <p className="text-sm text-muted">
+      <span aria-hidden>{status === "saving" ? t("compose.saving") : saved}</span>
+      <span role="status" className="sr-only">{saved}</span>
+    </p>
+  );
+}
+
+type Layout = "docked" | "expanded" | "inline";
+
+function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }: {
+  win: ComposeWindow;
+  draft: Draft | null;
+  identities: Identity[];
+  layout: Layout;
+  mobileVisible: boolean;
+  phone: boolean;
+  onLayout: (l: Layout) => void;
+}) {
+  const { t, locale } = useT();
+  const api = useApi();
+  const { close, setMinimized, setDraftId, setUnsaved } = useCompose();
+  const toast = useToast((s) => s.show);
+  const titleId = useId();
+  const [fields, setFields] = useState<ComposeFields>(() => (draft ? fieldsFromDraft(draft) : initialFields(win.init, identities)));
+  const ref = useRef(fields);
+  const [showCc, setShowCc] = useState(fields.cc.length > 0 || fields.bcc.length > 0);
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [editorKey, setEditorKey] = useState(0);
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const uploads = useRef(new Set<Promise<unknown>>());
+  const save = useDraftSave(draft?.id ?? null, draft?.version ?? 0, (id) => setDraftId(win.key, id));
+  const fileInput = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+
+  // The store keeps a window with unsaved changes open when more windows are opened (B4 in review round 1).
+  useEffect(() => setUnsaved(win.key, save.unsaved), [save.unsaved, setUnsaved, win.key]);
+
+  // Focus goes back to whatever opened the window (Novo sporočilo, Odgovori, …) when it closes.
+  const opener = win.opener;
+  useEffect(() => {
+    const node = root.current;
+    return () => {
+      // After the commit that removed the window (and the page's inert), so the opener can take focus again.
+      if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body || node?.contains(document.activeElement))) opener.focus();
+    };
+  }, [opener]);
+
+  /** The editor's own HTML and text for the content it started with: stored without counting as an edit. */
+  const started = ({ html, text }: { html: string; text: string }) => {
+    const next = { ...ref.current, html, text };
+    ref.current = next;
+    setFields(next);
+    save.start(next);
+  };
+
+  const update = (patch: Partial<ComposeFields>) => {
+    const next = { ...ref.current, ...patch };
+    ref.current = next;
+    setFields(next);
+    save.change(next);
+  };
+
+  // Uploads still running count toward the api's limits (25 MB together, 50 files).
+  const reserved = useRef({ bytes: 0, files: 0 });
+  const attach = async (files: FileList | null) => {
+    const run = (async () => {
+      for (const file of Array.from(files ?? [])) {
+        const key = `${file.name}-${file.size}-${Math.random()}`;
+        const used = ref.current.attachments.reduce((n, a) => n + a.size, 0) + reserved.current.bytes;
+        const count = ref.current.attachments.length + reserved.current.files;
+        const error = file.size + used > MAX_ATTACHMENT_BYTES ? "too_large" : count >= MAX_ATTACHMENTS ? "too_many" : undefined;
+        if (error) {
+          setPending((p) => [...p, { key, name: file.name, size: file.size, error }]);
+          continue;
+        }
+        setPending((p) => [...p, { key, name: file.name, size: file.size }]);
+        reserved.current = { bytes: reserved.current.bytes + file.size, files: reserved.current.files + 1 };
+        try {
+          const upload: Upload = await api.upload(file);
+          setPending((p) => p.filter((x) => x.key !== key));
+          update({ attachments: [...ref.current.attachments, upload] });
+        } catch {
+          setPending((p) => p.map((x) => (x.key === key ? { ...x, error: "failed" } : x)));
+        } finally {
+          reserved.current = { bytes: reserved.current.bytes - file.size, files: reserved.current.files - 1 };
+        }
+      }
+    })();
+    uploads.current.add(run);
+    if (fileInput.current) fileInput.current.value = "";
+    await run;
+    uploads.current.delete(run);
+  };
+
+  const finish = async () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    setClosing(true);
+    await Promise.allSettled([...uploads.current]); // a file still uploading belongs to the draft being closed
+    await save.flush();
+    closingRef.current = false;
+    setClosing(false);
+    if (save.hasChanges()) return; // not saved: the status line says why; the window stays open
+    close(win.key);
+    if (save.draftId()) toast({ message: t("compose.closedSaved") });
+  };
+
+  const discard = async () => {
+    try {
+      await save.discard();
+      close(win.key);
+      toast({ message: t("compose.discarded") });
+    } catch {
+      toast({ message: t("compose.discardFailed"), error: true });
+    }
+  };
+
+  const conflict = async (keep: "mine" | "theirs") => {
+    let stored: Draft | null;
+    try {
+      stored = await save.resolveConflict(keep);
+    } catch {
+      toast({ message: t("compose.conflictFailed"), error: true });
+      return;
+    }
+    if (stored) {
+      const next = fieldsFromDraft(stored);
+      ref.current = next;
+      setFields(next);
+      setEditorKey((k) => k + 1); // the editor takes its content once; a new key loads the stored body
+    }
+  };
+
+  // Focus lands where writing starts: the first empty address field, else the body (RichEditor autofocus).
+  const focusBody = fields.to.length > 0;
+  const focusOnOpen = useRef(!focusBody);
+  useEffect(() => {
+    if (focusOnOpen.current) root.current?.querySelector<HTMLInputElement>("input[type=text]")?.focus();
+  }, []);
+
+  // The window says what it is; the subject is shown once, in its own field.
+  const title = t(fields.forwardOfMessageId ? "compose.mode.forward" : fields.replyToMessageId ? "compose.mode.reply" : draft ? "compose.mode.draft" : "compose.new");
+  const minimized = win.minimized && layout === "docked";
+  useEffect(() => {
+    if (layout === "inline") root.current?.scrollIntoView({ block: "start" }); // fields and text in view, the send row sticks below
+  }, [layout]);
+  const identity = identities.find((i) => i.mailboxId === fields.mailboxId);
+  const ccToggle = !showCc && (
+    <button type="button" onClick={() => setShowCc(true)} className="ml-auto shrink-0 px-1 text-sm font-semibold text-muted underline underline-offset-4 hover:text-ink">
+      {t("compose.showCc")}
+    </button>
+  );
+
+  const frame =
+    layout === "inline"
+      ? "relative mt-6 flex max-w-[560px] rounded-[8px] border border-field"
+      : layout === "expanded"
+      ? "md:fixed md:inset-x-0 md:top-10 md:bottom-10 md:z-40 md:mx-auto md:w-[min(920px,calc(100vw-4rem))] md:rounded-[8px]"
+      : minimized
+        ? "md:w-[260px] md:rounded-t-[8px]"
+        : "md:h-[min(640px,calc(100dvh-4rem))] md:w-[min(560px,calc(100vw-2rem))] md:rounded-t-[8px]";
+  return (
+    <div
+      ref={root}
+      role={layout === "inline" ? "region" : "dialog"}
+      aria-modal={layout === "inline" ? undefined : layout === "expanded" || phone}
+      aria-labelledby={titleId}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          void finish();
+        }
+      }}
+      className={
+        layout === "inline"
+          ? `${frame} flex-col bg-surface text-ink`
+          : `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} min-h-0 flex-col overflow-hidden bg-surface text-ink md:relative md:inset-auto md:z-auto md:flex md:border md:border-field md:shadow-[0_16px_40px_rgb(30_28_23/0.24),0_2px_6px_rgb(30_28_23/0.12)] dark:md:border-field dark:md:shadow-[0_16px_40px_rgb(0_0_0/0.65)] ${frame}`
+      }
+    >
+      <header className="flex items-center gap-1 border-b border-line bg-paper py-1.5 pr-1.5 pl-4">
+        <h2 id={titleId} className="min-w-0 flex-1 truncate text-muted">
+          {title}
+        </h2>
+        <button type="button" aria-label={win.minimized ? t("compose.restore") : t("compose.minimize")} title={win.minimized ? t("compose.restore") : t("compose.minimize")} onClick={() => setMinimized(win.key, !win.minimized)} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${layout === "docked" ? "md:grid" : ""}`}>
+          <Icon name="minimize" size={18} />
+        </button>
+        <button type="button" aria-label={layout === "expanded" ? t("compose.dock") : t("compose.expand")} title={layout === "expanded" ? t("compose.dock") : t("compose.expand")} onClick={() => onLayout(layout === "expanded" ? "docked" : "expanded")} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${layout === "inline" ? "" : "md:grid"}`}>
+          <Icon name={layout === "expanded" ? "collapse" : "expand"} size={18} />
+        </button>
+        <button type="button" aria-label={t("compose.close")} title={t("compose.close")} disabled={closing} onClick={() => void finish()} className="grid size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
+          <Icon name="close" size={18} />
+        </button>
+      </header>
+      {!minimized && (
+        <>
+          {save.status === "conflict" && (
+            <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-notice px-4 py-2.5 text-sm">
+              <span className="flex-1">{t("compose.conflict")}</span>
+              <button type="button" onClick={() => void conflict("theirs")} className="font-bold underline underline-offset-4">
+                {t("compose.conflictTheirs")}
+              </button>
+              <button type="button" onClick={() => void conflict("mine")} className="font-bold underline underline-offset-4">
+                {t("compose.conflictMine")}
+              </button>
+            </div>
+          )}
+          {/* Inline it grows with the pane (no own scroller), so the send row can stick to the pane bottom. */}
+          <div className={`flex min-h-0 flex-1 flex-col ${layout === "inline" ? "" : "overflow-y-auto"}`}>
+            {identities.length > 1 ? (
+              <label className="flex min-h-11 items-center gap-1.5 border-b border-line px-4">
+                <span className="mr-1 w-[3.75rem] shrink-0 text-muted">{t("compose.from")}</span>
+                <select value={fields.mailboxId} onChange={(e) => update({ mailboxId: e.target.value })} className="min-w-0 flex-1 appearance-none bg-transparent py-2 pr-6">
+                  {identities.map((i) => (
+                    <option key={i.mailboxId} value={i.mailboxId}>
+                      {i.displayName ? `${i.displayName} <${i.address}>` : i.address}
+                    </option>
+                  ))}
+                </select>
+                <span aria-hidden className="pointer-events-none -ml-6 text-muted"><Icon name="chevron" size={18} /></span>
+              </label>
+            ) : (
+              identity && (
+                <p className="flex min-h-11 items-center gap-1.5 border-b border-line px-4">
+                  <span className="mr-1 w-[3.75rem] shrink-0 text-muted">{t("compose.from")}</span>
+                  <span className="truncate">{identity.address}</span>
+                </p>
+              )
+            )}
+            <RecipientField label={t("compose.to")} value={fields.to} onChange={(to) => update({ to })} after={ccToggle} />
+            {showCc && (
+              <>
+                <RecipientField label={t("compose.cc")} value={fields.cc} onChange={(cc) => update({ cc })} />
+                <RecipientField label={t("compose.bcc")} value={fields.bcc} onChange={(bcc) => update({ bcc })} />
+              </>
+            )}
+            <label className="flex min-h-11 items-start gap-1.5 px-4">
+              <span className="mr-1 w-[3.75rem] shrink-0 py-2.5 leading-snug text-muted">{t("compose.subject")}</span>
+              {/* A one-line textarea that grows (field-sizing), so a long subject wraps instead of being cut. */}
+              <textarea
+                rows={1}
+                value={fields.subject}
+                maxLength={998}
+                onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+                onChange={(e) => update({ subject: e.target.value.replace(/[\r\n]+/g, " ") })}
+                className="w-full min-w-0 resize-none bg-transparent py-2.5 leading-snug outline-none [field-sizing:content]"
+              />
+            </label>
+            <RichEditor key={editorKey} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })}
+              // Under a conversation the send row stays at the bottom of the reading pane while the reply is in view.
+              dockClassName={layout === "inline" ? "sticky bottom-0 rounded-b-[8px] bg-surface" : ""}
+              footer={
+          <footer className="flex flex-wrap items-center gap-2 px-4 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <button
+              type="button"
+              onClick={() => {
+                void save.flush();
+                toast({ message: t("compose.sendLater") });
+              }}
+              className="flex items-center gap-2 rounded-control bg-ink px-5 py-2.5 font-semibold text-inverse hover:opacity-90"
+            >
+              {t("compose.send")}
+            </button>
+            <input ref={fileInput} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} />
+            <button type="button" aria-label={t("compose.attach")} title={t("compose.attach")} onClick={() => fileInput.current?.click()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
+              <Icon name="clip" />
+            </button>
+            <div className="min-w-0 flex-1 px-1">
+              <StatusLine status={save.status} savedAt={save.savedAt} />
+            </div>
+            <button type="button" aria-label={t("compose.discard")} title={t("compose.discard")} onClick={() => void discard()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-danger">
+              <Icon name="trash" />
+            </button>
+          </footer>
+              }
+            >
+            {(fields.attachments.length > 0 || pending.length > 0) && (
+              <ul aria-label={t("read.attachments")} className="flex flex-wrap gap-2 border-t border-line px-4 py-3">
+                {fields.attachments.map((a) => (
+                  <li key={a.id} className="flex max-w-full items-center gap-2 rounded-control border border-line py-1.5 pr-1 pl-3 text-sm">
+                    <Icon name="clip" size={16} />
+                    <span className="max-w-[24ch] truncate">{a.filename}</span>
+                    <span className="text-muted">{fileSize(a.size, locale)}</span>
+                    <button type="button" aria-label={t("compose.removeAttachment", { name: a.filename })} onClick={() => update({ attachments: ref.current.attachments.filter((x) => x.id !== a.id) })} className="grid size-7 place-items-center rounded-control hover:bg-hover">
+                      <Icon name="close" size={14} />
+                    </button>
+                  </li>
+                ))}
+                {pending.map((p) => (
+                  <li key={p.key} className={`flex max-w-full items-center gap-2 rounded-control border py-1.5 pr-1 pl-3 text-sm ${p.error ? "border-danger text-danger" : "border-line text-muted"}`}>
+                    <span className="max-w-[24ch] truncate">{p.name}</span>
+                    <span role={p.error ? "alert" : "status"}>
+                      {p.error === "too_large" ? t("compose.tooLarge") : p.error === "too_many" ? t("compose.tooMany") : p.error === "failed" ? t("compose.uploadFailed") : t("compose.uploading")}
+                    </span>
+                    {p.error && (
+                      <button type="button" aria-label={t("compose.dismissUpload", { name: p.name })} onClick={() => setPending((x) => x.filter((y) => y !== p))} className="grid size-7 place-items-center rounded-control hover:bg-hover">
+                        <Icon name="close" size={14} />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            </RichEditor>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** One window: waits for the sender identities (and the stored draft when one is reopened), then shows the form. */
+export function Composer({ win, layout, mobileVisible, phone, onLayout }: { win: ComposeWindow; layout: Layout; mobileVisible: boolean; phone: boolean; onLayout: (l: Layout) => void }) {
+  const { t } = useT();
+  const api = useApi();
+  const close = useCompose((s) => s.close);
+  const identities = useQuery({ queryKey: ["identities"], queryFn: () => api.identities(), staleTime: 5 * 60_000 });
+  // Opened from a draft: read it once (a window that created its draft keeps its own state, it is not refetched).
+  const [openedFrom] = useState(win.draftId);
+  const draft = useQuery({ queryKey: ["draft", openedFrom], queryFn: () => api.draft(openedFrom!), enabled: !!openedFrom, staleTime: Infinity, gcTime: 0 });
+  const failed = identities.isError || draft.isError;
+  if (identities.data && (!openedFrom || draft.data))
+    return <Form win={win} draft={draft.data ?? null} identities={identities.data} layout={layout} mobileVisible={mobileVisible} phone={phone} onLayout={onLayout} />;
+  return (
+    <div
+      role={layout === "inline" ? "region" : "dialog"}
+      aria-label={t("compose.new")}
+      className={
+        layout === "inline"
+          ? "mt-6 flex max-w-[560px] flex-col gap-3 rounded-[8px] border border-field p-5"
+          : `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} flex-col gap-3 bg-surface p-5 md:relative md:inset-auto md:flex md:w-[min(560px,calc(100vw-2rem))] md:rounded-t-[8px] md:border md:border-line md:shadow-lg`
+      }
+    >
+      {failed ? (
+        <div role="alert">
+          <p className="text-danger">{t("compose.loadError")}</p>
+          <div className="mt-2 flex gap-4">
+            <button type="button" onClick={() => void (identities.isError ? identities.refetch() : draft.refetch())} className="font-semibold underline underline-offset-4">
+              {t("shell.retry")}
+            </button>
+            <button type="button" onClick={() => close(win.key)} className="font-semibold underline underline-offset-4">
+              {t("compose.close")}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <p className="text-muted">{t("compose.loading")}</p>
+      )}
+    </div>
+  );
+}
+
+const PHONE = "(max-width: 767px)";
+
+/** True below 768 px, where the newest composer takes the screen (and the page behind becomes inert). */
+export function usePhone(): boolean {
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(PHONE);
+    const on = () => setPhone(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return phone;
+}
+
+/** Whether the page behind the composer must be inert: a full-screen window on a phone or the expanded window. */
+export function useComposerCoversPage(): boolean {
+  const phone = usePhone();
+  const { windows, expanded } = useCompose();
+  return windows.length > 0 && (phone || windows.some((w) => w.key === expanded));
+}
+
+/** Replies and forwards to conversation `threadId`, written under it in the reading pane (≥ 768 px). */
+export function InlineComposers({ threadId }: { threadId: string }) {
+  const { windows, setOpenThread } = useCompose();
+  const phone = usePhone();
+  useEffect(() => {
+    setOpenThread(threadId);
+    return () => setOpenThread(null);
+  }, [threadId, setOpenThread]);
+  if (phone) return null;
+  return (
+    <>
+      {windows
+        .filter((w) => w.inline === threadId)
+        .map((w) => (
+          <Composer key={w.key} win={w} layout="inline" mobileVisible={false} phone={false} onLayout={() => undefined} />
+        ))}
+    </>
+  );
+}
+
+/** Opens a composer; says so when every open window still has unsaved changes and none can give way. */
+export function useOpenCompose() {
+  const { t } = useT();
+  const open = useCompose((s) => s.open);
+  const toast = useToast((s) => s.show);
+  return (w: { draftId?: string; init?: ComposeInit; inline?: string }) => {
+    const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    if (!open({ ...w, opener })) toast({ message: t("compose.tooManyWindows"), error: true });
+  };
+}
+
+/** Bottom-right dock (≥ 768 px), newest on the right; below 768 px the newest window takes the screen. */
+export function ComposeDock() {
+  const { windows: all, expanded, setExpanded, openThread } = useCompose();
+  const phone = usePhone();
+  // A reply to the open conversation is written under it (ThreadView), not in the dock; on a phone it takes the screen.
+  const windows = all.filter((w) => phone || !w.inline || w.inline !== openThread);
+  if (!windows.length) return null;
+  const expandedOpen = windows.some((w) => w.key === expanded);
+  return (
+    <>
+      {expandedOpen && <div aria-hidden className="fixed inset-0 z-30 hidden bg-[rgb(30_28_23/0.35)] md:block dark:bg-black/55" />}
+      <div className="md:fixed md:right-4 md:bottom-0 md:z-30 md:flex md:max-w-[calc(100vw-2rem)] md:flex-row-reverse md:items-end md:gap-3">
+        {[...windows].reverse().map((w, i) => (
+          <Composer
+            key={w.key}
+            win={w}
+            layout={w.key === expanded ? "expanded" : "docked"}
+            mobileVisible={i === 0}
+            phone={phone}
+            onLayout={(l) => setExpanded(l === "expanded" ? w.key : null)}
+          />
+        ))}
+      </div>
+    </>
+  );
+}

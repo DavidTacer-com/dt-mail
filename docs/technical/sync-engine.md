@@ -172,7 +172,7 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
   sanitize-html is quadratic in unclosed nesting (160 000 nested `<b>` ≈ 10 s, stream A), capped it stays below 3 s
   (tested).
 
-## Write-back of user actions (TASK-013-1, ADR-030)
+## Write-back of user actions (TASK-013-1, ADR-031)
 - The api changes the cache at once (`applyLocalFlagChanges` in `@dt-mail/db`: locations, derived flags, threads,
   change records) and records each changed flag in `pending_flag_ops` (wanted value + the server's previous one), then
   queues one `writeback.flags` mail job per mailbox (debounced).

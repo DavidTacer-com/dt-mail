@@ -79,3 +79,35 @@ body {
   height: 2px;
   background: var(--dt-color-inverse);
 }
+
+/* Composer body (RichEditor): paragraph rhythm of the reading view, quotes as a left rule, underlined links. */
+.dt-editor > * + * {
+  margin-top: 0.7em;
+}
+.dt-editor ul,
+.dt-editor ol {
+  padding-left: 1.5em;
+}
+.dt-editor ul {
+  list-style: disc;
+}
+.dt-editor ol {
+  list-style: decimal;
+}
+.dt-editor blockquote {
+  border-left: 2px solid var(--dt-color-line);
+  padding-left: 0.9em;
+  color: var(--dt-color-muted);
+}
+.dt-editor blockquote > * + * {
+  margin-top: 0.65em;
+}
+/* The attribution line ("Od: …, datum") in the UI face, smaller: part of the quote, not of the reply. */
+.dt-editor blockquote > p:first-child {
+  font-family: var(--dt-font-ui);
+  font-size: 14.5px;
+}
+.dt-editor a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

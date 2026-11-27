@@ -161,7 +161,7 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 |---|---|---|
 | `mailbox_leases` | `mailbox_id` (PK), `tenant_id`, `owner`, `acquired_at`, `expires_at` | `owner` a random worker id (1–100 chars, nothing personal); FK (`tenant_id`, `mailbox_id`) → mailboxes, cascade; index on `owner`. Written only by the worker (`apps/worker/src/runner/lease.ts`) |
 
-## `0018_flag_writeback` (TASK-013-1, ADR-030)
+## `0018_flag_writeback` (TASK-013-1, ADR-031)
 | Table | Columns | Rules |
 |---|---|---|
 | `pending_flag_ops` | `folder_id`, `uid`, `flag` (`\Seen`/`\Flagged`), `tenant_id`, `mailbox_id`, `message_id`, `value`, `previous`, `seq`, `created_at` | PK (`folder_id`, `uid`, `flag`); FK → `message_locations` (cascade) and mailboxes (cascade); `previous` = the server's value before the first pending change; `created_at` moves with every new value (the worker deletes only unchanged rows) |

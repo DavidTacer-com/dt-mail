@@ -170,3 +170,79 @@ Reported to the coordinator for stream B (timing-sensitive under load).
 
 ## Suggested commit message
 feat: drafts and uploads API with transactional mail jobs (TASK-018-1)
+
+# Part 3 (018-UI): the web composer
+
+## Models used
+- Spec, implementation, tests, docs — high — no (stream C lead).
+- Code review round 1 — high — yes (fresh context, read-only). Design review round 1 — high — yes (fresh context, screenshots only).
+
+## What I implemented
+- `apps/web`: `Composer.tsx` (dock, windows, fields, attachments, autosave status, conflict banner), `RecipientField.tsx`,
+  `RichEditor.tsx` (TipTap, ADR-030); reply / reply all / forward (`ReplyBar` in `MessageCard`), "Nadaljuj z urejanjem"
+  on draft messages; compose buttons in the sidebar and on the phone.
+- `_lib/compose.ts` (address rule, recipients, reply set-up, draft body, links), `_lib/compose-store.ts`,
+  `_lib/use-draft.ts` (autosave), `_lib/format.ts`; `MailApi` + live/fake: identities, drafts, uploads; fixtures with a
+  `DraftStore` and a draft thread.
+- i18n (sl, en) `compose.*`; ADR-030; `web.md` §Composer; spec `TASK-018-composer.md`.
+
+## Deviations
+1. Sending is TASK-019: "Pošlji" says so and keeps the draft.
+2. ~2 400 changed lines (over the ~1 500 guide): tests (~600), docs (~200) and two review rounds; the composer is one feature.
+3. The quoted original passes through the editor schema (tables, images, colours are lost in replies; ADR-030).
+4. Signatures are inserted when `GET /identities` returns `signatureHtml` (the api returns null until signature
+   settings exist); changing "Od" does not swap the signature.
+5. No real-server check that a draft reaches IMAP Drafts from the browser (needs the web-against-api recipe, TASK-012);
+   the api → IMAP path is covered by TASK-018-2's integration tests.
+
+## New dependencies
+`@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/core` 3.33.1 (exact; published 2026-11-10) — Owner
+approved 2026-11-27 ("TipTap (priporočam)").
+
+## Deliberate breaks
+| # | Break | Failing output |
+|---|---|---|
+| D1 | a retried create gets a new Idempotency-Key | `✘ lost response › the retry resends the same request with its key …`, `Expected: "6987…"`, `Received: "62bb…"` |
+| D2 | no CSRF header on draft writes | `✘ a new message autosaves once typed …`, `Expected: "fixture-csrf-token"`, `Received: null` |
+| D3 | "empty" ignores the starting text (signature) | `✘ typed and cleared again is still empty …` (a draft was written) |
+| D4 | the window limit drops the oldest window even with unsaved changes | `× beyond the limit the oldest saved window gives way …`, `Tests 1 failed \| 2 passed (3)` |
+| D5 | `safeLink` accepts any scheme | `× allows web and mail links only`, `Tests 1 failed \| 11 passed (12)` |
+All restored; the same tests pass again.
+
+## Review round 1 — code (fresh-context high-tier: 6 bugs, 4 risks/nits on state, a11y and tests)
+| # | Finding | Action |
+|---|---|---|
+| B1 | typed-then-cleared new message: "saving" forever, window cannot close | empty → not dirty, status idle; e2e |
+| B2 | a retry made a new Idempotency-Key: duplicate draft after a lost response, false 409 on PUT | the pending request (body + key) is resent unchanged until answered; newer edits follow; mock replays by key; e2e (D1) |
+| B3 | 404 on PUT retried forever; DELETE 404 trapped the window; failed discard stopped autosave | PUT 404 re-creates the draft with the text; DELETE 404 = done; autosave resumes after a failed discard; e2e |
+| B4 | opening a 4th window dropped one with unsaved changes | the oldest *saved* window gives way, else a toast and nothing opens; unit test (D4) |
+| B5 | untouched quote/signature stored with empty `text` | editor reports its starting HTML/text (`onStart`); e2e |
+| B6 | client accepted addresses the api rejects (isEmail rules), names > 200, > 100 recipients, parallel uploads over 25 MB, > 50 files | isEmail label/dot/length/TLD rules; names capped; recipients beyond 100 marked invalid; running uploads counted; 50-file limit; unit tests |
+| R1 | closing during an upload | close waits for running uploads, then saves |
+| R2 | reopening a just-removed draft may conflict with its own last save | not changed: the banner resolves it ("Obdrži mojo"); noted |
+| R3/R4 | conflict load failure silent; double Escape | toast on failure; close guarded |
+| a11y | phone/expanded window not modal; focus not returned; status not announced; Minimise in expanded; link button state | page behind `inert` + `aria-modal` (e2e); focus returns to the opener (e2e); polite `status` for "Shranjeno ob"; Minimise hidden when expanded; `aria-expanded` |
+| other | relative links accepted; Reply all with only own address; reopen did not bring a draft forward; test gaps | `safeLink` needs a host / valid mailto; own addresses excluded; reopened window moves to the front (unit); forward link and close-after-retry asserted |
+| not done | toolbar roving tabindex, Backspace chip announcement, zero-width/bidi in addresses (api too) | nits / reported for the api |
+
+## Design review (design-review skill; a fresh reviewer per round, screenshots + BRIEF/DESIGN only)
+| Round | Verdict | Required changes → action |
+|---|---|---|
+| 1 | FAIL (hierarchy 6, composition 5, layout 6, responsive 6) | **High:** the docked reply covered the message being answered → replies/forwards are written under the conversation (`InlineComposers`), docked only when it is closed; docked window gets a real elevation. Medium: subject twice → title shows the mode (Odgovor / Novo sporočilo / Posredovanje / Osnutek), "Zadeva" in the label column, regular weight; loud attribution → inside the quote, UI face 14.5 px, muted (wording kept neutral "Od: …" — Slovenian verbs are gendered); uneven quote spacing → image-only/empty paragraphs dropped, 0.65 em rhythm; error aligned to the value column, 14 px; Kp/Skp kept on the Za row; toolbar moved above the send row, no divider under the subject. Not changed: white HTML sheet in dark (ADR-028). |
+| 2 | FAIL (responsive 6, rest ≥ 7) | Mobile Za row band → input shrinks inline; mobile send row on the 16 px gutter with safe-area padding; send row sticky at the reading pane's bottom (pane bottom space as an element so sticky hits the real edge); subject wraps (field-sizing textarea, Enter ignored); one value column (custom select chevron, wider label column). |
+| 3 | **PASS** (all ≥ 7, brand fit 9, no template signals) | Polish taken: one border token (`field`) for docked and inline. Left as notes: mobile editor min-height gap, toast position (TASK-015 component), error line wrapping, divider width in the thread view (TASK-016). |
+Screenshots: `docs/tasks/TASK-018/` (desktop/mobile × light/dark reply, desktop full reply, desktop new message).
+
+## NOT RUN (018-UI)
+- Draft → IMAP Drafts from the browser against a real server (needs the web-against-api recipe; api → IMAP is covered by 018-2).
+- Send and undo in the composer: the api (TASK-019-1/2) merged while this PR was in review; wired in the next PR.
+
+## Results 018-UI
+Before review (2026-11-27 ~19:00 UTC): lint clean, typecheck no errors, `pnpm test` `Tests 370 passed (370)`, build Done,
+`api:check` current, `pnpm test:int` first run `Tests 1 failed | 249 passed (250)` — stream B's
+`purging a folder of 70 000 messages works` hit `statement_timeout` while builds ran in parallel (path not touched
+here); alone `Tests 12 passed (12)`, full suite again `Tests 250 passed (250)`. E2E `101 passed`.
+After both review rounds and merging `dev` (632b775, ~19:55 UTC): lint clean, typecheck no errors, `pnpm test`
+`Test Files 43 passed (43)`, `Tests 373 passed (373)`, build Done, `api:check` "openapi.json and src/schema.ts are
+current", `pnpm test:int` `Test Files 32 passed (32)`, `Tests 286 passed (286)`, `pnpm test:e2e` `101 passed`
+(41 skipped: screenshot specs and project-specific cases). Compose spec alone 3× repeated: `72 passed` (before review).

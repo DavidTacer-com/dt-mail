@@ -78,6 +78,27 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   stay open after mark-read; focus goes to the subject (h2); closing replaces the history entry. "Prikaži slike" asks for
   `images=shown`: remote images then load through the signed same-origin proxy.
 
+## Composer (TASK-018)
+- `_lib/compose-store.ts` (Zustand): open windows, at most 3 (`MAX_WINDOWS`; the oldest gives way, its draft is
+  saved), each a new message (`init`) or a draft (`draftId`). Opened from the sidebar's "Novo sporočilo", the phone's
+  "Novo" button, a message's Odgovori / Odgovori vsem / Posreduj (`ReplyBar` in `MessageCard`, on the latest message
+  that is not a draft) and "Nadaljuj z urejanjem" on a draft message that has a `draftId`.
+- `Composer.tsx`: ≥ 768 px docked bottom right (560 px, newest on the right), minimise, "Povečaj" (centred, 920 px,
+  modal); a reply or forward (`inline: threadId`) is written under its conversation (`InlineComposers` in `ThreadView`,
+  send row sticky at the pane's bottom) and docks when that conversation is closed; below 768 px the newest window
+  takes the screen and the page behind is inert. Fields: Od (identities, `GET /identities`), Za, Kp/Skp
+  (`RecipientField`: chips on `,` `;` Enter Tab or blur, pasted lists split, invalid entries kept as marked chips and never
+  sent), Zadeva, body (`RichEditor`, TipTap, ADR-030), attachments (`POST /uploads`, 25 MB in total checked before
+  upload). Escape or "Shrani in zapri" saves at once and closes (a window whose save failed stays open).
+- `_lib/use-draft.ts` `useDraftSave`: autosave 1.5 s after the last change, one request at a time, `POST /drafts` once
+  something is typed (an untouched message is never stored) then `PUT /drafts/:id` with `version`; 409 → "Osnutek je
+  bil medtem spremenjen …" with "Naloži novejšo" / "Obdrži mojo" (no save until chosen); 5xx/network → retry after
+  5 s; 400 → "Preverite prejemnike in priloge". Unsaved changes ask before leaving the page. Discard deletes the draft.
+- `_lib/compose.ts`: the api's address rule (copy of `PLAIN_ADDRESS`), recipient parsing, reply / reply all / forward
+  (`replyInit`: Reply-To else From, own addresses left out of reply all, `Re:` / `Fwd:` once, quoted body), `draftInput`,
+  `safeLink` (http, https, mailto only). A new message starts with the identity's `signatureHtml` when there is one.
+- Sending arrives with TASK-019: "Pošlji" says so and keeps the draft.
+
 ## Theme
 - Tokens come from `@dt-mail/tokens`; `globals.css` maps them to Tailwind colours (`bg-paper`, `text-muted`, …),
   fonts (`font-ui`, `font-read`) and `rounded-control`.

@@ -217,7 +217,7 @@ unknown id is 404 `not_found`, a malformed id 400.
   writers do). A requested body whose message has no location in a listed, selectable folder stays `pending` (the body
   run cannot reach it); `body_requested_at` is not cleared after the fetch.
 
-## Thread and message actions (TASK-013-1, ADR-030)
+## Thread and message actions (TASK-013-1, ADR-031)
 | Endpoint | What |
 |---|---|
 | `POST /api/v1/threads/actions` | `{ threadIds[1..500], action, folderId?, undoToken? }` → 200 `{ items: ThreadSummary[], undo: { token, expiresAt } \| null }` |

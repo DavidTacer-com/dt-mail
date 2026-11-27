@@ -8,6 +8,7 @@ import { useApi } from "../_lib/api-context";
 import { relativeTime, useT } from "../_lib/i18n";
 import { Lockup } from "./BrandMark";
 import { Icon } from "./Icon";
+import { useOpenCompose } from "./Composer";
 import { Preferences } from "./Preferences";
 
 /** Views whose number is a total, not an unread count. */
@@ -67,6 +68,7 @@ function Account() {
 export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mailboxId?: string | undefined; onNavigate?: () => void }) {
   const { t } = useT();
   const api = useApi();
+  const openCompose = useOpenCompose();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
   const mailboxes = useQuery({ queryKey: ["mailboxes"], queryFn: () => api.mailboxes() });
   const countOf = (v: View) => counts.data?.find((c) => c.view === v);
@@ -78,6 +80,10 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
       </div>
       <button
         type="button"
+        onClick={() => {
+          openCompose({});
+          onNavigate?.();
+        }}
         className="flex items-center gap-2.5 rounded-control bg-ink px-4 py-3 font-semibold text-inverse hover:opacity-90"
       >
         <Icon name="compose" />

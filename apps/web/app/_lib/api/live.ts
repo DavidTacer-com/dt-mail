@@ -1,6 +1,6 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
 import type { ThreadSummary } from "./threads";
-import { ApiError, type MailApi } from "./types";
+import { ApiError, type Draft, type MailApi, type Upload } from "./types";
 
 /**
  * MailApi over the generated client. Same origin as the web app (Caddy routes /api/* in prod; `next dev` rewrites
@@ -14,24 +14,32 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
   async function unwrap<T>(call: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
     const { data, error, response } = await call;
     if (response.ok) return data as T;
-    throw new ApiError(response.status, isApiError(error) ? error.error.code : "internal");
+    throw fail(response.status, error);
   }
   const csrf = () => ({ headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {} });
 
-  /** Endpoints not yet in the generated client (TASK-031): same conventions, plain fetch. */
-  async function raw<T>(method: "POST", path: string, body?: unknown): Promise<T> {
+  const fail = (status: number, body: unknown) =>
+    new ApiError(status, isApiError(body) ? body.error.code : "internal", isApiError(body) ? (body.error.details ?? []) : []);
+
+  /**
+   * Mutations: CSRF token, an Idempotency-Key (a retried request is replayed, not applied twice), and the error format.
+   * Plain fetch, so thread actions (not yet in the generated client) and multipart uploads share one path.
+   */
+  async function send<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, key: string = crypto.randomUUID()): Promise<T> {
     const headers: Record<string, string> = { accept: "application/json" };
-    if (body !== undefined) headers["content-type"] = "application/json";
-    {
-      if (!csrfToken) await api.me(); // the token is only known after /me (e.g. after a reload)
-      if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
-      headers["Idempotency-Key"] = crypto.randomUUID(); // a retried request is replayed, not applied twice
-    }
+    if (!csrfToken) await api.me(); // the token is only known after /me (e.g. after a reload)
+    if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+    headers["Idempotency-Key"] = key;
     const init: RequestInit = { method, headers, credentials: "same-origin" };
-    if (body !== undefined) init.body = JSON.stringify(body);
+    if (body instanceof FormData) init.body = body; // the browser sets the multipart boundary
+    else if (body !== undefined) {
+      headers["content-type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
     const response = await fetchImpl(new Request(`${origin}${path}`, init));
     const json: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
-    if (!response.ok) throw new ApiError(response.status, isApiError(json) ? json.error.code : "internal");
+    if (!response.ok) throw fail(response.status, json);
+    if (response.status === 204) return undefined as T;
     if (json === undefined || json === null || typeof json !== "object") throw new ApiError(response.status, "internal");
     return json as T;
   }
@@ -84,7 +92,21 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       return unwrap(client.GET("/api/v1/messages/{id}/body", { params: { path: { id }, query: { images } } }));
     },
     async threadAction(threadIds, action) {
-      return (await raw<{ items: ThreadSummary[] }>("POST", "/api/v1/threads/actions", { threadIds, action })).items;
+      return (await send<{ items: ThreadSummary[] }>("POST", "/api/v1/threads/actions", { threadIds, action })).items;
+    },
+    async identities() {
+      return (await unwrap(client.GET("/api/v1/identities"))).items;
+    },
+    async draft(id) {
+      return unwrap(client.GET("/api/v1/drafts/{id}", { params: { path: { id } } }));
+    },
+    createDraft: (input, key) => send<Draft>("POST", "/api/v1/drafts", input, key),
+    updateDraft: (id, input, key) => send<Draft>("PUT", `/api/v1/drafts/${encodeURIComponent(id)}`, input, key),
+    deleteDraft: (id) => send<void>("DELETE", `/api/v1/drafts/${encodeURIComponent(id)}`),
+    upload(file) {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      return send<Upload>("POST", "/api/v1/uploads", form);
     },
   };
   return api;

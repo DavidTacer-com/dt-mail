@@ -1,6 +1,6 @@
 # TASK-013 — Write-back queue and the action endpoints
 Depends on: TASK-012 (sync runner, per-mailbox lock), TASK-031 (thread/message endpoints), TASK-018 (`mail_jobs`).
-Read first: docs/00-MANIFEST.md, docs/03-DECISIONS.md (ADR-002, ADR-013, ADR-029, ADR-030), docs/02-ARCHITECTURE.md
+Read first: docs/00-MANIFEST.md, docs/03-DECISIONS.md (ADR-002, ADR-013, ADR-029, ADR-031), docs/02-ARCHITECTURE.md
 §4.4, docs/technical/sync-engine.md, docs/technical/api.md §Threads and messages
 
 ## Goal
@@ -20,7 +20,7 @@ by a second IMAP client.
   actions answer 400 `not_supported` until TASK-013-2.
 - `POST /api/v1/messages/actions { messageIds[1..500], action, undoToken? }` → `{ items: MessageMeta[], undo }`.
 - Foreign or unknown id → 404 for the whole request, nothing changed; `Idempotency-Key` by the global interceptor.
-### 2. Local change and undo (ADR-030)
+### 2. Local change and undo (ADR-031)
 - `applyLocalFlagChanges` (`@dt-mail/db`): locations, derived flags, threads, change records, `pending_flag_ops`.
 - `undo_snapshots`: single use, 10 minutes, the caller's only.
 - Migration `0018_flag_writeback`; derived-flag / thread / change helpers moved from the worker to `@dt-mail/db`.

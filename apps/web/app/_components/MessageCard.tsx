@@ -1,8 +1,11 @@
 "use client";
 import { useId, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AttachmentMeta, MessageMeta } from "../_lib/api";
+import type { AttachmentMeta, Mailbox, MessageMeta } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
+import { replyInit, type ReplyKind } from "../_lib/compose";
+import { fileSize } from "../_lib/format";
+import { useOpenCompose } from "./Composer";
 import { useT } from "../_lib/i18n";
 import { Icon } from "./Icon";
 import { MailFrame } from "./MailFrame";
@@ -18,16 +21,6 @@ function initials(name: string): string {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
 }
 
-function size(bytes: number, locale: string): string {
-  const units = ["B", "KB", "MB", "GB"];
-  let n = bytes;
-  let i = 0;
-  while (n >= 1000 && i < units.length - 1) {
-    n /= 1000;
-    i++;
-  }
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: n < 10 && i > 0 ? 1 : 0 }).format(n)} ${units[i]}`;
-}
 
 function Attachments({ items }: { items: AttachmentMeta[] }) {
   const { t, locale } = useT();
@@ -47,7 +40,7 @@ function Attachments({ items }: { items: AttachmentMeta[] }) {
             )}
             <span className="min-w-0">
               <span className="block max-w-[28ch] truncate">{name}</span>
-              <small className="block text-muted">{size(a.size, locale)}</small>
+              <small className="block text-muted">{fileSize(a.size, locale)}</small>
             </span>
             {a.downloadUrl && <Icon name="download" size={18} />}
           </>
@@ -127,9 +120,54 @@ function Body({ meta }: { meta: MessageMeta }) {
   );
 }
 
-/** `open` is read once: a message the user saw open stays open when it becomes read (mark-read refetches the thread). */
-export function MessageCard({ meta, open }: { meta: MessageMeta; open: boolean }) {
+/** Reply, reply all, forward: the composer opens with recipients, subject and the quoted body. */
+function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: string | null; mailboxId: string } }) {
   const { t, locale } = useT();
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const open = useOpenCompose();
+  const [busy, setBusy] = useState(false);
+  const own = (queryClient.getQueryData<Mailbox[]>(["mailboxes"]) ?? []).map((m) => m.address.toLowerCase());
+  const others = [...meta.to, ...meta.cc].filter((a) => !own.includes(a.address.toLowerCase()) && a.address.toLowerCase() !== meta.from?.address.toLowerCase());
+  const start = async (kind: ReplyKind) => {
+    setBusy(true);
+    // Usually cached (the card shows it); a body that cannot be read leaves the quote empty, not the reply.
+    const body = await queryClient
+      .fetchQuery({ queryKey: ["body", meta.id, "blocked"], queryFn: () => api.messageBody(meta.id, "blocked") })
+      .catch(() => null);
+    setBusy(false);
+    const name = meta.from?.name ?? meta.from?.address ?? t("read.noSender");
+    const header = t("compose.quoteHeader", { name, date: fullDate(meta.sentAt ?? meta.receivedAt, locale) });
+    open({ init: replyInit(kind, meta, thread, own, { header, body: body?.state === "fetched" ? body : null }), inline: meta.threadId });
+  };
+  const button = "flex min-h-10 items-center gap-2 rounded-control border border-field px-3.5 font-semibold hover:bg-hover disabled:opacity-60";
+  return (
+    <div className="mt-6 flex max-w-[560px] flex-wrap gap-2">
+      <button type="button" disabled={busy} onClick={() => void start("reply")} className={button}>
+        <Icon name="reply" size={18} />
+        {t("compose.reply")}
+      </button>
+      {others.length > 0 && !meta.isSelf && (
+        <button type="button" disabled={busy} onClick={() => void start("replyAll")} className={button}>
+          <Icon name="replyAll" size={18} />
+          {t("compose.replyAll")}
+        </button>
+      )}
+      <button type="button" disabled={busy} onClick={() => void start("forward")} className={button}>
+        <Icon name="forward" size={18} />
+        {t("compose.forward")}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * `open` is read once: a message the user saw open stays open when it becomes read (mark-read refetches the thread).
+ * `thread` is given for the message that gets the reply buttons (the latest one that is not a draft).
+ */
+export function MessageCard({ meta, open, thread }: { meta: MessageMeta; open: boolean; thread?: { subject: string | null; mailboxId: string } }) {
+  const { t, locale } = useT();
+  const openCompose = useOpenCompose();
   const nameId = useId();
   const who = (a: { name: string | null; address: string }) => a.name ?? a.address;
   const sender = meta.isSelf ? t("read.me") : meta.from ? who(meta.from) : t("read.noSender");
@@ -171,8 +209,19 @@ export function MessageCard({ meta, open }: { meta: MessageMeta; open: boolean }
           </p>
         </div>
       </header>
+      {meta.draft && (
+        <p className="mb-3 flex max-w-[560px] flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <span className="rounded-control bg-chip px-2 py-0.5 font-semibold text-chip-ink">{t("compose.draftLabel")}</span>
+          {meta.draftId && (
+            <button type="button" onClick={() => openCompose({ draftId: meta.draftId! })} className="font-bold underline underline-offset-4">
+              {t("compose.editDraft")}
+            </button>
+          )}
+        </p>
+      )}
       <Body meta={meta} />
       <Attachments items={meta.attachments} />
+      {thread && <ReplyBar meta={meta} thread={thread} />}
     </article>
   );
 }

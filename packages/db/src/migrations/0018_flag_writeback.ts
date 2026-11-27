@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 
-// TASK-013-1 (ADR-030): a user's flag change is applied locally at once and written to IMAP by the worker. Until then
+// TASK-013-1 (ADR-031): a user's flag change is applied locally at once and written to IMAP by the worker. Until then
 // `pending_flag_ops` holds the wanted value and the previous one (for the revert when the server refuses), and the
 // sync does not overwrite that flag of that location. `undo_snapshots` back the undo of an action (single use,
 // 10 minutes). Never edit after merge.

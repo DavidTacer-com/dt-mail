@@ -18,12 +18,18 @@ export type ThreadDetail = Schemas["ThreadDetailDto"];
 export type MessageMeta = Schemas["MessageMetaDto"];
 export type MessageBody = Schemas["MessageBodyDto"];
 export type AttachmentMeta = Schemas["AttachmentMetaDto"];
+export type Identity = Schemas["IdentityDto"];
+export type Draft = Schemas["DraftDto"];
+export type DraftInput = Schemas["DraftInputDto"];
+export type Upload = Schemas["UploadDto"];
 
 /** A failed /api/v1 call: HTTP status and the error code (`unauthenticated`, `rate_limited`, …). */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    /** `details` of a 400 (`[{ field, issue }]`), for field-level messages. */
+    readonly details: { field: string; issue: string }[] = [],
   ) {
     super(`api ${status} ${code}`);
     this.name = "ApiError";
@@ -44,4 +50,12 @@ export interface MailApi {
   threadAction(threadIds: string[], action: ThreadAction): Promise<ThreadSummary[]>;
   thread(id: string): Promise<ThreadDetail>;
   messageBody(id: string, images: "blocked" | "shown"): Promise<MessageBody>;
+  identities(): Promise<Identity[]>;
+  draft(id: string): Promise<Draft>;
+  /** `idempotencyKey`: resend a request whose outcome is unknown with the same key and body (the api replays it). */
+  createDraft(input: DraftInput, idempotencyKey?: string): Promise<Draft>;
+  /** 409 `conflict` when `version` is not the stored one (saved elsewhere meanwhile). */
+  updateDraft(id: string, input: DraftInput & { version: number }, idempotencyKey?: string): Promise<Draft>;
+  deleteDraft(id: string): Promise<void>;
+  upload(file: File): Promise<Upload>;
 }
