@@ -7,6 +7,13 @@ import { useToast } from "./toast";
 
 type ThreadPages = InfiniteData<Page<ThreadSummary>, string | null>;
 
+export interface RunOptions {
+  /** Offer undo in the toast (default true). */
+  undoable?: boolean;
+  /** No toast at all, also not on failure (e.g. marking read on open). */
+  silent?: boolean;
+}
+
 /** Actions offered for a selection in a view (the bulk bar). */
 export function actionsFor(view: View, anyUnread: boolean, allFlagged: boolean): ThreadAction[] {
   const read: ThreadAction = anyUnread ? "markRead" : "markUnread";
@@ -48,7 +55,7 @@ export function useThreadAction(view: View) {
   const toast = useToast();
 
   const mutation = useMutation({
-    mutationFn: ({ ids, action }: { ids: string[]; action: ThreadAction; undoable: boolean }) => api.threadAction(ids, action),
+    mutationFn: ({ ids, action }: { ids: string[]; action: ThreadAction } & Required<RunOptions>) => api.threadAction(ids, action),
     onMutate: async ({ ids, action }) => {
       await queryClient.cancelQueries({ queryKey: ["threads", view] });
       const set = new Set(ids);
@@ -74,29 +81,31 @@ export function useThreadAction(view: View) {
         );
       return { changed: touched.filter((th) => changes(th, action)).map((th) => th.id) };
     },
-    onError: () => {
-      toast.show({ message: t("toast.failed"), error: true });
+    onError: (_e, { silent }) => {
+      if (!silent) toast.show({ message: t("toast.failed"), error: true });
     },
-    onSuccess: (updated, { action, undoable }, context) => {
+    onSuccess: (updated, { action, undoable, silent }, context) => {
       const byId = new Map(updated.map((th) => [th.id, th]));
       queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", view] }, (data) =>
         data && { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.map((th) => byId.get(th.id) ?? th) })) },
       );
       const changed = context?.changed ?? [];
+      if (silent) return;
       toast.show({
         message: t(`done.${action}`),
-        ...(undoable && changed.length ? { undo: () => run(changed, undoAction(view, action), false) } : {}),
+        ...(undoable && changed.length ? { undo: () => run(changed, undoAction(view, action), { undoable: false }) } : {}),
       });
     },
     onSettled: () => {
       // Other views (and this one, after an undo or a failure) catch up with the server.
       void queryClient.invalidateQueries({ queryKey: ["views"] });
       void queryClient.invalidateQueries({ queryKey: ["threads"] });
+      void queryClient.invalidateQueries({ queryKey: ["thread"] });
     },
   });
 
-  function run(ids: string[], action: ThreadAction, undoable = true) {
-    if (ids.length) mutation.mutate({ ids, action, undoable });
+  function run(ids: string[], action: ThreadAction, { undoable = true, silent = false }: RunOptions = {}) {
+    if (ids.length) mutation.mutate({ ids, action, undoable, silent });
   }
   return run;
 }

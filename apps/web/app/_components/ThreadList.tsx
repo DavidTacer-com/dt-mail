@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import Link from "next/link";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { listDate } from "@dt-mail/core";
 import { staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
@@ -27,12 +28,14 @@ function focusAfterRemoval(li: HTMLElement | null) {
   requestAnimationFrame(() => (next?.querySelector<HTMLElement>("input") ?? document.getElementById("list-title"))?.focus());
 }
 
-function Row({ th, selected, selecting, onToggle, view }: {
+function Row({ th, selected, selecting, onToggle, view, href, open }: {
   th: ThreadSummary;
   selected: boolean;
   selecting: boolean;
   onToggle: () => void;
   view: View;
+  href: string;
+  open: boolean;
 }) {
   const { t, locale } = useT();
   const act = useThreadAction(view);
@@ -44,7 +47,8 @@ function Row({ th, selected, selecting, onToggle, view }: {
       data-selected={selected || undefined}
       data-unread={unread || undefined}
       data-thread-id={th.id}
-      className="group relative grid grid-cols-[40px_1fr] border-t border-line pr-4 hover:bg-hover data-selected:bg-selected data-selected:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:pr-5"
+      data-open={open || undefined}
+      className="group relative grid grid-cols-[40px_1fr] border-t border-line pr-4 hover:bg-hover data-open:bg-selected data-open:shadow-[inset_3px_0_0_var(--dt-color-ink)] data-selected:bg-selected data-selected:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:pr-5"
     >
       {/* One leading slot: the unread block at rest, the checkbox on hover, focus or while selecting. The whole slot is
           the hit area (≥ 44 px tall), so on phones a tap on the block starts a selection. */}
@@ -64,7 +68,8 @@ function Row({ th, selected, selecting, onToggle, view }: {
           />
         )}
       </label>
-      <div className="min-w-0 py-2 leading-snug">
+      {/* The text opens the conversation (?thread=); the checkbox slot and quick actions stay separate controls. */}
+      <Link href={href} aria-current={open || undefined} className="min-w-0 py-2 leading-snug outline-offset-[-2px]">
         <p className="flex items-baseline gap-2">
           <span className={`min-w-0 flex-1 truncate ${unread ? "font-bold" : ""}`}>
             {sender(th)}
@@ -80,7 +85,7 @@ function Row({ th, selected, selecting, onToggle, view }: {
         </p>
         <p className={`truncate ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}>{subjectOf(th, t)}</p>
         <p className="truncate text-[14.5px] text-muted">{th.snippet ?? ""}</p>
-      </div>
+      </Link>
       {/* Quick actions on hover or keyboard focus (desktop), over the snippet's end; the time stays visible. */}
       <div className="absolute right-3 bottom-1 hidden items-center group-focus-within:flex group-hover:flex max-md:!hidden">
         {/* The snippet fades out under the buttons instead of being cut mid-letter. */}
@@ -155,7 +160,8 @@ function BulkBar({ view, items, selected, setSelected }: { view: View; items: Th
 }
 
 /** `barSlot`: where the bulk bar renders (over the list header), so selecting never moves the rows. */
-export function ThreadList({ view, mailboxId, barSlot }: { view: View; mailboxId: string | undefined; barSlot: HTMLElement | null }) {
+export function ThreadList({ view, mailboxId, barSlot, openId }: { view: View; mailboxId: string | undefined; barSlot: HTMLElement | null; openId: string | undefined }) {
+  const hrefFor = (id: string) => `/mail/${view}?${new URLSearchParams({ ...(mailboxId ? { mailbox: mailboxId } : {}), thread: id })}`;
   const { t } = useT();
   const api = useApi();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -210,7 +216,7 @@ export function ThreadList({ view, mailboxId, barSlot }: { view: View; mailboxId
       {current.size > 0 && barSlot && createPortal(<BulkBar view={view} items={items} selected={current} setSelected={setSelected} />, barSlot)}
       <ul aria-label={t(`view.${view}`)} className="border-b border-line">
         {items.map((th) => (
-          <Row key={th.id} th={th} view={view} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
+          <Row key={th.id} th={th} view={view} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
         ))}
       </ul>
       <div ref={sentinel} />
