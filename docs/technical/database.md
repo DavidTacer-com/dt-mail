@@ -182,7 +182,8 @@ soft-deleted), `recipients` (to + cc + bcc, for the recipient limit), `state` (`
 `send_at` (end of the undo window), `message_id`, `submit_started_at` (`0016`, set before the SMTP submission, cleared on
 a definite refusal) and `smtp_accepted_at` (set by the worker; a retry after an accepted
 submission never submits again), `sent_at`, `last_error_code`. Unique: one `scheduled`/`sending` row per draft. Index
-`(user_id, created_at)` for the send rate limit.
+`(user_id, created_at)` for the send rate limit. `0016_send_followups` adds `submit_started_at` and partial indexes on
+`drafts.reply_to_message_id` / `forward_of_message_id` (message deletes check those foreign keys).
 
 ## Tests
 - Unit (`pnpm test`): `createDb` config errors, registry names unique and sorted, CLI argument parsing.

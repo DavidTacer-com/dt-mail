@@ -72,7 +72,7 @@ None.
 ## Deviations
 1. The Sent copy keeps the Bcc header (the user's own copy, as other clients do); only the wire message drops it. The
    brief said "no X-DT-Draft-Id on the message you send (SMTP and the Sent copy)" — both have none.
-2. Migration `0016_outbox_submit_marker` (review finding 3): an interrupted submission is never repeated; such a send
+2. Migration `0016_send_followups` (review finding 3): an interrupted submission is never repeated; such a send
    ends `failed` with `smtp_unknown` (the user decides; the message may or may not have gone out).
 3. The Sent copy is always appended (Dovecot submission does not save one). Servers that save their own copy (Gmail)
    would get two — OAuth providers are post-MVP (ADR-005); a per-profile switch comes with them.
