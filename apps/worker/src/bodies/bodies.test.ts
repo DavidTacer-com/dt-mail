@@ -8,12 +8,13 @@ const n = (type: string, extra: Partial<MessageStructureObject> = {}): MessageSt
 
 describe("planBody", () => {
   it("single text part: body 1 with the message header", () => {
-    expect(planBody(n("text/plain"))).toEqual({ plain: [{ type: "text/plain", header: "HEADER", body: "1", size: 10 }], html: [], attachments: [] });
+    const part = { type: "text/plain", header: "HEADER", body: "1", size: 10 };
+    expect(planBody(n("text/plain"))).toEqual({ plain: [part], display: [part], attachments: [] });
   });
   it("alternative: first plain, last html; nothing else downloaded", () => {
     const p = planBody(n("multipart/alternative", { childNodes: [n("text/plain", { part: "1" }), n("text/html", { part: "2" })] }));
     expect(p.plain.map((x) => x.body)).toEqual(["1"]);
-    expect(p.html.map((x) => [x.header, x.body])).toEqual([["2.MIME", "2"]]);
+    expect(p.display.map((x) => [x.header, x.body])).toEqual([["2.MIME", "2"]]);
   });
   it("mixed with related html + cid image + attachments: only text parts are fetched", () => {
     const p = planBody(
@@ -26,7 +27,7 @@ describe("planBody", () => {
         ],
       }),
     );
-    expect([...p.plain, ...p.html].map((x) => x.body)).toEqual(["1.1"]);
+    expect([...p.plain, ...p.display].map((x) => x.body)).toEqual(["1.1"]);
     expect(p.attachments.map((a) => [a.partId, a.mime, a.filename, a.inline, a.contentId])).toEqual([
       ["1.2", "image/png", null, true, "i@h"],
       ["2", "application/pdf", "a.pdf", false, null],
@@ -41,6 +42,36 @@ describe("planBody", () => {
     );
     expect(p.plain.map((x) => x.body)).toEqual(["1", "2"]);
     expect(p.attachments.map((a) => a.partId)).toEqual(["3"]);
+  });
+  it("unchosen alternatives (AMP, watch-html) are neither body nor attachment; a named file inside one is listed", () => {
+    const p = planBody(
+      n("multipart/alternative", {
+        childNodes: [
+          n("text/plain", { part: "1" }),
+          n("text/x-amp-html", { part: "2" }),
+          n("text/watch-html", { part: "3" }),
+          n("multipart/related", { part: "4", childNodes: [n("text/html", { part: "4.1" }), n("image/png", { part: "4.2", id: "<i@h>" })] }),
+          n("multipart/mixed", { part: "5", childNodes: [n("text/enriched", { part: "5.1" }), n("application/pdf", { part: "5.2", parameters: { name: "f.pdf" } })] }),
+        ],
+      }),
+    );
+    expect(p.plain.map((x) => x.body)).toEqual(["1"]);
+    expect(p.display.map((x) => x.body)).toEqual(["4.1"]);
+    expect(p.attachments.map((a) => a.partId)).toEqual(["4.2", "5.2"]);
+  });
+  it("a plain footer next to an HTML body is part of the HTML view, in order", () => {
+    const p = planBody(
+      n("multipart/mixed", {
+        childNodes: [n("multipart/alternative", { part: "1", childNodes: [n("text/plain", { part: "1.1" }), n("text/html", { part: "1.2" })] }), n("text/plain", { part: "2" })],
+      }),
+    );
+    expect(p.plain.map((x) => x.body)).toEqual(["1.1", "2"]);
+    expect(p.display.map((x) => x.body)).toEqual(["1.2", "2"]);
+  });
+  it("a text part with an unknown disposition is an attachment, not a body mailparser would drop", () => {
+    const p = planBody(n("multipart/mixed", { childNodes: [n("text/plain", { part: "1" }), n("text/plain", { part: "2", disposition: "x-body" })] }));
+    expect(p.plain.map((x) => x.body)).toEqual(["1"]);
+    expect(p.attachments.map((a) => a.partId)).toEqual(["2"]);
   });
   it("embedded message and calendar are attachments; a bare PDF message is attachment 1", () => {
     const p = planBody(n("multipart/mixed", { childNodes: [n("message/rfc822", { part: "1" }), n("text/calendar", { part: "2" })] }));
@@ -66,6 +97,9 @@ describe("sanitizeMailHtml", () => {
     ["svg with script", '<svg><script>alert(1)</script></svg>', "alert"],
     ["protocol-relative image", '<img src="//t.example/p.gif">', "t.example"],
     ["forged data-dt-src on a local image", '<img data-dt-src="https://forged" src="cid:x">', "forged"],
+    ["relative link (would resolve against the app)", '<a href="/api/v1/session/logout">x</a>', "/api/v1"],
+    ["query-only link", '<a href="?a=1">x</a>', "?a=1"],
+    ["background image shorthand", '<td style="background: url(https://t/x.gif)">x</td>', "url("],
   ])("removes %s", (_label, input, forbidden) => {
     expect(s(input)).not.toContain(forbidden);
   });
@@ -76,6 +110,13 @@ describe("sanitizeMailHtml", () => {
     expect(r.html).not.toMatch(/ src="https?:/i);
     expect(r.html).toContain('src="cid:c@h"');
     expect(r.html).toContain('src="data:image/png;base64,iVBORw0KGgo="');
+  });
+  it("keeps absolute, mailto and anchor links; background colours and font shorthands", () => {
+    const out = s('<a href=" https://ok.example/x ">a</a><a href="mailto:a@h">b</a><a href="#top">c</a><div style="background: #fff; font: 12px/1.5 Arial">d</div>');
+    expect(out).toContain('href="https://ok.example/x"');
+    expect(out).toContain('href="mailto:a@h"');
+    expect(out).toContain('href="#top"');
+    expect(out).toContain('style="background:#fff;font:12px/1.5 Arial"');
   });
   it("keeps formatting, tables, safe inline styles and links (with rel and target)", () => {
     const out = s('<table border="1"><tr><td style="color: #333; padding: 4px">x</td></tr></table><a href="https://ok.example/">y</a><b>z</b>');
@@ -90,6 +131,8 @@ describe("makeSnippet", () => {
     expect(makeSnippet("Hi Ana,\n\n  thanks!\nOn Mon, 2 Nov 2026 Bob wrote:\n> old text\n-- \nBob\nPhone")).toBe("Hi Ana, thanks!");
     expect(makeSnippet("x".repeat(500))).toHaveLength(200);
     expect(makeSnippet("> only quoted")).toBeNull();
+    expect(makeSnippet("Odgovor.\nV pon., 2. nov. 2026 je oseba Ana <a@h> napisal(a):\n> star")).toBe("Odgovor.");
+    expect(makeSnippet("Reply\n-----Original Message-----\nFrom: x")).toBe("Reply");
     expect(makeSnippet(null)).toBeNull();
   });
 });

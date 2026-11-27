@@ -70,6 +70,16 @@ Body integration tests: `regression corpus …` (14 messages, `{ fetched: 14, fa
    attachments: only text parts are fetched`, `× embedded message and calendar are attachments …`
    (`Tests 2 failed | 20 passed (22)`) → restored → `Tests 22 passed (22)`.
 
+6. (review round 1) Fetch attempt not counted before the fetch → `× failure handling …` — `expected
+   'pending/conn:closed/0' to be 'failed/conn:closed/3'` (a connection-killing message would stall the mailbox
+   forever) → restored → passed.
+7. (review round 1) Folder open errors not caught → `× failure handling …` — the run died with `Command failed`
+   (NONEXISTENT) on the deleted folder → restored → passed.
+8. (review round 1) Relative hrefs kept → `× removes relative link (would resolve against the app)`,
+   `× removes query-only link` (`Tests 2 failed | 27 passed (29)`) → restored → passed.
+9. (review round 1) Plain footer left out of the HTML view → `AssertionError: footer: LIST FOOTER
+   &lt;unsubscribe&gt;: expected '<p>main html</p>' to contain …` → restored → `Tests 4 passed (4)`.
+
 ## NOT RUN (item — reason)
 - Rendering of the stored HTML in a browser — TASK-016 (sandboxed iframe, image proxy).
 - Worker image build locally — CI `images` job.
@@ -82,6 +92,44 @@ ADR-025, `docs/technical/sync-engine.md` (Bodies), `database.md` (three table ro
   can replace `message_bodies` later (ADR-025).
 - Migration number `0008` is taken right before merge (ADR-023).
 - New mailbox-scoped tables for the FK note: none (`message_bodies` and `attachments` hang off `messages`).
+
+## Review round 1 (fresh-context subagent, high tier)
+Ran lint, typecheck, test (185), build, test:int (138), ~75 sanitiser payloads, real-Dovecot fetch experiments and an
+EXPLAIN on 60k synthetic messages (pending query 12.5 ms for 500 rows). No blockers; the sanitiser held except relative
+links. Findings and what was done:
+1. should-fix — a deleted folder aborted every run (`getMailboxLock` outside the per-message try). **Fixed:** caught
+   per folder, counted in `skippedFolders`; test + break 7.
+2. should-fix — transient IMAP/DB errors became permanent `failed`, mislabelled `parse:Error`. **Fixed:**
+   `classifyBodyError` (permanent: gone, structure, parse, db class 22/23/54; transient: `imap:<code>`, other db,
+   `conn:*`), retries up to 3 attempts (`body_attempts`, new column in this migration).
+3. should-fix — a message that kills the connection would stall the mailbox. **Fixed:** the attempt is counted before
+   the fetch; given up after 3; test + break 6.
+4. should-fix — a text part with an unusual disposition (`x-body`) was chosen as body but dropped by mailparser.
+   **Fixed:** body only without disposition or `inline`; such parts are attachments; corpus case `weird-disposition`.
+5. should-fix — AMP / watch-html alternatives listed as attachments. **Fixed:** unchosen alternatives are neither,
+   except named files; unit test + corpus case `amp-alternative`.
+6. should-fix — plain parts next to HTML (list footers) missing from the HTML view. **Fixed:** ordered `display`
+   list, plain parts as escaped pre-wrap blocks, no `<hr>`; corpus case `footer` + break 9.
+7. should-fix — no total size cap per message. **Fixed:** 2 MB encoded per message (`MAX_MESSAGE_BYTES`).
+8. should-fix (sanitiser) — relative hrefs kept (would resolve against the app in the iframe). **Fixed:** only
+   absolute http/https/mailto/tel and `#`; unit tests + break 8.
+9. should-fix — HTML-only snippets contained link and image URLs. **Fixed:** `[url]` markers stripped; corpus case
+   `html-links-snippet`.
+10. nit — missing structure reported as `gone`. **Fixed:** `structure` kind.
+11. nit — a part without headers started with a blank line. **Fixed;** corpus case `no-header-part`.
+12. nit — a failing lazy re-fetch overwrote `fetched`; a body stored for a deleted message counted as fetched.
+    **Fixed** (`markBodyFailed` skips fetched rows; `storeBody` returns false).
+13. nit — `background:#fff` and `font: 12px/1.5` dropped. **Fixed** (colour-only `background`, `/` allowed); unit test.
+14. nit — kysely deprecation warning on stdout. **Fixed** (`ob.desc().nullsLast()`).
+15. nit — snippet attribution rules. **Fixed** for the Slovenian Gmail form and Outlook separators; a Gmail
+    attribution wrapped over two lines is still kept (accepted).
+16. should-fix (tests) — weak assertions. **Fixed:** part ids asserted for every corpus attachment, `čšž` in
+    undeclared 8-bit, inner forward text absent, 1 MB cut asserted near the limit, new tests for UIDVALIDITY skip,
+    deleted folder, dead connection, transient errors, AMP, odd disposition, relative links.
+17. nit — ADR-025 wording and docs. **Fixed:** refines ADR-003/016, stand-in decision moved to attachment caching
+    (TASK-016), "1 MB encoded" and the 2 MB total, `TEXT` removed from the `part_id` check.
+Not done: batching BODYSTRUCTURE fetches per folder (2 round trips per message, ~30–40 s per 500 messages at 30 ms
+RTT) — left for TASK-012's scheduler tuning.
 
 ## Suggested commit message
 `feat: message bodies, sanitised HTML, snippets and attachment metadata (TASK-010)`

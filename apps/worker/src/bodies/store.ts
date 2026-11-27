@@ -2,17 +2,20 @@ import { sql, type Database, type Kysely } from "@dt-mail/db";
 import type { MailboxRef } from "../folders/store.js";
 import type { FetchedBody } from "./fetch.js";
 
-/** Stores a fetched body, its snippet and attachment metadata, and marks the message `fetched`, in one transaction. */
-export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messageId: string, body: FetchedBody): Promise<void> {
-  await db.transaction().execute(async (trx) => {
+/**
+ * Stores a fetched body, its snippet and attachment metadata, and marks the message `fetched`, in one transaction.
+ * Returns false when the message was deleted meanwhile (folder purge, reset).
+ */
+export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messageId: string, body: FetchedBody): Promise<boolean> {
+  return db.transaction().execute(async (trx) => {
     const updated = await trx
       .updateTable("messages")
-      .set({ snippet: body.snippet, body_state: "fetched", body_error: null, updated_at: sql<Date>`now()` })
+      .set({ snippet: body.snippet, body_state: "fetched", body_error: null, body_attempts: 0, updated_at: sql<Date>`now()` })
       .where("id", "=", messageId)
       .where("tenant_id", "=", mailbox.tenantId)
       .where("mailbox_id", "=", mailbox.mailboxId)
       .executeTakeFirst();
-    if (Number(updated.numUpdatedRows) === 0) return; // message deleted meanwhile (folder purge, reset)
+    if (Number(updated.numUpdatedRows) === 0) return false;
     await trx
       .insertInto("message_bodies")
       .values({
@@ -52,15 +55,47 @@ export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messa
         )
         .execute();
     }
+    return true;
   });
 }
 
-/** Records a failed fetch by kind only (`gone`, `parse`, `db:<sqlstate>`, ...); never server or mail text. */
+/** Counts a fetch attempt before it starts, so a message that kills the connection is still counted. */
+export async function countBodyAttempt(db: Kysely<Database>, mailbox: MailboxRef, messageId: string): Promise<void> {
+  await db
+    .updateTable("messages")
+    .set((eb) => ({ body_attempts: eb("body_attempts", "+", 1) }))
+    .where("id", "=", messageId)
+    .where("tenant_id", "=", mailbox.tenantId)
+    .where("mailbox_id", "=", mailbox.mailboxId)
+    .execute();
+}
+
+/** Records a transient failure: the message stays `pending` (retried) until it has used `maxAttempts`. */
+export async function markBodyRetry(db: Kysely<Database>, mailbox: MailboxRef, messageId: string, error: string, maxAttempts: number): Promise<void> {
+  await db
+    .updateTable("messages")
+    .set((eb) => ({
+      body_error: error.slice(0, 100),
+      body_state: eb.case().when("body_attempts", ">=", maxAttempts).then(sql<"failed">`'failed'`).else(eb.ref("body_state")).end(),
+      updated_at: sql<Date>`now()`,
+    }))
+    .where("id", "=", messageId)
+    .where("tenant_id", "=", mailbox.tenantId)
+    .where("mailbox_id", "=", mailbox.mailboxId)
+    .where("body_state", "=", "pending")
+    .execute();
+}
+
+/**
+ * Records a permanent failure by kind only (`gone`, `structure`, `parse:<name>`, `db:<sqlstate>`); never server or
+ * mail text. A message whose body is already stored keeps it (a lazy re-fetch that fails changes nothing).
+ */
 export async function markBodyFailed(db: Kysely<Database>, mailbox: MailboxRef, messageId: string, error: string): Promise<void> {
   await db
     .updateTable("messages")
     .set({ body_state: "failed", body_error: error.slice(0, 100), updated_at: sql<Date>`now()` })
     .where("id", "=", messageId)
+    .where("body_state", "!=", "fetched")
     .where("tenant_id", "=", mailbox.tenantId)
     .where("mailbox_id", "=", mailbox.mailboxId)
     .execute();

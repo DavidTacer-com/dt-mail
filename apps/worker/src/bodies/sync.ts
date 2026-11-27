@@ -4,12 +4,14 @@ import { describeError } from "../folders/sync.js";
 import { connectMailbox } from "../imap/connect.js";
 import type { MailboxAccount, MailboxDirectory } from "../mailbox/account.js";
 import type { Log } from "../worker.js";
-import { BodyGoneError, fetchBody } from "./fetch.js";
-import { markBodyFailed, storeBody } from "./store.js";
+import { BodyGoneError, fetchBody, NoStructureError } from "./fetch.js";
+import { countBodyAttempt, markBodyFailed, markBodyRetry, storeBody } from "./store.js";
 
 /** Bodies of mail received in the last 90 days are fetched eagerly; older ones on open / by back-fill (ADR-011). */
 export const EAGER_BODY_DAYS = 90;
 export const DEFAULT_BODY_LIMIT = 500;
+/** A message whose fetch failed transiently (or killed the connection) this often is given up (`failed`). */
+export const MAX_BODY_ATTEMPTS = 3;
 
 export interface BodySyncDeps {
   db: Kysely<Database>;
@@ -30,7 +32,9 @@ export interface BodySyncOptions {
 export interface BodySyncResult {
   fetched: number;
   failed: number;
-  /** Folders skipped because their UIDVALIDITY changed since the envelope sync (it resets them first). */
+  /** Transient failures; those messages stay pending and are retried (up to MAX_BODY_ATTEMPTS). */
+  retried: number;
+  /** Folders skipped: UIDVALIDITY changed since the envelope sync (reset there first), or not selectable any more. */
   skippedFolders: number;
 }
 
@@ -42,12 +46,25 @@ interface Pending {
   uidvalidity: string | null;
 }
 
-/** Short failure kind for `messages.body_error`. */
-function failureKind(error: unknown): string {
-  if (error instanceof BodyGoneError) return "gone";
-  const code = (error as { code?: unknown } | null)?.code;
-  if (typeof code === "string" && /^[0-9A-Z]{5}$/.test(code)) return `db:${code}`;
-  return `parse:${error instanceof Error ? error.name : "unknown"}`;
+/**
+ * Classifies a per-message failure (kind only, never server or mail text). Permanent: the message is gone, has no
+ * structure, cannot be decoded, or the database refuses its data (SQLSTATE class 22/23/54). Transient: anything the
+ * server or the database may answer differently next time (IMAP NO/BAD such as UNAVAILABLE, serialization failure,
+ * statement timeout, connection loss).
+ */
+export function classifyBodyError(error: unknown): { kind: string; transient: boolean } {
+  if (error instanceof BodyGoneError) return { kind: "gone", transient: false };
+  if (error instanceof NoStructureError) return { kind: "structure", transient: false };
+  const e = (error ?? {}) as { code?: unknown; responseStatus?: unknown; serverResponseCode?: unknown };
+  if (typeof e.code === "string" && /^[0-9A-Z]{5}$/.test(e.code)) {
+    return { kind: `db:${e.code}`, transient: !/^(22|23|54)/.test(e.code) };
+  }
+  if (e.responseStatus === "NO" || e.responseStatus === "BAD") {
+    const rc = typeof e.serverResponseCode === "string" ? e.serverResponseCode.slice(0, 40) : String(e.responseStatus);
+    return { kind: `imap:${rc}`, transient: true };
+  }
+  if (typeof e.code === "string" && /^(E[A-Z]+|NoConnection|ETIMEOUT)$/.test(e.code)) return { kind: `conn:${e.code}`, transient: true };
+  return { kind: `parse:${error instanceof Error ? error.name : "unknown"}`, transient: false };
 }
 
 /**
@@ -57,7 +74,7 @@ function failureKind(error: unknown): string {
  */
 export async function syncBodies(deps: BodySyncDeps, mailboxId: string, options: BodySyncOptions = {}): Promise<BodySyncResult> {
   const started = Date.now();
-  const result: BodySyncResult = { fetched: 0, failed: 0, skippedFolders: 0 };
+  const result: BodySyncResult = { fetched: 0, failed: 0, retried: 0, skippedFolders: 0 };
   try {
     const account = await deps.directory.get(mailboxId);
     const since = new Date((options.now ?? new Date()).getTime() - (options.days ?? EAGER_BODY_DAYS) * 86_400_000);
@@ -72,7 +89,7 @@ export async function syncBodies(deps: BodySyncDeps, mailboxId: string, options:
             .whereRef("l.message_id", "=", "m.id")
             .where("f.missing_since", "is", null)
             .where("f.selectable", "=", true)
-            .orderBy(sql`(f.special_use = 'inbox')`, sql`desc nulls last`)
+            .orderBy(sql`(f.special_use = 'inbox')`, (ob) => ob.desc().nullsLast())
             .orderBy("f.path")
             .limit(1)
             .as("loc"),
@@ -83,7 +100,10 @@ export async function syncBodies(deps: BodySyncDeps, mailboxId: string, options:
       .where("m.mailbox_id", "=", account.mailboxId);
     q = options.messageIds
       ? q.where("m.id", "in", options.messageIds.length ? [...options.messageIds] : ["00000000-0000-0000-0000-000000000000"])
-      : q.where("m.body_state", "=", "pending").where("m.received_at", ">=", since);
+      : q
+          .where("m.body_state", "=", "pending")
+          .where("m.body_attempts", "<", MAX_BODY_ATTEMPTS)
+          .where("m.received_at", ">=", since);
     const pending: Pending[] = await q.orderBy("m.received_at", "desc").limit(options.limit ?? DEFAULT_BODY_LIMIT).execute();
     if (!pending.length) {
       deps.log({ msg: "bodies synced", mailboxId, ...result, ms: Date.now() - started });
@@ -97,21 +117,40 @@ export async function syncBodies(deps: BodySyncDeps, mailboxId: string, options:
     try {
       for (const items of byFolder.values()) {
         const first = items[0]!;
-        const lock = await client.getMailboxLock(first.path, { readOnly: true });
+        let lock;
+        try {
+          lock = await client.getMailboxLock(first.path, { readOnly: true });
+        } catch (error) {
+          // Deleted or renamed on the server since the last folder discovery: skip; discovery marks it missing.
+          if (!client.usable) throw error;
+          result.skippedFolders++;
+          continue;
+        }
         try {
           if (client.mailbox && first.uidvalidity !== null && client.mailbox.uidValidity.toString() !== first.uidvalidity) {
             result.skippedFolders++;
             continue;
           }
           for (const item of items) {
+            // Counted before the fetch: if this message kills the connection, the next runs stop after
+            // MAX_BODY_ATTEMPTS instead of dying on it forever.
+            await countBodyAttempt(deps.db, account, item.id);
             try {
               const body = await fetchBody(client, Number(item.uid));
-              await storeBody(deps.db, account, item.id, body);
-              result.fetched++;
+              if (await storeBody(deps.db, account, item.id, body)) result.fetched++;
             } catch (error) {
-              if (!client.usable) throw error;
-              result.failed++;
-              await markBodyFailed(deps.db, account, item.id, failureKind(error));
+              const { kind, transient } = classifyBodyError(error);
+              if (!client.usable) {
+                await markBodyRetry(deps.db, account, item.id, "conn:closed", MAX_BODY_ATTEMPTS).catch(() => undefined);
+                throw error;
+              }
+              if (transient) {
+                result.retried++;
+                await markBodyRetry(deps.db, account, item.id, kind, MAX_BODY_ATTEMPTS);
+              } else {
+                result.failed++;
+                await markBodyFailed(deps.db, account, item.id, kind);
+              }
             }
           }
         } finally {

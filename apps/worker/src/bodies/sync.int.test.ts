@@ -7,7 +7,8 @@ import { syncFolders } from "../folders/sync.js";
 import { StaticMailboxDirectory, type MailboxAccount } from "../mailbox/account.js";
 import { freshUser, testAccount } from "../sync.test-util.js";
 import { CORPUS } from "./corpus.test-util.js";
-import { syncBodies } from "./sync.js";
+import { connectMailbox } from "../imap/connect.js";
+import { MAX_BODY_ATTEMPTS, syncBodies } from "./sync.js";
 
 let t: TestDatabase;
 beforeAll(async () => {
@@ -52,7 +53,7 @@ describe("body sync against Dovecot", () => {
     const logs: Record<string, unknown>[] = [];
     await syncFolders(deps(account), account.mailboxId);
     await syncEnvelopes(deps(account), account.mailboxId);
-    expect(await syncBodies(deps(account, logs), account.mailboxId)).toEqual({ fetched: CORPUS.length, failed: 0, skippedFolders: 0 });
+    expect(await syncBodies(deps(account, logs), account.mailboxId)).toEqual({ fetched: CORPUS.length, failed: 0, retried: 0, skippedFolders: 0 });
 
     const rows = await bodies(account.mailboxId);
     for (const k of CORPUS) {
@@ -61,24 +62,29 @@ describe("body sync against Dovecot", () => {
       expect(row!.body_state, k.id).toBe("fetched");
       if (k.text === null) expect(row!.text_body, k.id).toBeNull();
       else for (const s of k.text) expect(row!.text_body, `${k.id}: ${s}`).toContain(s);
+      for (const s of k.textNot ?? []) expect(row!.text_body ?? "", `${k.id}: not ${s}`).not.toContain(s);
+      for (const s of k.textNot ?? []) expect(row!.snippet ?? "", `${k.id}: snippet not ${s}`).not.toContain(s);
+      if (k.textStarts) expect(row!.text_body!.startsWith(k.textStarts), `${k.id}: starts`).toBe(true);
       for (const s of k.html?.has ?? []) expect(row!.html_body, `${k.id}: ${s}`).toContain(s);
       for (const s of k.html?.not ?? []) expect(row!.html_body ?? "", `${k.id}: not ${s}`).not.toContain(s);
       if (k.remoteImages !== undefined) expect(row!.remote_images, k.id).toBe(k.remoteImages);
       expect(row!.truncated, k.id).toBe(k.truncated ?? false);
       expect(
-        row!.attachments.map((a) => ({ filename: a.filename, mime: a.mime, inline: a.inline })),
+        row!.attachments.map((a) => ({ partId: a.part_id, filename: a.filename, mime: a.mime, inline: a.inline })),
         k.id,
-      ).toEqual((k.attachments ?? []).map((a) => ({ filename: a.filename, mime: a.mime, inline: a.inline ?? false })));
+      ).toEqual((k.attachments ?? []).map((a) => ({ partId: a.partId, filename: a.filename, mime: a.mime, inline: a.inline ?? false })));
       expect(row!.attachments.every((a) => a.storage_key === null && Number(a.size) > 0), k.id).toBe(true);
     }
     const big = rows.find((r) => r.subject === "huge-text")!;
-    expect(big.text_body!.length).toBeLessThan(1_100_000);
+    // Cut at the 1 MB part limit, not earlier.
+    expect(big.text_body!.length).toBeGreaterThan(950_000);
+    expect(big.text_body!.length).toBeLessThan(1_000_001);
     expect(rows.find((r) => r.subject === "latin2-qp")!.snippet).toBe("Pozdrav, čšž ČŠŽ in dolga vrstica brez preloma.");
     // Logs: counts only.
     const logged = JSON.stringify(logs);
     for (const s of ["Pozdrav", "tracker", "poročilo", user]) expect(logged).not.toContain(s);
     // Nothing left to do.
-    expect(await syncBodies(deps(account), account.mailboxId)).toEqual({ fetched: 0, failed: 0, skippedFolders: 0 });
+    expect(await syncBodies(deps(account), account.mailboxId)).toEqual({ fetched: 0, failed: 0, retried: 0, skippedFolders: 0 });
   }, 60_000);
 
   it("fixture mailbox: bodies, snippets, the CSV attachment and the inline image", async () => {
@@ -131,15 +137,93 @@ describe("body sync against Dovecot", () => {
     } finally {
       await c2.logout();
     }
-    expect(await syncBodies(deps(account), account.mailboxId)).toEqual({ fetched: 1, failed: 1, skippedFolders: 0 });
+    expect(await syncBodies(deps(account), account.mailboxId)).toEqual({ fetched: 1, failed: 1, retried: 0, skippedFolders: 0 });
     const state = async () =>
       Object.fromEntries((await bodies(account.mailboxId)).map((r) => [r.subject, `${r.body_state}${r.body_error ? `:${r.body_error}` : ""}`]));
     expect(await state()).toEqual({ recent: "fetched", old: "pending", vanishing: "failed:gone" });
     // A second run fetches nothing: no retry loop on the failed one, the old one waits for an explicit request.
-    expect(await syncBodies(deps(account), account.mailboxId)).toEqual({ fetched: 0, failed: 0, skippedFolders: 0 });
+    expect(await syncBodies(deps(account), account.mailboxId)).toEqual({ fetched: 0, failed: 0, retried: 0, skippedFolders: 0 });
     // Lazy fetch on open: by id, regardless of age.
     const old = (await bodies(account.mailboxId)).find((r) => r.subject === "old")!;
     expect(await syncBodies(deps(account), account.mailboxId, { messageIds: [old.id] })).toMatchObject({ fetched: 1 });
     expect((await state()).old).toBe("fetched");
+  });
+
+  it("failure handling: transient errors retry up to the limit, a connection-killing message is given up, a deleted or reset folder is skipped", async () => {
+    const user = freshUser("b010d");
+    const raw = (id: string) => `From: a@dt-mail.test\r\nSubject: ${id}\r\nMessage-ID: <${id}@dt-mail.test>\r\n\r\nBody of ${id}\r\n`;
+    const c = await connectImap(user);
+    try {
+      await c.mailboxCreate("Doomed");
+      await c.mailboxCreate("Renumbered");
+      for (const id of ["ok", "flaky", "killer"]) await c.append("INBOX", raw(id), [], new Date(Date.now() - 86_400_000));
+      await c.append("Doomed", raw("in-doomed"), [], new Date(Date.now() - 86_400_000));
+      await c.append("Renumbered", raw("in-renumbered"), [], new Date(Date.now() - 86_400_000));
+    } finally {
+      await c.logout();
+    }
+    const account = testAccount(user);
+    await syncFolders(deps(account), account.mailboxId);
+    await syncEnvelopes(deps(account), account.mailboxId);
+    const uidOf = async (subject: string) =>
+      Number(
+        (
+          await t.db
+            .selectFrom("message_locations as l")
+            .innerJoin("messages as m", "m.id", "l.message_id")
+            .select("l.uid")
+            .where("m.mailbox_id", "=", account.mailboxId)
+            .where("m.subject", "=", subject)
+            .executeTakeFirstOrThrow()
+        ).uid,
+      );
+    const flakyUid = await uidOf("flaky");
+    const killerUid = await uidOf("killer");
+    // The server answers NO for "flaky" and drops the connection on "killer" (another client's view stays normal).
+    const hostile = async (a: MailboxAccount) => {
+      const client = await connectMailbox(a);
+      const real = client.fetchOne.bind(client);
+      client.fetchOne = (async (range: string, query: never, opts: never) => {
+        if (Number(range) === flakyUid) throw Object.assign(new Error("NO"), { responseStatus: "NO", serverResponseCode: "UNAVAILABLE" });
+        if (Number(range) === killerUid) {
+          client.close();
+          throw Object.assign(new Error("closed"), { code: "NoConnection" });
+        }
+        return real(range, query, opts);
+      }) as typeof client.fetchOne;
+      return client;
+    };
+    // "Doomed" is deleted on the server and "Renumbered" gets a different UIDVALIDITY in our cache.
+    const c2 = await connectImap(user);
+    try {
+      await c2.mailboxDelete("Doomed");
+    } finally {
+      await c2.logout();
+    }
+    await t.db.updateTable("folders").set({ uidvalidity: 1 }).where("mailbox_id", "=", account.mailboxId).where("path", "=", "Renumbered").execute();
+
+    const run = () => syncBodies({ ...deps(account), connect: hostile }, account.mailboxId);
+    const state = async () =>
+      Object.fromEntries(
+        (await t.db.selectFrom("messages").select(["subject", "body_state", "body_error", "body_attempts"]).where("mailbox_id", "=", account.mailboxId).execute()).map((r) => [
+          r.subject,
+          `${r.body_state}/${r.body_error ?? "-"}/${r.body_attempts}`,
+        ]),
+      );
+    // The killer drops the connection: the run ends, but the attempt is counted.
+    for (let i = 1; i <= MAX_BODY_ATTEMPTS; i++) await expect(run()).rejects.toMatchObject({ code: "NoConnection" });
+    const after = await state();
+    expect(after.killer).toBe(`failed/conn:closed/${MAX_BODY_ATTEMPTS}`);
+    // Next run: killer excluded, flaky retried until given up, ok fetched, broken folders skipped.
+    const r1 = await run();
+    expect(r1).toMatchObject({ skippedFolders: 2 });
+    for (let i = 0; i < MAX_BODY_ATTEMPTS; i++) await run();
+    const final = await state();
+    expect(final.ok).toMatch(/^fetched\/-\/0$/);
+    expect(final.flaky).toBe(`failed/imap:UNAVAILABLE/${MAX_BODY_ATTEMPTS}`);
+    expect(final["in-doomed"]).toBe("pending/-/0");
+    expect(final["in-renumbered"]).toBe("pending/-/0");
+    // Nothing loops: a further run has nothing to try except the two skipped folders.
+    expect(await run()).toEqual({ fetched: 0, failed: 0, retried: 0, skippedFolders: 2 });
   });
 });

@@ -19,9 +19,13 @@ export interface CorpusCase {
   raw: string;
   /** Substrings the text body must contain (null: no text body expected). */
   text: string[] | null;
+  /** Substrings the text body must not contain. */
+  textNot?: string[];
+  /** Exact start of the text body. */
+  textStarts?: string;
   /** Substrings the sanitised HTML must contain / must not contain. */
   html?: { has: string[]; not?: string[] };
-  attachments?: { filename: string | null; mime: string; inline?: boolean }[];
+  attachments?: { partId: string; filename: string | null; mime: string; inline?: boolean }[];
   remoteImages?: number;
   truncated?: boolean;
 }
@@ -76,7 +80,7 @@ export const CORPUS: CorpusCase[] = [
       "--mix--",
     ),
     text: ["Poročilo je v prilogi."],
-    attachments: [{ filename: "poročilo.pdf", mime: "application/pdf" }],
+    attachments: [{ partId: "2", filename: "poročilo.pdf", mime: "application/pdf" }],
   },
   {
     id: "related-inline",
@@ -107,8 +111,8 @@ export const CORPUS: CorpusCase[] = [
     text: ["Logo:"],
     html: { has: ['src="cid:logo@corpus"'] },
     attachments: [
-      { filename: null, mime: "image/png", inline: true },
-      { filename: "načrt.txt", mime: "text/plain" },
+      { partId: "1.2", filename: null, mime: "image/png", inline: true },
+      { partId: "2", filename: "načrt.txt", mime: "text/plain" },
     ],
   },
   {
@@ -130,7 +134,8 @@ export const CORPUS: CorpusCase[] = [
       "--fwd--",
     ),
     text: ["See the forwarded mail."],
-    attachments: [{ filename: null, mime: "message/rfc822" }],
+    textNot: ["Inner body"],
+    attachments: [{ partId: "2", filename: null, mime: "message/rfc822" }],
   },
   {
     id: "broken-boundary",
@@ -145,7 +150,7 @@ export const CORPUS: CorpusCase[] = [
   {
     id: "undeclared-8bit",
     raw: lines(...head("undeclared-8bit", "text/plain"), "", "Brez deklaracije: čšž"),
-    text: ["Brez deklaracije"],
+    text: ["Brez deklaracije: čšž"],
   },
   {
     id: "attachments-only",
@@ -161,7 +166,7 @@ export const CORPUS: CorpusCase[] = [
       "--ao--",
     ),
     text: null,
-    attachments: [{ filename: "a.zip", mime: "application/zip" }],
+    attachments: [{ partId: "1", filename: "a.zip", mime: "application/zip" }],
   },
   {
     id: "hostile-html",
@@ -191,18 +196,102 @@ export const CORPUS: CorpusCase[] = [
       "--cal--",
     ),
     text: ["Invitation attached."],
-    attachments: [{ filename: null, mime: "text/calendar" }],
+    attachments: [{ partId: "2", filename: null, mime: "text/calendar" }],
   },
   {
     id: "single-pdf",
     raw: lines(...head("single-pdf", "application/pdf", ["Content-Disposition: attachment; filename=\"only.pdf\"", "Content-Transfer-Encoding: base64"]), "", b64("%PDF")),
     text: null,
-    attachments: [{ filename: "only.pdf", mime: "application/pdf" }],
+    attachments: [{ partId: "1", filename: "only.pdf", mime: "application/pdf" }],
   },
   {
     id: "huge-text",
     raw: lines(...head("huge-text", "text/plain; charset=utf-8"), "", "FIRST LINE", ...Array.from({ length: BIG_TEXT_LINES }, (_, i) => `line ${i} of filler text`)),
     text: ["FIRST LINE", "line 1 of filler"],
     truncated: true,
+  },
+  {
+    id: "weird-disposition",
+    raw: lines(
+      ...head("weird-disposition", 'multipart/mixed; boundary="wd"'),
+      "",
+      "--wd",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "Visible text.",
+      "--wd",
+      "Content-Type: text/plain; charset=utf-8",
+      "Content-Disposition: x-body",
+      "",
+      "Odd part.",
+      "--wd--",
+    ),
+    text: ["Visible text."],
+    attachments: [{ partId: "2", filename: null, mime: "text/plain" }],
+  },
+  {
+    id: "amp-alternative",
+    raw: lines(
+      ...head("amp-alternative", 'multipart/alternative; boundary="amp"'),
+      "",
+      "--amp",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "Plain of AMP mail",
+      "--amp",
+      "Content-Type: text/x-amp-html; charset=utf-8",
+      "",
+      "<html amp4email><body>amp</body></html>",
+      "--amp",
+      "Content-Type: text/watch-html; charset=utf-8",
+      "",
+      "<b>watch</b>",
+      "--amp",
+      "Content-Type: text/html; charset=utf-8",
+      "",
+      "<p>HTML of AMP mail</p>",
+      "--amp--",
+    ),
+    text: ["Plain of AMP mail"],
+    html: { has: ["HTML of AMP mail"], not: ["amp4email", "watch"] },
+  },
+  {
+    id: "footer",
+    raw: lines(
+      ...head("footer", 'multipart/mixed; boundary="ft"'),
+      "",
+      "--ft",
+      'Content-Type: multipart/alternative; boundary="ftalt"',
+      "",
+      "--ftalt",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "main plain",
+      "--ftalt",
+      "Content-Type: text/html; charset=utf-8",
+      "",
+      "<p>main html</p>",
+      "--ftalt--",
+      "--ft",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "LIST FOOTER <unsubscribe>",
+      "--ft--",
+    ),
+    text: ["main plain", "LIST FOOTER"],
+    html: { has: ["<p>main html</p>", "LIST FOOTER &lt;unsubscribe&gt;"], not: ["main plain"] },
+  },
+  {
+    id: "no-header-part",
+    raw: lines(...head("no-header-part", 'multipart/mixed; boundary="nh"'), "", "--nh", "", "part without headers čž", "--nh--"),
+    text: ["part without headers"],
+    textStarts: "part without headers",
+  },
+  {
+    id: "html-links-snippet",
+    raw: lines(...head("html-links-snippet", "text/html; charset=utf-8"), "", '<p>Hi <a href="https://t.example/track?id=1">click</a> <img src="https://t.example/p.gif" alt="ALT"></p>'),
+    text: ["Hi click"],
+    textNot: ["t.example"],
+    remoteImages: 1,
   },
 ];

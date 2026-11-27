@@ -19,7 +19,9 @@ const TAGS = [
 const COMMON = ["align", "valign", "dir", "lang", "title", "width", "height", "bgcolor", "color", "border", "style"];
 
 /** CSS properties kept in `style` attributes; values that could load content (url(), expression) never match. */
-const SAFE_VALUE = /^(?!.*(url\s*\(|expression|javascript:|@import|\\))[-#%.,()\w\s"']{0,200}$/i;
+const SAFE_VALUE = /^(?!.*(url\s*\(|expression|javascript:|@import|\\))[-#%.,()/\w\s"']{0,200}$/i;
+/** `background` only as a colour (the shorthand could carry an image). */
+const COLOUR = /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\([\d\s.,%]{5,40}\)|hsla?\([\d\s.,%deg]{5,40}\))$/i;
 const STYLE_PROPS = [
   "background-color", "border", "border-bottom", "border-collapse", "border-color", "border-left", "border-radius",
   "border-right", "border-spacing", "border-style", "border-top", "border-width", "color", "direction", "display",
@@ -59,17 +61,20 @@ export function sanitizeMailHtml(input: string): SanitizedHtml {
       blockquote: [...COMMON, "cite"],
       time: [...COMMON, "datetime"],
     },
-    allowedStyles: { "*": Object.fromEntries(STYLE_PROPS.map((p) => [p, [SAFE_VALUE]])) },
+    allowedStyles: { "*": { ...Object.fromEntries(STYLE_PROPS.map((p) => [p, [SAFE_VALUE]])), background: [COLOUR] } },
     allowedSchemes: ["http", "https", "mailto", "tel"],
     allowedSchemesByTag: { img: ["cid", "data"] },
     allowedSchemesAppliedToAttributes: ["href", "src", "cite"],
     allowProtocolRelative: false,
     disallowedTagsMode: "discard",
     transformTags: {
-      a: (tagName, attribs) => ({
-        tagName,
-        attribs: { ...attribs, target: "_blank", rel: "noopener noreferrer nofollow" },
-      }),
+      a: (tagName, attribs) => {
+        // Only absolute links (and in-page anchors): a relative URL would resolve against the app inside the
+        // sandboxed iframe and open an app URL with the user's cookies (review round 1).
+        const { href, ...rest } = attribs;
+        const keep = href !== undefined && /^(https?:\/\/|mailto:|tel:|#)/i.test(href.trim());
+        return { tagName, attribs: { ...rest, ...(keep ? { href: href.trim() } : {}), target: "_blank", rel: "noopener noreferrer nofollow" } };
+      },
       img: (tagName, attribs) => {
         const src = (attribs.src ?? "").trim();
         const { src: _drop, "data-dt-src": _forged, ...rest } = attribs;

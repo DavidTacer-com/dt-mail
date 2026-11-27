@@ -174,6 +174,8 @@ export interface MessagesTable {
   body_state: Generated<BodyState>;
   /** Error kind/code of the last failed body fetch; never server or mail text. */
   body_error: string | null;
+  /** Fetch attempts that ended in a transient error or a dead connection; reset on success. */
+  body_attempts: Generated<number>;
 }
 
 export type BodyState = "pending" | "fetched" | "failed";
@@ -391,6 +393,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "snippet",
     "body_state",
     "body_error",
+    "body_attempts",
   ],
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],

@@ -99,27 +99,38 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
 
 ## Bodies (TASK-010, ADR-011, ADR-025)
 - **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the
-  last 90 days (eager rule); with `messageIds` exactly those, any age (lazy fetch on open; the API → worker request
+  last 90 days (eager rule) and fewer than 3 fetch attempts; with `messageIds` exactly those, any age (lazy fetch on open; the API → worker request
   path comes with the queue, TASK-012). Older mail stays `pending` (back-fill job later). One location per message,
-  INBOX preferred; a folder whose UIDVALIDITY changed since the envelope sync is skipped (it is reset there first).
+  INBOX preferred; a folder whose UIDVALIDITY changed since the envelope sync (reset there first) or that cannot be
+  opened any more (deleted on the server; discovery marks it missing) is skipped and counted (`skippedFolders`).
 - **What is downloaded**: BODYSTRUCTURE first, then only the chosen text parts with their MIME headers
-  (`BODY.PEEK[n.MIME]` + `BODY.PEEK[n]<0.1000000>`; a single-part message uses `HEADER` + `1`). Rules
-  (`planBody`): in `multipart/alternative` the first plain and the last HTML alternative; in other multiparts every
-  inline text part in order; attachments, embedded messages, calendar parts and non-text parts are metadata only;
-  S/MIME/PGP signatures are neither. Attachment parts are never downloaded.
+  (`BODY.PEEK[n.MIME]` + `BODY.PEEK[n]<0.N>`; a single-part message uses `HEADER` + `1`), at most 1 MB encoded per
+  part and 2 MB per message. Rules (`planBody`): in `multipart/alternative` the first plain alternative for the text
+  and the last HTML alternative (else the plain one) for the HTML view; unchosen alternatives (AMP, watch-html) are
+  neither body nor attachment unless they carry a named file; in other multiparts every inline text part in order; a
+  text part is body only without disposition or with `inline`; attachments, embedded messages, calendar parts and
+  non-text parts are metadata only; S/MIME/PGP signatures are neither. Attachment parts are never downloaded.
 - **Decoding**: mailparser per part (transfer encoding, charset, RFC 2047/2231 names); HTML-only mail gets its text
-  from mailparser's HTML-to-text. NUL and lone surrogates are removed (`cleanText`). A text part over 1 MB is cut
-  (`truncated = true`).
+  from mailparser's HTML-to-text, with its `[url]` markers removed. NUL and lone surrogates are removed (`cleanText`).
+  A part over the limit is cut (`truncated = true`).
+- **HTML view**: the HTML parts and any plain parts next to them (a list footer in `multipart/mixed`) in document
+  order, plain ones as escaped `<div style="white-space:pre-wrap">`, so no text is missing from the view.
 - **HTML**: sanitised before storage (ADR-025): allow-listed tags/attributes, safe inline style properties without
-  `url()`, `http`/`https`/`mailto`/`tel` links with `rel="noopener noreferrer nofollow"`, remote images moved to
+  `url()` (`background` as a colour only), absolute `http`/`https`/`mailto`/`tel` links and `#` anchors with
+  `rel="noopener noreferrer nofollow"` (relative links lose their `href`), remote images moved to
   `data-dt-src` and counted in `remote_images`, `cid:` and small `data:image` kept. Scripts, handlers, forms, frames,
   objects, `<style>`, `<meta>`, SVG are removed.
-- **Snippet**: first 200 characters of the text without quoted lines, attribution lines and the signature.
+- **Snippet**: first 200 characters of the text without quoted lines, attribution lines (English and Slovenian
+  Gmail forms) and anything after a signature or an Outlook "Original Message" separator.
 - **Storage**: `message_bodies` (text, sanitised HTML), `attachments` (part id, name, type, encoded size, Content-ID,
   inline flag, `storage_key` null), `messages.snippet` / `body_state` / `body_error` — one transaction per message.
-- **Failures**: a message gone from the server is `failed` with `body_error = 'gone'`; a decode or database error is
-  `parse:<name>` / `db:<sqlstate>`. Failed messages are not retried by the eager run (no loop); a lazy request by id
-  tries again. A dead connection ends the run.
+- **Failures**: every fetch is counted in `body_attempts` before it starts. Permanent failures set `failed` at once:
+  `gone` (no message under the UID), `structure` (no BODYSTRUCTURE), `parse:<name>`, `db:<sqlstate>` of class
+  22/23/54. Transient failures (`imap:<response code>` for NO/BAD, other SQLSTATEs, `conn:*`) leave the message
+  `pending` with the kind in `body_error`; after 3 attempts it becomes `failed`. A message that kills the connection
+  ends the run but its attempt is already counted, so it is given up after 3 runs instead of stalling the mailbox.
+  The eager run never picks failed messages (no loop); a lazy request by id tries again and never overwrites a body
+  that is already stored.
 
 ## Connection errors
 `ImapConnectError.kind`: `auth` (any NO to LOGIN — the code separates `AUTHENTICATIONFAILED` from a transient

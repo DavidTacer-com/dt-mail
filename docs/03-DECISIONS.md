@@ -387,19 +387,23 @@ secrets themselves (users re-enter passwords), because re-wrapping keeps the old
 
 
 ## ADR-025 — Server-side HTML sanitising with sanitize-html; bodies in Postgres for the beta
-Date: 2026-11-27 · Status: Accepted (Owner: library, "sanitize-html"; agent: rules and storage) · Refines: ADR-011, ADR-016
+Date: 2026-11-27 · Status: Accepted (Owner: library, "sanitize-html"; agent: rules and storage) · Refines: ADR-003,
+ADR-011, ADR-016
 
 Context: TASK-010 stores message bodies. HTML mail must be cleaned before any client sees it (scripts, event handlers,
 forms, frames, tracking images). No sanitiser is in the fixed stack (ADR-003). Options shown to the Owner:
-sanitize-html, DOMPurify + jsdom, js-xss. ADR-016 left object storage for blobs open.
+sanitize-html, DOMPurify + jsdom, js-xss. ADR-016 deferred the local S3 stand-in to the first task that stores blobs
+(production object storage is Hetzner, ADR-003).
 Decision:
 - `sanitize-html` (allow-list) in the worker, at fetch time; only the sanitised HTML is stored. Remote images keep their
   URL in `data-dt-src` instead of `src`; `cid:` and small `data:image` stay; links get `rel="noopener noreferrer
-  nofollow"` and `target="_blank"`; `<style>` blocks are dropped (inline styles are kept for a safe property list,
-  never with `url()`). The client still renders in a sandboxed iframe (TASK-016): two layers.
-- Bodies (text and sanitised HTML) live in Postgres (`message_bodies`) for the beta; no object storage and no local S3
-  stand-in yet. Text parts are capped at 1 MB each (`truncated`). Attachments are metadata only (`attachments`, part
-  id for on-demand IMAP fetch, `storage_key` null).
+  nofollow"` and `target="_blank"`, and only absolute `http`/`https`/`mailto`/`tel` URLs or `#` anchors are kept (a
+  relative URL would resolve against the app inside the iframe); `<style>` blocks are dropped (inline styles are kept
+  for a safe property list, never with `url()`). The client still renders in a sandboxed iframe (TASK-016): two layers.
+- Bodies (text and sanitised HTML) live in Postgres (`message_bodies`) for the beta. Bodies are not blobs in the sense
+  of ADR-016, so the local S3 stand-in decision moves to the task that caches attachment contents (TASK-016). Text parts
+  are capped at 1 MB encoded each and 2 MB encoded per message (`truncated`). Attachments are metadata only
+  (`attachments`, part id for on-demand IMAP fetch, `storage_key` null).
 - Only text parts are downloaded (chosen from BODYSTRUCTURE), never attachment parts (ADR-011).
 Consequences: One dependency (plus htmlparser2/postcss transitively). Email layouts relying on `<style>` blocks render
 plainer. Postgres grows with mail volume; moving bodies to object storage later is a migration of `message_bodies`.
