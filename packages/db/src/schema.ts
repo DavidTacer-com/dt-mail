@@ -57,11 +57,43 @@ export interface AuditLogTable {
   at: CreatedAt;
 }
 
+/** Role of a folder: RFC 6154 special-use attribute (lower case, without the backslash) or `inbox`. */
+export type FolderSpecialUse = "inbox" | "drafts" | "sent" | "trash" | "junk" | "archive" | "all" | "flagged";
+/** `server`: SPECIAL-USE attribute from LIST; `name`: matched by folder name (server without SPECIAL-USE, or INBOX). */
+export type FolderSpecialUseSource = "server" | "name";
+
+export interface FoldersTable {
+  id: Generated<string>;
+  tenant_id: string;
+  /** FK to `mailboxes` arrives with the `mailboxes` table (stream A, TASK-007). */
+  mailbox_id: string;
+  /** Full IMAP path, decoded from modified UTF-7 (as imapflow uses it in commands). */
+  path: string;
+  /** Last path segment, for display. */
+  name: string;
+  parent_path: string | null;
+  /** Hierarchy delimiter; null for a flat namespace. */
+  delimiter: string | null;
+  special_use: FolderSpecialUse | null;
+  special_use_source: FolderSpecialUseSource | null;
+  subscribed: Generated<boolean>;
+  /** False for \Noselect / \NonExistent folders (hierarchy only, hold no messages). */
+  selectable: Generated<boolean>;
+  /** bigint columns come back from pg as strings. Set by the envelope sync (TASK-009). */
+  uidvalidity: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  uidnext: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  highestmodseq: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  last_synced_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
 export interface Database {
   tenants: TenantsTable;
   users: UsersTable;
   sessions: SessionsTable;
   audit_log: AuditLogTable;
+  folders: FoldersTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -74,6 +106,9 @@ export type Session = Selectable<SessionsTable>;
 export type NewSession = Insertable<SessionsTable>;
 export type AuditEntry = Selectable<AuditLogTable>;
 export type NewAuditEntry = Insertable<AuditLogTable>;
+export type Folder = Selectable<FoldersTable>;
+export type NewFolder = Insertable<FoldersTable>;
+export type FolderUpdate = Updateable<FoldersTable>;
 
 type ColumnList<T> = readonly (keyof T & string)[];
 
@@ -92,6 +127,25 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "revoked_at",
   ],
   audit_log: ["id", "tenant_id", "user_id", "action", "target", "at"],
+  folders: [
+    "id",
+    "tenant_id",
+    "mailbox_id",
+    "path",
+    "name",
+    "parent_path",
+    "delimiter",
+    "special_use",
+    "special_use_source",
+    "subscribed",
+    "selectable",
+    "uidvalidity",
+    "uidnext",
+    "highestmodseq",
+    "last_synced_at",
+    "created_at",
+    "updated_at",
+  ],
 };
 
 /** Fixed id of the default tenant inserted by `0001_baseline`. */

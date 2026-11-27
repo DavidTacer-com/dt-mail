@@ -1,0 +1,68 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createTestDatabase, pgCode, type TestDatabase } from "./db.test-util.js";
+import { migrateToLatest } from "./migrate.js";
+import { DEFAULT_TENANT_ID, type NewFolder } from "./schema.js";
+
+let t: TestDatabase;
+beforeAll(async () => {
+  t = await createTestDatabase();
+  await migrateToLatest(t.db);
+});
+afterAll(async () => {
+  await t.drop();
+});
+
+const folder = (over: Partial<NewFolder> = {}): NewFolder => ({
+  tenant_id: DEFAULT_TENANT_ID,
+  mailbox_id: randomUUID(),
+  path: "Projects",
+  name: "Projects",
+  parent_path: null,
+  delimiter: "/",
+  special_use: null,
+  special_use_source: null,
+  ...over,
+});
+const ins = (f: NewFolder) => t.db.insertInto("folders").values(f).execute();
+
+describe("folders", () => {
+  it("stores a folder with defaults and bigint sync state as strings", async () => {
+    const row = await t.db
+      .insertInto("folders")
+      .values(folder({ uidvalidity: "4294967295", highestmodseq: "9223372036854775807" }))
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    expect(row).toMatchObject({ subscribed: false, selectable: true, uidvalidity: "4294967295", highestmodseq: "9223372036854775807", uidnext: null });
+  });
+
+  it("one row per path per mailbox; the same path in another mailbox is fine", async () => {
+    const mailbox_id = randomUUID();
+    await ins(folder({ mailbox_id }));
+    expect(await pgCode(ins(folder({ mailbox_id })))).toBe("23505");
+    await ins(folder());
+  });
+
+  it("one folder per role per mailbox", async () => {
+    const mailbox_id = randomUUID();
+    await ins(folder({ mailbox_id, path: "Sent", special_use: "sent", special_use_source: "server" }));
+    expect(await pgCode(ins(folder({ mailbox_id, path: "Sent Items", special_use: "sent", special_use_source: "name" })))).toBe("23505");
+    await ins(folder({ path: "Sent", special_use: "sent", special_use_source: "server" }));
+  });
+
+  it.each([
+    ["an unknown role", { special_use: "spam" as never, special_use_source: "server" as const }],
+    ["a role without a source", { special_use: "trash" as const }],
+    ["a source without a role", { special_use_source: "name" as const }],
+    ["a role on a non-selectable folder", { special_use: "archive" as const, special_use_source: "server" as const, selectable: false }],
+    ["an empty path", { path: "" }],
+    ["a two-character delimiter", { delimiter: "//" }],
+    ["uidvalidity 0", { uidvalidity: 0 }],
+  ])("rejects %s", async (_label, over) => {
+    expect(await pgCode(ins(folder(over)))).toBe("23514");
+  });
+
+  it("requires an existing tenant", async () => {
+    expect(await pgCode(ins(folder({ tenant_id: randomUUID() })))).toBe("23503");
+  });
+});

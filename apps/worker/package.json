@@ -13,6 +13,11 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
-    "@dt-mail/core": "workspace:*"
+    "@dt-mail/core": "workspace:*",
+    "@dt-mail/db": "workspace:*",
+    "imapflow": "^2.12.2"
+  },
+  "devDependencies": {
+    "@dt-mail/test-mail": "workspace:*"
   }
 }
