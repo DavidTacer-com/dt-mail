@@ -1,19 +1,22 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { sql, type Database, type DevicePlatform, type Kysely, type Transaction } from "@dt-mail/db";
 import { normalizeAddress, resolveServerProfile, systemMxLookup, type MxLookup } from "@dt-mail/mail-servers";
 import { replaceCredential, storeCredential } from "@dt-mail/vault";
 import { ApiException } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
 import { IMAP_LOGIN, type ImapLogin } from "./imap-login.js";
 import { ipKey, SignInRateLimit } from "./rate-limit.js";
-import { newToken, SESSION_IDLE_MS, SESSION_MAX_MS, tokenHash } from "./tokens.js";
+import { ACCESS_TTL_MS, newToken, REFRESH_IDLE_MS, SESSION_IDLE_MS, SESSION_MAX_MS, tokenHash } from "./tokens.js";
 import { VAULT, type VaultRef } from "./vault.provider.js";
 
 /** Injection token of the MX lookup; tests replace it (no real DNS). */
 export const MX_LOOKUP = Symbol("MX_LOOKUP");
 export const defaultMxLookup = (): MxLookup => systemMxLookup();
 
+export type ClientKind = { kind: "web" } | { kind: "native"; platform: Exclude<DevicePlatform, "web"> };
+
 export interface SignInInput {
+  client: ClientKind;
   tenantId: string;
   email: string;
   password: string;
@@ -22,8 +25,17 @@ export interface SignInInput {
   ip: string;
 }
 
+export interface IssuedTokens {
+  /** Web: the cookie token. */
+  cookie?: string;
+  /** Native: access and refresh tokens with their ends. */
+  access?: { token: string; expiresAt: Date };
+  refresh?: { token: string; expiresAt: Date };
+}
+
 export interface SignInResult {
-  token: string;
+  tokens: IssuedTokens;
+  deviceId: string;
   userId: string;
   mailboxId: string;
   created: boolean;
@@ -85,7 +97,6 @@ export class SignInService {
     }
     await this.limits.succeeded(tenantId, keys, reservation.ids);
 
-    const token = newToken();
     const out = await this.db.transaction().execute(async (trx) => {
       // Lock the address's mailbox row (or its absence, via the unique index) against a concurrent first sign-in.
       await sql`select pg_advisory_xact_lock(hashtextextended(${`signin:${tenantId}:${address}`}, 0))`.execute(trx);
@@ -117,29 +128,16 @@ export class SignInService {
           { tenant_id: tenantId, user_id: userId, action: "mailbox.created", target: `mailbox:${mailboxId}` },
         ]).execute();
       }
+      const platform = input.client.kind === "web" ? "web" : input.client.platform;
       const device = await trx
         .insertInto("devices")
-        .values({ tenant_id: tenantId, user_id: userId, name: input.deviceName, platform: "web" })
+        .values({ tenant_id: tenantId, user_id: userId, name: input.deviceName, platform })
         .returning("id")
         .executeTakeFirstOrThrow();
-      const now = Date.now();
-      const session = await trx
-        .insertInto("sessions")
-        .values({
-          tenant_id: tenantId,
-          user_id: userId,
-          device_id: device.id,
-          token_hash: tokenHash(token),
-          user_agent: input.userAgent?.slice(0, 512) ?? null,
-          expires_at: new Date(now + SESSION_IDLE_MS),
-          max_expires_at: new Date(now + SESSION_MAX_MS),
-        })
-        .returning("id")
-        .executeTakeFirstOrThrow();
-      await trx.insertInto("audit_log").values({ tenant_id: tenantId, user_id: userId, action: "session.created", target: `session:${session.id}` }).execute();
-      return { userId, mailboxId, created };
+      const tokens = await this.issue(trx, { tenantId, userId, deviceId: device.id, userAgent: input.userAgent }, input.client.kind);
+      return { userId, mailboxId, created, tokens, deviceId: device.id };
     });
-    return { token, ...out };
+    return out;
   }
 
   private findMailbox(db: Kysely<Database>, tenantId: string, address: string) {
@@ -154,6 +152,99 @@ export class SignInService {
 
   private mayUse(m: { id: string; mail_server_id: string; user_status: string; primary_mailbox_id: string | null }, profileId: string): boolean {
     return m.mail_server_id === profileId && m.primary_mailbox_id === m.id && m.user_status === "active";
+  }
+
+  /** New tokens for a device: one cookie session (web) or an access + refresh pair (native). */
+  private async issue(
+    trx: Transaction<Database>,
+    who: { tenantId: string; userId: string; deviceId: string; userAgent: string | undefined },
+    kind: "web" | "native",
+  ): Promise<IssuedTokens> {
+    const now = Date.now();
+    const base = { tenant_id: who.tenantId, user_id: who.userId, device_id: who.deviceId, user_agent: who.userAgent?.slice(0, 512) ?? null };
+    const insert = async (k: "cookie" | "access" | "refresh", token: string, expires: Date, max: Date | null) => {
+      const row = await trx
+        .insertInto("sessions")
+        .values({ ...base, kind: k, token_hash: tokenHash(token), expires_at: expires, max_expires_at: max })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      return row.id;
+    };
+    let tokens: IssuedTokens;
+    let auditId: string;
+    if (kind === "web") {
+      const cookie = newToken();
+      auditId = await insert("cookie", cookie, new Date(now + SESSION_IDLE_MS), new Date(now + SESSION_MAX_MS));
+      tokens = { cookie };
+    } else {
+      const access = { token: newToken(), expiresAt: new Date(now + ACCESS_TTL_MS) };
+      const refresh = { token: newToken(), expiresAt: new Date(now + REFRESH_IDLE_MS) };
+      await insert("access", access.token, access.expiresAt, access.expiresAt);
+      auditId = await insert("refresh", refresh.token, refresh.expiresAt, null);
+      tokens = { access, refresh };
+    }
+    await trx.insertInto("audit_log").values({ tenant_id: who.tenantId, user_id: who.userId, action: "session.created", target: `session:${auditId}` }).execute();
+    return tokens;
+  }
+
+  /**
+   * Refresh rotation (native): a valid refresh token is replaced by a new pair and kept, revoked, with `replaced_by`.
+   * A refresh token that was already rotated means two parties hold it: the whole device is revoked (all its
+   * tokens), and the call fails like an unknown token.
+   */
+  async refresh(tenantId: string, token: string, userAgent: string | undefined): Promise<IssuedTokens> {
+    return this.db.transaction().execute(async (trx) => {
+      const row = await trx
+        .selectFrom("sessions as s")
+        .innerJoin("devices as d", "d.id", "s.device_id")
+        .innerJoin("users as u", "u.id", "s.user_id")
+        .select(["s.id", "s.user_id", "s.device_id", "s.revoked_at", "s.replaced_by", "s.expires_at", "d.revoked_at as device_revoked_at", "u.status"])
+        .where("s.token_hash", "=", tokenHash(token))
+        .where("s.tenant_id", "=", tenantId)
+        .where("s.kind", "=", "refresh")
+        .forUpdate("s")
+        .executeTakeFirst();
+      if (!row) throw new ApiException("unauthenticated", "Invalid refresh token");
+      if (row.revoked_at) {
+        if (row.replaced_by && row.device_id && !row.device_revoked_at) {
+          await this.revokeDeviceIn(trx, tenantId, row.user_id, row.device_id, "device.revoked_reuse");
+          // Committed even though the call fails: the transaction returns normally and the error is thrown after it.
+          return null;
+        }
+        throw new ApiException("unauthenticated", "Invalid refresh token");
+      }
+      if (row.expires_at.getTime() <= Date.now() || row.device_revoked_at || row.status !== "active" || !row.device_id) {
+        throw new ApiException("unauthenticated", "Invalid refresh token");
+      }
+      const tokens = await this.issue(trx, { tenantId, userId: row.user_id, deviceId: row.device_id, userAgent }, "native");
+      const replacement = await trx.selectFrom("sessions").select("id").where("token_hash", "=", tokenHash(tokens.refresh!.token)).executeTakeFirstOrThrow();
+      await trx.updateTable("sessions").set({ revoked_at: sql`now()`, replaced_by: replacement.id }).where("id", "=", row.id).execute();
+      await trx.updateTable("devices").set({ last_seen_at: sql`now()` }).where("id", "=", row.device_id).execute();
+      return tokens;
+    }).then((tokens) => {
+      if (!tokens) throw new ApiException("unauthenticated", "Invalid refresh token");
+      return tokens;
+    });
+  }
+
+  /** Revokes a device of the user and every token of it. False when the device is not the user's (or unknown). */
+  async revokeDevice(tenantId: string, userId: string, deviceId: string): Promise<boolean> {
+    return this.db.transaction().execute((trx) => this.revokeDeviceIn(trx, tenantId, userId, deviceId, "device.revoked"));
+  }
+
+  private async revokeDeviceIn(trx: Transaction<Database>, tenantId: string, userId: string, deviceId: string, action: string): Promise<boolean> {
+    const r = await trx
+      .updateTable("devices")
+      .set({ revoked_at: sql`now()` })
+      .where("id", "=", deviceId)
+      .where("tenant_id", "=", tenantId)
+      .where("user_id", "=", userId)
+      .where("revoked_at", "is", null)
+      .executeTakeFirst();
+    if (r.numUpdatedRows === 0n) return false;
+    await trx.updateTable("sessions").set({ revoked_at: sql`now()` }).where("device_id", "=", deviceId).where("revoked_at", "is", null).execute();
+    await trx.insertInto("audit_log").values({ tenant_id: tenantId, user_id: userId, action, target: `device:${deviceId}` }).execute();
+    return true;
   }
 
   async signOut(tenantId: string, userId: string, sessionId: string): Promise<void> {

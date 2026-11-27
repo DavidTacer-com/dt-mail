@@ -17,7 +17,10 @@ const TOKEN = /^[A-Za-z0-9_-]{43}$/;
  * When several cookies of that name arrive, the first valid one counts.
  */
 export function cookiePrincipalSource(db: Kysely<Database>, tenants: TenantResolver): PrincipalSource {
+  const bearer = bearerPrincipalSource(db, tenants);
   return async (req: HttpRequest): Promise<Principal | null> => {
+    // A request with an Authorization header is a native client: only the access token counts, never a cookie.
+    if (req.headers.authorization !== undefined) return bearer(req);
     const tokens = cookieValues(req.headers.cookie, SESSION_COOKIE).filter((t) => TOKEN.test(t)).slice(0, 4);
     if (tokens.length === 0) return null;
     const tenantId = await tenants.forRequest(req);
@@ -30,6 +33,7 @@ export function cookiePrincipalSource(db: Kysely<Database>, tenants: TenantResol
         .innerJoin("users as u", "u.id", "s.user_id")
         .select(["s.id", "s.user_id", "s.expires_at", "s.max_expires_at", "s.last_seen_at", "s.device_id"])
         .where("s.token_hash", "=", tokenHash(candidate))
+        .where("s.kind", "=", "cookie")
         .where("s.tenant_id", "=", tenantId)
         .where("s.revoked_at", "is", null)
         .where("s.expires_at", ">", sql<Date>`now()`)
@@ -47,7 +51,31 @@ export function cookiePrincipalSource(db: Kysely<Database>, tenants: TenantResol
       throw new ApiException("forbidden", "CSRF token missing or invalid");
     }
     if (Date.now() - row.last_seen_at.getTime() > TOUCH_EVERY_MS) await touch(db, row.id, row.device_id);
-    return { tenantId, userId: row.user_id, sessionId: row.id };
+    return { tenantId, userId: row.user_id, sessionId: row.id, ...(row.device_id ? { deviceId: row.device_id } : {}), via: "cookie" };
+  };
+}
+
+/** `Authorization: Bearer <access token>` (native clients, TASK-007-2). No CSRF: browsers never add it on their own. */
+export function bearerPrincipalSource(db: Kysely<Database>, tenants: TenantResolver): PrincipalSource {
+  return async (req: HttpRequest): Promise<Principal | null> => {
+    const m = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? "");
+    if (!m) return null;
+    const tenantId = await tenants.forRequest(req);
+    const row = await db
+      .selectFrom("sessions as s")
+      .innerJoin("devices as d", "d.id", "s.device_id")
+      .innerJoin("users as u", "u.id", "s.user_id")
+      .select(["s.id", "s.user_id", "s.device_id"])
+      .where("s.token_hash", "=", tokenHash(m[1]!))
+      .where("s.kind", "=", "access")
+      .where("s.tenant_id", "=", tenantId)
+      .where("s.revoked_at", "is", null)
+      .where("s.expires_at", ">", sql<Date>`now()`)
+      .where("d.revoked_at", "is", null)
+      .where("u.status", "=", "active")
+      .executeTakeFirst();
+    if (!row) return null;
+    return { tenantId, userId: row.user_id, sessionId: row.id, ...(row.device_id ? { deviceId: row.device_id } : {}), via: "bearer" };
   };
 }
 

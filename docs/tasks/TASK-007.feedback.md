@@ -1,5 +1,5 @@
 # TASK-007 feedback
-Status: PARTIAL — 007-1 (web sessions) built on `feat/TASK-007-sign-in`; 007-2 (native tokens, devices) next.
+Status: DONE — 007-1 merged (PR #37); 007-2 (native tokens, devices) built on `feat/TASK-007-2-native-tokens`.
 
 ## Part 007-1 — sign-in, cookie sessions, CSRF, rate limit, tenant by host
 
@@ -105,3 +105,33 @@ Before (or right after) the release that contains this PR: the server block in `
 ### Open questions / risks
 - Dovecot (and likely the real server) delays failed logins ~2 s; sign-in latency on a wrong password follows.
 - Migration number 0008 is re-checked against `origin/dev` right before merge.
+
+## Part 007-2 — native access + refresh tokens, devices
+
+### Models used (part — tier — subagent yes/no)
+- Implementation, tests, docs — high — no. Final review — high — fresh-context subagent.
+
+### What I implemented
+Migration `0010_session_kinds`; `SignInService` issues a cookie (web) or an access + refresh pair (native), `refresh`
+with rotation and reuse detection, `revokeDevice`; bearer principal source; `POST /auth/token`, `POST /auth/refresh`,
+`GET /devices`, `DELETE /devices/:id`; sign-out revokes the device; DTOs and generated client.
+
+### Deviations from the task (and why)
+1. Tokens live in `sessions` (a `kind` column) instead of a separate table: one lookup path, one revoke path per device.
+2. No absolute end for refresh chains (the Owner set "60 days from the last use"); revoke by device or reuse.
+3. Rotation does not revoke the previous access token: it expires within 15 minutes; device revoke kills it at once.
+
+### Test results (real outputs, counts)
+2026-11-27 ~16:05 UTC: lint clean, typecheck no errors, `pnpm test` `Tests 195 passed (195)`, build Done, `api:check`
+current, `pnpm test:int` `Tests 167 passed (167)` (auth: 27).
+
+### Deliberate breaks (what was broken → failing output → restored → passing output)
+1. Reuse detection off → `× refresh rotates: … reusing it revokes the whole device`, `Tests 1 failed | 7 passed (8)`.
+2. Old refresh token not revoked on rotation → same test fails, `Tests 1 failed | 7 passed (8)`.
+3. Device owner filter removed from revoke → `× user B cannot see or revoke user A's devices …`, `Tests 1 failed | 7 passed (8)`.
+4. Bearer kind filter removed → `× tokens are not interchangeable …`, `Tests 1 failed | 7 passed (8)`.
+Restored → `Tests 8 passed (8)`.
+
+### Open questions / risks
+- Refresh requests are not rate-limited (tokens are 256-bit random; guessing is not feasible).
+- Migration number 0010 is re-checked against `origin/dev` right before merge.
