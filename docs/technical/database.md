@@ -113,6 +113,13 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 | `message_locations` | `folder_id`, `uid`, `tenant_id`, `message_id`, `modseq`, `seen`, `flagged`, `answered`, `draft`, `keywords` (text[]), `created_at`, `updated_at` | primary key (`folder_id`, `uid`); UID 1…2³²−1; FK (`tenant_id`, `folder_id`) → folders and (`tenant_id`, `message_id`) → messages, both cascade (a location can never cross tenants) |
 | `folders` (added) | `initial_sync_floor`, `initial_synced_at` | progress of the initial newest-first pass (TASK-009) |
 
+## Tables (`0008_message_bodies`, TASK-010)
+| Table | Columns | Rules |
+|---|---|---|
+| `messages` (added) | `snippet`, `body_state`, `body_error` | `body_state` pending/fetched/failed (default pending); snippet ≤ 300; partial index (`mailbox_id`, `received_at` desc) where pending |
+| `message_bodies` | `message_id` (PK), `tenant_id`, `text_body`, `html_body` (sanitised, ADR-025), `remote_images`, `truncated`, `fetched_at` | FK (`tenant_id`, `message_id`) → messages, cascade |
+| `attachments` | `id`, `tenant_id`, `message_id`, `part_id`, `filename`, `mime`, `size` (encoded, bigint), `content_id`, `inline`, `storage_key` | unique (`message_id`, `part_id`); `part_id` like `2` or `1.2`; `storage_key` null = fetch from IMAP on demand; FK cascade |
+
 These tables hold mail data (subjects, addresses): they are the cache of ADR-002. Nothing from them goes into logs.
 `messages.mailbox_id` gets its FK to `mailboxes` together with `folders.mailbox_id`.
 

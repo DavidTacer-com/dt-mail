@@ -1,6 +1,6 @@
 # Sync engine — `apps/worker`
 
-Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync). Not yet wired into the running worker: there is no mailbox source in
+Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync, TASK-010 bodies). Not yet wired into the running worker: there is no mailbox source in
 prod until the account tables of stream A exist (TASK-007); scheduling, the mailbox lock and IDLE come in TASK-012.
 Design: `docs/02-ARCHITECTURE.md` §4.
 
@@ -15,6 +15,12 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/envelopes/parse.ts` | `ENVELOPE_QUERY`, `envelopeRow(msg)`, `normalizeMessageId`, `parseReferences`, `hasAttachment`, `identityKey` |
 | `src/envelopes/store.ts` | `beginFolderPass`, `storeEnvelopeBatch`, `finishFolderPass`, `refreshDerivedFlags`, `deleteOrphanMessages`, `FolderChangedError` |
 | `src/envelopes/sync.ts` | `syncEnvelopes(deps, mailboxId, { batchSize?, onBatch? })` → `{ folders, batches, messages, locations, resets }` |
+| `src/bodies/structure.ts` | `planBody(bodyStructure)`: which text parts to download, attachment metadata |
+| `src/bodies/sanitize.ts` | `sanitizeMailHtml(html)` → `{ html, remoteImages }` (sanitize-html, ADR-025) |
+| `src/bodies/fetch.ts` | `fetchBody(client, uid)`, `makeSnippet(text)`, `BodyGoneError` |
+| `src/bodies/store.ts` | `storeBody`, `markBodyFailed` |
+| `src/bodies/sync.ts` | `syncBodies(deps, mailboxId, { limit?, days?, now?, messageIds? })` → `{ fetched, failed, skippedFolders }` |
+| `src/bodies/corpus.test-util.ts` | Test-only regression corpus of awkward MIME |
 | `src/sync.test-util.ts` | Test-only: `freshUser(prefix)` (a new empty Dovecot user), `testAccount(user)` |
 
 ## Mailbox source
@@ -91,6 +97,30 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   changes and expunges after the initial pass (TASK-012).
 - Measured locally: 10 000 INBOX messages in 20 batches, both runs of the resume test together ≈ 3 s.
 
+## Bodies (TASK-010, ADR-011, ADR-025)
+- **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the
+  last 90 days (eager rule); with `messageIds` exactly those, any age (lazy fetch on open; the API → worker request
+  path comes with the queue, TASK-012). Older mail stays `pending` (back-fill job later). One location per message,
+  INBOX preferred; a folder whose UIDVALIDITY changed since the envelope sync is skipped (it is reset there first).
+- **What is downloaded**: BODYSTRUCTURE first, then only the chosen text parts with their MIME headers
+  (`BODY.PEEK[n.MIME]` + `BODY.PEEK[n]<0.1000000>`; a single-part message uses `HEADER` + `1`). Rules
+  (`planBody`): in `multipart/alternative` the first plain and the last HTML alternative; in other multiparts every
+  inline text part in order; attachments, embedded messages, calendar parts and non-text parts are metadata only;
+  S/MIME/PGP signatures are neither. Attachment parts are never downloaded.
+- **Decoding**: mailparser per part (transfer encoding, charset, RFC 2047/2231 names); HTML-only mail gets its text
+  from mailparser's HTML-to-text. NUL and lone surrogates are removed (`cleanText`). A text part over 1 MB is cut
+  (`truncated = true`).
+- **HTML**: sanitised before storage (ADR-025): allow-listed tags/attributes, safe inline style properties without
+  `url()`, `http`/`https`/`mailto`/`tel` links with `rel="noopener noreferrer nofollow"`, remote images moved to
+  `data-dt-src` and counted in `remote_images`, `cid:` and small `data:image` kept. Scripts, handlers, forms, frames,
+  objects, `<style>`, `<meta>`, SVG are removed.
+- **Snippet**: first 200 characters of the text without quoted lines, attribution lines and the signature.
+- **Storage**: `message_bodies` (text, sanitised HTML), `attachments` (part id, name, type, encoded size, Content-ID,
+  inline flag, `storage_key` null), `messages.snippet` / `body_state` / `body_error` — one transaction per message.
+- **Failures**: a message gone from the server is `failed` with `body_error = 'gone'`; a decode or database error is
+  `parse:<name>` / `db:<sqlstate>`. Failed messages are not retried by the eager run (no loop); a lazy request by id
+  tries again. A dead connection ends the run.
+
 ## Connection errors
 `ImapConnectError.kind`: `auth` (any NO to LOGIN — the code separates `AUTHENTICATIONFAILED` from a transient
 `UNAVAILABLE`), `network` (errno codes, `CONNECT_TIMEOUT`, `GREETING_TIMEOUT`, `NoConnection`), `tls` (certificate or
@@ -113,10 +143,11 @@ user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17;
 
 ## Tests
 - Unit (`pnpm test`): `folders/discover.test.ts`, `imap/connect.test.ts`.
-- Unit: `envelopes/parse.test.ts`.
+- Unit: `envelopes/parse.test.ts`, `bodies/bodies.test.ts` (part selection, sanitiser attack list, snippet).
 - Integration (`pnpm test:int`, needs `pnpm env:up`): `folders/sync.int.test.ts`, `envelopes/sync.int.test.ts` (fixture
   mailbox, cross-folder de-duplication, 10 000-message resume after a simulated crash, the same batch twice, two
-  concurrent runs, UIDVALIDITY reset, purge with orphan cleanup). The 10k mailbox is loaded with `bulkImportInbox`
+  concurrent runs, UIDVALIDITY reset, purge with orphan cleanup), `bodies/sync.int.test.ts` (14-message regression
+  corpus, fixture mailbox, 90-day rule, vanished message, lazy fetch by id). The 10k mailbox is loaded with `bulkImportInbox`
   (`packages/test-mail`, `doveadm import` in the container) in about a second. Each test uses a fresh Dovecot user
   (static passdb: any user on `dt-mail.test` logs in with the shared test password), so tests never see each other's
   folders and do not depend on `pnpm env:seed`. A server without SPECIAL-USE is simulated by deleting the capability

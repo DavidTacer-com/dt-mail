@@ -169,6 +169,41 @@ export interface MessagesTable {
   thread_id: string | null;
   created_at: CreatedAt;
   updated_at: Timestamp;
+  /** First words of the text body, for the list (TASK-010). */
+  snippet: string | null;
+  body_state: Generated<BodyState>;
+  /** Error kind/code of the last failed body fetch; never server or mail text. */
+  body_error: string | null;
+}
+
+export type BodyState = "pending" | "fetched" | "failed";
+
+export interface MessageBodiesTable {
+  message_id: string;
+  tenant_id: string;
+  text_body: string | null;
+  /** Sanitised HTML; remote images have `data-dt-src` instead of `src`. */
+  html_body: string | null;
+  remote_images: Generated<number>;
+  /** A text part was longer than the stored limit. */
+  truncated: Generated<boolean>;
+  fetched_at: CreatedAt;
+}
+
+export interface AttachmentsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  message_id: string;
+  /** IMAP body part number (`2`, `1.2`), used to fetch the content on demand. */
+  part_id: string;
+  filename: string | null;
+  mime: string;
+  /** Size of the encoded part on the server (bigint as string). */
+  size: ColumnType<string, string | number, string | number>;
+  content_id: string | null;
+  /** An inline image referenced by Content-ID from the HTML. */
+  inline: Generated<boolean>;
+  storage_key: string | null;
 }
 
 export interface MessageLocationsTable {
@@ -247,6 +282,8 @@ export interface Database {
   credentials: CredentialsTable;
   messages: MessagesTable;
   message_locations: MessageLocationsTable;
+  message_bodies: MessageBodiesTable;
+  attachments: AttachmentsTable;
   mail_servers: MailServersTable;
   mail_server_matches: MailServerMatchesTable;
 }
@@ -270,6 +307,8 @@ export type Message = Selectable<MessagesTable>;
 export type NewMessage = Insertable<MessagesTable>;
 export type MessageLocation = Selectable<MessageLocationsTable>;
 export type NewMessageLocation = Insertable<MessageLocationsTable>;
+export type MessageBody = Selectable<MessageBodiesTable>;
+export type Attachment = Selectable<AttachmentsTable>;
 
 type ColumnList<T> = readonly (keyof T & string)[];
 
@@ -349,7 +388,12 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "thread_id",
     "created_at",
     "updated_at",
+    "snippet",
+    "body_state",
+    "body_error",
   ],
+  message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
+  attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
   message_locations: [
     "folder_id",
     "uid",
