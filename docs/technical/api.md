@@ -222,9 +222,23 @@ unknown id is 404 `not_found`, a malformed id 400.
 |---|---|
 | `POST /api/v1/threads/actions` | `{ threadIds[1..500], action, folderId?, undoToken? }` → 200 `{ items: ThreadSummary[], undo: { token, expiresAt } \| null }` |
 | `POST /api/v1/messages/actions` | `{ messageIds[1..500], action, undoToken? }` → 200 `{ items: MessageMeta[], undo }` |
-- Actions now: `markRead`, `markUnread`, `star`, `unstar`, `restore`; on threads `markUnread` and `star` act on the latest
-  message, `markRead` and `unstar` on all (Gmail). Move actions (`archive`, `moveToInbox`, `trash`, `untrash`, `spam`,
-  `notSpam`, `move`) are in the contract and answer 400 `validation_failed` / `not_supported` until TASK-013-2.
+- Flag actions: `markRead`, `markUnread`, `star`, `unstar`; on threads `markUnread` and `star` act on the latest
+  message, `markRead` and `unstar` on all (Gmail). `restore` undoes.
+- Move actions (threads only, TASK-013-2, ADR-033) take the thread's locations by the role of their folder:
+  | Action | Takes locations in | To |
+  |---|---|---|
+  | `archive` | Inbox | Archive |
+  | `moveToInbox` | Archive, ordinary folders | Inbox |
+  | `trash` | everything but Trash and Drafts | Trash |
+  | `untrash` | Trash | Inbox; a message from one of the user's addresses → Sent (Inbox if none) |
+  | `spam` | Inbox, Archive, ordinary folders | Junk |
+  | `notSpam` | Junk | Inbox |
+  | `move` + `folderId` | everything but Sent and Drafts | `folderId` (selectable, of the threads' mailbox) |
+  The target folder of a role is the mailbox's folder with that role; a mailbox in the request without it → 409
+  `conflict` (`action` / `no_<role>_folder`) and nothing changes. `move` without `folderId` → 400 (`required`), an
+  unknown or foreign folder → 400 (`unknown`), threads of another mailbox → 400 (`other_mailbox`). The undo of a move
+  moves back exactly the copy the action moved (its placeholder UID, or the newest location of the message in that
+folder once the worker gave it its real UID); before the write-back this cancels the IMAP move.
 - Ids: unique lower-case UUIDs; any foreign or unknown id → 404 for the whole request and nothing changes. Mutating, so
   CSRF (cookie) and `Idempotency-Key` apply as everywhere.
 - The change is local in one transaction (locations, derived flags, thread aggregates, change records) and the response

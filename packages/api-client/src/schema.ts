@@ -801,13 +801,13 @@ export interface components {
         };
         ThreadActionsBodyDto: {
             /**
-             * @description Moves (archive, trash, spam, move, …) arrive with TASK-013-2
+             * @description Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). restore: undo.
              * @enum {string}
              */
             action: "markRead" | "markUnread" | "star" | "unstar" | "archive" | "moveToInbox" | "trash" | "untrash" | "spam" | "notSpam" | "move" | "restore";
             /**
              * Format: uuid
-             * @description Target folder of `move` (same mailbox)
+             * @description Target folder of `move` (required for it; the threads' mailbox)
              */
             folderId?: string;
             /** @description Required except for `restore` */
@@ -2535,7 +2535,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorDto"];
                 };
             };
-            /** @description idempotency_in_progress */
+            /** @description conflict */
             409: {
                 headers: {
                     [name: string]: unknown;

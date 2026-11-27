@@ -28,6 +28,17 @@ by a second IMAP client.
 - Mail job `writeback.flags` (one per mailbox, debounced) writes all pending flags (`UID STORE`), removes rows that did
   not change meanwhile; given up → `revertPendingFlags`. The sync keeps pending flags.
 
+## Scope (TASK-013-2, ADR-033)
+### 4. Moves (`POST /api/v1/threads/actions`)
+- `archive`, `moveToInbox`, `trash`, `untrash`, `spam`, `notSpam`, `move` (+ `folderId`) on whole threads, by folder
+  role (`api.md`); a missing target folder → 409 `conflict`, nothing changed; undo moves back.
+- Local: `applyLocalMoves` (`@dt-mail/db`) — the location moves under a placeholder UID, `pending_moves` keeps the
+  source; migration `0019_move_writeback`.
+### 5. Worker
+- Mail job `writeback.moves`: `UID MOVE` (COPYUID → real UID), fallback `UID COPY` + `\Deleted` + `UID EXPUNGE`
+  (UIDPLUS; the copy recorded before the removal, no second COPY on retry); cancel, chain, revert, folder purge.
+- Readers that need an IMAP UID (bodies, `\Answered`, attachment content, flag write-back) skip placeholders.
+
 ## Decisions already made (do not re-decide)
 - Undo = server snapshot + `restore` with an opaque single-use token (coordinator / stream C).
 - Use stream A's `mail_jobs` / `enqueueMailJob` and the sync runner's per-mailbox lock. No new dependencies.
@@ -38,6 +49,12 @@ by a second IMAP client.
 - Worker integration against Dovecot (second client): flags reach the server; a sync pass before the write-back keeps
   the local change; a change during the STORE stays pending; given up → revert + full diff; envelope re-store keeps a
   pending flag.
+- Moves (TASK-013-2), API: each action's source and target, Sent/Drafts rules, untrash to Sent, 409 without the role
+  folder, `move` validation, undo before the write-back, views follow, nothing to move → no job.
+- Moves, worker against Dovecot: archive on the server and the real UID, a sync before the job keeps the move; moved
+  on / back before the job (one MOVE / none); moved on during the MOVE; no MOVE → COPY + UID EXPUNGE, a failed removal
+  retried without a second COPY, another `\Deleted` message kept; no MOVE/UIDPLUS → refused + reverted; given up →
+  reverted; target purged → back in the source; a flag set on a placeholder reaches the server.
 - Deliberate breaks of each guard.
 
 ## Must not touch

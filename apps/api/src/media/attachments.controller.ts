@@ -1,7 +1,7 @@
 import { pipeline } from "node:stream/promises";
 import { Controller, Get, Inject, Param, Query, Req, Res } from "@nestjs/common";
 import { ApiOkResponse, ApiTags } from "@nestjs/swagger";
-import type { Database, Kysely } from "@dt-mail/db";
+import { LOCAL_UID_BASE, type Database, type Kysely } from "@dt-mail/db";
 import { getServerProfile } from "@dt-mail/mail-servers";
 import { readCredential } from "@dt-mail/vault";
 import { Public } from "../auth/principal.js";
@@ -106,6 +106,8 @@ export class AttachmentsController {
       .where("f.mailbox_id", "=", row.mailbox_id)
       .where("f.missing_since", "is", null)
       .where("f.selectable", "=", true)
+      // A placeholder of a move not on the server yet has no IMAP UID (TASK-013-2): another location, or 404 until moved.
+      .where("l.uid", "<", String(LOCAL_UID_BASE))
       .orderBy("f.path")
       .executeTakeFirst();
     if (!location) throw NOT_FOUND();

@@ -1,4 +1,4 @@
-import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { LOCAL_UID_BASE, sql, type Database, type Kysely } from "@dt-mail/db";
 import type { ImapFlow } from "imapflow";
 import { describeError } from "../folders/sync.js";
 import { connectMailbox } from "../imap/connect.js";
@@ -89,6 +89,8 @@ export async function syncBodies(deps: BodySyncDeps, mailboxId: string, options:
             .whereRef("l.message_id", "=", "m.id")
             .where("f.missing_since", "is", null)
             .where("f.selectable", "=", true)
+            // Not a placeholder of a move that is not on the server yet (TASK-013-2).
+            .where("l.uid", "<", String(LOCAL_UID_BASE))
             .orderBy(sql`(f.special_use = 'inbox')`, (ob) => ob.desc().nullsLast())
             .orderBy("f.path")
             .limit(1)

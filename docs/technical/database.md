@@ -168,8 +168,17 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 | `undo_snapshots` | `id`, `tenant_id`, `user_id`, `entries` (jsonb `[{ folderId, uidvalidity, uid, flag, value }]`), `created_at`, `expires_at` (+10 min), `used_at` | FK → users (cascade); ids and flags only; `restore` skips entries whose folder is not the caller's or has another UIDVALIDITY now |
 | `folders` + `full_diff_requested_at` | timestamptz, null | set by a write-back revert; the next incremental pass does a full flag diff and clears it only if unchanged since it read it |
 
+## `0019_move_writeback` (TASK-013-2, ADR-033)
+| Table | Columns | Rules |
+|---|---|---|
+| `message_locations` | `uid` check now `uid >= 1` | UIDs ≥ 2³² are placeholders of moves not yet on the server (`local_uid_seq`, `LOCAL_UID_BASE`); every reader that needs an IMAP UID skips them |
+| `pending_flag_ops` | FK → `message_locations` | now also `on update cascade`: a pending flag change follows its location through the move |
+| `pending_moves` | `id`, `tenant_id`, `mailbox_id`, `message_id`, `from_folder_id`, `from_uidvalidity`, `from_uid`, `to_folder_id`, `local_uid`, `copied_uid`, `seq`, `created_at`, `updated_at` | the location is (`to_folder_id`, `local_uid`) until the write-back; unique (`from_folder_id`, `from_uid`) and `local_uid`; `copied_uid` = COPY fallback done, only the source removal left; FKs → mailboxes, messages, both folders (cascade; a purge restores the moves first) |
+| `undo_snapshots.entries` | + `{ kind: "move", messageId, fromFolderId, toFolderId }` | entries without `kind` are flag entries |
+
 Shared mail-state helpers (`src/mail-state.ts`, moved from the worker): `lockThreads`, `refreshDerivedFlags`,
-`refreshThreads`, `threadsOf`, `recordMailChanges`, `applyLocalFlagChanges` (sync-engine.md §Write-back).
+`refreshThreads`, `threadsOf`, `recordMailChanges`, `applyLocalFlagChanges` (sync-engine.md §Write-back);
+`src/moves.ts`: `applyLocalMoves`, `restorePendingMoves`, `LOCAL_UID_BASE`, `isLocalUid`.
 
 These tables hold mail data (subjects, addresses): they are the cache of ADR-002. Nothing from them goes into logs.
 `messages.mailbox_id` gets its FK to `mailboxes` together with `folders.mailbox_id`.

@@ -333,7 +333,39 @@ export interface PendingFlagOpsTable {
   created_at: CreatedAt;
 }
 
-export interface UndoEntry {
+/** TASK-013-2: a move not yet done on the server; the location is (to_folder_id, local_uid) meanwhile. */
+export interface PendingMovesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  mailbox_id: string;
+  message_id: string;
+  from_folder_id: string;
+  from_uidvalidity: ColumnType<string, string | number, string | number>;
+  from_uid: ColumnType<string, string | number, string | number>;
+  to_folder_id: string;
+  local_uid: ColumnType<string, string | number, string | number>;
+  copied_uid: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  seq: ColumnType<string, never, never>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+/** One undo entry: a flag of a location (TASK-013-1; older rows have no `kind`) or a moved message (TASK-013-2). */
+export type UndoEntry = UndoFlagEntry | UndoMoveEntry;
+
+export interface UndoMoveEntry {
+  kind: "move";
+  messageId: string;
+  /** Where the action put it (its location there is moved back). */
+  fromFolderId: string;
+  /** Where it was before the action. */
+  toFolderId: string;
+  /** The location's UID in `fromFolderId` right after the action (a placeholder); entries before review round 1 have none. */
+  uid?: string;
+}
+
+export interface UndoFlagEntry {
+  kind?: "flag";
   folderId: string;
   /** The folder's UIDVALIDITY when the snapshot was taken: after a reset the UID means another message. */
   uidvalidity: string;
@@ -494,6 +526,7 @@ export interface Database {
   mailboxes: MailboxesTable;
   mailbox_leases: MailboxLeasesTable;
   pending_flag_ops: PendingFlagOpsTable;
+  pending_moves: PendingMovesTable;
   undo_snapshots: UndoSnapshotsTable;
   devices: DevicesTable;
   auth_attempts: AuthAttemptsTable;
@@ -679,6 +712,21 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   mail_server_matches: ["tenant_id", "kind", "value", "mail_server_id"],
   mailbox_leases: ["mailbox_id", "tenant_id", "owner", "acquired_at", "expires_at"],
   pending_flag_ops: ["folder_id", "uid", "flag", "tenant_id", "mailbox_id", "message_id", "value", "previous", "seq", "created_at"],
+  pending_moves: [
+    "id",
+    "tenant_id",
+    "mailbox_id",
+    "message_id",
+    "from_folder_id",
+    "from_uidvalidity",
+    "from_uid",
+    "to_folder_id",
+    "local_uid",
+    "copied_uid",
+    "seq",
+    "created_at",
+    "updated_at",
+  ],
   undo_snapshots: ["id", "tenant_id", "user_id", "entries", "created_at", "expires_at", "used_at"],
   mailboxes: [
     "id",

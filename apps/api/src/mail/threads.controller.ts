@@ -30,14 +30,15 @@ export class ThreadsController {
    * Read/unread and star on whole threads (unread and star act on the latest message, like Gmail; read and unstar on
    * all). The change is local at once — the response shows it — and is written to IMAP by the worker. `undo.token`
    * with action `restore` puts back exactly what this action changed (single use, 10 minutes). Any foreign or unknown
-   * id makes the whole request 404. Moves come with TASK-013-2 (400 `not_supported` until then).
+   * id makes the whole request 404. Moves move the threads' locations locally at once (the worker moves them on the
+   * server, TASK-013-2); a mailbox without the target's folder → 409 `conflict` (`no_<role>_folder`), nothing changes.
    */
   @Post("actions")
   @HttpCode(200)
   @ApiOkResponse({ type: ThreadActionsResponseDto })
-  @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found")
+  @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found", "conflict")
   async act(@CurrentPrincipal() p: Principal, @Body() body: ThreadActionsBodyDto): Promise<ThreadActionsResponseDto> {
-    const outcome = await this.actions.onThreads(p, body.action, body.threadIds, body.undoToken);
+    const outcome = await this.actions.onThreads(p, body.action, body.threadIds, body.undoToken, body.folderId);
     const scope = await scopeOf(this.db, p);
     return { items: await summariesByIds(this.db, p, scope, outcome.threadIds), undo: outcome.undo };
   }

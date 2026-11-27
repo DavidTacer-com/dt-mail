@@ -196,6 +196,41 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
   index refused the update and the leftover running job broke every later claim.) A twin starts with fresh attempts, so
   a STORE that keeps failing is retried as long as the user keeps acting; each run still writes every pending row.
 
+### Moves (TASK-013-2, ADR-033)
+- Local first: `applyLocalMoves` (`@dt-mail/db`) renames the location to the target folder under a **placeholder UID**
+  (≥ 2³², from `local_uid_seq`) and records the source in `pending_moves` (folder, UID, UIDVALIDITY). The row keeps
+  its flags, and pending flag changes follow it (`on update cascade`). A placeholder moved again only changes the
+  target; moved back to its source, the worker cancels it without an IMAP command and the location gets its UID back.
+- The sync never sees a placeholder: every query that compares the cache with the server is bounded by UIDNEXT
+  (< 2³²): the strict UID SEARCH diff, the flag windows, CHANGEDSINCE and VANISHED. Readers that need an IMAP UID skip
+  them: the body run, `\Answered` after a reply, attachment content (404 until the move is on the server, seconds),
+  the flag write-back (a change on a placeholder waits; the move job queues `writeback.flags` afterwards).
+- Job `writeback.moves` (`jobs/moves.ts`, one per mailbox, dedupe `moves:<mailbox>`, under the mailbox lock): per
+  source folder, per target, at most 1000 UIDs per command:
+  - `UID MOVE`; the placeholder takes the UID from COPYUID (if that UID is already stored, the placeholder goes).
+  - Without MOVE, with UIDPLUS: `UID COPY`; then, **before** the source is touched, the placeholder becomes the copy
+    (its COPYUID UID) and the row keeps only the source removal (`copied_uid`); then `\Deleted` + `UID EXPUNGE` of
+    exactly those UIDs. A retry after a failed removal only removes: never a second COPY. A move the user changed during
+    the COPY (undo included) gets a new pending move from the copy to where the user wants it.
+  - A retry (attempt > 1) first looks for each message in its target by Message-ID: one found under a UID that is not
+    stored locally is a MOVE or COPY of the last run whose answer was lost; it is recorded as a copy (the source removal
+    is a no-op after a MOVE), so nothing is moved or copied twice and the message row (body, pending flags) stays. Neither MOVE nor UIDPLUS: permanent failure `move_unsupported` (a plain EXPUNGE would remove other messages
+    marked `\Deleted`), reverted.
+  - No COPYUID entry (or a target whose UIDVALIDITY is unknown or changed): the placeholder goes, the message comes back
+    as new mail of the target on its next pass (a message left without locations is deleted and re-created then).
+  - Moved on by the user while the command ran: the row continues from the message's new place on the server (and the
+    job is queued again). A location the sync reads again where such a row starts is left alone by later moves.
+  - A source or target that is missing, not selectable or reset: the move goes back at once (both folders do a full
+    diff). One failing source folder does not hold back the others; a dead connection ends the job.
+- Given up (last attempt, lease expiry at the last attempt, `move_unsupported`): `revertPendingMoves` puts every
+  pending move of the mailbox back (`restorePendingMoves`: the original UID when the source still has that UIDVALIDITY
+  and the UID is free, else the placeholder goes; after a COPY the copy stays and the source location is added back).
+  Every restore, a cancel included, requests a full diff of both folders: while the location was a placeholder,
+  CHANGEDSINCE and VANISHED for the source UID found no location. Pending flag changes left over are queued again
+  (`writeback.flags`) after every move run and every revert.
+- Folder purge or reset (`detachFolders`): pending moves from or to those folders go back first, so a purged target
+  never takes the only local copy of a message that is still in its source on the server.
+
 ## Bodies (TASK-010, ADR-011, ADR-025)
 - **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the
   last 90 days (eager rule) and fewer than 3 fetch attempts; with `messageIds` exactly those, any age (lazy fetch on open; the API → worker request
@@ -359,8 +394,8 @@ entity's repeats collapse to its last op (`recordChanges`), deletes after upsert
   `GET /api/v1/messages/:id/body` (TASK-031-1, `api.md` §Threads and messages); change records above (TASK-031-2).
   Follow-up TASK-031-3: `messages.draft_id` from the `X-DT-Draft-Id` header (for TASK-018's drafts).
 - Batch BODYSTRUCTURE fetches (TASK-010 review note); fewer polls of very large folders in full-diff mode.
-- **TASK-013-2**: moves (archive, inbox, trash, spam, move) with `UID MOVE` and the COPY fallback, revert and undo;
-  TASK-013-1 (flags) is built (§Write-back).
+- **TASK-013** (flags and moves, §Write-back): built. Open: telling the user when a write-back was reverted (stream C);
+  "delete forever" (`\Deleted` + `UID EXPUNGE` in Trash) is not in the contract yet.
 
 ## Connection errors
 `ImapConnectError.kind`: `auth` (any NO to LOGIN — the code separates `AUTHENTICATIONFAILED` from a transient
