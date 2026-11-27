@@ -9,8 +9,17 @@ Standing permissions:
 Never: `main`/prod, servers, DNS, the mail server, secrets.
 Ask the Owner only for: keys/secrets, accounts, server actions, product decisions, prod, irreversible steps.
 
+## Parallel streams (ADR-023, Owner 2026-11-27)
+Three cloud sessions build the beta (sign-in, sync, thread list, reading, compose, send): **A** API and accounts
+(004b-2 → 005 → 006 → 007 → 019), **B** sync engine (008 → 013), **C** web (014 → 016 → 018). This coordinating
+session reviews and merges their PRs, keeps this file and `docs/tasks/README.md`, and opens release PRs `dev → main`
+(the Owner merges them). Streams: spec in the feature PR, PRs up to ~1500 lines, migration/ADR numbers taken right
+before merge, no edits to HANDOFF or the task index.
+
 ## Git and CI specifics
 - Default branch `dev` (set by the Owner 2026-11-25). `main` = production, created by the Owner at the first release.
+- Releases: the agent opens the PR `dev → main` with release checks and rollback; the Owner merges it (Owner,
+  2026-11-27: "drgič mi ti odpri PR za dev v main, jaz pa bom mergal").
 - Flow `feat/* → dev → main`. No uat (ADR-015).
 - Every PR is a new branch from the latest `origin/dev`; never reuse or re-push a merged branch.
 - Branches are deleted after merge to `dev`: GitHub "Automatically delete head branches" is on (Owner,
@@ -98,6 +107,8 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 - 2026-11-27: TASK-004b-1 built (database in the api, health 503, OpenAPI + generated client with `api:check` in CI,
   validation, error format). Found and fixed: pg pool idle errors crashed the api when Postgres restarted. Proof in
   `docs/tasks/TASK-004b.feedback.md`. PR #26 merged (CI 3 min 25 s; one review round, 4 findings fixed).
+- 2026-11-27: Owner merged `dev → main` (8ddb7c5); *Deploy prod* run 46009637958 green, `dt-db: nothing to do`, smoke
+  OK. TASK-004b-1 live on prod. Owner chose parallel streams to the beta (ADR-023).
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,

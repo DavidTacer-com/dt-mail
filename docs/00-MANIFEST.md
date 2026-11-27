@@ -32,7 +32,7 @@ S3-compatible storage · AI gateway with provider adapters · Vitest, Playwright
 
 ## Git
 `feat/TASK-XXX-name`, `fix/*`, `docs/*` from `origin/dev`; flow `feat → dev → main` (no uat, ADR-015); only the
-Owner promotes. One task = one branch = one PR, about 800 changed lines. Conventional Commits with
+Owner promotes. One task = one branch = one PR, up to ~1500 changed lines with its spec in the same PR (ADR-023). Conventional Commits with
 `Co-Authored-By` trailer and `Prompt:` line. Merge only on green. Every PR is a new branch; branches
 are deleted after merge to `dev`.
 
