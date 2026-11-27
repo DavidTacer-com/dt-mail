@@ -103,8 +103,13 @@ export async function syncBodies(deps: BodySyncDeps, mailboxId: string, options:
       : q
           .where("m.body_state", "=", "pending")
           .where("m.body_attempts", "<", MAX_BODY_ATTEMPTS)
-          .where("m.received_at", ">=", since);
-    const pending: Pending[] = await q.orderBy("m.received_at", "desc").limit(options.limit ?? DEFAULT_BODY_LIMIT).execute();
+          // Eager window, plus any age when a client asked for the body (lazy fetch, TASK-031): those first.
+          .where((eb) => eb.or([eb("m.received_at", ">=", since), eb("m.body_requested_at", "is not", null)]));
+    const pending: Pending[] = await q
+      .orderBy(sql`(m.body_requested_at is not null)`, "desc")
+      .orderBy("m.received_at", "desc")
+      .limit(options.limit ?? DEFAULT_BODY_LIMIT)
+      .execute();
     if (!pending.length) {
       deps.log({ msg: "bodies synced", mailboxId, ...result, ms: Date.now() - started });
       return result;

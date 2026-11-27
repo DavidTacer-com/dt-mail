@@ -245,6 +245,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/messages/{id}/body": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["MessagesController_body"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sync": {
         parameters: {
             query?: never;
@@ -253,6 +269,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["SyncController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ThreadsController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ThreadsController_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -298,9 +346,9 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         AddrDto: {
-            /** Format: email */
             address: string;
-            name?: string | null;
+            /** @description Display name; null when the header had none */
+            name: string | null;
         };
         ApiErrorBodyDto: {
             /** @enum {string} */
@@ -313,6 +361,17 @@ export interface components {
         };
         ApiErrorDto: {
             error: components["schemas"]["ApiErrorBodyDto"];
+        };
+        AttachmentMetaDto: {
+            contentId: string | null;
+            filename: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @description An inline image referenced from the HTML by Content-ID */
+            inline: boolean;
+            mime: string;
+            /** @description Encoded size on the server, bytes */
+            size: number;
         };
         ChangeDto: {
             /** Format: date-time */
@@ -518,6 +577,54 @@ export interface components {
             /** @description Display name of the primary mailbox */
             name: string | null;
         };
+        MessageBodyDto: {
+            /** @description Sanitised HTML; render it in a sandboxed iframe. Blocked remote images keep their URL in data-dt-src */
+            html: string | null;
+            /** @description Remote images in the HTML (blocked unless images=shown) */
+            remoteImages: number;
+            /**
+             * @description pending: the fetch is requested; ask again on the message's next change record
+             * @enum {string}
+             */
+            state: "pending" | "fetched" | "failed";
+            text: string | null;
+            /** @description A text part was longer than the stored limit */
+            truncated: boolean;
+        };
+        MessageMetaDto: {
+            answered: boolean;
+            attachments: components["schemas"]["AttachmentMetaDto"][];
+            bcc: components["schemas"]["AddrDto"][];
+            /** @enum {string} */
+            bodyState: "pending" | "fetched" | "failed";
+            cc: components["schemas"]["AddrDto"][];
+            draft: boolean;
+            /**
+             * Format: uuid
+             * @description Editable draft (TASK-018); null until then
+             */
+            draftId: string | null;
+            flagged: boolean;
+            from: components["schemas"]["AddrDto"] | null;
+            hasRemoteImages: boolean;
+            /** Format: uuid */
+            id: string;
+            /** @description Sent from one of the caller's own addresses */
+            isSelf: boolean;
+            /** Format: date-time */
+            receivedAt: string;
+            replyTo: components["schemas"]["AddrDto"][];
+            seen: boolean;
+            /**
+             * Format: date-time
+             * @description Date header
+             */
+            sentAt: string | null;
+            snippet: string | null;
+            /** Format: uuid */
+            threadId: string;
+            to: components["schemas"]["AddrDto"][];
+        };
         NativeSignInDto: {
             /** @description Shown in the device list; default "Web browser" */
             deviceName?: string;
@@ -544,6 +651,13 @@ export interface components {
             refreshToken: string;
             /** Format: uuid */
             userId: string;
+        };
+        ParticipantDto: {
+            address: string;
+            /** @description One of the caller's own mailbox addresses */
+            isSelf: boolean;
+            /** @description Display name; null when the header had none */
+            name: string | null;
         };
         RefreshDto: {
             refreshToken: string;
@@ -580,6 +694,36 @@ export interface components {
             tokens: {
                 [key: string]: string;
             };
+        };
+        ThreadDetailDto: {
+            folderIds: string[];
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            mailboxId: string;
+            /** @description Oldest first */
+            messages: components["schemas"]["MessageMetaDto"][];
+            subject: string | null;
+        };
+        ThreadSummaryDto: {
+            draftCount: number;
+            flagged: boolean;
+            /** @description Folders holding at least one of the thread's messages */
+            folderIds: string[];
+            hasAttachments: boolean;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            lastMessageAt: string;
+            /** Format: uuid */
+            mailboxId: string;
+            messageCount: number;
+            /** @description Senders in thread order (first message first), deduplicated, at most 4 */
+            participants: components["schemas"]["ParticipantDto"][];
+            snippet: string | null;
+            /** @description Subject of the thread's first message */
+            subject: string | null;
+            unreadCount: number;
         };
         TokenPairDto: {
             /** Format: date-time */
@@ -1687,6 +1831,66 @@ export interface operations {
             };
         };
     };
+    MessagesController_body: {
+        parameters: {
+            query?: {
+                /** @description shown: remote images load through the image proxy */
+                images?: "blocked" | "shown";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageBodyDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
     SyncController_get: {
         parameters: {
             query?: {
@@ -1719,6 +1923,133 @@ export interface operations {
             };
             /** @description unauthenticated */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    ThreadsController_list: {
+        parameters: {
+            query?: {
+                /** @description `folder` needs `folderId` */
+                view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "folder";
+                /** @description One of the caller's mailboxes; omitted = all of them (unified) */
+                mailboxId?: string;
+                /** @description Required for view=folder, not allowed otherwise */
+                folderId?: string;
+                /** @description true: only threads with unread mail; false: only fully read threads */
+                unread?: boolean;
+                limit?: number;
+                /** @description Opaque; nextCursor of the previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ThreadSummaryDto"][];
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    ThreadsController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadDetailDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -7,7 +7,7 @@ Stream C's composer can create, autosave and delete drafts and attach files thro
 mailbox's IMAP Drafts folder (IMAP is the source of truth), without IMAP work in the request path.
 
 Split (coordinator decision 2026-11-27, option 1 with a transactional outbox):
-- **018-1 (this PR):** migration `0012_drafts` (`drafts`, `uploads`, `mail_jobs`), endpoints, jobs queued in the
+- **018-1 (this PR):** migration `0013_drafts` (`drafts`, `uploads`, `mail_jobs`), endpoints, jobs queued in the
   transaction of the draft write, sanitiser shared as `@dt-mail/mail-html`.
 - **018-2:** `@dt-mail/mime` (nodemailer MailComposer, shared with TASK-019) and the worker consumer for `draft.append`
   (APPEND with `\Draft` and `X-DT-Draft-Id`, then remove older copies found by that header) and `draft.remove`.

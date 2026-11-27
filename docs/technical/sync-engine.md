@@ -102,7 +102,8 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
 ## Bodies (TASK-010, ADR-011, ADR-025)
 - **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the
   last 90 days (eager rule) and fewer than 3 fetch attempts; with `messageIds` exactly those, any age (lazy fetch on open; the API → worker request
-  path comes with the queue, TASK-012). Older mail stays `pending` (back-fill job later). One location per message,
+  path: the API sets `body_requested_at` (`GET /messages/:id/body`, TASK-031) and the eager run takes those messages
+  too, any age, before the others; the queue comes with TASK-012). Older mail stays `pending` (back-fill job later). One location per message,
   INBOX preferred; a folder whose UIDVALIDITY changed since the envelope sync (reset there first) or that cannot be
   opened any more (deleted on the server; discovery marks it missing) is skipped and counted (`skippedFolders`).
 - **What is downloaded**: BODYSTRUCTURE first, then only the chosen text parts with their MIME headers
@@ -187,16 +188,14 @@ live in that mailbox.
   exists since TASK-007-1. To do (TASK-031): `thread` upsert/delete from `refreshThreads`, `message` upsert/delete for
   new/changed/removed messages, `label` for folder add/rename/remove; inside the same transactions, user ids in
   ascending order (`recordChange` takes a per-user lock: thread lock → per-user lock).
-- **TASK-031 (read endpoints for stream C)**, agreed with the coordinator: `GET /api/v1/threads` (views, unified or per
-  mailbox, keyset cursor `{lastMessageAt, id}`), `GET /api/v1/threads/:id`, `GET /api/v1/messages/:id/body?images=`;
-  every query filtered by tenant and the principal's mailboxes; authz test user B vs A; `pnpm api:generate`.
-  Image/attachment URLs through stream A's `CapabilityUrls` (`apps/api/src/capability/capability-urls.ts`, TASK-030a):
-  `signImageUrl(principal, messageId, url)` → `/api/v1/img/<token>` (http/https only; throws
-  `CapabilityUnavailableError` without the vault key → render blocked) and
-  `signAttachmentUrl(principal, attachmentId, "inline" | "attachment")`. Until it lands: `images=blocked` only.
+- **TASK-031-1 (read endpoints for stream C)**: built — `GET /api/v1/threads`, `GET /api/v1/threads/:id`,
+  `GET /api/v1/messages/:id/body` (`api.md` §Threads and messages). Change records follow in TASK-031-2.
 - **TASK-012**: scheduling (BullMQ), mailbox owner lock, IDLE, CONDSTORE/QRESYNC, flag changes and expunges after the
   initial pass, lazy body fetch requested by the API; batch BODYSTRUCTURE fetches (TASK-010 review note).
-- **TASK-013**: write-back queue, plus the action endpoints `POST /threads/actions` and `POST /messages/actions`.
+- **TASK-013**: write-back queue, plus the action endpoints `POST /threads/actions` and `POST /messages/actions`
+  (`{ threadIds[1..500], action, folderId? }` → `{ items: ThreadSummary[] }`, `{ messageIds[1..500], action }` →
+  `{ items: MessageMeta[] }`; the read DTOs and queries are in `apps/api/src/mail`).
+- Lazy body requests (`messages.body_requested_at`) are only picked up when a body run runs; TASK-012 schedules it.
 - The worker's mailbox source is still `MailboxDirectory` (tests: `StaticMailboxDirectory`); a database-backed
   directory (mailbox row + vault-decrypted credential) is needed before anything is scheduled.
 
