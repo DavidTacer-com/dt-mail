@@ -112,6 +112,7 @@ async function thread(mailboxId: string, msgs: Msg[], extra: { hasAttachments?: 
 }
 
 const T: Record<string, { id: string; messages: string[] }> = {};
+const caps = () => t.app.get(CapabilityUrls);
 
 beforeAll(async () => {
   t = await createIntApp();
@@ -337,6 +338,8 @@ describe("GET /api/v1/threads/:id", () => {
         { tenant_id: DEFAULT_TENANT_ID, message_id: T.conv!.messages[0]!, part_id: "2", filename: null, mime: "image/png", size: 20, inline: true, content_id: "logo@x" },
       ])
       .execute();
+    const draftId = (await t.t.db.insertInto("drafts").values({ tenant_id: DEFAULT_TENANT_ID, user_id: alice.userId, mailbox_id: A.main }).returning("id").executeTakeFirstOrThrow()).id;
+    await t.t.db.updateTable("messages").set({ draft_id: draftId }).where("id", "=", T.conv!.messages[4]!).execute();
     const res = await get(alice, `/threads/${T.conv!.id}`);
     expect(res.status).toBe(200);
     expect(res.cache).toBe("no-store");
@@ -362,8 +365,17 @@ describe("GET /api/v1/threads/:id", () => {
     });
     expect((first!.attachments as { filename: string | null }[]).map((a) => a.filename)).toEqual([null, "b.pdf"]);
     expect((first!.attachments as unknown[])[0]).toMatchObject({ mime: "image/png", size: 20, inline: true, contentId: "logo@x" });
+    // Signed URLs (TASK-031-3): download for every part, preview only for types served inline (not PDF).
+    const [png, pdf] = first!.attachments as { id: string; downloadUrl: string; previewUrl: string | null }[];
+    const token = (u: string) => new URL(u, "http://x").searchParams.get("t")!;
+    expect(caps().verify(token(png!.downloadUrl), "att")).toMatchObject({ attachmentId: png!.id, disposition: "attachment", userId: alice.userId });
+    expect(caps().verify(token(png!.previewUrl!), "att")).toMatchObject({ attachmentId: png!.id, disposition: "inline" });
+    expect(caps().verify(token(pdf!.downloadUrl), "att")).toMatchObject({ attachmentId: pdf!.id, disposition: "attachment" });
+    expect(pdf!.previewUrl).toBeNull();
     expect(second).toMatchObject({ isSelf: true, hasRemoteImages: false, attachments: [] });
     expect(third).toMatchObject({ seen: false, from: { name: null, address: "bea@example.test" } });
+    // draftId from messages.draft_id (TASK-031-3); null for the others.
+    expect(body.messages.map((m) => m.draftId)).toEqual([null, null, null, null, draftId]);
   });
 
   it("another user's thread, an unknown id and a malformed id", async () => {
@@ -392,7 +404,6 @@ describe("GET /api/v1/messages/:id/body", () => {
     await t.t.db.insertInto("attachments").values({ tenant_id: DEFAULT_TENANT_ID, message_id: fetched, part_id: "2", mime: "image/png", size: 5, inline: true, content_id: "logo@x" }).execute();
   });
 
-  const caps = () => t.app.get(CapabilityUrls);
   const srcs = (h: string) => [...h.matchAll(/<img[^>]*>/g)].map((m) => m[0]);
 
   it("blocked (default): remote images stay in data-dt-src, cid images point at the signed attachment URL", async () => {

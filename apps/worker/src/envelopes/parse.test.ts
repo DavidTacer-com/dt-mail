@@ -1,6 +1,23 @@
 import type { FetchMessageObject, MessageStructureObject } from "imapflow";
 import { describe, expect, it } from "vitest";
-import { cleanText, envelopeRow, hasAttachment, identityKey, MAX_ID_BYTES, normalizeMessageId, parseReferences } from "./parse.js";
+import { cleanText, envelopeRow, hasAttachment, identityKey, MAX_ID_BYTES, normalizeMessageId, parseDraftId, parseReferences, splitHeaders } from "./parse.js";
+
+describe("splitHeaders / parseDraftId (TASK-031-3)", () => {
+  const id = "0b9f0e6e-2c47-4c6a-9d8e-3f1a2b3c4d5e";
+  it("splits the requested header block into unfolded values per lower-case name", () => {
+    const block = `References: <a@h>\r\n <b@h>\r\nX-DT-Draft-Id: ${id.toUpperCase()}\r\nnot a header\r\n\r\n`;
+    expect(Object.fromEntries(splitHeaders(block))).toEqual({ references: ["<a@h> <b@h>"], "x-dt-draft-id": [id.toUpperCase()] });
+    expect(splitHeaders("")).toEqual(new Map());
+  });
+
+  it("takes exactly one valid UUID, lower-cased; garbage, empty, braces or two headers give null", () => {
+    expect(parseDraftId([` ${id.toUpperCase()} `])).toBe(id);
+    expect(parseDraftId([])).toBeNull();
+    for (const v of ["", "draft-1", `{${id}}`, `${id}x`, `${id} ${id}`, "0b9f0e6e2c474c6a9d8e3f1a2b3c4d5e"]) expect(parseDraftId([v]), v).toBeNull();
+    expect(parseDraftId([id, id])).toBeNull();
+    expect(parseDraftId([id, "0c9f0e6e-2c47-4c6a-9d8e-3f1a2b3c4d5e"])).toBeNull();
+  });
+});
 
 describe("cleanText", () => {
   it("drops NUL and replaces lone surrogates, keeps valid pairs", () => {
@@ -95,6 +112,13 @@ describe("envelopeRow", () => {
     },
     headers: Buffer.from("References: <m-1@h> <m0@h>\r\n\r\n"),
   };
+
+  it("References and X-DT-Draft-Id from one header block, either order", () => {
+    const id = "0b9f0e6e-2c47-4c6a-9d8e-3f1a2b3c4d5e";
+    const row = envelopeRow({ ...base, headers: Buffer.from(`X-DT-Draft-Id: ${id}\r\nReferences: <m-1@h>\r\n\t<m0@h>\r\n\r\n`) });
+    expect(row).toMatchObject({ references: ["m-1@h", "m0@h"], draftId: id });
+    expect(envelopeRow(base).draftId).toBeNull();
+  });
 
   it("maps envelope, flags and keywords", () => {
     expect(envelopeRow(base)).toMatchObject({

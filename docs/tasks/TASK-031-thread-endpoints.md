@@ -44,8 +44,18 @@ visible change the sync engine makes to a message, thread or folder is a change 
 
 ## Delivery (two PRs, ADR-023 size rule)
 - **TASK-031-1**: §1 endpoints, §3 migration, §4 rewriter. Feedback: `TASK-031.feedback.md`.
+- **TASK-031-3**: §5 draft link (coordinator, for stream A's TASK-018). Feedback: `TASK-031-3.feedback.md`.
 - **TASK-031-2**: §2 change records (`recordChanges` in `@dt-mail/db`, worker writers). Independent of part 1 (no shared
   files except docs); feedback: `TASK-031-2.feedback.md`.
+
+### 5. Draft link (TASK-031-3, coordinator 2026-11-27)
+- Migration `0014_message_draft_id`: `messages.draft_id uuid null`, FK `(tenant_id, draft_id) → drafts on delete set
+  null (draft_id)` (`drafts` from TASK-018-1), partial index.
+- Envelope sync fetches `X-DT-Draft-Id` with `References`; a single valid UUID on a `\Draft` message sets `draft_id`
+  only when a `drafts` row with that id exists for the same tenant and mailbox; `MessageMeta.draftId` reads the column;
+  a changed link is a `message` change record.
+- `MessageMeta.attachments[]` gets `downloadUrl` and `previewUrl` (signed, 1 h; preview only for types the content
+  endpoint serves inline) — coordinator, for stream C's downloads.
 
 ## Decisions already made (do not re-decide)
 - Endpoint shapes above (stream C, coordinator). Subject fallback of threading stays as in TASK-011.

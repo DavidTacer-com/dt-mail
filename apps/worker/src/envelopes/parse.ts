@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import type { MailAddress } from "@dt-mail/db";
 import type { FetchMessageObject, FetchQueryObject, MessageAddressObject, MessageStructureObject } from "imapflow";
 
-/** What the initial sync fetches per message (envelope, flags, structure, dates, size, References). */
+/** Set by our own draft storage (TASK-018) on the IMAP copy of a draft: the `drafts` row it belongs to. */
+export const DRAFT_ID_HEADER = "x-dt-draft-id";
+
+/** What the initial sync fetches per message (envelope, flags, structure, dates, size, References, X-DT-Draft-Id). */
 export const ENVELOPE_QUERY: FetchQueryObject = {
   uid: true,
   envelope: true,
@@ -10,7 +13,7 @@ export const ENVELOPE_QUERY: FetchQueryObject = {
   bodyStructure: true,
   internalDate: true,
   size: true,
-  headers: ["references"],
+  headers: ["references", DRAFT_ID_HEADER],
 };
 
 /** One fetched message, mapped to the `messages` and `message_locations` columns. */
@@ -21,6 +24,8 @@ export interface EnvelopeRow {
   messageIdHdr: string | null;
   inReplyTo: string | null;
   references: string[];
+  /** Lower-case UUID from `X-DT-Draft-Id` (exactly one valid value), else null. Linked only to an existing draft. */
+  draftId: string | null;
   subject: string | null;
   from: MailAddress[];
   to: MailAddress[];
@@ -64,6 +69,29 @@ export function normalizeMessageId(value: string | undefined | null): string | n
 }
 
 const fitsId = (id: string | null): id is string => id !== null && Buffer.byteLength(id, "utf8") <= MAX_ID_BYTES;
+
+/**
+ * The raw header block imapflow returns for `headers: [...]` (all requested fields, CRLF-separated, folded), split
+ * into the values of each field, by lower-case name. Lines that are not `name: value` are ignored.
+ */
+export function splitHeaders(block: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const line of block.replace(/\r?\n[ \t]+/g, " ").split(/\r?\n/)) {
+    const m = /^([!-9;-~]+):[ \t]*(.*)$/.exec(line);
+    if (!m) continue;
+    const name = m[1]!.toLowerCase();
+    out.set(name, [...(out.get(name) ?? []), m[2]!]);
+  }
+  return out;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The draft id of `X-DT-Draft-Id` values: one distinct valid UUID (lower-cased), else null (absent, garbage, ambiguous). */
+export function parseDraftId(values: readonly string[]): string | null {
+  const ids = new Set(values.map((v) => v.trim()).filter((v) => UUID.test(v)).map((v) => v.toLowerCase()));
+  return ids.size === 1 && values.length === 1 ? [...ids][0]! : null;
+}
 
 /** Message-IDs of a raw `References:` header block (unfolded), oldest first, de-duplicated, capped. */
 export function parseReferences(headerBlock: string): string[] {
@@ -132,13 +160,15 @@ export function envelopeRow(msg: FetchMessageObject): EnvelopeRow {
   const messageId = normalizeMessageId(env.messageId);
   const inReplyTo = normalizeMessageId(env.inReplyTo);
   const internalDate = validDate(msg.internalDate);
+  const headers = splitHeaders(msg.headers?.toString("utf8") ?? "");
   return {
     uid: msg.uid,
     modseq: msg.modseq === undefined ? null : msg.modseq.toString(),
     identityKey: identityKey(messageId, sentAt ?? internalDate, from, subject, size),
     messageIdHdr: fitsId(messageId) ? messageId : null,
     inReplyTo: fitsId(inReplyTo) ? inReplyTo : null,
-    references: parseReferences(msg.headers?.toString("utf8") ?? ""),
+    references: parseReferences((headers.get("references") ?? []).join(" ")),
+    draftId: parseDraftId(headers.get(DRAFT_ID_HEADER) ?? []),
     subject,
     from,
     to: addresses(env.to),

@@ -1,5 +1,7 @@
 import { sql, type Database, type Kysely, type MailAddress } from "@dt-mail/db";
 import type { Principal } from "../auth/principal.js";
+import type { CapabilityUrls } from "../capability/capability-urls.js";
+import { INLINE_SAFE, safeMime } from "../media/attachments.controller.js";
 import { ApiException } from "../common/errors.js";
 import type { AddrDto, AttachmentMetaDto, MessageMetaDto, ParticipantDto, ThreadSummaryDto, ThreadView } from "./mail.dto.js";
 
@@ -144,7 +146,16 @@ export async function messageMetas(
   p: Principal,
   scope: Scope,
   where: { threadId: string; mailboxId: string } | { messageIds: string[] },
+  caps: CapabilityUrls,
 ): Promise<MessageMetaDto[]> {
+  /** null instead of a throw: without the vault key there are no URLs (`CapabilityUnavailableError`). */
+  const sign = (id: string, disposition: "inline" | "attachment") => {
+    try {
+      return caps.signAttachmentUrl(p, id, disposition);
+    } catch {
+      return null;
+    }
+  };
   if (!scope.mailboxIds.length || ("messageIds" in where && !where.messageIds.length)) return [];
   let q = db
     .selectFrom("messages as m")
@@ -165,6 +176,7 @@ export async function messageMetas(
       "m.draft",
       "m.snippet",
       "m.body_state",
+      "m.draft_id",
       "b.remote_images",
     ])
     .where("m.tenant_id", "=", p.tenantId)
@@ -189,7 +201,17 @@ export async function messageMetas(
       .execute();
     for (const a of atts) {
       const list = attachments.get(a.message_id) ?? [];
-      list.push({ id: a.id, filename: a.filename, mime: a.mime, size: Number(a.size), inline: a.inline, contentId: a.content_id });
+      list.push({
+        id: a.id,
+        filename: a.filename,
+        mime: a.mime,
+        size: Number(a.size),
+        inline: a.inline,
+        contentId: a.content_id,
+        downloadUrl: sign(a.id, "attachment"),
+        // Same predicate as the content endpoint, which serves anything else as a download.
+        previewUrl: INLINE_SAFE.has(safeMime(a.mime)) ? sign(a.id, "inline") : null,
+      });
       attachments.set(a.message_id, list);
     }
   }
@@ -209,7 +231,7 @@ export async function messageMetas(
       flagged: m.flagged,
       answered: m.answered,
       draft: m.draft,
-      draftId: null,
+      draftId: m.draft_id,
       isSelf: from ? scope.self.has(from.address.toLowerCase()) : false,
       snippet: m.snippet,
       bodyState: m.body_state,

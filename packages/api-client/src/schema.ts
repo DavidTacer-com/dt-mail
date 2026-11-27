@@ -364,12 +364,16 @@ export interface components {
         };
         AttachmentMetaDto: {
             contentId: string | null;
+            /** @description Signed download URL (1 h); null only when the signing key is not loaded */
+            downloadUrl: string | null;
             filename: string | null;
             /** Format: uuid */
             id: string;
             /** @description An inline image referenced from the HTML by Content-ID */
             inline: boolean;
             mime: string;
+            /** @description Signed inline URL (1 h) for types the content endpoint shows inline (raster images, audio, video); else null */
+            previewUrl: string | null;
             /** @description Encoded size on the server, bytes */
             size: number;
         };
@@ -601,7 +605,7 @@ export interface components {
             draft: boolean;
             /**
              * Format: uuid
-             * @description Editable draft (TASK-018); null until then
+             * @description The editable draft this IMAP copy belongs to (header X-DT-Draft-Id, linked only to an existing draft of the mailbox)
              */
             draftId: string | null;
             flagged: boolean;
