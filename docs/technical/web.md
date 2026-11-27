@@ -1,7 +1,7 @@
 # Web app — `apps/web` (TASK-014)
 
-Status: **Built** (shell and sign-in on the live API, TASK-014/014b; thread list TASK-015, thread view TASK-016,
-compose TASK-018). Design: `../design/DESIGN.md`.
+Status: **Built** (shell and sign-in on the live API, TASK-014/014b; thread list TASK-015 on the agreed contract until
+TASK-031 ships the endpoints; thread view TASK-016, compose TASK-018). Design: `../design/DESIGN.md`.
 
 ## Layout
 | Path | What |
@@ -38,6 +38,22 @@ visitor to `/sign-in?next=<path>` and is never retried. Server state lives in Ta
 
 A build with `NEXT_PUBLIC_DT_API=fake` uses `createFakeApi` (shared synthetic fixtures, any sign-in accepted) for UI
 work without a backend; there `?fake=fail|slow|tenant` exercise error, loading and white-label states.
+
+## Thread list (TASK-015)
+- `ThreadList.tsx`: `useInfiniteQuery` per `["threads", view, mailboxId | "all"]`, pages of 50 with `nextCursor`; an
+  IntersectionObserver sentinel (400 px ahead) and a "Naloži starejše" button load older pages. `?mailbox=<id>` filters
+  to one mailbox (sidebar links; "Vsi nabiralniki" clears it).
+- Contract types and pure helpers in `_lib/api/threads.ts` (`inverseAction`, `staysInView`, `applyAction`); the live
+  client calls `GET /threads` and `POST /threads/actions` with plain fetch (CSRF header, `ApiError`) until TASK-031 adds
+  them to the generated client.
+- `_lib/thread-actions.ts`: `useThreadAction(view)` cancels list fetches, snapshots every `["threads"]` cache, removes
+  or updates the threads in the current view's lists, sends the action, replaces rows with the server answer, and shows
+  a toast with "Razveljavi" (sends the inverse, then refetches lists). On failure every snapshot is restored and an
+  error toast shows. View counts are refetched after every action. `actionsFor(view, …)` picks the bulk actions.
+- `_lib/toast.ts` + `Toaster.tsx`: one toast at a time (`role=status`, polite), 8 s with undo, 5 s without.
+- Dates: `listDate` from `@dt-mail/core` (today → time, yesterday, day + month, full date).
+- `fixtures.ts` `ThreadStore`: 120 synthetic threads with the agreed filtering, paging and actions; backs the fake API
+  and the e2e mock, so both behave like the contract.
 
 ## Theme
 - Tokens come from `@dt-mail/tokens`; `globals.css` maps them to Tailwind colours (`bg-paper`, `text-muted`, …),
