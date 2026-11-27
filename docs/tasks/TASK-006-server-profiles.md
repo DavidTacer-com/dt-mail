@@ -9,7 +9,7 @@ sign-in (TASK-007) needs no settings typed by anyone. `mail.datavallis.com` is t
 checks that a profile's IMAP and SMTP servers answer with valid TLS.
 
 ## Scope
-### 1. Migration `0006_mail_servers` (expand-only)
+### 1. Migration `0007_mail_servers` (expand-only)
 - `mail_servers`: id, tenant, name (unique per tenant), IMAP and SMTP host/port/TLS (`implicit|starttls|none`),
   status (`active|disabled`), timestamps; `unique (tenant_id, id)`.
 - `mail_server_matches`: (tenant, kind `domain|mx`, value) primary key → one profile per domain and per MX host.

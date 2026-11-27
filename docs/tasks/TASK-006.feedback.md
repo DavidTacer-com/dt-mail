@@ -9,11 +9,11 @@ Status: DONE (built on `feat/TASK-006-server-profiles`, stream A)
 - Filled in after the PR run.
 
 ## What I implemented
-Migration `0006_mail_servers` (profiles, matches, datavallis seed), package `@dt-mail/mail-servers` (normalization,
+Migration `0007_mail_servers` (profiles, matches, datavallis seed), package `@dt-mail/mail-servers` (normalization,
 resolution by domain then MX, IMAP/SMTP probe, `dt-servers` CLI), api dependency on it, `mail-servers.md`.
 
 ## Files changed (path — why)
-- `packages/db/src/{schema.ts,migrations/0006_mail_servers.ts,migrations/index.ts}` — tables, types, seed id.
+- `packages/db/src/{schema.ts,migrations/0007_mail_servers.ts,migrations/index.ts}` — tables, types, seed id.
 - `packages/mail-servers/**` — new package with unit and integration tests.
 - `apps/api/package.json`, `pnpm-lock.yaml` — dependency (CLI in the api image).
 - Docs: `docs/technical/mail-servers.md` (new), `database.md`, `monorepo.md`, `README.md`, this spec and feedback.
@@ -87,7 +87,11 @@ After the fixes (2026-11-27 ~15:00 UTC, local stack reset because `0006` changed
 typecheck no errors, `pnpm test` `Tests 135 passed (135)`, build Done, `api:check` current, `pnpm test:int`
 `Tests 111 passed (111)`.
 
+Merged `origin/dev` (stream B's `0006_messages`): migration renamed `0006_mail_servers` → `0007_mail_servers`, local
+stack reset. Then (2026-11-27 ~15:05 UTC): lint clean, typecheck no errors, `pnpm test` `Tests 163 passed (163)`,
+build Done, `api:check` current, `pnpm test:int` `Tests 129 passed (129)` (counts include TASK-009).
+
 ## Open questions / risks
 - If the 993 certificate does not name `mail.datavallis.com`, sign-in will fail TLS; fix by changing the profile host
   to a name in the certificate (Owner's probe tells).
-- Migration number 0006 is re-checked against `origin/dev` right before merge.
+- Migration number 0007 is re-checked against `origin/dev` right before merge.
