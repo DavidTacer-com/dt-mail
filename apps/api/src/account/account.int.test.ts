@@ -78,6 +78,13 @@ describe("GET /api/v1/me (TASK-030 fields)", () => {
     });
     expect(Object.keys((r.body.tenant as { theme: { tokens: object } }).theme.tokens).sort()).toEqual(["color-primary", "font-body"]);
     expect(JSON.stringify(r.body)).not.toContain("internal");
+    await t.t.db.updateTable("tenants").set({ theme: "{}" }).where("id", "=", DEFAULT_TENANT_ID).execute();
+  });
+
+  it("a user without a primary mailbox has null name and email", async () => {
+    const a = await account("X");
+    await t.t.db.updateTable("users").set({ primary_mailbox_id: null }).where("id", "=", a.p.userId).execute();
+    expect((await get(a.p, "me")).body).toMatchObject({ user: { id: a.p.userId, name: null, email: null } });
   });
 });
 
@@ -94,6 +101,12 @@ describe("GET /api/v1/mailboxes", () => {
       { id: a.mailbox, address: expect.any(String), displayName: "A", syncState: "ok", lastSyncedAt: "2026-11-27T10:00:00.000Z" },
       { id: second, address: expect.any(String), displayName: null, syncState: "syncing", lastSyncedAt: null },
     ]);
+    // A synced non-inbox folder does not make it ok; a never-finishing extra folder does not keep the first one syncing.
+    const other = await folder(second, "Archive");
+    await t.t.db.updateTable("folders").set({ initial_synced_at: sql`now()` }).where("id", "=", other).execute();
+    await folder(a.mailbox, "Stuck");
+    const again = (await get(a.p, "mailboxes")).body.items.map((m) => m.syncState);
+    expect(again).toEqual(["ok", "syncing"]);
     await t.t.db.updateTable("mailboxes").set({ status: "auth_failed" }).where("id", "=", second).execute();
     expect(((await get(a.p, "mailboxes")).body.items[1] as { syncState: string }).syncState).toBe("error");
     expect((await get(b.p, "mailboxes")).body.items.map((m) => m.id)).toEqual([b.mailbox]);
@@ -135,6 +148,7 @@ describe("GET /api/v1/folders and /views", () => {
     expect((await get(b.p, `folders?mailboxId=${a.mailbox}`)).status).toBe(404);
     expect((await get(b.p, "folders")).body.items).toEqual([]);
     expect((await get(b.p, "folders?mailboxId=nope")).status).toBe(400);
+    expect((await get(a.p, `folders?mailboxId=${a.mailbox.toUpperCase()}`)).status).toBe(200);
   });
 
   it("views sum roles across the user's mailboxes; starred counts flagged messages; others' mail is not counted", async () => {
@@ -148,11 +162,16 @@ describe("GET /api/v1/folders and /views", () => {
     await message(a.mailbox, i1, { seen: true, flagged: true });
     await message(second, i2, { flagged: true });
     await message(a.mailbox, sent, { seen: true });
+    // Starred in Trash, and starred whose only folder vanished: not counted.
+    const trash = await folder(a.mailbox, "Trash", { special_use: "trash", special_use_source: "server" });
+    await message(a.mailbox, trash, { flagged: true });
+    const gone = await folder(a.mailbox, "Gone", { missing_since: new Date() });
+    await message(a.mailbox, gone, { flagged: true });
     const bi = await folder(b.mailbox, "INBOX", { special_use: "inbox", special_use_source: "name" });
     await message(b.mailbox, bi, { flagged: true });
     const r = await get(a.p, "views");
     const counts = Object.fromEntries(r.body.items.map((v) => [v.view, [v.unreadCount, v.totalCount]]));
-    expect(counts).toEqual({ inbox: [2, 3], starred: [1, 2], drafts: [0, 0], sent: [0, 1], archive: [0, 0], trash: [0, 0], junk: [0, 0] });
+    expect(counts).toEqual({ inbox: [2, 3], starred: [1, 2], drafts: [0, 0], sent: [0, 1], archive: [0, 0], trash: [1, 1], junk: [0, 0] });
     const rb = Object.fromEntries((await get(b.p, "views")).body.items.map((v) => [v.view, [v.unreadCount, v.totalCount]]));
     expect(rb.inbox).toEqual([1, 1]);
     expect(rb.starred).toEqual([1, 1]);

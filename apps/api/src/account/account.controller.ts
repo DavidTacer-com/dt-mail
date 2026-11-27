@@ -29,8 +29,7 @@ export class AccountController {
         "m.status",
         "m.created_at",
         sql<Date | null>`max(f.last_synced_at)`.as("last_synced_at"),
-        sql<string>`count(f.id)`.as("folders"),
-        sql<string>`count(f.id) filter (where f.initial_synced_at is null)`.as("pending"),
+        sql<boolean>`bool_or(f.special_use = 'inbox' and f.initial_synced_at is not null)`.as("inbox_ready"),
       ])
       .where("m.tenant_id", "=", p.tenantId)
       .where("m.user_id", "=", p.userId)
@@ -42,8 +41,8 @@ export class AccountController {
         id: r.id,
         address: r.address,
         displayName: r.display_name,
-        // No folders yet, or a folder whose first sync is not done: still syncing.
-        syncState: r.status === "auth_failed" ? "error" : Number(r.folders) === 0 || Number(r.pending) > 0 ? "syncing" : "ok",
+        // By the inbox only: one folder that keeps failing, or a new one, must not keep the whole mailbox "syncing".
+        syncState: r.status === "auth_failed" ? "error" : r.inbox_ready ? "ok" : "syncing",
         lastSyncedAt: r.last_synced_at ? new Date(r.last_synced_at).toISOString() : null,
       })),
     };
@@ -123,6 +122,18 @@ export class AccountController {
       .where("m.tenant_id", "=", p.tenantId)
       .where("m.user_id", "=", p.userId)
       .where("msg.flagged", "=", true)
+      // Like Gmail: starred mail in Trash or Junk does not count, nor mail whose only folder vanished from the server.
+      .where((eb) =>
+        eb.exists(
+          eb
+            .selectFrom("message_locations as l")
+            .innerJoin("folders as f", "f.id", "l.folder_id")
+            .select(sql`1`.as("one"))
+            .whereRef("l.message_id", "=", "msg.id")
+            .where("f.missing_since", "is", null)
+            .where((e) => e.or([e("f.special_use", "is", null), e("f.special_use", "not in", ["trash", "junk"])])),
+        ),
+      )
       .executeTakeFirstOrThrow();
     const counts = new Map<string, { total: number; unread: number }>(byRole.map((r) => [r.special_use!, { total: Number(r.total), unread: Number(r.unread) }]));
     counts.set("starred", { total: Number(starred.total), unread: Number(starred.unread) });

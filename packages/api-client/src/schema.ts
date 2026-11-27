@@ -318,7 +318,7 @@ export interface components {
             /** Format: date-time */
             lastSyncedAt: string | null;
             /**
-             * @description error: the server refused the stored password (sign in again)
+             * @description error: the server refused the stored password (sign in again); syncing: the inbox has not finished its first sync
              * @enum {string}
              */
             syncState: "ok" | "syncing" | "error";

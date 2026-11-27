@@ -1,13 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { IsOptional, Matches } from "class-validator";
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class MailboxDto {
   @ApiProperty({ type: String, format: "uuid" }) id!: string;
   @ApiProperty({ type: String }) address!: string;
   @ApiProperty({ type: String, nullable: true }) displayName!: string | null;
-  @ApiProperty({ type: String, enum: ["ok", "syncing", "error"], description: "error: the server refused the stored password (sign in again)" })
+  @ApiProperty({ type: String, enum: ["ok", "syncing", "error"], description: "error: the server refused the stored password (sign in again); syncing: the inbox has not finished its first sync" })
   syncState!: "ok" | "syncing" | "error";
   @ApiProperty({ type: String, format: "date-time", nullable: true }) lastSyncedAt!: string | null;
 }
@@ -25,8 +25,8 @@ export class FolderDto {
   @ApiProperty({ type: String }) path!: string;
   @ApiProperty({ type: String, nullable: true }) parentPath!: string | null;
   @ApiProperty({ type: String, enum: SPECIAL_USES, nullable: true }) specialUse!: (typeof SPECIAL_USES)[number] | null;
-  @ApiProperty({ type: Number }) unreadCount!: number;
-  @ApiProperty({ type: Number }) totalCount!: number;
+  @ApiProperty({ type: "integer", minimum: 0 }) unreadCount!: number;
+  @ApiProperty({ type: "integer", minimum: 0 }) totalCount!: number;
 }
 
 export class FolderListDto {
@@ -45,8 +45,8 @@ export type View = (typeof VIEWS)[number];
 
 export class ViewDto {
   @ApiProperty({ type: String, enum: VIEWS }) view!: View;
-  @ApiProperty({ type: Number }) unreadCount!: number;
-  @ApiProperty({ type: Number }) totalCount!: number;
+  @ApiProperty({ type: "integer", minimum: 0 }) unreadCount!: number;
+  @ApiProperty({ type: "integer", minimum: 0 }) totalCount!: number;
 }
 
 export class ViewListDto {

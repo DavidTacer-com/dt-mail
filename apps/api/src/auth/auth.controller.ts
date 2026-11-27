@@ -214,21 +214,42 @@ function pair(t: IssuedTokens): TokenPairDto {
 }
 
 const TOKEN_NAME = /^[a-z][a-z0-9-]{0,63}$/;
-// CSS values only: colours, lengths, font stacks. No `;`, braces, `url(`, quotes or angle brackets.
+// CSS values only: colours, lengths, font stacks. No `;`, braces, `url(`, quotes, backslashes or angle brackets.
 const TOKEN_VALUE = /^[A-Za-z0-9 #.,%()-]{1,100}$/;
+// Characters a logo URL may contain: no quotes, parentheses, braces, semicolons, backslashes, spaces or backticks, so
+// it cannot break out of an attribute or a CSS url() even if a client misuses it.
+const URL_SAFE = /^[A-Za-z0-9\-._~:/?#[\]@!$&*+,=%]+$/;
+
+function balanced(v: string): boolean {
+  let depth = 0;
+  for (const ch of v) {
+    if (ch === "(") depth++;
+    if (ch === ")" && --depth < 0) return false;
+  }
+  return depth === 0;
+}
+
+/** https URL (normalized) or a path on this host (never `//` or `/\`, which browsers read as another host). */
+export function safeLogoUrl(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > 2048 || !URL_SAFE.test(raw)) return null;
+  if (raw.startsWith("/")) return /^\/(?![/\\])/.test(raw) ? raw : null;
+  if (!URL.canParse(raw)) return null;
+  const u = new URL(raw);
+  if (u.protocol !== "https:" || u.username || u.password) return null;
+  return URL_SAFE.test(u.href) ? u.href : null;
+}
 
 /**
- * The tenant theme as clients may apply it (white-label, ADR-006): a logo URL (https or a path on this host) and design
- * token overrides. Anything else in `tenants.theme` stays server-side; invalid entries are dropped, not echoed.
+ * The tenant theme as clients may apply it (white-label, ADR-006): a logo URL and design token overrides. Anything
+ * else in `tenants.theme` stays server-side; invalid entries are dropped, not echoed. Clients use the logo only as an
+ * <img src> and set tokens with `style.setProperty("--" + name, value)`, never by building CSS text.
  */
 export function publicTheme(theme: unknown): { logoUrl: string | null; tokens: Record<string, string> } {
   const t = theme && typeof theme === "object" && !Array.isArray(theme) ? (theme as Record<string, unknown>) : {};
-  const logo = typeof t.logoUrl === "string" ? t.logoUrl : null;
-  const logoUrl = logo && logo.length <= 2048 && (/^https:\/\/[^\s"'<>]+$/.test(logo) || /^\/(?!\/)[^\s"'<>]*$/.test(logo)) && !/url\(/i.test(logo) ? logo : null;
   const tokens: Record<string, string> = {};
   const raw = t.tokens && typeof t.tokens === "object" && !Array.isArray(t.tokens) ? (t.tokens as Record<string, unknown>) : {};
   for (const [k, v] of Object.entries(raw).slice(0, 200)) {
-    if (TOKEN_NAME.test(k) && typeof v === "string" && TOKEN_VALUE.test(v) && !/url\(|expression\(/i.test(v)) tokens[k] = v;
+    if (TOKEN_NAME.test(k) && typeof v === "string" && TOKEN_VALUE.test(v) && balanced(v) && !/url\(|expression\(/i.test(v)) tokens[k] = v;
   }
-  return { logoUrl, tokens };
+  return { logoUrl: safeLogoUrl(t.logoUrl), tokens };
 }
