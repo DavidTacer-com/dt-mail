@@ -1,4 +1,5 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { revertPendingMoves } from "./moves.js";
 import { revertPendingFlags } from "./writeback.js";
 import { finishFailedSend } from "./send.js";
 
@@ -38,7 +39,7 @@ export interface ClaimedJob {
 export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[], mailboxIds?: readonly string[]): Promise<ClaimedJob | null> {
   // `mailboxIds`: only jobs of mailboxes this worker owns (TASK-012-2 leases); an empty list claims nothing.
   if (mailboxIds && !mailboxIds.length) return null;
-  const revert: [string, string][] = [];
+  const revert: [string, string, string][] = [];
   const claimed = await db.transaction().execute(async (trx) => {
     await sql`select pg_advisory_xact_lock(hashtextextended('mail_jobs:claim', 0))`.execute(trx);
     // Abandoned by a dead worker (no heartbeat for the lease): back to the queue, or failed when its attempts are used.
@@ -57,7 +58,7 @@ export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[
     for (const j of recovered) if (j.state === "failed" && j.kind === "outbox.send") await finishFailedSend(trx, j.payload.outboxId, "lease_expired");
     // A flag write-back given up this way: reverted after this transaction (outside the global claim lock, which must not
     // wait behind thread locks; review round 1).
-    for (const j of recovered) if (j.state === "failed" && j.kind === "writeback.flags") revert.push([j.tenant_id, j.mailbox_id]);
+    for (const j of recovered) if (j.state === "failed" && (j.kind === "writeback.flags" || j.kind === "writeback.moves")) revert.push([j.kind, j.tenant_id, j.mailbox_id]);
     let pick = trx
       .selectFrom("mail_jobs as j")
       .select("j.id")
@@ -81,7 +82,10 @@ export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[
       .executeTakeFirstOrThrow();
     return { id: row.id, tenantId: row.tenant_id, mailboxId: row.mailbox_id, kind: row.kind, payload: row.payload, attempts: row.attempts };
   });
-  for (const [tenantId, mailboxId] of revert) await revertPendingFlags(db, tenantId, mailboxId);
+  for (const [kind, tenantId, mailboxId] of revert) {
+    if (kind === "writeback.moves") await revertPendingMoves(db, tenantId, mailboxId);
+    else await revertPendingFlags(db, tenantId, mailboxId);
+  }
   return claimed;
 }
 

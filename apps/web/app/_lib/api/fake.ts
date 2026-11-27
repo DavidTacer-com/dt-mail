@@ -58,11 +58,12 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     threadAction: (ids, action) =>
       respond(() => {
         try {
-          return store.act(ids, action);
+          return store.perform(ids, action, now());
         } catch {
           throw new ApiError(404, "not_found");
         }
       }),
+    restoreThreads: (token) => respond(() => check(store.restore(token))),
     identities: () => respond(() => fixtureIdentities(now())),
     draft: (id) => respond(() => check(drafts.get(id))),
     createDraft: (input) => respond(() => drafts.create(input)),

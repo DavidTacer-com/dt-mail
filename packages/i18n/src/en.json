@@ -213,5 +213,7 @@
   "send.undoHint.one": "You can undo for {count} second.",
   "send.undoHint.two": "You can undo for {count} seconds.",
   "send.undoHint.few": "You can undo for {count} seconds.",
-  "send.undoHint.other": "You can undo for {count} seconds."
+  "send.undoHint.other": "You can undo for {count} seconds.",
+  "toast.undone": "Undone.",
+  "toast.undoExpired": "This can no longer be undone."
 }
