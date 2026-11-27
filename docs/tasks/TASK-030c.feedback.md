@@ -48,7 +48,7 @@ None.
 Before review (2026-11-27 ~17:05–17:10 UTC): `pnpm lint` clean, `pnpm typecheck` no errors, `pnpm test`
 `Tests 309 passed (309)`, build Done, `api:check` current, `pnpm test:int` `Test Files 24 passed (24)`,
 `Tests 205 passed (205)`.
-After review fixes: see "Review round 1".
+After review fixes: see "Review round 1". CI: see the PR.
 
 ## Deliberate breaks (what was broken → failing output → restored → passing output)
 Each restored afterwards; the file was copied back and the suite passed again.
@@ -84,7 +84,8 @@ Checked and fine per the reviewer: IP literal spellings, IPv6 forms, all-answers
 `lookup` with `all: true` (Happy Eyeballs), proxy env vars ignored with `agent: false`, redirect re-check and limit,
 size/time caps, sniffing, headers, token checks, authorization joins, limiter slot accounting, stream closing, logs.
 
-After the fixes: see below (filled in from this session's run).
+After the fixes (2026-11-27 ~17:20–17:30 UTC): `pnpm lint` clean, `pnpm typecheck` no errors, `pnpm test`
+`Tests 313 passed (313)`, build Done, `api:check` current, `pnpm test:int` `Tests 205 passed (205)`.
 
 ## NOT RUN (item — reason)
 - HTTPS upstream test — no local CA in the test setup (deviation 4).
