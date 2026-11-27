@@ -13,6 +13,7 @@ Never contains secret values: only names and where they live.
 | Worker | `pnpm --filter @dt-mail/worker dev` |
 | Local services | `pnpm env:up`, then `pnpm env:seed`; stop with `pnpm env:down` (`env:reset` also deletes data) |
 | Show a test inbox | `pnpm env:list -- alice@dt-mail.test` |
+| Database migrations (local) | `pnpm db:migrate`, `pnpm db:status`, `pnpm db:down` (`docs/technical/database.md`) |
 | Integration tests | `pnpm test:int` (services must be up) |
 | Build images | `docs/technical/deployment.md` §Images |
 | Production stack locally + smoke | `docs/technical/deployment.md` §Production compose |
@@ -20,6 +21,7 @@ Never contains secret values: only names and where they live.
 | Shell tests (guard, deploy hook) | `pnpm test:sh` |
 | Release to prod | merge a PR `dev → main` → workflow *Deploy prod* |
 | Rollback | Actions → *Deploy prod* → Run workflow on `main` with the previous SHA (`docs/SERVER.md` §B.5) |
+| Migration status on prod | `docs/SERVER.md` §B.5 "Migrations" |
 | Restore a backup | `docs/SERVER.md` §B.5 (only with the Owner's ok) |
 
 ## URLs

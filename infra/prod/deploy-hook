@@ -56,7 +56,18 @@ failed() {
   fail "$1; DEPLOYED_SHA still names the last good version. Roll back: run 'Deploy prod' with sha=${previous:-<previous>}"
 }
 
-# Migrations run here, before `up`, from TASK-004 on.
+# Pending migrations run before anything is replaced (TASK-004, ADR-020): `up` stops the old app containers before
+# it checks depends_on, so a migration failing inside `up` would leave nothing serving. Compose files from before
+# TASK-004 have no `migrate` service (rollback) and skip this step.
+services=$(DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" config --services) \
+  || fail "compose.yml of $sha is invalid; running version unchanged"
+if printf '%s\n' "$services" | grep -qx migrate; then
+  DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" run --rm -T migrate || {
+    echo "$sha" > "$DIR/FAILED_SHA"
+    fail "migrations of $sha failed; nothing was replaced, the running version keeps serving"
+  }
+fi
+
 DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" up -d --wait --wait-timeout 300 --remove-orphans \
   || failed "compose up did not get healthy within 300 s"
 

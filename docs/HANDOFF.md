@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-27 (TASK-004 spec)
+# Handoff — state as of 2026-11-27 13:30 CET
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -86,15 +86,20 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   `https://dtmail.davidtacer.com`. Nightly backup at 03:15 live. TASK-003: Live on prod.
 
 - 2026-11-27: Owner approved Kysely + pg for the database layer (ADR-020). TASK-004 spec written
-  (`docs/tasks/TASK-004-database-baseline.md`).
+  (`docs/tasks/TASK-004-database-baseline.md`), PR #19.
+- 2026-11-27: TASK-004 built (`@dt-mail/db`, migration `0001_baseline`, `migrate` compose service). A local
+  deliberate break showed a migration failing inside `up` leaves nothing serving, so the deploy hook now runs
+  `migrate` before `up` (ADR-021). Status: Built; proof in `docs/tasks/TASK-004.feedback.md`.
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
 2. Confirm product name ("DT Mail"). Production domain: `dtmail.davidtacer.com` (Owner, 2026-11-25).
 3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
-4. Before the release with TASK-004: run `docker compose version` on the server and paste the output (the `migrate`
-   one-shot service relies on `up --wait` handling a completed service, ADR-020).
+4. Before the release with TASK-004: run `docs/SERVER.md` §B.4.2 again (new deploy hook, ADR-021) and paste the
+   output; the agent compares the checksum (`deploy-hook` sha256 `bf29348e…f9ac1a3ae`). Also paste
+   `docker compose version`. Then release (`dev → main`); the *Deploy prod* log must show
+   `dt-db: up 0001_baseline: Success`.
 5. Done 2026-11-27: server install (B.4.1–B.4.7), GitHub environment `prod`, branch `main`, first deploy.
 
 ## Parked ideas
@@ -102,11 +107,11 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-TASK-004 (database baseline), spec `docs/tasks/TASK-004-database-baseline.md`. Migrations run as compose service
-`migrate` (ADR-020); the deploy hook stays unchanged.
+TASK-004b (API foundation: OpenAPI, api-client, error format, pagination, idempotency, `changes` + `GET /sync`).
+Write its spec first. TASK-004 goes Live after Owner action 4 and the release.
 After the next release: rollback drill (dispatch *Deploy prod* with `PREVIOUS_SHA`) and a restore drill on the
 server — the two open acceptance items of TASK-003.
-Latest TASK number: 029 (spec files: TASK-001 to TASK-004). Latest ADR: ADR-020.
+Latest TASK number: 029 (spec files: TASK-001 to TASK-004). Latest ADR: ADR-021.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.

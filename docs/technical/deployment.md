@@ -30,7 +30,7 @@ All three services answer with the same JSON, built by `healthReport()` in `pack
 | Service | Endpoint | Where | Notes |
 |---|---|---|---|
 | web | `GET /healthz` | `apps/web/app/healthz/route.ts` | Only route handler in the web app (ADR-017); `force-dynamic`, `no-store` |
-| api | `GET /api/v1/health` | `apps/api/src/health/` | No auth; TASK-004 adds a DB check |
+| api | `GET /api/v1/health` | `apps/api/src/health/` | No auth; a DB check comes with the first database-backed endpoint (TASK-004b) |
 | worker | `GET /healthz` on `DT_WORKER_HEALTH_PORT` (3002) | `apps/worker/src/health.ts` | `node:http`; every other path or method → 404; not published |
 
 `sha` is `DT_GIT_SHA`, set in the image from the build arg `GIT_SHA`; outside an image it is `local`.
@@ -66,15 +66,16 @@ for t in api worker web; do docker build --target $t --build-arg GIT_SHA=$SHA -t
 
 ## Production compose — `infra/prod/compose.yml`
 
-Project `dt-mail`: `web`, `api`, `worker`, `postgres` (17-alpine), `redis` (7-alpine, AOF on, `noeviction`).
+Project `dt-mail`: `web`, `api`, `worker`, `migrate` (one-shot, api image, TASK-004), `postgres` (17-alpine), `redis`
+(7-alpine, AOF on, `noeviction`).
 
 | Item | Value |
 |---|---|
 | Images | `${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-<app>:${DT_IMAGE_TAG}`; `DT_IMAGE_TAG` required |
 | Published ports | web `127.0.0.1:${DT_WEB_PORT:-3200}`, api `127.0.0.1:${DT_API_PORT:-3201}`; nothing else |
-| Memory limits | web 384m, api 384m, worker 256m, postgres 512m, redis 128m (`docs/SERVER.md` §B) |
-| Secrets | `.env` next to the compose file (server: `/opt/dt-mail/.env`); `DT_PG_PASSWORD` required; names in `infra/prod/env.example`. Only `api` and `postgres` receive it (web, worker and redis get no `env_file`) |
-| Start order | postgres + redis healthy → api + worker → web after api is healthy |
+| Memory limits | web 384m, api 384m, worker 256m, migrate 128m, postgres 512m, redis 128m (`docs/SERVER.md` §B) |
+| Secrets | `.env` next to the compose file (server: `/opt/dt-mail/.env`); `DT_PG_PASSWORD` required; names in `infra/prod/env.example`. Only `api` and `postgres` receive it (web, worker and redis get no `env_file`); `migrate` gets it as `PGPASSWORD` |
+| Start order | postgres healthy → `migrate` exits 0 → api + worker (also need redis healthy) → web after api is healthy |
 | Logs | `json-file`, 10 MB × 3 per container |
 
 Run the production stack locally with the images built above. Always pass `-p dt-mail-prodtest`: the local
@@ -84,10 +85,26 @@ services (`docker-compose.yml`, TASK-002) are also compose project `dt-mail` wit
 
 ```bash
 export DT_IMAGE_REGISTRY=local DT_IMAGE_TAG=$(git rev-parse HEAD) DT_PG_PASSWORD=local-only
+docker compose -p dt-mail-prodtest -f infra/prod/compose.yml run --rm -T migrate   # as the deploy hook does
 docker compose -p dt-mail-prodtest -f infra/prod/compose.yml up -d --wait
 infra/deploy/smoke.sh http://127.0.0.1:3200 $DT_IMAGE_TAG http://127.0.0.1:3201
 docker compose -p dt-mail-prodtest -f infra/prod/compose.yml down -v
 ```
+
+## Migrations on deploy (TASK-004, ADR-020, ADR-021)
+
+`migrate` runs `node node_modules/@dt-mail/db/dist/cli.js latest` from the api image of the deployed SHA with
+`PGHOST=postgres`, `PGUSER`/`PGDATABASE` `dtmail`, `PGPASSWORD=${DT_PG_PASSWORD}`. The deploy hook runs it on its own
+(`run --rm`) **before** `up`, because `up` stops the old app containers before it evaluates `depends_on`: a migration
+failing inside `up` left api, web and worker only "Created" and nothing serving (measured locally, TASK-004 feedback).
+
+| Case | Result |
+|---|---|
+| Pending migrations succeed | applied in one transaction → `up` (its own `migrate` run prints `nothing to do`) → health → smoke |
+| A migration fails | `FAILED_SHA` written, hook exits 1 before `up`; nothing replaced, the running version keeps serving; the failed migration is rolled back completely |
+| Rollback to a SHA before TASK-004 | no `migrate` service: step skipped; `--remove-orphans` removes the old `migrate` container; old code ignores the new tables |
+
+Migrations must stay backward compatible with the previous release (`database.md` §Writing a migration).
 
 ## Smoke check — `infra/deploy/smoke.sh`
 
@@ -122,8 +139,9 @@ cancelled), 10 min timeout:
 - `docker compose -p dt-mail up -d --wait --remove-orphans` → the worker's `/healthz` must report the SHA →
   writes `DEPLOYED_SHA` and `PREVIOUS_SHA`.
 - Removes `dt-mail-*` images other than the deployed and previous SHA, by name. No prune, no other project.
-- Migrations will run before `up` from TASK-004 on.
-- Tested by `infra/prod/deploy-hook.test.sh` (stub `docker`/`hostname`, 20 cases) in CI `verify` (`pnpm test:sh`).
+- Migrations (TASK-004): when the compose file has a `migrate` service, `docker compose run --rm -T migrate` runs
+  before `up` (see below). A compose file without it (rollback to a SHA before TASK-004) skips the step.
+- Tested by `infra/prod/deploy-hook.test.sh` (stub `docker`/`hostname`, 24 cases) in CI `verify` (`pnpm test:sh`).
 
 ### Backups — `infra/prod/backup.sh` (installed at `/opt/dt-mail/backup.sh`, cron 03:15)
 `pg_dump -Fc` through `docker exec dt-mail-postgres-1` to `/opt/dt-mail/backups/dtmail-<UTC>.dump` (mode 600,

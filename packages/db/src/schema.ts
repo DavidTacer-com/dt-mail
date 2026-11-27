@@ -1,0 +1,98 @@
+import type { ColumnType, Generated, Insertable, Selectable, Updateable } from "kysely";
+
+// Table types of the database, written by hand (ADR-020). `expectedColumns` below lists the same columns at
+// runtime; the schema integration test compares it with information_schema, so a drift fails CI.
+
+type CreatedAt = ColumnType<Date, Date | string | undefined, never>;
+type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>;
+
+export type TenantStatus = "active" | "suspended";
+export type UserStatus = "active" | "suspended";
+export type Locale = "sl" | "en";
+
+export interface TenantsTable {
+  id: Generated<string>;
+  name: string;
+  slug: string;
+  primary_domain: string | null;
+  is_default: Generated<boolean>;
+  theme: ColumnType<Record<string, unknown>, string | undefined, string>;
+  status: Generated<TenantStatus>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+export interface UsersTable {
+  id: Generated<string>;
+  tenant_id: string;
+  /** FK to `mailboxes` arrives in TASK-007. */
+  primary_mailbox_id: string | null;
+  locale: Generated<Locale>;
+  status: Generated<UserStatus>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+export interface SessionsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  /** SHA-256 of the cookie token (32 bytes); the token itself is never stored. */
+  token_hash: Buffer;
+  user_agent: string | null;
+  created_at: CreatedAt;
+  last_seen_at: Timestamp;
+  expires_at: ColumnType<Date, Date | string, Date | string>;
+  revoked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+}
+
+export interface AuditLogTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string | null;
+  /** Dotted action name, e.g. `session.created`. */
+  action: string;
+  /** Entity reference such as `user:<uuid>`; never a mail address or content. */
+  target: string | null;
+  at: CreatedAt;
+}
+
+export interface Database {
+  tenants: TenantsTable;
+  users: UsersTable;
+  sessions: SessionsTable;
+  audit_log: AuditLogTable;
+}
+
+export type Tenant = Selectable<TenantsTable>;
+export type NewTenant = Insertable<TenantsTable>;
+export type TenantUpdate = Updateable<TenantsTable>;
+export type User = Selectable<UsersTable>;
+export type NewUser = Insertable<UsersTable>;
+export type UserUpdate = Updateable<UsersTable>;
+export type Session = Selectable<SessionsTable>;
+export type NewSession = Insertable<SessionsTable>;
+export type AuditEntry = Selectable<AuditLogTable>;
+export type NewAuditEntry = Insertable<AuditLogTable>;
+
+type ColumnList<T> = readonly (keyof T & string)[];
+
+export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Database[K]> } = {
+  tenants: ["id", "name", "slug", "primary_domain", "is_default", "theme", "status", "created_at", "updated_at"],
+  users: ["id", "tenant_id", "primary_mailbox_id", "locale", "status", "created_at", "updated_at"],
+  sessions: [
+    "id",
+    "tenant_id",
+    "user_id",
+    "token_hash",
+    "user_agent",
+    "created_at",
+    "last_seen_at",
+    "expires_at",
+    "revoked_at",
+  ],
+  audit_log: ["id", "tenant_id", "user_id", "action", "target", "at"],
+};
+
+/** Fixed id of the default tenant inserted by `0001_baseline`. */
+export const DEFAULT_TENANT_ID = "00000000-0000-4000-8000-000000000001";

@@ -1,0 +1,74 @@
+# Database — `packages/db` (TASK-004, ADR-020)
+
+Status: **Built** (local and CI). Live on prod after the first release that contains TASK-004.
+
+## Package layout (`@dt-mail/db`)
+| File | What |
+|---|---|
+| `src/schema.ts` | Kysely table types (`Database`), row types (`Tenant`, `NewUser`, …), `expectedColumns`, `DEFAULT_TENANT_ID` |
+| `src/client.ts` | `createDb({ max?, env? })` → `Kysely<Database>` on a `pg` pool; `DbConfigError` |
+| `src/migrations/NNNN_name.ts` | One migration per file (`up`, `down`) |
+| `src/migrations/index.ts` | Static registry of all migrations (no file-system scanning) |
+| `src/migrate.ts` | `migrateToLatest`, `migrateDown` (one step), `migrationStatus`; `MigrationError` |
+| `src/cli.ts`, `src/cli-args.ts` | CLI `dt-db latest \| down \| status` |
+| `src/db.test-util.ts` | Test-only helpers (throwaway database per test file); not built into `dist` |
+
+Table types are written by hand. The integration test compares `expectedColumns` with `information_schema`, so a
+migration that adds or drops a column without updating `schema.ts` fails `pnpm test:int`.
+
+## Connection
+Only the libpq variables: `PGHOST`, `PGPORT` (default 5432), `PGUSER`, `PGPASSWORD`, `PGDATABASE`. No URL (a random
+password can contain `@`, `/`, `:`). `PGHOST` or `PGDATABASE` unset → `DbConfigError` before any connection. The CLI
+prints only migration names and outcomes, never connection settings (tested).
+
+## Commands
+| What | Command |
+|---|---|
+| Apply pending migrations locally | `pnpm env:up && pnpm db:migrate` |
+| Revert the latest migration locally | `pnpm db:down` |
+| Show applied / pending | `pnpm db:status` |
+
+The root scripts default to the local Postgres of `docker-compose.yml` (`127.0.0.1:5432`, user and database
+`dtmail`, password `DT_LOCAL_PG_PASSWORD` or `dtmail-local`); each `PG*` variable overrides its default.
+
+## Writing a migration
+1. New file `src/migrations/NNNN_short_name.ts` with the next free four-digit prefix; `up` and `down` with `sql`
+   template statements (Kysely's schema builder is also fine). Register it in `src/migrations/index.ts`.
+2. Update `src/schema.ts` (types and `expectedColumns`) and the tests.
+3. **Expand → migrate → contract** (DEVELOPMENT-RULES §9): the previous release must keep working on the new schema,
+   because a rollback runs old code on it. Add columns as nullable or with a default; drop or rename only in a
+   later release, after no deployed code uses them. A contract (destructive) migration needs the Owner's ok and a
+   manual backup (`docs/SERVER.md` §B.5) before the release.
+4. Never edit a merged migration. A wrong one is fixed by a new forward migration; `down` is for local and CI only
+   (`dt-db down` refuses with `NODE_ENV=production`).
+
+Kysely runs all pending migrations of one call in one transaction (PostgreSQL has transactional DDL) and holds the
+row lock in `kysely_migration_lock`, so two concurrent runs apply each migration once. A failing migration rolls back
+completely (tested). Bookkeeping tables: `kysely_migration`, `kysely_migration_lock`.
+
+## Conventions
+`uuid` keys (`gen_random_uuid()`), `timestamptz` with `default now()`, `text` + `check` instead of enum types, every
+tenant-owned row has `tenant_id` (ADR-006). Child rows reference `users (tenant_id, id)` with a composite foreign key,
+so a row can never point at a user of another tenant. No column holds mail content, subjects, addresses or
+passwords (DEVELOPMENT-RULES §17).
+
+## Tables (`0001_baseline`)
+| Table | Columns | Rules |
+|---|---|---|
+| `tenants` | `id`, `name`, `slug`, `primary_domain`, `is_default`, `theme` (jsonb), `status`, `created_at`, `updated_at` | slug `^[a-z0-9][a-z0-9-]{0,62}$`, unique; domain unique and lower-case; at most one `is_default` (partial unique index); status `active`/`suspended` |
+| `users` | `id`, `tenant_id`, `primary_mailbox_id`, `locale`, `status`, `created_at`, `updated_at` | locale `sl`/`en` (default `sl`); unique (`tenant_id`, `id`); `primary_mailbox_id` FK added in TASK-007 |
+| `sessions` | `id`, `tenant_id`, `user_id`, `token_hash`, `user_agent`, `created_at`, `last_seen_at`, `expires_at`, `revoked_at` | FK (`tenant_id`, `user_id`) → users, cascade; `token_hash` = SHA-256 of the token, exactly 32 bytes, unique; `user_agent` ≤ 512; `expires_at > created_at` |
+| `audit_log` | `id` (bigint), `tenant_id`, `user_id`, `action`, `target`, `at` | `action` dotted (`session.created`); `target` an entity reference (`user:<uuid>`), ≤ 200; deleting a user keeps its entries with `user_id` null |
+
+Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
+`DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
+
+## Tests
+- Unit (`pnpm test`): `createDb` config errors, registry names unique and sorted, CLI argument parsing.
+- Integration (`pnpm test:int`): each file creates database `dtmail_t_<random>` on the local Postgres and drops it
+  afterwards. Schema equals `expectedColumns`; idempotent `latest`; `down` leaves no application table and `latest`
+  rebuilds the same schema; every constraint by its SQLSTATE; cascade and set-null on user delete; concurrent runs;
+  atomic failure; CLI (missing `PGHOST`, password never printed, `down` refused in production).
+
+## Production
+Migrations run on every deploy before any container is replaced (`deployment.md` §Migrations on deploy).
