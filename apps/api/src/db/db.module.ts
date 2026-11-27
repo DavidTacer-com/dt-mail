@@ -26,7 +26,7 @@ export function pingWith(db: Kysely<Database>): DbPing {
 @Global()
 @Module({
   providers: [
-    { provide: DB, useFactory: () => createDb({ max: 10 }) },
+    { provide: DB, useFactory: () => createDb({ max: 10, statementTimeoutMs: 10_000 }) },
     { provide: DB_PING, useFactory: pingWith, inject: [DB] },
   ],
   exports: [DB, DB_PING],

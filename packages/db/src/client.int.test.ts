@@ -21,3 +21,17 @@ describe("createDb pool", () => {
     }
   });
 });
+
+describe("createDb statement timeout", () => {
+  it("cancels a slow statement on the server and keeps the pool usable", async () => {
+    const db = createDb({ env: localPgEnv(process.env.PGDATABASE ?? "dtmail"), max: 1, statementTimeoutMs: 300 });
+    try {
+      const started = Date.now();
+      await expect(sql`select pg_sleep(5)`.execute(db)).rejects.toMatchObject({ code: "57014" });
+      expect(Date.now() - started).toBeLessThan(3_000);
+      expect((await sql<{ one: number }>`select 1 as one`.execute(db)).rows).toEqual([{ one: 1 }]);
+    } finally {
+      await db.destroy();
+    }
+  });
+});

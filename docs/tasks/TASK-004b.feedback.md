@@ -36,10 +36,10 @@ Status: PARTIAL — 004b-1 built and proven locally (this PR); 004b-2 (§5–§7
   `docs/CHEATSHEET.md`, `docs/HANDOFF.md`, `docs/tasks/README.md`, this file.
 
 ### Deviations from the task (and why)
-1. **Explicit types instead of decorator metadata.** The first OpenAPI run under `tsx` failed (`A circular dependency
-   has been detected (property key: "sha")`): esbuild (tsx, Vitest) emits no `design:type` metadata. Every
-   `@ApiProperty` names its type, DI uses `@Inject(TOKEN)`; rule written in `api.md`. The CLI output from `tsx` and
-   from the tsc-built `dist` is byte-identical (`cmp` below).
+1. **Explicit types in DTOs; OpenAPI and `dev` from the tsc build.** The first OpenAPI run under `tsx` failed
+   (`A circular dependency has been detected (property key: "sha")`): tsx emits no decorator metadata. Every
+   `@ApiProperty` names its type and DI uses `@Inject(TOKEN)`. Review round 1 showed that parameter DTOs still need
+   metadata, so the CLI and the `dev` script now run `dist/` (see Review round 1).
 2. **`createDb` gained `onIdleError`** (not in the spec). The local prod-compose run showed the api crashing and
    restarting when Postgres stopped (`startedAt` changed, health `HTTP 000`): pg's pool emits an unhandled `error`
    event for a dead idle connection. Fixed with a listener; integration test with `pg_terminate_backend`; re-run below.
@@ -105,3 +105,17 @@ Extra: pool `error` listener commented out → `× survives a server-side termin
 ### Open questions / risks
 - `pnpm` keeps two peer-variant directories of `@nestjs/core` 12.6.1 (one resolved with class-validator peers);
   `pnpm why` reports one version and all tests pass. Watch for DI oddities in tests.
+
+### Review round 1 (fresh-context high-tier review, 4 findings)
+| # | Finding | Action |
+|---|---|---|
+| 1 | bug (latent): under tsx `@Body()`/`@Query()` DTOs vanish from the document and `pnpm dev` skips validation (Vitest does emit metadata, so tests passed) | fixed: `generate.sh` builds `@dt-mail/api...` and runs `dist/openapi-cli.js`; `dev` = `tsc --watch` + `node --watch dist/main.js`. Proof with a temporary probe controller: `requestBody` present from `dist` → `True`, from tsx → `False`. `dev` smoke: health `db: ok`, malformed JSON → `Malformed request`. `api.md` corrected |
+| 2 | risk: non-`ApiException` 4xx messages echoed the request (`Unexpected token … is not valid JSON` with a body fragment, `Cannot GET /api/v1/nope?…`) | fixed: fixed message per code; tests send `secretMarker` in a malformed body and in a query and assert it is absent. Break: original message restored → `× answers malformed JSON …`, `× is only under the /api/v1 prefix`, `Tests 2 failed \| 72 passed (74)` → restored → 74 passed |
+| 3 | risk: a timed-out health ping kept its pooled connection | fixed: server-side `statement_timeout` (api 10 s, default 30 s, migration CLI none) and TCP keepalive. A client `query_timeout` was tried first and did not free the connection (next query on it also timed out: `Error: Query read timeout`). Int test: `pg_sleep(5)` with 300 ms → `57014`, next query works. Break: timeout not set → `× cancels a slow statement …` after 5023 ms → restored → 30 passed |
+| 4 | nit: openapi-typescript banner despite `--silent` | its stderr is discarded |
+
+Integration fix after the first CI run: `vitest.int.config.ts` lacked the SSR `@dt-mail/source` conditions, so
+`@dt-mail/db` resolved to `dist/`, which the CI integration job does not build (`Failed to resolve entry for package
+"@dt-mail/db"`). Fixed; locally proven with every `dist/` moved away: `Tests 29 passed (29)`.
+After the review fixes: `pnpm test` 74 passed, `pnpm test:int` 30 passed, `pnpm api:check` current.
+

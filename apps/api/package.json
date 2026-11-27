@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "dev": "PGHOST=${PGHOST:-127.0.0.1} PGPORT=${PGPORT:-5432} PGUSER=${PGUSER:-dtmail} PGDATABASE=${PGDATABASE:-dtmail} PGPASSWORD=${PGPASSWORD:-${DT_LOCAL_PG_PASSWORD:-dtmail-local}} tsx watch --conditions=@dt-mail/source src/main.ts",
+    "dev": "PGHOST=${PGHOST:-127.0.0.1} PGPORT=${PGPORT:-5432} PGUSER=${PGUSER:-dtmail} PGDATABASE=${PGDATABASE:-dtmail} PGPASSWORD=${PGPASSWORD:-${DT_LOCAL_PG_PASSWORD:-dtmail-local}} sh -c 'tsc -p tsconfig.build.json --watch --preserveWatchOutput & node --watch dist/main.js'",
     "start": "node dist/main.js"
   },
   "dependencies": {

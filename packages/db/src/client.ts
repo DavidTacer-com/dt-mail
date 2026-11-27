@@ -10,6 +10,11 @@ export class DbConfigError extends Error {
 export interface CreateDbOptions {
   /** Pool size (default 5). */
   max?: number;
+  /**
+   * Server-side `statement_timeout` in ms (default 30 000; 0 = leave the server's setting, e.g. PGOPTIONS). The server
+   * cancels the statement and the pooled connection is free again, so slow queries cannot pin the whole pool.
+   */
+  statementTimeoutMs?: number;
   /** Environment to read the libpq variables from (default `process.env`). */
   env?: NodeJS.ProcessEnv;
   /**
@@ -47,6 +52,10 @@ export function createDb(options: CreateDbOptions = {}): Kysely<Database> {
     max: options.max ?? 5,
     connectionTimeoutMillis: 10_000,
   };
+  // TCP keepalive: a connection to a host that stopped answering is detected and dropped by the OS.
+  config.keepAlive = true;
+  const statementTimeout = options.statementTimeoutMs ?? 30_000;
+  if (statementTimeout > 0) config.statement_timeout = statementTimeout;
   if (env.PGUSER) config.user = env.PGUSER;
   if (env.PGPASSWORD !== undefined) config.password = env.PGPASSWORD;
   const pool = new pg.Pool(config);

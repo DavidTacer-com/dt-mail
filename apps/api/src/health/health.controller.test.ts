@@ -38,8 +38,8 @@ describe("GET /api/v1/health", () => {
     app = t.app;
     expect((await fetch(`${t.url}/health`)).status).toBe(404);
     // Unknown paths under the prefix get the API error format (outside it, Express answers).
-    const res = await fetch(`${t.url}/api/v1/nope`);
+    const res = await fetch(`${t.url}/api/v1/nope?q=secretMarker`);
     expect(res.status).toBe(404);
-    expect(await res.json()).toMatchObject({ error: { code: "not_found" } });
+    expect(await res.json()).toMatchObject({ error: { code: "not_found", message: "Not found" } });
   });
 });

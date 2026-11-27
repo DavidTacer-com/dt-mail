@@ -16,6 +16,16 @@ const BY_STATUS: Record<number, ErrorCode> = {
   503: "unavailable",
 };
 
+/** Fixed messages for errors Nest or Express raise: their own text can echo the request (body, path, query). */
+const FIXED_MESSAGE: Partial<Record<ErrorCode, string>> = {
+  validation_failed: "Malformed request",
+  unauthenticated: "Authentication required",
+  forbidden: "Forbidden",
+  not_found: "Not found",
+  conflict: "Conflict",
+  rate_limited: "Too many requests",
+};
+
 export interface ErrorBody {
   error: { code: ErrorCode; message: string; requestId: string; details?: ErrorDetail[] };
 }
@@ -31,7 +41,7 @@ export function toErrorBody(exception: unknown, requestId: string): { status: nu
     const status = exception.getStatus();
     const code = BY_STATUS[status] ?? "validation_failed";
     // The status always matches the code's canonical status, so clients see one pairing.
-    return { status: ERROR_CODES[code], body: { error: { code, message: exception.message, requestId } } };
+    return { status: ERROR_CODES[code], body: { error: { code, message: FIXED_MESSAGE[code] ?? "Request failed", requestId } } };
   }
   if (exception instanceof HttpException && exception.getStatus() === 503) {
     return { status: 503, body: { error: { code: "unavailable", message: "Service unavailable", requestId } } };

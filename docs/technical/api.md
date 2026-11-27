@@ -16,11 +16,12 @@ Planned.
 | `test-app.test-util.ts` | Test-only: the real app with the database faked (or real with `realDb`) |
 
 ## Rules for every endpoint
-1. A DTO class per body, query and response. **Explicit types everywhere**: `@ApiProperty({ type: String })`,
+1. A DTO class per body, query and response. **Explicit types in DTOs**: `@ApiProperty({ type: String })`,
    `type: () => Dto` for nested ones, `@Type(() => Number)` for query numbers, `@Inject(TOKEN)` in constructors.
-   Tests and `tsx` run through esbuild, which emits no decorator metadata, so nothing may rely on it (the built
-   image would otherwise behave differently from the tests). The CLI produces the same document from `tsx` and from
-   `dist` (checked in TASK-004b-1).
+   `@Body()` / `@Query()` parameter types still come from decorator metadata (`design:paramtypes`), which `tsc`
+   and Vitest emit but **`tsx` does not**: under tsx a body DTO disappears from the document and is not validated.
+   So the OpenAPI CLI and `pnpm --filter @dt-mail/api dev` run the tsc build (`dist/`), never tsx (found in the
+   TASK-004b-1 review; checked with a probe body DTO: `requestBody` present from `dist`, absent from tsx).
 2. Declare the success response (`@ApiOkResponse({ type })` etc.) and the errors with `@ApiErrors("not_found", …)`
    (`internal` is always added). `openapi.test.ts` fails for an operation without a 2xx response or the error schema.
 3. Throw `ApiException(code, message, details?)` for expected failures; anything else becomes `internal`.
@@ -50,7 +51,8 @@ Nested fields are joined with `.` (`inner.n`). Malformed JSON → `validation_fa
 | `internal` | 500 (also every other 5xx) — message always `Internal error` |
 | `unavailable` | 503 — message `Service unavailable` |
 
-The status always equals the code's status. Clients branch on `code` only; user-facing text comes from
+The status always equals the code's status. Errors raised by Nest or Express (malformed JSON, unknown route, …) get a
+fixed message per code (`Malformed request`, `Not found`, …): their own text can echo the body, path or query. Clients branch on `code` only; user-facing text comes from
 `packages/i18n` by code. A 5xx is logged as `{"msg":"request failed","requestId","method","route","status",
 "errorClass"}`: no body, headers, query values or error message. Paths outside `/api/v1` get Express's own 404.
 
@@ -59,8 +61,8 @@ The status always equals the code's status. Clients branch on `code` only; user-
 response header and in every error body.
 
 ## OpenAPI and the client
-- `pnpm api:generate` runs `apps/api/src/openapi-cli.ts` (Nest preview mode: no provider is instantiated, so no
-  database or network) and `openapi-typescript`; output `packages/api-client/openapi.json` (keys sorted) and
+- `pnpm api:generate` builds the api and its workspace dependencies, runs `apps/api/dist/openapi-cli.js` (Nest preview
+  mode: no provider is instantiated, so no database or network) and `openapi-typescript`; output `packages/api-client/openapi.json` (keys sorted) and
   `packages/api-client/src/schema.ts` (lint-ignored). `pnpm api:check` regenerates into a temp dir and compares.
 - Served at `GET /api/v1/openapi.json` (no auth, `no-store`). No Swagger UI.
 - Security schemes declared for TASK-007: cookie `dt_session` and bearer.
@@ -73,5 +75,6 @@ const { data, error } = await api.GET("/api/v1/health");
 ```
 
 ## Health
-`GET /api/v1/health`: `select 1` with a 2 s timeout. 200 `{ status: "ok", …, checks: { db: "ok" } }` or 503
+`GET /api/v1/health`: `select 1` with a 2 s timeout. The api's pool sets a server-side `statement_timeout` of 10 s
+and TCP keepalive, so stalled pings cannot pin all connections. 200 `{ status: "ok", …, checks: { db: "ok" } }` or 503
 `{ status: "degraded", …, checks: { db: "fail" } }` without error text. The deploy smoke check needs 200 and `ok`.

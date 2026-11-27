@@ -20,7 +20,8 @@ migration that adds or drops a column without updating `schema.ts` fails `pnpm t
 Only the libpq variables: `PGHOST`, `PGPORT` (default 5432), `PGUSER`, `PGPASSWORD`, `PGDATABASE`. An idle pooled
 connection that fails (server restart, `57P01`) goes to `onIdleError` (default: one JSON line with the error code);
 without it pg's pool would crash the process (found in TASK-004b-1; integration test). `sql` and `Kysely` are
-re-exported, so consumers use this package's Kysely. No URL (a random
+re-exported, so consumers use this package's Kysely. `statementTimeoutMs` (default 30 s, server-side, the
+connection stays usable; the api uses 10 s, the migration CLI 0 = PGOPTIONS) and TCP keepalive are set on every pool. No URL (a random
 password can contain `@`, `/`, `:`). `PGHOST` or `PGDATABASE` unset → `DbConfigError` before any connection. The CLI
 prints only migration names and outcomes, never connection settings (tested).
 

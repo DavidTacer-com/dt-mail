@@ -105,11 +105,13 @@ describe("validation and error responses over HTTP", () => {
     expect(zero.error.details).toEqual([{ field: "inner.n", issue: "min" }]);
   });
 
-  it("answers malformed JSON with validation_failed and a fresh request id", async () => {
-    const res = await fetch(`${url}/api/v1/probe`, { method: "POST", headers: { "content-type": "application/json" }, body: "{" });
+  it("answers malformed JSON with validation_failed, a fixed message and a fresh request id", async () => {
+    const res = await fetch(`${url}/api/v1/probe`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"secretMarker": [1,}' });
     expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: { code: string; requestId: string } };
-    expect(body.error.code).toBe("validation_failed");
+    const text = await res.text();
+    expect(text).not.toContain("secretMarker");
+    const body = JSON.parse(text) as { error: { code: string; message: string; requestId: string } };
+    expect(body.error).toMatchObject({ code: "validation_failed", message: "Malformed request" });
     expect(body.error.requestId).toBe(res.headers.get("x-request-id"));
   });
 });
