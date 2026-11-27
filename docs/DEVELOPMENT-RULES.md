@@ -275,6 +275,7 @@ and applied in one pass at the end of the phase.
 ### Release
 - [ ] CI green on the PR; merged; Deploy run for the merge SHA green; smoke check done.
 - [ ] Migrations backward compatible; rollback known.
+- [ ] dt-mail: `STACK_E2E_RESET=1 pnpm test:e2e:stack` green on the release candidate (ADR-023 beta, TASK-032).
 - [ ] `.dockerignore` excludes `**/node_modules`, build output and `**/.env*`.
 - [ ] Status labels flipped to "Live on <env>"; HANDOFF updated.
 
