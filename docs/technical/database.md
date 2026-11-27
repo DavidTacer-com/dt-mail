@@ -1,6 +1,6 @@
 # Database — `packages/db` (TASK-004, ADR-020)
 
-Status: **Built** (local and CI). Live on prod after the first release that contains TASK-004.
+Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46002728437: `dt-db: up 0001_baseline: Success`).
 
 ## Package layout (`@dt-mail/db`)
 | File | What |
