@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Database, type Kysely, type MailAddress } from "@dt-mail/db";
+import { recordMailChanges } from "../changes.js";
 import type { MailboxRef } from "../folders/store.js";
 import { isReplySubject, normalizeSubject } from "./subject.js";
 
@@ -72,12 +73,18 @@ export async function threadMessages(
         .orderBy("id")
         .limit(CHUNK)
         .execute();
-      const changed = new Set<string>(batch.length ? await threadChunk(trx, mailbox, batch, result, self) : []);
+      const chunk = batch.length ? await threadChunk(trx, mailbox, batch, result, self) : { threads: [], messages: [], removed: [] };
+      const changed = new Set<string>(chunk.threads);
       if (touched.length) {
         for (const id of await threadsOf(trx, mailbox, touched)) changed.add(id);
         touched = [];
       }
-      await refreshThreads(trx, mailbox, [...changed]);
+      const refreshed = await refreshThreads(trx, mailbox, [...changed]);
+      await recordMailChanges(trx, mailbox, {
+        messageUpserts: chunk.messages,
+        threadUpserts: refreshed.upserted,
+        threadDeletes: [...chunk.removed, ...refreshed.deleted],
+      });
       return batch.length < CHUNK;
     });
     if (done) return result;
@@ -98,14 +105,23 @@ interface ThreadState {
 
 const idsOf = (m: Unthreaded) => [...new Set([m.message_id_hdr, m.in_reply_to, ...m.references].filter((x): x is string => Boolean(x)))];
 
-/** Resolves and writes one chunk; returns the ids of the threads it touched. */
+interface ChunkResult {
+  /** Threads the chunk's messages went into (to refresh). */
+  threads: string[];
+  /** Messages whose thread changed: newly threaded, or moved by a merge. */
+  messages: string[];
+  /** Existing threads merged into another and deleted. */
+  removed: string[];
+}
+
+/** Resolves and writes one chunk. */
 async function threadChunk(
   trx: Kysely<Database>,
   mailbox: MailboxRef,
   batch: Unthreaded[],
   result: ThreadingResult,
   self: ReadonlySet<string>,
-): Promise<string[]> {
+): Promise<ChunkResult> {
   const day = 86_400_000;
   const window = SUBJECT_WINDOW_DAYS * day;
   const allIds = [...new Set(batch.flatMap(idsOf))];
@@ -239,9 +255,11 @@ async function threadChunk(
       .execute();
   }
   const mergedExisting = [...alias.keys()].filter((id) => !state.get(id)!.isNew);
+  const moved: string[] = [];
   for (const other of mergedExisting) {
     const into = resolve(other);
-    await trx.updateTable("messages").set({ thread_id: into }).where("thread_id", "=", other).execute();
+    const rows = await trx.updateTable("messages").set({ thread_id: into }).where("thread_id", "=", other).returning("id").execute();
+    for (const r of rows) moved.push(r.id);
     await trx.updateTable("thread_refs").set({ thread_id: into }).where("thread_id", "=", other).execute();
   }
   if (mergedExisting.length) await trx.deleteFrom("threads").where("id", "in", mergedExisting).execute();
@@ -268,17 +286,24 @@ async function threadChunk(
       .onConflict((oc) => oc.columns(["mailbox_id", "ref_id"]).doNothing())
       .execute();
   }
-  return [...new Set(pairs.map((p) => p[1]))];
+  return { threads: [...new Set(pairs.map((p) => p[1]))], messages: [...pairs.map((p) => p[0]), ...moved], removed: mergedExisting };
+}
+
+/** Threads whose list columns were recomputed, and threads deleted because no message was left. */
+export interface ThreadRefresh {
+  upserted: string[];
+  deleted: string[];
 }
 
 /**
  * Recomputes the list columns of the given threads from their messages and deletes threads left without messages.
- * Call with the thread lock held (`lockThreads`).
+ * Call with the thread lock held (`lockThreads`). The caller records the returned ids as change records
+ * (`recordMailChanges`, last in its transaction).
  */
-export async function refreshThreads(trx: Kysely<Database>, mailbox: MailboxRef, threadIds: readonly string[]): Promise<void> {
-  if (!threadIds.length) return;
+export async function refreshThreads(trx: Kysely<Database>, mailbox: MailboxRef, threadIds: readonly string[]): Promise<ThreadRefresh> {
+  if (!threadIds.length) return { upserted: [], deleted: [] };
   const ids = [...new Set(threadIds)];
-  await sql`
+  const updated = await sql<{ id: string }>`
     update threads t set
       message_count = agg.c,
       unread_count = agg.u,
@@ -303,9 +328,11 @@ export async function refreshThreads(trx: Kysely<Database>, mailbox: MailboxRef,
              min(received_at) as f, max(received_at) as l, bool_or(has_attachments) as att, bool_or(flagged) as fl
       from messages where thread_id = any(${ids}::uuid[]) group by thread_id
     ) agg
-    where t.id = agg.thread_id and t.mailbox_id = ${mailbox.mailboxId}`.execute(trx);
-  await sql`delete from threads t where t.id = any(${ids}::uuid[]) and t.mailbox_id = ${mailbox.mailboxId}
-    and not exists (select 1 from messages m where m.thread_id = t.id)`.execute(trx);
+    where t.id = agg.thread_id and t.mailbox_id = ${mailbox.mailboxId}
+    returning t.id`.execute(trx);
+  const deleted = await sql<{ id: string }>`delete from threads t where t.id = any(${ids}::uuid[]) and t.mailbox_id = ${mailbox.mailboxId}
+    and not exists (select 1 from messages m where m.thread_id = t.id) returning t.id`.execute(trx);
+  return { upserted: updated.rows.map((r) => r.id), deleted: deleted.rows.map((r) => r.id) };
 }
 
 /** Threads of the given messages (for callers that change messages and then refresh). One array parameter. */

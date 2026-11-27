@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { recordChange } from "./changes.js";
+import { recordChange, recordChanges } from "./changes.js";
 import { createDb } from "./client.js";
 import { createTestDatabase, pgCode, type TestDatabase } from "./db.test-util.js";
 import { deleteExpiredIdempotencyKeys } from "./idempotency.js";
@@ -76,6 +76,65 @@ describe("changes", () => {
       release();
       await first;
       expect(BigInt(await second)).toBeGreaterThan(BigInt(firstSeq));
+    } finally {
+      await other.destroy();
+    }
+  });
+});
+
+describe("recordChanges (bulk)", () => {
+  const rowsOf = (user: string) =>
+    t.db.selectFrom("changes").select(["entity", "entity_id", "op"]).where("user_id", "=", user).orderBy("seq").execute();
+
+  it("keeps input order, collapses repeats to the last op at its last position, several users in one call", async () => {
+    const [u1, u2] = [await newUser(), await newUser()];
+    const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+    await recordChanges(t.db, [
+      { tenantId: DEFAULT_TENANT_ID, userId: u1, entity: "thread", entityId: a, op: "upsert" },
+      { tenantId: DEFAULT_TENANT_ID, userId: u2, entity: "message", entityId: c, op: "upsert" },
+      { tenantId: DEFAULT_TENANT_ID, userId: u1, entity: "message", entityId: b, op: "upsert" },
+      { tenantId: DEFAULT_TENANT_ID, userId: u1, entity: "thread", entityId: a, op: "delete" },
+      // Same id, other entity: not a repeat.
+      { tenantId: DEFAULT_TENANT_ID, userId: u1, entity: "message", entityId: a, op: "upsert" },
+    ]);
+    expect(await rowsOf(u1)).toEqual([
+      { entity: "message", entity_id: b, op: "upsert" },
+      { entity: "thread", entity_id: a, op: "delete" },
+      { entity: "message", entity_id: a, op: "upsert" },
+    ]);
+    expect(await rowsOf(u2)).toEqual([{ entity: "message", entity_id: c, op: "upsert" }]);
+  });
+
+  it("empty input writes nothing; 5000 rows (more than one insert chunk) all land", async () => {
+    await recordChanges(t.db, []);
+    const user = await newUser();
+    const ids = Array.from({ length: 5000 }, () => randomUUID());
+    await recordChanges(t.db, ids.map((entityId) => ({ tenantId: DEFAULT_TENANT_ID, userId: user, entity: "message", entityId, op: "upsert" })));
+    expect((await rowsOf(user)).map((r) => r.entity_id)).toEqual(ids);
+  });
+
+  it("takes the per-user lock: a bulk writer waits for another open transaction of the same user", async () => {
+    const user = await newUser();
+    const other = createDb({ env: t.env, max: 1 });
+    try {
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      let recorded!: () => void;
+      const firstRecorded = new Promise<void>((r) => (recorded = r));
+      const first = t.db.transaction().execute(async (trx) => {
+        await recordChange(trx, change(user));
+        recorded();
+        await held;
+      });
+      await firstRecorded;
+      let done = false;
+      const second = recordChanges(other, [change(user), change(user)]).then(() => (done = true));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(done).toBe(false);
+      release();
+      await first;
+      await second;
+      expect(await rowsOf(user)).toHaveLength(3);
     } finally {
       await other.destroy();
     }

@@ -1,6 +1,6 @@
 # Sync engine — `apps/worker`
 
-Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync, TASK-010 bodies, TASK-011 threading). Not yet wired into the running worker: there is no mailbox source in
+Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync, TASK-010 bodies, TASK-011 threading, TASK-031-2 change records). Not yet wired into the running worker: there is no mailbox source in
 prod until the account tables of stream A exist (TASK-007); scheduling, the mailbox lock and IDLE come in TASK-012.
 Design: `docs/02-ARCHITECTURE.md` §4.
 
@@ -23,6 +23,7 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/bodies/corpus.test-util.ts` | Test-only regression corpus of awkward MIME |
 | `src/threads/subject.ts` | `normalizeSubject(subject)` |
 | `src/threads/assign.ts` | `threadMessages(db, mailbox, { touched? })`, `refreshThreads`, `threadsOf`, `lockThreads` |
+| `src/changes.ts` | `recordMailChanges(trx, mailbox, { messageUpserts, …, labelDeletes })`: change records for the mailbox's user (TASK-031-2) |
 | `src/sync.test-util.ts` | Test-only: `freshUser(prefix)` (a new empty Dovecot user), `testAccount(user)` |
 
 ## Mailbox source
@@ -95,8 +96,7 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   OpenPGP signatures do not count. No
   attachment or body content is fetched (bodies: TASK-010).
 - Messages that lose their last location (folder purged by discovery, UIDVALIDITY reset) are deleted with it.
-- Not yet: change records for `GET /sync` (need `mailboxes` → user, stream A), threads (TASK-011), new mail, flag
-  changes and expunges after the initial pass (TASK-012).
+- Not yet: new mail, flag changes and expunges after the initial pass (TASK-012). Change records: §Change records.
 - Measured locally: 10 000 INBOX messages in 20 batches, both runs of the resume test together ≈ 3 s.
 
 ## Bodies (TASK-010, ADR-011, ADR-025)
@@ -165,15 +165,33 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
 - Known limits: a reply-prefixed subject can still chain a long run of replies without headers into one thread (the
   window is measured from the thread's span); the database does not enforce that a message and its thread belong to
   the same mailbox (all writers scope by mailbox; a composite FK can be added later).
-- Not yet: change records for `GET /sync` — see "Next for stream B".
+- Change records: see §Change records.
 
-## Next for stream B (open items, as of TASK-011)
-- **Change records** (`recordChange`, `packages/db/src/changes.ts`): not written by the worker yet. `mailboxes.user_id`
-  exists since TASK-007-1. To do (TASK-031): `thread` upsert/delete from `refreshThreads`, `message` upsert/delete for
-  new/changed/removed messages, `label` for folder add/rename/remove; inside the same transactions, user ids in
-  ascending order (`recordChange` takes a per-user lock: thread lock → per-user lock).
-- **TASK-031-1 (read endpoints for stream C)**: built — `GET /api/v1/threads`, `GET /api/v1/threads/:id`,
-  `GET /api/v1/messages/:id/body` (`api.md` §Threads and messages). Change records follow in TASK-031-2.
+## Change records (TASK-031-2)
+Every change a client can see becomes a record for `GET /api/v1/sync` (`changes`, ADR-013), written by
+`recordMailChanges` → `recordChanges` (`@dt-mail/db`) for the mailbox's user, as the **last** statement of the
+transaction that changes the data: the per-user change lock is last in the lock order (envelope mailbox lock → folder
+lock → thread lock → rows → change lock), so it is never held while waiting for a row. `detachFolders` and
+`refreshThreads` only return what changed; their callers record it. A message is visible only with its thread, so an
+unthreaded message (right after its first store, or when threading failed) never gets a record: threading records it.
+
+| Writer | Records |
+|---|---|
+| `threadMessages` | `message` upsert for newly threaded messages and messages moved by a merge; `thread` upsert for every refreshed thread, delete for merged and emptied threads |
+| `storeEnvelopeBatch` | `message` upsert for threaded messages whose location was added or changed or whose derived flags changed (a location stored again unchanged is not rewritten: the upsert's `where … is distinct from excluded`); their threads are refreshed in the same transaction and upserted. New messages are recorded when threading gives them a thread |
+| `storeBody`, `markBodyFailed`, `markBodyRetry` | `message` upsert (snippet, `bodyState`) and the refreshed thread; only a pending → failed change counts as a failure; a retry that stays pending records nothing |
+| `detachFolders` (UIDVALIDITY reset in `beginFolderPass`, purge in `saveFolders`) | `message` delete for threaded messages left without a location, upsert for threaded ones that keep one; `thread` upsert/delete from the refresh |
+| `saveFolders` | `label` upsert for added, changed and newly missing folders, delete for purged ones; `thread` upsert for threads in folders that went missing or came back (thread `folderIds` skip missing folders) |
+
+A run that changes nothing records nothing, also a batch stored again after a crash (tested). An initial sync records
+every folder, thread and message once, plus a thread upsert per batch and threading pass that touches it (clients
+replay them once); a message in several folders adds a record per further folder. Within one transaction an
+entity's repeats collapse to its last op (`recordChanges`), deletes after upserts.
+
+## Next for stream B (open items, as of TASK-031-2)
+- **TASK-031** (read endpoints, change records): built — `GET /api/v1/threads`, `GET /api/v1/threads/:id`,
+  `GET /api/v1/messages/:id/body` (TASK-031-1, `api.md` §Threads and messages); change records above (TASK-031-2).
+  Follow-up TASK-031-3: `messages.draft_id` from the `X-DT-Draft-Id` header (for TASK-018's drafts).
 - **TASK-012**: scheduling (BullMQ), mailbox owner lock, IDLE, CONDSTORE/QRESYNC, flag changes and expunges after the
   initial pass, lazy body fetch requested by the API; batch BODYSTRUCTURE fetches (TASK-010 review note).
 - **TASK-013**: write-back queue, plus the action endpoints `POST /threads/actions` and `POST /messages/actions`
@@ -211,7 +229,9 @@ user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17;
   mailbox, cross-folder de-duplication, 10 000-message resume after a simulated crash, the same batch twice, two
   concurrent runs, UIDVALIDITY reset, purge with orphan cleanup), `bodies/sync.int.test.ts` (14-message regression
   corpus, fixture mailbox, 90-day rule, vanished message, lazy fetch by id), `threads/assign.int.test.ts` (arrival
-  orders, merge, subject fallback, mailbox isolation, aggregates, concurrency, the fixture conversation end to end). The 10k mailbox is loaded with `bulkImportInbox`
+  orders, merge, subject fallback, mailbox isolation, aggregates, concurrency, the fixture conversation end to end),
+  `changes.int.test.ts` (records of an initial sync, a no-op run, a flag-changing batch and the same batch again, bodies,
+  failures and retries, unthreaded messages, UIDVALIDITY reset, merge, folders missing and purged). The 10k mailbox is loaded with `bulkImportInbox`
   (`packages/test-mail`, `doveadm import` in the container) in about a second. Each test uses a fresh Dovecot user
   (static passdb: any user on `dt-mail.test` logs in with the shared test password), so tests never see each other's
   folders and do not depend on `pnpm env:seed`. A server without SPECIAL-USE is simulated by deleting the capability
