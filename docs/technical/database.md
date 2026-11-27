@@ -176,6 +176,13 @@ Default tenant (inserted by the migration): id `00000000-0000-4000-8000-00000000
 - `mail_jobs`: generic IMAP write-back jobs (`sync-engine.md` §Mail jobs). Rows are inserted with `enqueueMailJob`
   in the transaction of the data change.
 
+## Table `outbox` (`0015_outbox`, TASK-019)
+Send requests: user, mailbox (cascade), draft (no cascade: the send history and the rate limit outlive drafts, which are
+soft-deleted), `recipients` (to + cc + bcc, for the recipient limit), `state` (`scheduled` → `sending` → `sent` / `failed`, or `cancelled`),
+`send_at` (end of the undo window), `message_id` and `smtp_accepted_at` (set by the worker; a retry after an accepted
+submission never submits again), `sent_at`, `last_error_code`. Unique: one `scheduled`/`sending` row per draft. Index
+`(user_id, created_at)` for the send rate limit.
+
 ## Tests
 - Unit (`pnpm test`): `createDb` config errors, registry names unique and sorted, CLI argument parsing.
 - Migration tests read the migration names from the registry (`Object.keys(migrations)`), so a new migration needs

@@ -408,6 +408,26 @@ export interface MailJobsTable {
   updated_at: Timestamp;
 }
 
+export type OutboxState = "scheduled" | "sending" | "sent" | "failed" | "cancelled";
+
+/** Send requests (TASK-019); the draft is frozen while one is scheduled or sending. */
+export interface OutboxTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  mailbox_id: string;
+  draft_id: string;
+  state: Generated<OutboxState>;
+  send_at: ColumnType<Date, Date | string, Date | string>;
+  message_id: string | null;
+  smtp_accepted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  sent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  last_error_code: string | null;
+  recipients: number;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
 export interface Database {
   tenants: TenantsTable;
   users: UsersTable;
@@ -431,6 +451,7 @@ export interface Database {
   uploads: UploadsTable;
   drafts: DraftsTable;
   mail_jobs: MailJobsTable;
+  outbox: OutboxTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -642,6 +663,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
   ],
   mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
+  outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at"],
 };
 
 /** Fixed id of the `mail.datavallis.com` profile inserted by `0007_mail_servers`. */
