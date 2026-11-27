@@ -93,6 +93,26 @@ http://localhost:3001/api/v1/auth/sign-in`, then `curl -b jar http://localhost:3
 `__Host-` cookie to `localhost` over http). Stop the worker with Ctrl-C (leases are released); a killed worker's
 mailboxes are taken over by the next worker after 60 s.
 
+## Stack E2E (TASK-032)
+`pnpm test:e2e:stack` runs the beta flows in a real browser against the whole local stack (`infra/local/stack-e2e.sh`):
+`pnpm env:reset` (**wipes the local database and test mailboxes**: a reseed gives the fixture mail new UIDs, and a cache
+left from an earlier run would let the browser act on messages the sync is still replacing), `env:up`, `env:seed`,
+`db:migrate`, `env:profile`, `pnpm build` (skip with `STACK_SKIP_BUILD=1` when dist is current), then
+`apps/web/playwright.stack.config.ts`. Playwright starts the built api (:3001), the worker, the standalone web server
+(:3100) and `apps/web/e2e-stack/proxy.mjs` (:3200), which gives them one origin like Caddy in prod (`/api/*` → api).
+The browser uses `http://localhost:3200`: the api picks the tenant by host, and Chromium keeps the `Secure`
+`__Host-dt_session` cookie on `http://localhost`. Ports 3001, 3100, 3200 must be free. Extra arguments go to Playwright
+(`pnpm test:e2e:stack -g reply`).
+Flows (`apps/web/e2e-stack/beta.spec.ts`, Chromium desktop, one worker): sign in as alice, the seeded threads listed;
+an HTML message appended by a second IMAP client arrives live, opens sandboxed with remote images blocked and its script
+inert; star and mark unread reach Dovecot (read back by a second client) and are put back; a reply is sent, Mailpit
+receives it with `In-Reply-To`, the Sent copy appears; a send undone in the window never reaches Mailpit and the draft
+reopens. Moves (archive) follow when the api supports them (TASK-013-2).
+Measured 2026-11-27 in a cloud session: 5 tests in about 60 s, about 77 s with the stack set-up (without the build).
+Not in CI: it needs the full build and every service for a minute of browser time on top of the `e2e` job, and it
+exercises the worker's timing (IDLE, lease, job ticks); run it before each release (release PR checklist) and after
+changes to sync, send or sign-in.
+
 ## Known differences from `mail.datavallis.com`
 
 - Not yet compared: the production server's post-login capabilities and connection limit are an open item in

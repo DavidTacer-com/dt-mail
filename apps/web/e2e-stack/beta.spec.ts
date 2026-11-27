@@ -1,0 +1,187 @@
+import { expect, test as base, type Page } from "@playwright/test";
+import { connectImap, mailEnv } from "@dt-mail/test-mail";
+
+/**
+ * Beta flows against the real local stack (TASK-032): the browser talks to the built api through the one-origin proxy,
+ * the worker syncs the local Dovecot and sends through its submission port into Mailpit. Synthetic fixture mail only.
+ * Each run uses its own subjects, so runs do not depend on each other's leftovers.
+ */
+const ALICE = "alice@dt-mail.test";
+const BOB = "bob@dt-mail.test";
+const run = Date.now().toString(36);
+
+// Every test fails on a page error or a console error (failed requests the tests provoke are logged as resources).
+const test = base.extend<{ errors: string[] }>({
+  errors: [
+    async ({ page }, use) => {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(String(e)));
+      page.on("console", (m) => m.type() === "error" && !/Failed to load resource|Blocked script execution in 'about:srcdoc'/.test(m.text()) && errors.push(m.text()));
+      await use(errors);
+      expect(errors).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+async function signIn(page: Page) {
+  await page.goto("/mail/inbox");
+  await page.waitForURL(/\/sign-in/);
+  await page.getByLabel("E-naslov").fill(ALICE);
+  await page.getByLabel("Geslo").fill(mailEnv.password);
+  await page.getByRole("button", { name: "Prijavi se" }).click();
+  await page.waitForURL(/\/mail\/inbox/);
+}
+
+/** The toast regions (the composer has its own small status line). */
+const toast = (page: Page) => page.locator('[role="status"][aria-live], [role="alert"]').filter({ hasText: /\S/ });
+const list = (page: Page) => page.getByRole("list", { name: "Prejeto" });
+
+/** The list after the worker synced (it takes the mailbox within ~20 s of the first sign-in): reload until it shows. */
+async function waitForThread(page: Page, subject: string, timeout = 60_000) {
+  await expect(async () => {
+    await page.reload();
+    await expect(list(page).getByRole("link").filter({ hasText: subject }).first()).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout });
+}
+
+/** System flags of the newest message with this subject in an IMAP folder, read by a second client. */
+async function imapFlags(user: string, folder: string, subject: string): Promise<string[] | null> {
+  const client = await connectImap(user);
+  try {
+    const lock = await client.getMailboxLock(folder);
+    try {
+      const uids = (await client.search({ subject }, { uid: true })) || [];
+      const uid = uids.at(-1);
+      if (!uid) return null;
+      const msg = await client.fetchOne(String(uid), { flags: true }, { uid: true });
+      // System flags only: Dovecot adds keywords of its own ($HasNoAttachment).
+      return msg ? [...(msg.flags ?? [])].filter((f) => f.startsWith("\\")).sort() : null;
+    } finally {
+      lock.release();
+    }
+  } finally {
+    await client.logout();
+  }
+}
+
+async function appendToInbox(user: string, raw: string) {
+  const client = await connectImap(user);
+  try {
+    await client.append("INBOX", raw, []);
+  } finally {
+    await client.logout();
+  }
+}
+
+/** Messages Mailpit captured with this subject (the SMTP submission of the worker ends there). */
+async function mailpit(subject: string): Promise<{ ID: string; Subject: string; To: { Address: string }[] }[]> {
+  const res = await fetch(`${mailEnv.mailpitUrl}/api/v1/search?query=${encodeURIComponent(`subject:"${subject}"`)}`);
+  const body = (await res.json()) as { messages?: { ID: string; Subject: string; To: { Address: string }[] }[] };
+  return body.messages ?? [];
+}
+
+test("sign in, the inbox shows the seeded threads", async ({ page }) => {
+  await signIn(page);
+  await waitForThread(page, "Room booking for Thursday");
+  for (const s of ["Welcome to the test mailbox", "Weekly notes", "Order list", "Čestitke ob šestici"])
+    await expect(list(page).getByRole("link").filter({ hasText: s }).first()).toBeVisible();
+});
+
+test("a new HTML message arrives live; it opens sandboxed with remote images blocked", async ({ page }) => {
+  await signIn(page);
+  await waitForThread(page, "Room booking for Thursday");
+  const subject = `Remote image ${run}`;
+  // A second client delivers a message with a remote image; IDLE brings it into the list.
+  await appendToInbox(
+    ALICE,
+    [
+      `From: Bob <${BOB}>`,
+      `To: ${ALICE}`,
+      `Subject: ${subject}`,
+      `Message-ID: <remote-${run}@dt-mail.test>`,
+      `Date: ${new Date().toUTCString()}`,
+      "MIME-Version: 1.0",
+      'Content-Type: text/html; charset="utf-8"',
+      "",
+      `<p>Hello <b>Alice</b></p><img src="https://images.example.com/track-${run}.png" alt="tracker"><script>window.parent.hacked=1</script>`,
+    ].join("\r\n"),
+  );
+  await waitForThread(page, subject);
+  await list(page).getByRole("link").filter({ hasText: subject }).first().click();
+  const reader = page.getByRole("region", { name: "Pogovor" });
+  await expect(reader.getByRole("heading", { level: 2 })).toHaveText(subject);
+  const frame = reader.locator("iframe");
+  await expect(frame).toHaveAttribute("sandbox", "allow-same-origin allow-popups allow-popups-to-escape-sandbox");
+  await expect(frame.contentFrame().getByText("Hello")).toBeVisible();
+  await expect(reader.getByText("Zunanje slike so skrite")).toBeVisible();
+  // Blocked: the remote image is not in the frame's document at all.
+  expect(await frame.contentFrame().locator('img[src*="images.example.com"]').count()).toBe(0);
+  expect(await page.evaluate(() => (window as unknown as { hacked?: number }).hacked)).toBeUndefined();
+});
+
+test("star and mark unread show on the IMAP server through a second client", async ({ page }) => {
+  await signIn(page);
+  await waitForThread(page, "Order list");
+  const row = list(page).getByRole("listitem").filter({ hasText: "Welcome to the test mailbox" }).first();
+  await row.getByRole("checkbox").check();
+  await page.getByRole("toolbar").getByRole("button", { name: "Dodaj zvezdico" }).click();
+  await expect(toast(page)).toContainText("Zvezdica dodana.");
+  await expect.poll(() => imapFlags(ALICE, "INBOX", "Welcome to the test mailbox"), { timeout: 60_000 }).toContain("\\Flagged");
+
+  await row.getByRole("checkbox").check();
+  await page.getByRole("toolbar").getByRole("button", { name: "Označi kot neprebrano" }).click();
+  await expect.poll(async () => ((await imapFlags(ALICE, "INBOX", "Welcome to the test mailbox")) ?? []).includes("\\Seen"), { timeout: 60_000 }).toBe(false);
+
+  // Put the fixture back (the next steps and runs expect it read and unstarred).
+  await row.getByRole("checkbox").check();
+  await page.getByRole("toolbar").getByRole("button", { name: "Označi kot prebrano" }).click();
+  await row.getByRole("checkbox").check();
+  await page.getByRole("toolbar").getByRole("button", { name: "Odstrani zvezdico" }).click();
+  await expect.poll(() => imapFlags(ALICE, "INBOX", "Welcome to the test mailbox"), { timeout: 60_000 }).toEqual(["\\Seen"]);
+});
+
+test("reply: Mailpit receives it, threaded, and the Sent copy appears", async ({ page }) => {
+  await signIn(page);
+  await waitForThread(page, "Room booking for Thursday");
+  await list(page).getByRole("link").filter({ hasText: "Room booking for Thursday" }).first().click();
+  const reader = page.getByRole("region", { name: "Pogovor" });
+  await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
+  const reply = reader.getByRole("region").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
+  const subject = `Re: Room booking for Thursday ${run}`;
+  await reply.getByRole("textbox", { name: "Zadeva" }).fill(subject);
+  await reply.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
+  await page.keyboard.type("Thursday works for me.");
+  await reply.getByRole("button", { name: "Pošlji" }).click();
+  await expect(toast(page)).toContainText("Sporočilo bo poslano.");
+  await expect(toast(page)).toContainText("Sporočilo je poslano.", { timeout: 60_000 });
+
+  const [captured] = await mailpit(subject);
+  expect(captured?.To.map((t) => t.Address)).toEqual([BOB]);
+  const raw = await (await fetch(`${mailEnv.mailpitUrl}/api/v1/message/${captured!.ID}/raw`)).text();
+  expect(raw).toMatch(/^In-Reply-To: <thread-3\.alice@dt-mail\.test>/m);
+  expect(raw).toContain("Thursday works for me.");
+  await expect.poll(() => imapFlags(ALICE, "Sent", subject), { timeout: 60_000 }).toContain("\\Seen");
+});
+
+test("a send undone within the window never reaches Mailpit; the draft opens again", async ({ page }) => {
+  await signIn(page);
+  await waitForThread(page, "Order list");
+  await page.getByRole("button", { name: "Novo sporočilo" }).click();
+  const c = page.getByRole("dialog").last();
+  const subject = `Undo me ${run}`;
+  await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("textbox", { name: "Zadeva" }).fill(subject);
+  await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
+  await page.keyboard.type("This must not go out.");
+  await c.getByRole("button", { name: "Pošlji" }).click();
+  await page.getByRole("button", { name: "Razveljavi pošiljanje" }).click();
+  await expect(toast(page)).toContainText("Pošiljanje je preklicano.");
+  await expect(page.getByRole("dialog").last().getByRole("textbox", { name: "Zadeva" })).toHaveValue(subject);
+  // Well past the 10 s window and the worker's job tick: still nothing captured.
+  await page.waitForTimeout(15_000);
+  expect(await mailpit(subject)).toEqual([]);
+  // Clean up: discard the draft.
+  await page.getByRole("dialog").last().getByRole("button", { name: "Zavrzi osnutek" }).click();
+  await expect(toast(page)).toContainText("Osnutek je zavržen.");
+});
