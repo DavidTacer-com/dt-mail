@@ -16,6 +16,9 @@
     "@dt-mail/core": "workspace:*",
     "@dt-mail/db": "workspace:*",
     "@dt-mail/mail-html": "workspace:*",
+    "@dt-mail/mail-servers": "workspace:*",
+    "@dt-mail/mime": "workspace:*",
+    "@dt-mail/vault": "workspace:*",
     "imapflow": "^2.12.2",
     "mailparser": "^3.15.0"
   },

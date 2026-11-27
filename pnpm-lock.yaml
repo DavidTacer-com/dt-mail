@@ -154,6 +154,15 @@ importers:
       '@dt-mail/mail-html':
         specifier: workspace:*
         version: link:../../packages/mail-html
+      '@dt-mail/mail-servers':
+        specifier: workspace:*
+        version: link:../../packages/mail-servers
+      '@dt-mail/mime':
+        specifier: workspace:*
+        version: link:../../packages/mime
+      '@dt-mail/vault':
+        specifier: workspace:*
+        version: link:../../packages/vault
       imapflow:
         specifier: ^2.12.2
         version: 2.12.2
@@ -223,6 +232,22 @@ importers:
       '@types/nodemailer':
         specifier: ^8.0.2
         version: 8.0.2
+
+  packages/mime:
+    dependencies:
+      nodemailer:
+        specifier: ^10.6.1
+        version: 10.6.1
+    devDependencies:
+      '@types/mailparser':
+        specifier: ^3.9.0
+        version: 3.9.0
+      '@types/nodemailer':
+        specifier: ^8.0.2
+        version: 8.0.2
+      mailparser:
+        specifier: ^3.15.0
+        version: 3.15.0
 
   packages/test-mail:
     dependencies:
