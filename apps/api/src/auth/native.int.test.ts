@@ -1,6 +1,7 @@
 import { DEFAULT_TENANT_ID, sql } from "@dt-mail/db";
 import { FIXTURE_DOMAIN, mailEnv } from "@dt-mail/test-mail";
 import { randomBytes } from "node:crypto";
+import { request } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createIntApp, type IntApp } from "../int.test-util.js";
 
@@ -24,7 +25,8 @@ let n = 0;
 const address = (p: string) => `${p}-${randomBytes(4).toString("hex")}@${FIXTURE_DOMAIN}`;
 type Json = Record<string, unknown> & { error?: { code: string } };
 
-async function call(method: string, path: string, opts: { body?: unknown; bearer?: string; cookie?: string; csrf?: string } = {}) {
+async function call(method: string, path: string, opts: { body?: unknown; bearer?: string; cookie?: string; csrf?: string; host?: string } = {}) {
+  if (opts.host) return callHost(method, path, opts);
   const headers: Record<string, string> = { "X-Forwarded-For": `10.8.0.${++n % 250}` };
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   if (opts.bearer) headers.Authorization = `Bearer ${opts.bearer}`;
@@ -33,6 +35,21 @@ async function call(method: string, path: string, opts: { body?: unknown; bearer
   const res = await fetch(`${t.url}/api/v1/${path}`, { method, headers, ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}) });
   const text = await res.text();
   return { status: res.status, cookie: res.headers.get("set-cookie"), body: (text ? JSON.parse(text) : {}) as Json };
+}
+/** node:http so the Host header can be set (fetch ignores it). */
+function callHost(method: string, path: string, opts: { body?: unknown; bearer?: string; host?: string }): Promise<{ status: number; cookie: string | null; body: Json }> {
+  return new Promise((resolve, reject) => {
+    const headers: Record<string, string> = { Host: opts.host! };
+    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    if (opts.bearer) headers.Authorization = `Bearer ${opts.bearer}`;
+    const req = request(`${t.url}/api/v1/${path}`, { method, headers }, (res) => {
+      let text = "";
+      res.on("data", (c) => (text += c));
+      res.on("end", () => resolve({ status: res.statusCode!, cookie: null, body: (text ? JSON.parse(text) : {}) as Json }));
+    });
+    req.on("error", reject);
+    req.end(opts.body !== undefined ? JSON.stringify(opts.body) : undefined);
+  });
 }
 const nativeSignIn = (email: string, platform = "ios", password = mailEnv.password) => call("POST", "auth/token", { body: { email, password, platform, deviceName: "Test phone" } });
 const webSignIn = async (email: string) => {
@@ -79,7 +96,8 @@ describe("native tokens (ADR-013)", () => {
     expect((await call("GET", "me", { bearer: String(second.body.accessToken) })).status).toBe(200);
     // The first access token stays valid until it expires (rotation does not revoke it).
     expect((await call("GET", "me", { bearer: String(first.body.accessToken) })).status).toBe(200);
-    // Reuse of the spent refresh token: 401, and every token of the device dies.
+    // Reuse of the spent refresh token after the grace window: 401, and every token of the device dies.
+    await sql`update sessions set revoked_at = now() - interval '1 minute' where kind = 'refresh' and revoked_at is not null and device_id = ${String(first.body.deviceId)}`.execute(t.t.db);
     expect((await call("POST", "auth/refresh", { body: { refreshToken: String(first.body.refreshToken) } })).status).toBe(401);
     expect((await call("GET", "me", { bearer: String(second.body.accessToken) })).status).toBe(401);
     expect((await call("POST", "auth/refresh", { body: { refreshToken: String(second.body.refreshToken) } })).status).toBe(401);
@@ -87,6 +105,74 @@ describe("native tokens (ADR-013)", () => {
     expect(device.revoked_at).not.toBeNull();
     const audit = await t.t.db.selectFrom("audit_log").select("action").where("target", "=", `device:${String(first.body.deviceId)}`).execute();
     expect(audit.map((a) => a.action)).toEqual(["device.revoked_reuse"]);
+  });
+
+  it("two refreshes at once with one token (a retry after a lost response): one pair, the device lives", async () => {
+    for (let i = 0; i < 3; i++) {
+      const r = await nativeSignIn(address(`race${i}`));
+      const both = await Promise.all([0, 1].map(() => call("POST", "auth/refresh", { body: { refreshToken: String(r.body.refreshToken) } })));
+      expect(both.map((x) => x.status).sort()).toEqual([200, 401]);
+      const winner = both.find((x) => x.status === 200)!;
+      expect((await call("GET", "me", { bearer: String(winner.body.accessToken) })).status).toBe(200);
+      expect((await call("POST", "auth/refresh", { body: { refreshToken: String(winner.body.refreshToken) } })).status).toBe(200);
+    }
+  });
+
+  it("within the grace window, reuse after the replacement was itself used is theft: device revoked", async () => {
+    const r = await nativeSignIn(address("graceuse"));
+    const second = await call("POST", "auth/refresh", { body: { refreshToken: String(r.body.refreshToken) } });
+    const third = await call("POST", "auth/refresh", { body: { refreshToken: String(second.body.refreshToken) } });
+    expect(third.status).toBe(200);
+    expect((await call("POST", "auth/refresh", { body: { refreshToken: String(r.body.refreshToken) } })).status).toBe(401);
+    expect((await call("GET", "me", { bearer: String(third.body.accessToken) })).status).toBe(401);
+  });
+
+  it("a refresh racing a sign-out of the same device: no error, and the device ends revoked", async () => {
+    for (let i = 0; i < 3; i++) {
+      const r = await nativeSignIn(address(`out${i}`));
+      const [refreshed, out] = await Promise.all([
+        call("POST", "auth/refresh", { body: { refreshToken: String(r.body.refreshToken) } }),
+        call("POST", "auth/sign-out", { bearer: String(r.body.accessToken) }),
+      ]);
+      expect([200, 401]).toContain(refreshed.status);
+      expect([204, 401]).toContain(out.status);
+      if (refreshed.status === 200) expect((await call("GET", "me", { bearer: String(refreshed.body.accessToken) })).status).toBe(out.status === 204 ? 401 : 200);
+      if (out.status === 204) {
+        const device = await t.t.db.selectFrom("devices").select("revoked_at").where("id", "=", String(r.body.deviceId)).executeTakeFirstOrThrow();
+        expect(device.revoked_at).not.toBeNull();
+      }
+    }
+  });
+
+  it("bearer and refresh tokens are bound to the tenant's host and to an active user", async () => {
+    await t.t.db.insertInto("tenants").values({ name: "Other", slug: `o-${randomBytes(3).toString("hex")}`, primary_domain: `mail.${randomBytes(3).toString("hex")}.example` }).execute();
+    const other = await t.t.db.selectFrom("tenants").select("primary_domain").where("is_default", "=", false).orderBy("created_at", "desc").executeTakeFirstOrThrow();
+    const r = await nativeSignIn(address("host"));
+    expect((await call("GET", "me", { bearer: String(r.body.accessToken), host: other.primary_domain! })).status).toBe(401);
+    expect((await call("POST", "auth/refresh", { body: { refreshToken: String(r.body.refreshToken) }, host: other.primary_domain! })).status).toBe(401);
+    expect((await call("GET", "me", { bearer: String(r.body.accessToken) })).status).toBe(200);
+    await t.t.db.updateTable("users").set({ status: "suspended" }).where("id", "=", String(r.body.userId)).execute();
+    expect((await call("GET", "me", { bearer: String(r.body.accessToken) })).status).toBe(401);
+    expect((await call("POST", "auth/refresh", { body: { refreshToken: String(r.body.refreshToken) } })).status).toBe(401);
+  });
+
+  it("a garbage bearer next to a valid cookie and CSRF token does not fall back to the cookie on a mutation", async () => {
+    const web = await webSignIn(address("garbage"));
+    const res = await fetch(`${t.url}/api/v1/auth/sign-out`, {
+      method: "POST",
+      headers: { Authorization: "Bearer garbage", Cookie: `__Host-dt_session=${web.token}`, "X-CSRF-Token": String(web.body.csrfToken) },
+    });
+    expect(res.status).toBe(401);
+    expect((await call("GET", "me", { cookie: web.token })).status).toBe(200);
+  });
+
+  it("native tokens are stored with their kind as hash domain (no cookie lookup can match them)", async () => {
+    const r = await nativeSignIn(address("hash"));
+    const { createHash } = await import("node:crypto");
+    const plain = createHash("sha256").update(String(r.body.accessToken)).digest();
+    expect(await t.t.db.selectFrom("sessions").select("id").where("token_hash", "=", plain).execute()).toEqual([]);
+    const rows = await t.t.db.selectFrom("sessions").select(["kind", "max_expires_at"]).where("device_id", "=", String(r.body.deviceId)).execute();
+    expect(rows.every((x) => x.max_expires_at !== null)).toBe(true);
   });
 
   it("expired access and refresh tokens are refused; a malformed refresh body is 400", async () => {

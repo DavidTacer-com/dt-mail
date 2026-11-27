@@ -20,6 +20,16 @@ export const newToken = (): string => randomBytes(32).toString("base64url");
 export const tokenHash = (token: string): Buffer => createHash("sha256").update(token, "utf8").digest();
 
 /**
+ * Native tokens are hashed with their kind as domain: an access or refresh token never matches a cookie row, and
+ * code that predates `sessions.kind` (a rollback to an older release) cannot accept one as a cookie.
+ */
+export const nativeTokenHash = (kind: "access" | "refresh", token: string): Buffer =>
+  createHash("sha256").update(`dt-mail/${kind}/v1|${token}`, "utf8").digest();
+
+/** How long a refresh token that was just rotated may be presented again without counting as theft (lost response). */
+export const REFRESH_GRACE_MS = 30_000;
+
+/**
  * CSRF token of a cookie session, derived from the session token (no storage): a page on another origin cannot
  * read the cookie, so it cannot compute or read this value.
  */

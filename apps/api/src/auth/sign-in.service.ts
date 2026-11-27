@@ -6,7 +6,7 @@ import { ApiException } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
 import { IMAP_LOGIN, type ImapLogin } from "./imap-login.js";
 import { ipKey, SignInRateLimit } from "./rate-limit.js";
-import { ACCESS_TTL_MS, newToken, REFRESH_IDLE_MS, SESSION_IDLE_MS, SESSION_MAX_MS, tokenHash } from "./tokens.js";
+import { ACCESS_TTL_MS, nativeTokenHash, newToken, REFRESH_GRACE_MS, REFRESH_IDLE_MS, SESSION_IDLE_MS, SESSION_MAX_MS, tokenHash } from "./tokens.js";
 import { VAULT, type VaultRef } from "./vault.provider.js";
 
 /** Injection token of the MX lookup; tests replace it (no real DNS). */
@@ -31,6 +31,8 @@ export interface IssuedTokens {
   /** Native: access and refresh tokens with their ends. */
   access?: { token: string; expiresAt: Date };
   refresh?: { token: string; expiresAt: Date };
+  /** Row id of the refresh token (rotation links to it). */
+  refreshSessionId?: string;
 }
 
 export interface SignInResult {
@@ -162,10 +164,11 @@ export class SignInService {
   ): Promise<IssuedTokens> {
     const now = Date.now();
     const base = { tenant_id: who.tenantId, user_id: who.userId, device_id: who.deviceId, user_agent: who.userAgent?.slice(0, 512) ?? null };
-    const insert = async (k: "cookie" | "access" | "refresh", token: string, expires: Date, max: Date | null) => {
+    const insert = async (k: "cookie" | "access" | "refresh", token: string, expires: Date, max: Date) => {
+      const hash = k === "cookie" ? tokenHash(token) : nativeTokenHash(k, token);
       const row = await trx
         .insertInto("sessions")
-        .values({ ...base, kind: k, token_hash: tokenHash(token), expires_at: expires, max_expires_at: max })
+        .values({ ...base, kind: k, token_hash: hash, expires_at: expires, max_expires_at: max })
         .returning("id")
         .executeTakeFirstOrThrow();
       return row.id;
@@ -180,8 +183,9 @@ export class SignInService {
       const access = { token: newToken(), expiresAt: new Date(now + ACCESS_TTL_MS) };
       const refresh = { token: newToken(), expiresAt: new Date(now + REFRESH_IDLE_MS) };
       await insert("access", access.token, access.expiresAt, access.expiresAt);
-      auditId = await insert("refresh", refresh.token, refresh.expiresAt, null);
-      tokens = { access, refresh };
+      // Each rotation is a new row with a fresh 60-day end; the row itself never slides.
+      auditId = await insert("refresh", refresh.token, refresh.expiresAt, refresh.expiresAt);
+      tokens = { access, refresh, refreshSessionId: auditId };
     }
     await trx.insertInto("audit_log").values({ tenant_id: who.tenantId, user_id: who.userId, action: "session.created", target: `session:${auditId}` }).execute();
     return tokens;
@@ -193,38 +197,66 @@ export class SignInService {
    * tokens), and the call fails like an unknown token.
    */
   async refresh(tenantId: string, token: string, userAgent: string | undefined): Promise<IssuedTokens> {
+    const hash = nativeTokenHash("refresh", token);
     return this.db.transaction().execute(async (trx) => {
+      // Lock order everywhere: device, then its sessions (revokeDeviceIn does the same), so a refresh and a sign-out
+      // of the same device cannot deadlock.
+      const found = await trx
+        .selectFrom("sessions")
+        .select(["device_id"])
+        .where("token_hash", "=", hash)
+        .where("tenant_id", "=", tenantId)
+        .where("kind", "=", "refresh")
+        .executeTakeFirst();
+      if (!found?.device_id) throw new ApiException("unauthenticated", "Invalid refresh token");
+      await trx.selectFrom("devices").select("id").where("id", "=", found.device_id).forUpdate().execute();
       const row = await trx
         .selectFrom("sessions as s")
         .innerJoin("devices as d", "d.id", "s.device_id")
         .innerJoin("users as u", "u.id", "s.user_id")
-        .select(["s.id", "s.user_id", "s.device_id", "s.revoked_at", "s.replaced_by", "s.expires_at", "d.revoked_at as device_revoked_at", "u.status"])
-        .where("s.token_hash", "=", tokenHash(token))
+        .select([
+          "s.id",
+          "s.user_id",
+          "s.device_id",
+          "s.revoked_at",
+          "s.replaced_by",
+          "d.revoked_at as device_revoked_at",
+          "u.status",
+          sql<boolean>`s.expires_at > now()`.as("live"),
+          sql<boolean>`s.revoked_at > now() - make_interval(secs => ${REFRESH_GRACE_MS / 1000})`.as("recently_rotated"),
+        ])
+        .where("s.token_hash", "=", hash)
         .where("s.tenant_id", "=", tenantId)
         .where("s.kind", "=", "refresh")
         .forUpdate("s")
         .executeTakeFirst();
-      if (!row) throw new ApiException("unauthenticated", "Invalid refresh token");
+      if (!row || !row.device_id) throw new ApiException("unauthenticated", "Invalid refresh token");
       if (row.revoked_at) {
-        if (row.replaced_by && row.device_id && !row.device_revoked_at) {
+        if (row.replaced_by && !row.device_revoked_at) {
+          // Just rotated and its replacement not used yet: a parallel or retried refresh of the same client (lost
+          // response), not theft. Refused, but the device lives.
+          if (row.recently_rotated && (await this.unusedReplacement(trx, row.replaced_by))) throw new ApiException("unauthenticated", "Invalid refresh token");
           await this.revokeDeviceIn(trx, tenantId, row.user_id, row.device_id, "device.revoked_reuse");
           // Committed even though the call fails: the transaction returns normally and the error is thrown after it.
           return null;
         }
         throw new ApiException("unauthenticated", "Invalid refresh token");
       }
-      if (row.expires_at.getTime() <= Date.now() || row.device_revoked_at || row.status !== "active" || !row.device_id) {
-        throw new ApiException("unauthenticated", "Invalid refresh token");
-      }
-      const tokens = await this.issue(trx, { tenantId, userId: row.user_id, deviceId: row.device_id, userAgent }, "native");
-      const replacement = await trx.selectFrom("sessions").select("id").where("token_hash", "=", tokenHash(tokens.refresh!.token)).executeTakeFirstOrThrow();
-      await trx.updateTable("sessions").set({ revoked_at: sql`now()`, replaced_by: replacement.id }).where("id", "=", row.id).execute();
+      if (!row.live || row.device_revoked_at || row.status !== "active") throw new ApiException("unauthenticated", "Invalid refresh token");
       await trx.updateTable("devices").set({ last_seen_at: sql`now()` }).where("id", "=", row.device_id).execute();
+      const tokens = await this.issue(trx, { tenantId, userId: row.user_id, deviceId: row.device_id, userAgent }, "native");
+      await trx.updateTable("sessions").set({ revoked_at: sql`now()`, replaced_by: tokens.refreshSessionId! }).where("id", "=", row.id).execute();
       return tokens;
     }).then((tokens) => {
       if (!tokens) throw new ApiException("unauthenticated", "Invalid refresh token");
       return tokens;
     });
+  }
+
+  /** The replacement refresh token is still unrotated (nobody has used it yet). */
+  private async unusedReplacement(trx: Transaction<Database>, id: string): Promise<boolean> {
+    const r = await trx.selectFrom("sessions").select("revoked_at").where("id", "=", id).executeTakeFirst();
+    return !!r && r.revoked_at === null;
   }
 
   /** Revokes a device of the user and every token of it. False when the device is not the user's (or unknown). */

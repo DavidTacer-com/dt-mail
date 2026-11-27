@@ -3,7 +3,7 @@ import { ApiException } from "../common/errors.js";
 import type { HttpRequest } from "../common/http.js";
 import type { TenantResolver } from "../tenant/tenant.js";
 import type { Principal, PrincipalSource } from "./principal.js";
-import { cookieValues, CSRF_HEADER, csrfMatches, SESSION_COOKIE, SESSION_IDLE_MS, tokenHash } from "./tokens.js";
+import { cookieValues, CSRF_HEADER, csrfMatches, nativeTokenHash, SESSION_COOKIE, SESSION_IDLE_MS, tokenHash } from "./tokens.js";
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /** `expires_at` and `last_seen_at` are moved at most this often per session (one write per hour, not per request). */
@@ -66,7 +66,7 @@ export function bearerPrincipalSource(db: Kysely<Database>, tenants: TenantResol
       .innerJoin("devices as d", "d.id", "s.device_id")
       .innerJoin("users as u", "u.id", "s.user_id")
       .select(["s.id", "s.user_id", "s.device_id"])
-      .where("s.token_hash", "=", tokenHash(m[1]!))
+      .where("s.token_hash", "=", nativeTokenHash("access", m[1]!))
       .where("s.kind", "=", "access")
       .where("s.tenant_id", "=", tenantId)
       .where("s.revoked_at", "is", null)

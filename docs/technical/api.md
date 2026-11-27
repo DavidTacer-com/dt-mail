@@ -130,8 +130,12 @@ suspended tenant's host → 403. Cached 60 s, at most 1000 hosts (oldest dropped
 Native clients (TASK-007-2): `Authorization: Bearer <access token>`; no CSRF (a browser never adds the header by
 itself). A request with an `Authorization` header is judged by it alone: a cookie next to it is ignored. Access tokens
 last 15 minutes, refresh tokens 60 days from the last use (Owner, 2026-11-27), each a `sessions` row (`kind` `access` /
-`refresh`, SHA-256 only). Refresh rotates: the spent token stays as a revoked row with `replaced_by`; presenting it
-again revokes the whole device (theft detection, audit `device.revoked_reuse`). `POST /auth/sign-out` revokes the
+`refresh`; hashed with the kind as domain, `sha256("dt-mail/<kind>/v1|<token>")`, so they never match a cookie lookup,
+also not in an older release after a rollback). Refresh rotates: the spent token stays as a revoked row with
+`replaced_by`; presenting it again revokes the whole device (theft detection, audit `device.revoked_reuse`), except
+within 30 s of the rotation while the replacement is still unused (a parallel or retried refresh after a lost
+response): then only 401. Lock order is device, then its sessions, in refresh and in every revoke (no deadlock between
+a refresh and a sign-out; tested). `POST /auth/sign-out` revokes the
 caller's device (all its tokens); `DELETE /devices/:id` does the same for any of the caller's devices. Token kinds are
 not interchangeable (tested). Sign-in rules and limits are shared with the web sign-in.
 
