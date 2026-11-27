@@ -167,5 +167,8 @@
   "compose.draftLabel": "Osnutek",
   "compose.tooMany": "preveč prilog (največ 50)",
   "compose.tooManyWindows": "Odprti osnutki se še niso shranili. Zaprite ali zavrzite enega in poskusite znova.",
-  "compose.conflictFailed": "Novejše različice ni bilo mogoče naložiti. Poskusite znova."
+  "compose.conflictFailed": "Novejše različice ni bilo mogoče naložiti. Poskusite znova.",
+  "compose.mode.reply": "Odgovor",
+  "compose.mode.forward": "Posredovanje",
+  "compose.mode.draft": "Osnutek"
 }

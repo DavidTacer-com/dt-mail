@@ -141,8 +141,10 @@ export function replyInit(
   quote: { header: string; body: MessageBody | null },
 ): ComposeInit {
   const mine = (a: { address: string }) => own.some((o) => same(o, a.address));
-  const original = quote.body?.html ?? (quote.body?.text ? textToHtml(quote.body.text) : "");
-  const quoted = `<p></p><p>${escapeHtml(quote.header)}</p><blockquote>${original}</blockquote>`;
+  // Paragraphs left empty once images are gone (the editor has no images) would show as uneven gaps in the quote.
+  const original = (quote.body?.html ?? (quote.body?.text ? textToHtml(quote.body.text) : "")).replace(/<p[^>]*>(?:\s|&nbsp;|<img[^>]*>|<br\s*\/?>)*<\/p>/gi, "");
+  // The attribution belongs to the quote (muted with it), not to the reply.
+  const quoted = `<p></p><blockquote><p>${escapeHtml(quote.header)}</p>${original}</blockquote>`;
   if (kind === "forward")
     return { mailboxId: thread.mailboxId, subject: forwardSubject(thread.subject), html: quoted, forwardOfMessageId: meta.id };
 

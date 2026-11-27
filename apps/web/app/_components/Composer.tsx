@@ -57,7 +57,7 @@ function StatusLine({ status, savedAt }: { status: SaveStatus; savedAt: Date | n
   );
 }
 
-type Layout = "docked" | "expanded";
+type Layout = "docked" | "expanded" | "inline";
 
 function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }: {
   win: ComposeWindow;
@@ -191,8 +191,12 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
     if (focusOnOpen.current) root.current?.querySelector<HTMLInputElement>("input[type=text]")?.focus();
   }, []);
 
-  const title = fields.subject.trim() || t("compose.new");
+  // The window says what it is; the subject is shown once, in its own field.
+  const title = t(fields.forwardOfMessageId ? "compose.mode.forward" : fields.replyToMessageId ? "compose.mode.reply" : draft ? "compose.mode.draft" : "compose.new");
   const minimized = win.minimized && layout === "docked";
+  useEffect(() => {
+    if (layout === "inline") root.current?.scrollIntoView({ block: "nearest" });
+  }, [layout]);
   const identity = identities.find((i) => i.mailboxId === fields.mailboxId);
   const ccToggle = !showCc && (
     <button type="button" onClick={() => setShowCc(true)} className="ml-auto shrink-0 px-1 text-sm font-semibold text-muted underline underline-offset-4 hover:text-ink">
@@ -201,7 +205,9 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   );
 
   const frame =
-    layout === "expanded"
+    layout === "inline"
+      ? "relative mt-6 flex max-w-[560px] rounded-[8px] border border-field"
+      : layout === "expanded"
       ? "md:fixed md:inset-x-0 md:top-10 md:bottom-10 md:z-40 md:mx-auto md:w-[min(920px,calc(100vw-4rem))] md:rounded-[8px]"
       : minimized
         ? "md:w-[260px] md:rounded-t-[8px]"
@@ -209,8 +215,8 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   return (
     <div
       ref={root}
-      role="dialog"
-      aria-modal={layout === "expanded" || phone}
+      role={layout === "inline" ? "region" : "dialog"}
+      aria-modal={layout === "inline" ? undefined : layout === "expanded" || phone}
       aria-labelledby={titleId}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -218,16 +224,20 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
           void finish();
         }
       }}
-      className={`${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} min-h-0 flex-col overflow-hidden bg-surface text-ink md:relative md:inset-auto md:z-auto md:flex md:border md:border-line md:shadow-[0_12px_40px_rgb(30_28_23/0.22)] dark:md:shadow-[0_12px_40px_rgb(0_0_0/0.6)] ${frame}`}
+      className={
+        layout === "inline"
+          ? `${frame} flex-col overflow-hidden bg-surface text-ink`
+          : `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} min-h-0 flex-col overflow-hidden bg-surface text-ink md:relative md:inset-auto md:z-auto md:flex md:border md:border-line md:shadow-[0_16px_40px_rgb(30_28_23/0.24),0_2px_6px_rgb(30_28_23/0.12)] dark:md:border-field dark:md:shadow-[0_16px_40px_rgb(0_0_0/0.65)] ${frame}`
+      }
     >
       <header className="flex items-center gap-1 border-b border-line bg-paper py-1.5 pr-1.5 pl-4">
-        <h2 id={titleId} className="min-w-0 flex-1 truncate font-semibold">
+        <h2 id={titleId} className="min-w-0 flex-1 truncate text-muted">
           {title}
         </h2>
         <button type="button" aria-label={win.minimized ? t("compose.restore") : t("compose.minimize")} title={win.minimized ? t("compose.restore") : t("compose.minimize")} onClick={() => setMinimized(win.key, !win.minimized)} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${layout === "docked" ? "md:grid" : ""}`}>
           <Icon name="minimize" size={18} />
         </button>
-        <button type="button" aria-label={layout === "expanded" ? t("compose.dock") : t("compose.expand")} title={layout === "expanded" ? t("compose.dock") : t("compose.expand")} onClick={() => onLayout(layout === "expanded" ? "docked" : "expanded")} className="hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink md:grid">
+        <button type="button" aria-label={layout === "expanded" ? t("compose.dock") : t("compose.expand")} title={layout === "expanded" ? t("compose.dock") : t("compose.expand")} onClick={() => onLayout(layout === "expanded" ? "docked" : "expanded")} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${layout === "inline" ? "" : "md:grid"}`}>
           <Icon name={layout === "expanded" ? "collapse" : "expand"} size={18} />
         </button>
         <button type="button" aria-label={t("compose.close")} title={t("compose.close")} disabled={closing} onClick={() => void finish()} className="grid size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
@@ -274,18 +284,17 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
                 <RecipientField label={t("compose.bcc")} value={fields.bcc} onChange={(bcc) => update({ bcc })} />
               </>
             )}
-            <label className="flex min-h-11 items-center border-b border-line px-4">
-              <span className="sr-only">{t("compose.subject")}</span>
+            <label className="flex min-h-11 items-center gap-1.5 px-4">
+              <span className="mr-1 w-12 shrink-0 text-muted">{t("compose.subject")}</span>
               <input
                 type="text"
                 value={fields.subject}
                 maxLength={998}
-                placeholder={t("compose.subject")}
                 onChange={(e) => update({ subject: e.target.value })}
-                className="w-full bg-transparent py-2 font-semibold outline-none placeholder:font-normal placeholder:text-muted"
+                className="w-full min-w-0 bg-transparent py-2 outline-none"
               />
             </label>
-            <RichEditor key={editorKey} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })} />
+            <RichEditor key={editorKey} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })}>
             {(fields.attachments.length > 0 || pending.length > 0) && (
               <ul aria-label={t("read.attachments")} className="flex flex-wrap gap-2 border-t border-line px-4 py-3">
                 {fields.attachments.map((a) => (
@@ -313,8 +322,9 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
                 ))}
               </ul>
             )}
+            </RichEditor>
           </div>
-          <footer className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2.5">
+          <footer className="flex flex-wrap items-center gap-2 px-3 pt-1 pb-2.5">
             <button
               type="button"
               onClick={() => {
@@ -355,7 +365,15 @@ export function Composer({ win, layout, mobileVisible, phone, onLayout }: { win:
   if (identities.data && (!openedFrom || draft.data))
     return <Form win={win} draft={draft.data ?? null} identities={identities.data} layout={layout} mobileVisible={mobileVisible} phone={phone} onLayout={onLayout} />;
   return (
-    <div role="dialog" aria-label={t("compose.new")} className={`${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} flex-col gap-3 bg-surface p-5 md:relative md:inset-auto md:flex md:w-[min(560px,calc(100vw-2rem))] md:rounded-t-[8px] md:border md:border-line md:shadow-lg`}>
+    <div
+      role={layout === "inline" ? "region" : "dialog"}
+      aria-label={t("compose.new")}
+      className={
+        layout === "inline"
+          ? "mt-6 flex max-w-[560px] flex-col gap-3 rounded-[8px] border border-field p-5"
+          : `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} flex-col gap-3 bg-surface p-5 md:relative md:inset-auto md:flex md:w-[min(560px,calc(100vw-2rem))] md:rounded-t-[8px] md:border md:border-line md:shadow-lg`
+      }
+    >
       {failed ? (
         <div role="alert">
           <p className="text-danger">{t("compose.loadError")}</p>
@@ -397,12 +415,32 @@ export function useComposerCoversPage(): boolean {
   return windows.length > 0 && (phone || windows.some((w) => w.key === expanded));
 }
 
+/** Replies and forwards to conversation `threadId`, written under it in the reading pane (≥ 768 px). */
+export function InlineComposers({ threadId }: { threadId: string }) {
+  const { windows, setOpenThread } = useCompose();
+  const phone = usePhone();
+  useEffect(() => {
+    setOpenThread(threadId);
+    return () => setOpenThread(null);
+  }, [threadId, setOpenThread]);
+  if (phone) return null;
+  return (
+    <>
+      {windows
+        .filter((w) => w.inline === threadId)
+        .map((w) => (
+          <Composer key={w.key} win={w} layout="inline" mobileVisible={false} phone={false} onLayout={() => undefined} />
+        ))}
+    </>
+  );
+}
+
 /** Opens a composer; says so when every open window still has unsaved changes and none can give way. */
 export function useOpenCompose() {
   const { t } = useT();
   const open = useCompose((s) => s.open);
   const toast = useToast((s) => s.show);
-  return (w: { draftId?: string; init?: ComposeInit }) => {
+  return (w: { draftId?: string; init?: ComposeInit; inline?: string }) => {
     const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     if (!open({ ...w, opener })) toast({ message: t("compose.tooManyWindows"), error: true });
   };
@@ -410,8 +448,10 @@ export function useOpenCompose() {
 
 /** Bottom-right dock (≥ 768 px), newest on the right; below 768 px the newest window takes the screen. */
 export function ComposeDock() {
-  const { windows, expanded, setExpanded } = useCompose();
+  const { windows: all, expanded, setExpanded, openThread } = useCompose();
   const phone = usePhone();
+  // A reply to the open conversation is written under it (ThreadView), not in the dock; on a phone it takes the screen.
+  const windows = all.filter((w) => phone || !w.inline || w.inline !== openThread);
   if (!windows.length) return null;
   const expandedOpen = windows.some((w) => w.key === expanded);
   return (

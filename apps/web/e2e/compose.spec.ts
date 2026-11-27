@@ -18,7 +18,9 @@ const test = base.extend<{ errors: string[]; api: MockState; mockOptions: MockOp
   ],
 });
 
-const composer = (page: Page) => page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) }).last();
+// Docked or full-screen windows are dialogs; a reply under its conversation is a region inside "Pogovor".
+const composer = (page: Page) => page.locator('[role="dialog"], [role="region"]:not([aria-label="Pogovor"])').filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) }).last();
+const subject = (page: Page) => composer(page).getByRole("textbox", { name: "Zadeva" });
 const body = (page: Page) => composer(page).getByRole("textbox", { name: "Besedilo sporočila" });
 
 async function newMessage(page: Page) {
@@ -42,7 +44,7 @@ test("a new message autosaves once typed: valid recipients only, formatting kept
   await to.fill("Ana Novak <ana@primer.si>, napaka,");
   await expect(composer(page).getByRole("list", { name: "Za" }).getByRole("listitem")).toHaveCount(2);
   await expect(composer(page).getByText("Popravite ali odstranite: napaka")).toBeVisible();
-  await composer(page).getByPlaceholder("Zadeva").fill("Ponudba za november");
+  await composer(page).getByRole("textbox", { name: "Zadeva" }).fill("Ponudba za november");
   // A new message starts with the sender's signature, the cursor above it.
   await expect(body(page)).toContainText("Eva Zgled");
   await body(page).click({ position: { x: 24, y: 16 } }); // the empty first line
@@ -76,7 +78,7 @@ test("an untouched new message is not saved; Escape closes it", async ({ page, a
 
 test("typed and cleared again is still empty: not saved, and the window closes (review round 1)", async ({ page, api }) => {
   await newMessage(page);
-  const subject = composer(page).getByPlaceholder("Zadeva");
+  const subject = composer(page).getByRole("textbox", { name: "Zadeva" });
   await subject.fill("x");
   await subject.fill("");
   await page.waitForTimeout(2000);
@@ -89,7 +91,7 @@ test.describe("lost response", () => {
   test.use({ mockOptions: { loseNextDraftResponse: true } });
   test("the retry resends the same request with its key: one draft, not two (review round 1)", async ({ page, api }) => {
     await newMessage(page);
-    await composer(page).getByPlaceholder("Zadeva").fill("Enkrat");
+    await composer(page).getByRole("textbox", { name: "Zadeva" }).fill("Enkrat");
     await expect(composer(page).getByRole("alert")).toHaveText("Ni shranjeno. Nov poskus čez nekaj sekund.");
     await expect(composer(page).getByText(/^Shranjeno ob/).first()).toBeVisible({ timeout: 10_000 });
     const posts = api.draftWrites.filter((w) => w.method === "POST");
@@ -101,11 +103,11 @@ test.describe("lost response", () => {
 
 test("a draft deleted elsewhere is created again with the text; discarding one already gone just closes", async ({ page, api }) => {
   await newMessage(page);
-  await composer(page).getByPlaceholder("Zadeva").fill("Ostane");
+  await composer(page).getByRole("textbox", { name: "Zadeva" }).fill("Ostane");
   await expect(composer(page).getByText(/^Shranjeno ob/).first()).toBeVisible();
   const first = [...api.drafts.drafts.keys()].at(-1)!;
   api.drafts.remove(first); // deleted on another device
-  await composer(page).getByPlaceholder("Zadeva").fill("Ostane, popravljeno");
+  await composer(page).getByRole("textbox", { name: "Zadeva" }).fill("Ostane, popravljeno");
   await expect.poll(() => api.draftWrites.at(-1)).toMatchObject({ method: "POST", body: { subject: "Ostane, popravljeno" } });
   await expect(composer(page).getByText(/^Shranjeno ob/).first()).toBeVisible();
   api.drafts.drafts.clear();
@@ -117,7 +119,7 @@ test("a draft deleted elsewhere is created again with the text; discarding one a
 test("an untouched reply changed only in the subject still stores the quoted text part (review round 1)", async ({ page, api }) => {
   await openThread(page, "Ponudba za prenovo pisarne – popravljena različica");
   await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Odgovori", exact: true }).click();
-  await composer(page).getByPlaceholder("Zadeva").fill("Re: Ponudba – potrditev");
+  await composer(page).getByRole("textbox", { name: "Zadeva" }).fill("Re: Ponudba – potrditev");
   await expect.poll(() => api.draftWrites.at(-1)?.body?.text).toContain("Sejna miza je zdaj krajša");
 });
 
@@ -126,7 +128,7 @@ test("closing saves at once and says so; the draft reopens from the conversation
   const reader = page.getByRole("region", { name: "Pogovor" });
   await expect(reader.getByText("Osnutek", { exact: true })).toBeVisible();
   await reader.getByRole("button", { name: "Nadaljuj z urejanjem" }).click();
-  await expect(composer(page).getByRole("heading", { name: "Re: Zapisnik sestanka" })).toBeVisible();
+  await expect(subject(page)).toHaveValue("Re: Zapisnik sestanka");
   await expect(composer(page).getByRole("list", { name: "Za" })).toContainText("Eva Kos");
   await expect(body(page)).toContainText("Hvala za zapisnik.");
   await body(page).click();
@@ -139,24 +141,29 @@ test("closing saves at once and says so; the draft reopens from the conversation
   expect(api.draftWrites.at(-1)!.body!.text).toContain("še točka 4.");
 });
 
-test("reply quotes the message and links it; reply all is offered only with several recipients; forward has no recipients", async ({ page, api }) => {
+test("reply quotes the message and links it; reply all is offered only with several recipients; forward has no recipients", async ({ page, api }, info) => {
   await openThread(page, "Ponudba za prenovo pisarne – popravljena različica");
   const reader = page.getByRole("region", { name: "Pogovor" });
   await expect(reader.getByRole("button", { name: "Odgovori vsem" })).toHaveCount(0);
   await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
-  await expect(composer(page).getByRole("heading", { name: "Re: Ponudba za prenovo pisarne – popravljena različica" })).toBeVisible();
+  await expect(subject(page)).toHaveValue("Re: Ponudba za prenovo pisarne – popravljena različica");
   await expect(composer(page).getByRole("list", { name: "Za" })).toContainText("Mojca Kranjc");
   await expect(body(page).locator("blockquote")).toContainText("Sejna miza je zdaj krajša");
-  await expect(body(page)).toContainText("Od: Mojca Kranjc");
+  await expect(body(page).locator("blockquote")).toContainText("Od: Mojca Kranjc");
   await expect(body(page)).toBeFocused();
   await page.keyboard.type("Hvala, potrjujem.");
   await expect.poll(() => api.draftWrites.at(-1)?.body?.replyToMessageId).toMatch(/^10000000-/);
   expect(api.draftWrites.at(-1)!.body!.html).toMatch(/^<p>Hvala, potrjujem\.<\/p>/);
 
+  if (info.project.name === "desktop") {
+    // Written under the conversation: the message being answered stays readable above it, the reply buttons give way.
+    await expect(reader.getByRole("region", { name: "Odgovor" })).toBeVisible();
+    await expect(reader.getByRole("button", { name: "Odgovori", exact: true })).toHaveCount(0);
+  }
   await page.keyboard.press("Escape"); // saves and closes (on a phone the window covers the conversation)
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(composer(page)).toHaveCount(0);
   await reader.getByRole("button", { name: "Posreduj" }).click();
-  await expect(composer(page).getByRole("heading", { name: "Fwd: Ponudba za prenovo pisarne – popravljena različica" })).toBeVisible();
+  await expect(subject(page)).toHaveValue("Fwd: Ponudba za prenovo pisarne – popravljena različica");
   await expect(composer(page).getByRole("list", { name: "Za" }).getByRole("listitem")).toHaveCount(0);
   await composer(page).getByRole("textbox", { name: "Za", exact: true }).fill("bor@primer.si,");
   await expect.poll(() => api.draftWrites.at(-1)?.body?.forwardOfMessageId).toMatch(/^10000000-/);
@@ -193,17 +200,17 @@ test.describe("upload failure", () => {
 
 test("a draft saved elsewhere meanwhile: keep mine (on top of the stored version) or load the newer one", async ({ page, api }) => {
   await newMessage(page);
-  await composer(page).getByPlaceholder("Zadeva").fill("Prva");
+  await composer(page).getByRole("textbox", { name: "Zadeva" }).fill("Prva");
   await expect(composer(page).getByText(/^Shranjeno ob/).first()).toBeVisible();
   const id = api.draftWrites[0]!.method === "POST" ? [...api.drafts.drafts.keys()].at(-1)! : "";
   // Another device saves version 2 and 3.
   const stored = api.drafts.drafts.get(id)!;
   api.drafts.drafts.set(id, { ...stored, version: 3, subject: "Z druge naprave", html: "<p>Besedilo z druge naprave</p>", text: "Besedilo z druge naprave" });
 
-  await composer(page).getByPlaceholder("Zadeva").fill("Prva, popravljena");
+  await composer(page).getByRole("textbox", { name: "Zadeva" }).fill("Prva, popravljena");
   await expect(composer(page).getByRole("alert")).toContainText("Osnutek je bil medtem spremenjen");
   const writes = api.draftWrites.length;
-  await composer(page).getByPlaceholder("Zadeva").fill("Prva, še enkrat");
+  await composer(page).getByRole("textbox", { name: "Zadeva" }).fill("Prva, še enkrat");
   await page.waitForTimeout(2000);
   expect(api.draftWrites).toHaveLength(writes); // nothing is saved over the other version until the user chooses
 
@@ -215,7 +222,7 @@ test("a draft saved elsewhere meanwhile: keep mine (on top of the stored version
   await body(page).click();
   await page.keyboard.type("x");
   await composer(page).getByRole("button", { name: "Naloži novejšo" }).click();
-  await expect(composer(page).getByPlaceholder("Zadeva")).toHaveValue("Spet drugje");
+  await expect(composer(page).getByRole("textbox", { name: "Zadeva" })).toHaveValue("Spet drugje");
   await expect(body(page)).toHaveText("Novejše besedilo");
 });
 
@@ -223,7 +230,7 @@ test.describe("save failure", () => {
   test.use({ mockOptions: { draftsFail: 500 } });
   test("keeps the text, says it is not saved, retries by itself; the window does not close until it is saved", async ({ page, api }) => {
     await newMessage(page);
-    await composer(page).getByPlaceholder("Zadeva").fill("Pomembno");
+    await composer(page).getByRole("textbox", { name: "Zadeva" }).fill("Pomembno");
     await expect(composer(page).getByRole("alert")).toHaveText("Ni shranjeno. Nov poskus čez nekaj sekund.");
     await composer(page).getByRole("button", { name: "Shrani in zapri" }).click();
     await expect(composer(page)).toBeVisible(); // not closed: it would lose the text
@@ -237,7 +244,7 @@ test.describe("save failure", () => {
 
 test("discard deletes the stored draft", async ({ page, api }) => {
   await newMessage(page);
-  await composer(page).getByPlaceholder("Zadeva").fill("Ne bo poslano");
+  await composer(page).getByRole("textbox", { name: "Zadeva" }).fill("Ne bo poslano");
   await expect(composer(page).getByText(/^Shranjeno ob/).first()).toBeVisible();
   await composer(page).getByRole("button", { name: "Zavrzi osnutek" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);

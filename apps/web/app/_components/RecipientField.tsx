@@ -31,11 +31,13 @@ export function RecipientField({
     setText("");
   };
   return (
-    <div className="border-b border-line px-4">
+    // Label column | chips and input (wrapping, with the error under them) | Kp/Skp: the toggle never takes a row.
+    <div className="flex items-start gap-1.5 border-b border-line px-4">
+      <label htmlFor={id} className="mr-1 w-12 shrink-0 py-2.5 text-muted">
+        {label}
+      </label>
+      <div className="min-w-0 flex-1">
       <div className="flex min-h-11 flex-wrap items-center gap-1.5 py-1.5">
-        <label htmlFor={id} className="mr-1 w-12 shrink-0 text-muted">
-          {label}
-        </label>
         <ul aria-label={label} className="contents">
           {value.map((r) => (
             <li
@@ -49,7 +51,7 @@ export function RecipientField({
                 type="button"
                 aria-label={t("compose.removeRecipient", { address: r.address })}
                 onClick={() => onChange(value.filter((x) => x !== r))}
-                className="grid size-6 place-items-center rounded-control hover:bg-hover"
+                className="grid size-7 place-items-center rounded-control hover:bg-hover"
               >
                 <Icon name="close" size={14} />
               </button>
@@ -86,13 +88,14 @@ export function RecipientField({
           onBlur={() => text.trim() && commit(text)}
           className="min-w-[8rem] flex-1 bg-transparent py-1 outline-none"
         />
-        {after}
       </div>
       {invalid.length > 0 && (
-        <p id={`${id}-err`} className="pb-2 text-sm text-danger">
+        <p id={`${id}-err`} className="pb-2.5 text-[14px] leading-snug text-danger">
           {t("compose.invalidList", { addresses: invalid.map((r) => r.address).join(", ") })}
         </p>
       )}
+      </div>
+      {after && <div className="shrink-0 py-2.5">{after}</div>}
     </div>
   );
 }

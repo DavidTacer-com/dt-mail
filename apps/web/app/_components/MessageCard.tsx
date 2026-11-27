@@ -138,7 +138,7 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
     setBusy(false);
     const name = meta.from?.name ?? meta.from?.address ?? t("read.noSender");
     const header = t("compose.quoteHeader", { name, date: fullDate(meta.sentAt ?? meta.receivedAt, locale) });
-    open({ init: replyInit(kind, meta, thread, own, { header, body: body?.state === "fetched" ? body : null }) });
+    open({ init: replyInit(kind, meta, thread, own, { header, body: body?.state === "fetched" ? body : null }), inline: meta.threadId });
   };
   const button = "flex min-h-10 items-center gap-2 rounded-control border border-field px-3.5 font-semibold hover:bg-hover disabled:opacity-60";
   return (

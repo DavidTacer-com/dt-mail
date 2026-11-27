@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { safeLink } from "../_lib/compose";
@@ -65,7 +65,7 @@ function LinkField({ editor, onDone }: { editor: Editor; onDone: () => void }) {
     onDone();
   };
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+    <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2">
       <label htmlFor={id} className="text-sm text-muted">
         {t("compose.linkLabel")}
       </label>
@@ -104,7 +104,9 @@ function LinkField({ editor, onDone }: { editor: Editor; onDone: () => void }) {
   );
 }
 
-export function RichEditor({ initialHtml, label, onChange, onStart, autofocus }: {
+export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, children }: {
+  /** Shown between the text and the toolbar (the attachments). */
+  children?: ReactNode;
   initialHtml: string;
   label: string;
   onChange: (c: EditorChange) => void;
@@ -159,7 +161,11 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus }:
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div role="toolbar" aria-label={t("compose.format")} className="flex flex-wrap items-center gap-0.5 border-b border-line px-2 py-1">
+      <EditorContent editor={editor} className="min-h-0 flex-1 overflow-y-auto" />
+      {children}
+      {linking && <LinkField editor={editor} onDone={() => setLinking(false)} />}
+      {/* Formatting sits with the send row (thumb reach on a phone), not between the fields and the text. */}
+      <div role="toolbar" aria-label={t("compose.format")} className="flex flex-wrap items-center gap-0.5 border-t border-line px-2 py-1">
         <ToolButton icon="bold" label={t("compose.bold")} active={state.bold} onClick={() => run((c) => c.toggleBold())} />
         <ToolButton icon="italic" label={t("compose.italic")} active={state.italic} onClick={() => run((c) => c.toggleItalic())} />
         <ToolButton icon="underline" label={t("compose.underline")} active={state.underline} onClick={() => run((c) => c.toggleUnderline())} />
@@ -170,8 +176,6 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus }:
         <ToolButton icon="link" label={t("compose.link")} active={state.link || linking} expanded={linking} onClick={() => setLinking((v) => !v)} />
         <ToolButton icon="unformat" label={t("compose.clear")} onClick={() => run((c) => c.unsetAllMarks().clearNodes())} />
       </div>
-      {linking && <LinkField editor={editor} onDone={() => setLinking(false)} />}
-      <EditorContent editor={editor} className="min-h-0 flex-1 overflow-y-auto" />
     </div>
   );
 }

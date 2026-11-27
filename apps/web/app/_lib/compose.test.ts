@@ -70,7 +70,9 @@ describe("replyInit", () => {
     const init = replyInit("forward", meta({}), thread, [], quote);
     expect(init).toMatchObject({ mailboxId: "mb1", subject: "Fwd: Termin", forwardOfMessageId: "m1" });
     expect(init.to).toBeUndefined();
-    expect(init.html).toBe("<p></p><p>Ana je napisala:</p><blockquote><p>Prva &lt;vrstica&gt;<br>Druga</p><p>Nov odstavek</p></blockquote>");
+    expect(init.html).toBe("<p></p><blockquote><p>Ana je napisala:</p><p>Prva &lt;vrstica&gt;<br>Druga</p><p>Nov odstavek</p></blockquote>");
+    const html = { ...quote, body: { ...quote.body, html: '<p>A</p><p><img src="x"></p><p> </p><p>B</p>', text: null } };
+    expect(replyInit("reply", meta({}), thread, [], html).html).toBe("<p></p><blockquote><p>Ana je napisala:</p><p>A</p><p>B</p></blockquote>");
   });
 });
 
