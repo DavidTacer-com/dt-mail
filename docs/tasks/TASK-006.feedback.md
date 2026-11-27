@@ -69,6 +69,24 @@ Restored → `Tests 15 passed (15)`.
 ## Docs updated
 `mail-servers.md`, `database.md`, `monorepo.md`, technical `README.md`.
 
+## Review round 1 (fresh-context high-tier review: 1 bug, 4 risks, 5 nits)
+| # | Finding | Action |
+|---|---|---|
+| 1 | bug: SMTP server closing before its greeting reported `ok: true` (also for `starttls`) | fixed: connect callback error rejects; fake-server test. Break: old callback → `× an SMTP server that closes before its greeting fails …`, `Tests 1 failed \| 17 passed (18)` |
+| 2 | risk: IMAP without STARTTLS reported `protocol/UNKNOWN` | fixed: `tlsFailed` → `tls/STARTTLS_UNAVAILABLE`; fake IMAP and SMTP servers without STARTTLS tested (SMTP `tls/ETLS`). Break: mapping removed → `× a server without STARTTLS fails a starttls profile as tls …`, `Tests 1 failed \| 17 passed (18)` |
+| 3 | risk: `systemMxLookup` error mapping untested | injectable `resolveMx`; unit test NODATA/NXDOMAIN → `[]`, SERVFAIL/timeout/refused throw |
+| 4 | risk: UTS-46 silently rewrote zero-width, soft hyphen, full-width dots; IP literals accepted; 320-char cap | rejected instead (round-trip check, all-digit last label); RFC 5321 limits 64/254 with boundary tests; `normalizeAddress` and `found.address` (canonical string for TASK-007) |
+| 5 | risk (TASK-007): MX matching and identity, unauthenticated DNS | documented in `mail-servers.md` §For TASK-007 |
+| 6 | nit: SMTP capabilities a parsed subset, no AUTH | `AUTH=<mechanism>` added (tested); doc says what the list holds |
+| 7 | nit: IMAP `tls` inferred from config | reads imapflow `secureConnection` |
+| 8 | nit: DB value regex allowed single-label/IP values that can never match | `mail_server_matches.value` needs a dot and a non-numeric last label (tested: `localhost`, `10.0.0.1` → 23514) |
+| 9 | nit: CLI comment | corrected |
+| 10 | nit: missing tests | IMAP client on the SMTP port; implicit MX documented as not supported |
+
+After the fixes (2026-11-27 ~15:00 UTC, local stack reset because `0006` changed before merge): lint clean,
+typecheck no errors, `pnpm test` `Tests 135 passed (135)`, build Done, `api:check` current, `pnpm test:int`
+`Tests 111 passed (111)`.
+
 ## Open questions / risks
 - If the 993 certificate does not name `mail.datavallis.com`, sign-in will fail TLS; fix by changing the profile host
   to a name in the certificate (Owner's probe tells).

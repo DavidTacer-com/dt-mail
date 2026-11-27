@@ -1,6 +1,6 @@
 import { Resolver } from "node:dns/promises";
 import type { Database, Kysely } from "@dt-mail/db";
-import { domainOfAddress, normalizeHost } from "./domain.js";
+import { normalizeAddress, normalizeHost } from "./domain.js";
 import { profilesMatching, type ServerProfile } from "./profiles.js";
 
 export interface MxRecord {
@@ -14,12 +14,16 @@ export type MxLookup = (domain: string) => Promise<MxRecord[]>;
 /** NODATA and NXDOMAIN mean "no MX", not a failure. */
 const NO_RECORDS = new Set(["ENODATA", "ENOTFOUND"]);
 
-/** System resolver, 3 s per try, 2 tries. */
-export function systemMxLookup(options: { timeoutMs?: number } = {}): MxLookup {
-  const resolver = new Resolver({ timeout: options.timeoutMs ?? 3_000, tries: 2 });
+/**
+ * System resolver, 3 s per try, 2 tries. Only NODATA/NXDOMAIN mean "no MX"; every other failure (SERVFAIL, timeout,
+ * refused) throws, so the caller says "try again" instead of offering manual settings. No implicit MX (RFC 5321
+ * A-record fallback): a domain without MX records matches no profile.
+ */
+export function systemMxLookup(options: { timeoutMs?: number; resolveMx?: (domain: string) => Promise<MxRecord[]> } = {}): MxLookup {
+  const resolveMx = options.resolveMx ?? ((d: string) => new Resolver({ timeout: options.timeoutMs ?? 3_000, tries: 2 }).resolveMx(d));
   return async (domain) => {
     try {
-      return await resolver.resolveMx(domain);
+      return await resolveMx(domain);
     } catch (error) {
       if (NO_RECORDS.has((error as { code?: string }).code ?? "")) return [];
       throw error;
@@ -28,7 +32,8 @@ export function systemMxLookup(options: { timeoutMs?: number } = {}): MxLookup {
 }
 
 export type Resolution =
-  | { kind: "found"; profile: ServerProfile; via: "domain" | "mx"; domain: string }
+  /** `address`: local part as typed + normalized domain; sign-in uses this one string from here on. */
+  | { kind: "found"; profile: ServerProfile; via: "domain" | "mx"; domain: string; address: string }
   /** No profile: the address needs manual settings (TASK-007b) or is not a mail address at all. */
   | { kind: "none"; reason: "invalid_address" | "no_profile" }
   /** DNS did not answer: try again later; do not ask for manual settings yet. */
@@ -43,10 +48,11 @@ export async function resolveServerProfile(
   input: { tenantId: string; address: string },
   lookupMx: MxLookup = systemMxLookup(),
 ): Promise<Resolution> {
-  const domain = domainOfAddress(input.address);
-  if (!domain) return { kind: "none", reason: "invalid_address" };
+  const normalized = normalizeAddress(input.address);
+  if (!normalized) return { kind: "none", reason: "invalid_address" };
+  const { domain, address } = normalized;
   const byDomain = (await profilesMatching(db, input.tenantId, "domain", [domain])).get(domain);
-  if (byDomain) return { kind: "found", profile: byDomain, via: "domain", domain };
+  if (byDomain) return { kind: "found", profile: byDomain, via: "domain", domain, address };
 
   let records: MxRecord[];
   try {
@@ -59,7 +65,7 @@ export async function resolveServerProfile(
   const byMx = await profilesMatching(db, input.tenantId, "mx", hosts);
   for (const host of hosts) {
     const profile = byMx.get(host);
-    if (profile) return { kind: "found", profile, via: "mx", domain };
+    if (profile) return { kind: "found", profile, via: "mx", domain, address };
   }
   return { kind: "none", reason: "no_profile" };
 }

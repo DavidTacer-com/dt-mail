@@ -31,7 +31,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     create table mail_server_matches (
       tenant_id uuid not null,
       kind text not null check (kind in ('domain', 'mx')),
-      value text not null check (length(value) <= 253 and value ~ ${HOST}),
+      -- As normalizeHost produces them: at least two labels, last label not all digits (no IP literals).
+      value text not null check (length(value) <= 253 and value ~ ${HOST} and value ~ '[.]' and value !~ '[.][0-9]+$'),
       mail_server_id uuid not null,
       primary key (tenant_id, kind, value),
       foreign key (tenant_id, mail_server_id) references mail_servers (tenant_id, id) on delete cascade

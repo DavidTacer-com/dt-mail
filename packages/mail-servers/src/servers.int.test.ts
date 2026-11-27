@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createServer, type Server } from "node:net";
 import { connect } from "node:tls";
 import { DATAVALLIS_SERVER_ID, DEFAULT_TENANT_ID, migrateToLatest, type Database, type Kysely } from "@dt-mail/db";
 import { createTestDatabase, pgCode, type TestDatabase } from "@dt-mail/db/test-util";
@@ -63,7 +64,7 @@ describe("resolveServerProfile", () => {
     const id = await addProfile(t.db, T, "listed.test", [{ kind: "domain", value: "listed.example" }]);
     const lookup = dns({});
     const r = await resolveServerProfile(t.db, { tenantId: T, address: "Ana@LISTED.example" }, lookup);
-    expect(r).toMatchObject({ kind: "found", via: "domain", domain: "listed.example", profile: { id } });
+    expect(r).toMatchObject({ kind: "found", via: "domain", domain: "listed.example", address: "Ana@listed.example", profile: { id } });
     expect(lookup.asked).toEqual([]);
   });
 
@@ -123,6 +124,8 @@ describe("mail_servers constraints", () => {
     expect(await pgCode(match("mail.datavallis.com", "mx"))).toBe("23505");
     expect(await pgCode(match("Upper.example"))).toBe("23514");
     expect(await pgCode(match("bad_host.example"))).toBe("23514");
+    expect(await pgCode(match("localhost"))).toBe("23514");
+    expect(await pgCode(match("10.0.0.1"))).toBe("23514");
     await match("mail.datavallis.com"); // same value as a domain is another kind: allowed
     const server = (over: Record<string, unknown>) =>
       t.db.insertInto("mail_servers").values({ tenant_id: DEFAULT_TENANT_ID, name: `c-${Math.random()}`, imap_host: "a.example", imap_port: 993, imap_tls: "implicit", smtp_host: "a.example", smtp_port: 465, smtp_tls: "implicit", ...over }).execute();
@@ -160,6 +163,7 @@ describe("connection probe (local Dovecot; never a real server)", () => {
     const smtp = await probeSmtp({ host: "localhost", port: mailEnv.submissionPort, tls: "starttls" }, { ...opts, ca });
     expect(smtp).toMatchObject({ ok: true, tls: true });
     expect(smtp.capabilities.length).toBeGreaterThan(0);
+    expect(smtp.capabilities.some((c) => c.startsWith("AUTH="))).toBe(true);
   });
 
   it("fails as tls on an untrusted certificate and on a host name the certificate does not name", async () => {
@@ -187,6 +191,67 @@ describe("connection probe (local Dovecot; never a real server)", () => {
       { ...opts, ca },
     );
     expect([r.imap.ok, r.smtp.ok]).toEqual([true, true]);
+  });
+});
+
+/** A local TCP server that speaks a fixed script: tests of failure modes a real server rarely shows. */
+async function fakeServer(onConnection: (socket: import("node:net").Socket) => void): Promise<{ port: number; server: Server }> {
+  const server = createServer(onConnection);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return { port: (server.address() as { port: number }).port, server };
+}
+const close = (s: Server) => new Promise<void>((r) => s.close(() => r()));
+
+describe("connection probe failure modes (fake local servers)", () => {
+  const opts = { timeoutMs: 3_000, production: false };
+
+  it("an SMTP server that closes before its greeting fails (it was reported ok)", async () => {
+    const { port, server } = await fakeServer((s) => s.destroy());
+    try {
+      for (const tls of ["none", "starttls"] as const) {
+        expect(await probeSmtp({ host: "127.0.0.1", port, tls }, opts), tls).toMatchObject({ ok: false, error: { kind: "network" } });
+      }
+    } finally {
+      await close(server);
+    }
+  });
+
+  it("a server without STARTTLS fails a starttls profile as tls (downgrade refused), IMAP and SMTP", async () => {
+    const imap = await fakeServer((s) => {
+      s.write("* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] ready\r\n");
+      s.on("data", (d) => {
+        const tag = d.toString().split(" ")[0];
+        if (/CAPABILITY/i.test(d.toString())) s.write(`* CAPABILITY IMAP4rev1 AUTH=PLAIN\r\n${tag} OK done\r\n`);
+        else s.write(`${tag} BAD no\r\n`);
+      });
+    });
+    const smtp = await fakeServer((s) => {
+      s.write("220 fake ESMTP\r\n");
+      s.on("data", (d) => {
+        if (/^EHLO/i.test(d.toString())) s.write("250-fake\r\n250 AUTH PLAIN\r\n");
+        else if (/^QUIT/i.test(d.toString())) s.end("221 bye\r\n");
+        else s.write("502 no\r\n");
+      });
+    });
+    try {
+      expect(await probeImap({ host: "127.0.0.1", port: imap.port, tls: "starttls" }, opts)).toEqual({
+        ok: false,
+        tls: false,
+        capabilities: [],
+        error: { kind: "tls", code: "STARTTLS_UNAVAILABLE" },
+      });
+      expect(await probeSmtp({ host: "127.0.0.1", port: smtp.port, tls: "starttls" }, opts)).toMatchObject({ ok: false, error: { kind: "tls", code: "ETLS" } });
+      // The same servers are fine for a plain profile, and report AUTH mechanisms.
+      expect(await probeSmtp({ host: "127.0.0.1", port: smtp.port, tls: "none" }, opts)).toEqual({ ok: true, tls: false, capabilities: ["AUTH=PLAIN"] });
+    } finally {
+      await close(imap.server);
+      await close(smtp.server);
+    }
+  });
+
+  it("an IMAP client on the SMTP port fails", async () => {
+    const r = await probeImap({ host: mailEnv.host, port: mailEnv.submissionPort, tls: "none" }, opts);
+    expect(r.ok).toBe(false);
   });
 });
 

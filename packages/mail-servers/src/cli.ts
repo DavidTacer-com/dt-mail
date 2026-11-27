@@ -5,8 +5,9 @@ import { probeServerProfile, type ProbeResult } from "./probe.js";
 import { PROFILE_COLUMNS, profileOf } from "./profiles.js";
 import { resolveServerProfile } from "./resolve.js";
 
-// dt-servers list | resolve <domain> | probe <name> (TASK-006), default tenant. Prints profile data, the domain the
-// operator typed and probe results only: no addresses, credentials or connection settings of the database.
+// dt-servers list | resolve <domain> | probe <name> (TASK-006), default tenant. Operator tool: prints profile hosts,
+// ports and matches, the domain the operator typed and probe results; never addresses, credentials or the database's
+// own connection settings.
 
 const line = (s: string) => console.log(`dt-servers: ${s}`);
 const endpoint = (e: { host: string; port: number; tls: string }) => `${e.host}:${e.port} (${e.tls})`;

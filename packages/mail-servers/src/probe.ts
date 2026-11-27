@@ -27,7 +27,9 @@ export interface ProbeOptions {
 
 /** Node, imapflow and nodemailer codes → failure class. nodemailer keeps the Node code in `originalCode`. */
 export function classify(error: unknown): { kind: ProbeFailure; code: string } {
-  const e = (error ?? {}) as { code?: unknown; originalCode?: unknown };
+  const e = (error ?? {}) as { code?: unknown; originalCode?: unknown; tlsFailed?: unknown };
+  // imapflow marks a missing or failed STARTTLS (also PREAUTH on a starttls profile) with tlsFailed and no code.
+  if (e.tlsFailed === true && typeof e.code !== "string") return { kind: "tls", code: "STARTTLS_UNAVAILABLE" };
   const raw = typeof e.originalCode === "string" ? e.originalCode : typeof e.code === "string" ? e.code : "UNKNOWN";
   if (/^ERR_(TLS|SSL)_|CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ALTNAME|^ETLS$/.test(raw)) return { kind: "tls", code: raw };
   if (raw === "EPROTOCOL" || raw === "EENVELOPE") return { kind: "protocol", code: raw };
@@ -66,8 +68,7 @@ export async function probeImap(endpoint: Endpoint, options: ProbeOptions = {}):
     }
   }
   const capabilities = [...client.capabilities.keys()].map((c) => c.toUpperCase()).sort();
-  // With `implicit` or `starttls` imapflow only gets here over TLS (doSTARTTLS: true fails without the upgrade).
-  const tls = endpoint.tls !== "none";
+  const tls = Boolean((client as unknown as { secureConnection?: boolean }).secureConnection);
   client.close();
   return { ok: true, tls, capabilities };
 }
@@ -92,11 +93,14 @@ export async function probeSmtp(endpoint: Endpoint, options: ProbeOptions = {}):
   try {
     await new Promise<void>((resolve, reject) => {
       conn.once("error", reject);
-      conn.connect(() => resolve());
+      // A server that closes before its greeting arrives here as an error argument, not as an "error" event.
+      conn.connect((err?: Error) => (err ? reject(err) : resolve()));
     });
-    // connect() has sent EHLO (and STARTTLS unless ignoreTLS); nodemailer keeps the EHLO keywords in a private field.
-    const c = conn as unknown as { secure?: boolean; _supportedExtensions?: string[] };
-    return { ok: true, tls: Boolean(c.secure), capabilities: [...(c._supportedExtensions ?? [])].map((x) => x.toUpperCase()).sort() };
+    // connect() has sent EHLO (and STARTTLS unless ignoreTLS). nodemailer keeps the parsed EHLO keywords it knows
+    // (SIZE, 8BITMIME, PIPELINING, …) and the AUTH mechanisms in private fields; a rename empties them (test).
+    const c = conn as unknown as { secure?: boolean; _supportedExtensions?: string[]; _supportedAuth?: string[] };
+    const capabilities = [...(c._supportedExtensions ?? []), ...(c._supportedAuth ?? []).map((m) => `AUTH=${m}`)];
+    return { ok: true, tls: Boolean(c.secure), capabilities: capabilities.map((x) => x.toUpperCase()).sort() };
   } catch (error) {
     return { ok: false, tls: false, capabilities: [], error: classify(error) };
   } finally {

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parseServersCommand } from "./cli-args.js";
-import { domainOfAddress, normalizeHost } from "./domain.js";
+import { domainOfAddress, normalizeAddress, normalizeHost } from "./domain.js";
 import { classify } from "./probe.js";
-import { orderedMxHosts } from "./resolve.js";
+import { orderedMxHosts, systemMxLookup } from "./resolve.js";
 
 describe("domainOfAddress", () => {
   it("lower-cases, converts IDN to punycode, drops a trailing dot, uses the last @", () => {
@@ -17,6 +17,26 @@ describe("domainOfAddress", () => {
       expect(domainOfAddress(bad), bad).toBeNull();
     }
     expect(domainOfAddress(`a@${"x".repeat(63)}.com`)).toBe(`${"x".repeat(63)}.com`);
+  });
+
+  it("rejects input that normalization would silently rewrite, and IP literals", () => {
+    for (const bad of ["a@exa\u200bmple.com", "a@ex\u00adample.com", "a@example\u3002com", "a@example.\uff23\uff2f\uff2d", "a@1.2.3.4", "a@0x7f.1", "a@10.0.0.1."]) {
+      expect(domainOfAddress(bad), JSON.stringify(bad)).toBeNull();
+    }
+    // NFC-equivalent input is fine: "s" + combining caron is "š".
+    expect(domainOfAddress("a@s\u030cola.si")).toBe("xn--ola-zza.si");
+  });
+
+  it("normalizeAddress keeps the local part, returns one canonical string, applies RFC 5321 limits", () => {
+    expect(normalizeAddress(" Ana.Novak@Example.COM ")).toEqual({ local: "Ana.Novak", domain: "example.com", address: "Ana.Novak@example.com" });
+    expect(normalizeAddress(`${"l".repeat(64)}@example.com`)).not.toBeNull();
+    expect(normalizeAddress(`${"l".repeat(65)}@example.com`)).toBeNull();
+    expect(normalizeAddress("a b@example.com")).toBeNull();
+    const domain = `${"d".repeat(63)}.${"d".repeat(63)}.${"d".repeat(63)}.si`; // 195
+    const at254 = `${"l".repeat(59)}@${domain}`;
+    expect(at254).toHaveLength(254);
+    expect(normalizeAddress(at254)?.address).toBe(at254);
+    expect(normalizeAddress(`l${at254}`)).toBeNull();
   });
 
   it("normalizeHost bounds: 253 characters accepted, 254 rejected", () => {
@@ -43,6 +63,19 @@ describe("orderedMxHosts", () => {
   });
 });
 
+describe("systemMxLookup", () => {
+  const failing = (code: string) => systemMxLookup({ resolveMx: () => Promise.reject(Object.assign(new Error("dns"), { code })) });
+  it("NODATA and NXDOMAIN mean no MX; every other failure throws", async () => {
+    expect(await failing("ENODATA")("example.com")).toEqual([]);
+    expect(await failing("ENOTFOUND")("example.com")).toEqual([]);
+    for (const code of ["ESERVFAIL", "ETIMEOUT", "ECONNREFUSED", "EREFUSED"]) {
+      await expect(failing(code)("example.com"), code).rejects.toMatchObject({ code });
+    }
+    const records = [{ exchange: "mx.example.com", priority: 10 }];
+    expect(await systemMxLookup({ resolveMx: async () => records })("example.com")).toBe(records);
+  });
+});
+
 describe("probe error classes", () => {
   it("maps Node, imapflow and nodemailer codes", () => {
     expect(classify({ code: "ESOCKET", originalCode: "DEPTH_ZERO_SELF_SIGNED_CERT" })).toEqual({ kind: "tls", code: "DEPTH_ZERO_SELF_SIGNED_CERT" });
@@ -51,6 +84,7 @@ describe("probe error classes", () => {
     expect(classify({ code: "ESOCKET", originalCode: "ECONNREFUSED" })).toEqual({ kind: "network", code: "ECONNREFUSED" });
     expect(classify({ code: "CONNECT_TIMEOUT" })).toEqual({ kind: "network", code: "CONNECT_TIMEOUT" });
     expect(classify({ code: "EPROTOCOL" })).toEqual({ kind: "protocol", code: "EPROTOCOL" });
+    expect(classify(Object.assign(new Error("x"), { tlsFailed: true }))).toEqual({ kind: "tls", code: "STARTTLS_UNAVAILABLE" });
     expect(classify(new Error("x"))).toEqual({ kind: "protocol", code: "UNKNOWN" });
   });
 });
