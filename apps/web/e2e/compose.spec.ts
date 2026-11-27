@@ -266,12 +266,6 @@ test("links: web and mail addresses only", async ({ page }) => {
   await expect(body(page).locator("a")).toHaveAttribute("href", "https://primer.si/ponudba");
 });
 
-test("send is not available yet and says so", async ({ page }) => {
-  await newMessage(page);
-  await composer(page).getByRole("button", { name: "Pošlji" }).click();
-  await expect(page.getByText("Pošiljanje bo na voljo v kratkem.")).toBeVisible();
-});
-
 test("layout: docked on desktop (several side by side), full screen on a phone", async ({ page }, info) => {
   await newMessage(page);
   const box = (await composer(page).boundingBox())!;

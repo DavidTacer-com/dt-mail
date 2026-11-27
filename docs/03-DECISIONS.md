@@ -542,3 +542,18 @@ the UI; a message is a follow-up). Changes made while a job is running stay pend
 undoes changes queued after the failed job's last attempt started (rare; the user sees the server's state). A twin job
 starts with fresh attempts, so a server that keeps refusing is retried for as long as the user keeps acting (accepted:
 each run is one STORE per flag and value and folder).
+
+## ADR-032 — The undo-send window is fixed; the composer's countdown does not pause
+Date: 2026-11-27 · Status: Accepted (agent; default delay agreed with the coordinator) · Relates: TASK-018b, TASK-019
+
+Context: TASK-018b shows "Razveljavi" for 10 s after "Pošlji". Toasts in the web app pause while hovered or focused
+(WCAG 2.2.1), and the design review asked the same of the send countdown. The window is the api's `sendAt`: the
+worker starts the send then, whatever the browser shows; a paused toast would offer an undo the server then refuses.
+Decision:
+- The send countdown ends at a fixed time: 750 ms before the window, counted from the arrival of the send answer (the
+  server's `Date` header can only shorten it). Hover or focus do not extend it; the seconds are shown, and the duration
+  is read out once ("Razveljavite lahko še 9 sekund.").
+- The delay is the user's to lengthen, not the toast's: `UNDO_SECONDS` (10 s, api range 0–30) becomes a user setting
+  later (WCAG 2.2.1 "adjust"). Sending stays reversible after the window only as a new message.
+Consequences: Screen-reader and keyboard users get the duration up front and a `z` shortcut; someone who needs more
+time needs the setting, which is not built yet.

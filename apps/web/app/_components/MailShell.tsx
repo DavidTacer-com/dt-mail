@@ -14,6 +14,7 @@ import { ComposeDock, useComposerCoversPage, useOpenCompose } from "./Composer";
 import { Sidebar } from "./Sidebar";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
+import { SendTracker } from "./SendTracker";
 import { Toaster } from "./Toaster";
 
 /** Search entry; the search itself arrives with TASK-020. */
@@ -161,6 +162,7 @@ export function MailShell({ view }: { view: View }) {
       <Drawer view={view} mailboxId={mailboxId} />
       <ComposeDock />
       <Toaster />
+      <SendTracker />
       <button
         type="button"
         inert={drawerOpen || covered}

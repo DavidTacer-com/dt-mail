@@ -1,6 +1,6 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
 import type { ThreadSummary } from "./threads";
-import { ApiError, type Draft, type MailApi, type Upload } from "./types";
+import { ApiError, type Draft, type MailApi, type SendResult, type Upload } from "./types";
 
 /**
  * MailApi over the generated client. Same origin as the web app (Caddy routes /api/* in prod; `next dev` rewrites
@@ -18,14 +18,14 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
   }
   const csrf = () => ({ headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {} });
 
-  const fail = (status: number, body: unknown) =>
-    new ApiError(status, isApiError(body) ? body.error.code : "internal", isApiError(body) ? (body.error.details ?? []) : []);
+  const fail = (status: number, body: unknown, retryAfter: string | null = null) =>
+    new ApiError(status, isApiError(body) ? body.error.code : "internal", isApiError(body) ? (body.error.details ?? []) : [], parseRetryAfter(retryAfter));
 
   /**
    * Mutations: CSRF token, an Idempotency-Key (a retried request is replayed, not applied twice), and the error format.
    * Plain fetch, so thread actions (not yet in the generated client) and multipart uploads share one path.
    */
-  async function send<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, key: string = crypto.randomUUID()): Promise<T> {
+  async function send<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, key: string = crypto.randomUUID(), onResponse?: (r: Response) => void): Promise<T> {
     const headers: Record<string, string> = { accept: "application/json" };
     if (!csrfToken) await api.me(); // the token is only known after /me (e.g. after a reload)
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
@@ -37,8 +37,9 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       init.body = JSON.stringify(body);
     }
     const response = await fetchImpl(new Request(`${origin}${path}`, init));
+    onResponse?.(response);
     const json: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
-    if (!response.ok) throw fail(response.status, json);
+    if (!response.ok) throw fail(response.status, json, response.headers.get("retry-after"));
     if (response.status === 204) return undefined as T;
     if (json === undefined || json === null || typeof json !== "object") throw new ApiError(response.status, "internal");
     return json as T;
@@ -108,6 +109,27 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       form.append("file", file, file.name);
       return send<Upload>("POST", "/api/v1/uploads", form);
     },
+    async sendDraft(id, undoSeconds, key) {
+      let serverNow: number | null = null;
+      const result = await send<SendResult>("POST", `/api/v1/drafts/${encodeURIComponent(id)}/send`, { undoSeconds }, key, (r) => {
+        const date = Date.parse(r.headers.get("date") ?? "");
+        serverNow = Number.isNaN(date) ? null : date;
+      });
+      // The Date header has whole seconds: the remaining time is only used to shorten the local countdown.
+      return serverNow === null ? result : { ...result, remainingMs: Date.parse(result.sendAt) - serverNow };
+    },
+    async outbox(id) {
+      return unwrap(client.GET("/api/v1/outbox/{id}", { params: { path: { id } } }));
+    },
+    cancelSend: (id) => send<void>("DELETE", `/api/v1/outbox/${encodeURIComponent(id)}`),
   };
   return api;
+}
+
+/** `Retry-After` in seconds (the api sends delta-seconds); an HTTP date is converted; anything else is unknown. */
+export function parseRetryAfter(value: string | null, now = Date.now()): number | null {
+  if (!value) return null;
+  if (/^\d+$/.test(value.trim())) return Number(value.trim());
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : Math.max(0, Math.ceil((at - now) / 1000));
 }
