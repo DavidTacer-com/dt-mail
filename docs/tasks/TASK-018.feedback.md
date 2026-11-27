@@ -188,7 +188,7 @@ feat: drafts and uploads API with transactional mail jobs (TASK-018-1)
 
 ## Deviations
 1. Sending is TASK-019: "Pošlji" says so and keeps the draft.
-2. ~1 900 changed lines (over the ~1 500 guide): tests (~420) and review fixes; the composer is one feature.
+2. ~2 400 changed lines (over the ~1 500 guide): tests (~600), docs (~200) and two review rounds; the composer is one feature.
 3. The quoted original passes through the editor schema (tables, images, colours are lost in replies; ADR-030).
 4. Signatures are inserted when `GET /identities` returns `signatureHtml` (the api returns null until signature
    settings exist); changing "Od" does not swap the signature.
