@@ -49,8 +49,9 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   Quick actions (move out of the view, read/unread) on hover or focus, desktop only. Checkboxes use `.dt-check`.
 - Contract types and pure rules in `_lib/api/threads.ts`: `inView` (one membership rule shared with the fake store),
   `staysInView`, `applyAction`, `changes`, `undoAction` (moves go back to the view they came from: delete in Junk →
-  undo = `spam`). The live client calls `GET /threads` and `POST /threads/actions` with plain fetch (CSRF header, fetched
-  via `/me` when unknown; `Idempotency-Key`; non-JSON 2xx is an error) until TASK-031 adds them to the generated client.
+  undo = `spam`). `GET /threads` goes through the generated client (`ThreadSummaryDto`, TASK-031-1; null subjects show
+  "(brez zadeve)"). `POST /threads/actions` is not built yet: the live client calls the agreed path with plain fetch
+  (CSRF header, fetched via `/me` when unknown; `Idempotency-Key`; non-JSON 2xx is an error).
 - `_lib/thread-actions.ts`: `useThreadAction(view)` updates the current view's lists and its unread count at once, sends
   the action, replaces rows with the server answer, and shows a toast whose undo covers only the threads that changed.
   After every action all thread lists and view counts are refetched; a failure refetches instead of restoring a snapshot

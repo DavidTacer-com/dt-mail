@@ -14,6 +14,8 @@ const ACTION_ICON: Record<ThreadAction, IconName> = {
   markUnread: "read", star: "starred", unstar: "starred", spam: "junk", notSpam: "inbox",
 };
 
+const subjectOf = (th: ThreadSummary, t: (k: "list.noSubject") => string) => th.subject?.trim() || t("list.noSubject");
+
 function sender(th: ThreadSummary): string {
   const names = th.participants.map((p) => p.name ?? p.address);
   return names.join(", ") || "—";
@@ -51,7 +53,7 @@ function Row({ th, selected, selecting, onToggle, view }: {
           type="checkbox"
           checked={selected}
           onChange={onToggle}
-          aria-label={`${t("list.select")}: ${th.subject}`}
+          aria-label={`${t("list.select")}: ${subjectOf(th, t)}`}
           className={`dt-check relative z-10 ${showBox ? "" : "opacity-0 focus:opacity-100 md:group-hover:opacity-100"}`}
         />
         {unread && (
@@ -76,8 +78,8 @@ function Row({ th, selected, selecting, onToggle, view }: {
             {listDate(th.lastMessageAt, new Date(), locale)}
           </time>
         </p>
-        <p className={`truncate ${unread ? "font-bold" : ""}`}>{th.subject}</p>
-        <p className="truncate text-[14.5px] text-muted">{th.snippet}</p>
+        <p className={`truncate ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}>{subjectOf(th, t)}</p>
+        <p className="truncate text-[14.5px] text-muted">{th.snippet ?? ""}</p>
       </div>
       {/* Quick actions on hover or keyboard focus (desktop), over the snippet's end; the time stays visible. */}
       <div className="absolute right-3 bottom-1 hidden items-center group-focus-within:flex group-hover:flex max-md:!hidden">
@@ -89,7 +91,7 @@ function Row({ th, selected, selecting, onToggle, view }: {
             key={a}
             type="button"
             title={t(`action.${a}`)}
-            aria-label={`${t(`action.${a}`)}: ${th.subject}`}
+            aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
             onClick={(e) => {
               const li = e.currentTarget.closest("li");
               if (!staysInView(view, a)) focusAfterRemoval(li);

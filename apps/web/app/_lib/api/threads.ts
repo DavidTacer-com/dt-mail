@@ -1,30 +1,13 @@
 import type { View } from "./types";
 
-/**
- * Thread endpoints as agreed with the coordinator (stream C → B2, TASK-031, 2026-11-27). Not in the generated client
- * yet: when TASK-031 lands, these types are replaced by `components["schemas"][…]` and the live calls by the typed
- * client. Times are ISO 8601 strings.
- */
-export interface Address {
-  name: string | null;
-  address: string;
-}
+import type { components } from "@dt-mail/api-client";
 
-/** GET /api/v1/threads → items */
-export interface ThreadSummary {
-  id: string;
-  mailboxId: string;
-  subject: string;
-  snippet: string;
-  lastMessageAt: string;
-  messageCount: number;
-  unreadCount: number;
-  draftCount: number;
-  flagged: boolean;
-  hasAttachments: boolean;
-  participants: (Address & { isSelf: boolean })[];
-  folderIds: string[];
-}
+/**
+ * Thread endpoints. `GET /threads` is in the generated client (TASK-031-1); `POST /threads/actions` is agreed with
+ * the coordinator (2026-11-27) and not built yet, so its call uses plain fetch with the same conventions.
+ */
+export type ThreadSummary = components["schemas"]["ThreadSummaryDto"];
+export type Address = components["schemas"]["ParticipantDto"];
 
 export interface Page<T> {
   items: T[];

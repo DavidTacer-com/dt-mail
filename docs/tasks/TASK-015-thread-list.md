@@ -12,7 +12,8 @@ several and archives, deletes, marks read/unread, stars or reports spam; every a
 - `POST /api/v1/threads/actions { threadIds, action }` → `{ items: ThreadSummary[] }` (CSRF header; unknown ids → 404
   for the whole request). Actions: markRead, markUnread, star, unstar, archive, moveToInbox, trash, untrash, spam,
   notSpam. Undo = the inverse action.
-- Web: types in `apps/web/app/_lib/api/threads.ts`, plain-fetch calls in `live.ts` until the generated client has them.
+- Web: `GET /threads` through the generated client (landed with TASK-031-1 during this task); the actions call uses
+  plain fetch in `live.ts` until the endpoint exists.
 ### 2. List (`ThreadList.tsx`)
 - Infinite list (TanStack `useInfiniteQuery`, key `["threads", view, mailbox|all]`), sentinel + "Naloži starejše".
 - Row (DESIGN.md): checkbox, unread block, sender (+ message count), subject, snippet, date (`listDate` in

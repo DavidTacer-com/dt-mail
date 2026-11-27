@@ -85,5 +85,6 @@
   "toast.undo": "Undo",
   "toast.failed": "The action failed. Try again.",
   "toast.close": "Close",
-  "list.unreadMark": "Unread"
+  "list.unreadMark": "Unread",
+  "list.noSubject": "(no subject)"
 }

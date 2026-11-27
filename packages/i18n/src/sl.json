@@ -85,5 +85,6 @@
   "toast.undo": "Razveljavi",
   "toast.failed": "Dejanje ni uspelo. Poskusite znova.",
   "toast.close": "Zapri",
-  "list.unreadMark": "Neprebrano"
+  "list.unreadMark": "Neprebrano",
+  "list.noSubject": "(brez zadeve)"
 }

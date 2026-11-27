@@ -1,6 +1,7 @@
 # TASK-015 feedback
-Status: DONE on the agreed contract — the endpoints arrive with TASK-031 (stream B2); the real-server E2E from the task
-row ("archive, undo, mark read reflected on server") runs against the contract-faithful store until then.
+Status: DONE — list on the real `GET /threads` (TASK-031-1, merged while this task was in review); actions on the agreed
+`POST /threads/actions`, which is not built yet. The real-server E2E from the task row ("archive, undo, mark read
+reflected on server") runs against the contract-faithful store until the actions endpoint exists.
 
 ## Models used (part — tier — subagent yes/no)
 - Implementation, tests, docs — high — no (lead session, stream C).
@@ -11,7 +12,8 @@ row ("archive, undo, mark read reflected on server") runs against the contract-f
 - PR run: see the PR. No deploy (ADR-019).
 
 ## What I implemented
-- Contract types and pure rules for `GET /threads` and `POST /threads/actions` (agreed 2026-11-27), plain-fetch live calls.
+- `GET /threads` via the generated client (`ThreadSummaryDto`, nullable subject/snippet handled); `POST /threads/actions`
+  (agreed 2026-11-27) via plain fetch until it is built; pure rules for both.
 - `ThreadList` (infinite, keyset, mailbox filter, states), rows per DESIGN.md, bulk bar, quick actions, optimistic
   updates of lists and counts, undo toast with `z`, focus management, `listDate` in `@dt-mail/core`.
 - `ThreadStore` (120 synthetic threads) shared by the fake API and the e2e mock.
@@ -81,7 +83,9 @@ the list header (portal; e2e asserts the first row does not move), rows ≤ 80 p
 snippet fades under the quick-action pill. Round 3: **PASS** (all 8/10); Low note applied (wider fade).
 
 ## NOT RUN (item — reason)
-- Real-server E2E for the task row — endpoints not built (TASK-031).
+- Real-server E2E for the task row — `POST /threads/actions` is not built; a manual run of the list against the local
+  api also needs a documented local sign-in (server profile for `dt-mail.test`, TLS trust, running sync), which does
+  not exist yet. Suggested for the coordinator: a `docs/technical/local-environment.md` recipe "web against local api".
 
 ## Docs updated
 `docs/technical/web.md` (thread list section, e2e coverage), `docs/tasks/TASK-015-thread-list.md`.

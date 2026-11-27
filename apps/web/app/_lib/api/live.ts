@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import type { Page, ThreadSummary } from "./threads";
+import type { ThreadSummary } from "./threads";
 import { ApiError, type MailApi } from "./types";
 
 /**
@@ -19,10 +19,10 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
   const csrf = () => ({ headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {} });
 
   /** Endpoints not yet in the generated client (TASK-031): same conventions, plain fetch. */
-  async function raw<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  async function raw<T>(method: "POST", path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { accept: "application/json" };
     if (body !== undefined) headers["content-type"] = "application/json";
-    if (method !== "GET") {
+    {
       if (!csrfToken) await api.me(); // the token is only known after /me (e.g. after a reload)
       if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
       headers["Idempotency-Key"] = crypto.randomUUID(); // a retried request is replayed, not applied twice
@@ -71,11 +71,11 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       csrfToken = null;
     },
     async threads({ view, mailboxId, unread, cursor, limit = 50 }) {
-      const q = new URLSearchParams({ view, limit: String(limit) });
-      if (mailboxId) q.set("mailboxId", mailboxId);
-      if (unread) q.set("unread", "true");
-      if (cursor) q.set("cursor", cursor);
-      return raw<Page<ThreadSummary>>("GET", `/api/v1/threads?${q}`);
+      const query: { view: typeof view; limit: number; mailboxId?: string; unread?: boolean; cursor?: string } = { view, limit };
+      if (mailboxId) query.mailboxId = mailboxId;
+      if (unread) query.unread = true;
+      if (cursor) query.cursor = cursor;
+      return unwrap(client.GET("/api/v1/threads", { params: { query } }));
     },
     async threadAction(threadIds, action) {
       return (await raw<{ items: ThreadSummary[] }>("POST", "/api/v1/threads/actions", { threadIds, action })).items;
