@@ -1,8 +1,8 @@
 # Deployment
 
-Status: **Built** (TASK-003a: images, health endpoints, production compose, smoke check, image build on PRs;
-TASK-003b: `deploy-prod.yml`, deploy hook, guard, rollback, backups). Nothing is deployed yet: the server steps in
-`docs/SERVER.md` §B.4 and the GitHub environment `prod` are Owner actions. Decisions: ADR-017 (GHCR, SSH deploy), ADR-018 (shared Rendera server, Caddy, forced
+Status: **Live on prod** since 2026-11-27 (`https://dtmail.davidtacer.com`, first deploy `1f65221`, run
+45994191598: images 1 m 43 s + deploy and smoke 46 s = 2 m 39 s). Nightly backups live (03:15). Not yet exercised on
+prod: a rollback run and a restore on the server (open items in HANDOFF). Decisions: ADR-017 (GHCR, SSH deploy), ADR-018 (shared Rendera server, Caddy, forced
 command), ADR-019 (no deployed dev; `main` → prod at `https://dtmail.davidtacer.com`). Server rules: `docs/SERVER.md`.
 
 ## Flow
