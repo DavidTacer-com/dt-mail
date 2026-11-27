@@ -1,4 +1,4 @@
-import { fixtureBody, fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "./fixtures";
+import { DraftStore, fixtureBody, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import type { MailApi } from "./types";
 
@@ -20,6 +20,12 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
       setTimeout(() => (fail ? reject(new Error("fake api failure")) : resolve(structuredClone(value()))), delay),
     );
   const store = new ThreadStore(now());
+  const drafts = new DraftStore(now, fixtureMe.mailboxes[0]!.id);
+  const check = <T>(result: T | "not_found" | "conflict"): T => {
+    if (result === "not_found") throw new ApiError(404, "not_found");
+    if (result === "conflict") throw new ApiError(409, "conflict", [{ field: "version", issue: "stale" }]);
+    return result;
+  };
   const me = tenantTokens ? { ...fixtureMe, tenant: { ...fixtureMe.tenant, theme: { logoUrl: null, tokens: tenantTokens } } } : fixtureMe;
   return {
     me: () => respond(() => me),
@@ -48,5 +54,11 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
           throw new ApiError(404, "not_found");
         }
       }),
+    identities: () => respond(() => fixtureIdentities(now())),
+    draft: (id) => respond(() => check(drafts.get(id))),
+    createDraft: (input) => respond(() => drafts.create(input)),
+    updateDraft: (id, input) => respond(() => check(drafts.update(id, input))),
+    deleteDraft: (id) => respond(() => void check(drafts.remove(id) ? true : "not_found")),
+    upload: (file) => respond(() => drafts.upload(file.name, file.type, file.size)),
   };
 }

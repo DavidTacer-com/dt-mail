@@ -7,6 +7,8 @@ import { useT } from "../_lib/i18n";
 import { quickMove, useThreadAction } from "../_lib/thread-actions";
 import { Icon, type IconName } from "./Icon";
 import { MessageCard } from "./MessageCard";
+import { InlineComposers } from "./Composer";
+import { useCompose } from "../_lib/compose-store";
 
 const ICON: Partial<Record<ThreadAction, IconName>> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", notSpam: "inbox", markUnread: "read", star: "starred", unstar: "starred",
@@ -35,6 +37,8 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
   const act = useThreadAction(view);
   const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1 });
   const heading = useRef<HTMLHeadingElement>(null);
+  // While a reply to this conversation is open under it, the reply buttons give way to it.
+  const replying = useCompose((s) => s.windows.some((w) => w.inline === id));
 
   // Which messages open is decided once, from the state at opening: marking read must not fold them again.
   const openAtStart = useRef<Set<string> | null>(null);
@@ -69,6 +73,7 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
     );
 
   const d = thread.data;
+  const replyTo = [...d.messages].reverse().find((m) => !m.draft)?.id;
   const flagged = d.messages.some((m) => m.flagged);
   const move = quickMove(view);
   const run = (a: ThreadAction) => {
@@ -89,15 +94,23 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
         <ActionButton action="markUnread" onClick={() => run("markUnread")} />
         <ActionButton action={flagged ? "unstar" : "star"} onClick={() => run(flagged ? "unstar" : "star")} />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-28 md:px-10 md:pb-10">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-28 md:px-10 md:pb-0">
         {/* h2: the list title is the page's h1 (both are visible on wide screens). */}
         <h2 ref={heading} tabIndex={-1} className="max-w-[560px] font-read text-[26px] leading-tight font-semibold outline-none md:text-[28px]">
           {d.subject?.trim() || t("list.noSubject")}
         </h2>
         <p className="mt-1.5 mb-2 text-sm text-muted">{tn("read.messages", d.messages.length)}</p>
         {d.messages.map((m) => (
-          <MessageCard key={m.id} meta={m} open={openAtStart.current?.has(m.id) ?? false} />
+          <MessageCard
+            key={m.id}
+            meta={m}
+            open={(openAtStart.current?.has(m.id) ?? false) || m.id === replyTo}
+            {...(m.id === replyTo && !replying ? { thread: { subject: d.subject, mailboxId: d.mailboxId } } : {})}
+          />
         ))}
+        <InlineComposers threadId={id} />
+        {/* Bottom space as an element, not padding: a sticky send row then sits on the pane's real edge. */}
+        <div aria-hidden className="hidden h-10 md:block" />
       </div>
     </div>
   );
