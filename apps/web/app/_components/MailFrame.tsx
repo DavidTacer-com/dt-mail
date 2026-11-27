@@ -50,7 +50,7 @@ export function MailFrame({ html, title }: { html: string; title: string }) {
       referrerPolicy="no-referrer"
       srcDoc={srcDoc}
       style={{ height }}
-      className="block w-full max-w-[680px] rounded-control border border-line bg-[#FBF9F4]"
+      className="block w-full max-w-[560px] rounded-control border border-line bg-[#FBF9F4]"
     />
   );
 }

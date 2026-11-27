@@ -34,7 +34,7 @@ function Attachments({ items }: { items: AttachmentMeta[] }) {
   const files = items.filter((a) => !a.inline);
   if (!files.length) return null;
   return (
-    <section aria-label={t("read.attachments")} className="mt-4 flex flex-wrap gap-2">
+    <section aria-label={t("read.attachments")} className="mt-8 flex flex-wrap gap-2">
       {files.map((a) => (
         // Download arrives with signed URLs from the api (TASK-031-3); until then the chip only describes the file.
         <div key={a.id} title={t("read.downloadSoon")} className="flex max-w-full items-center gap-3 rounded-control border border-line px-3.5 py-2.5">
@@ -87,7 +87,7 @@ function Body({ meta }: { meta: MessageMeta }) {
   return (
     <>
       {data.remoteImages > 0 && images === "blocked" && (
-        <div className="mb-4 flex max-w-[680px] flex-wrap items-center gap-x-3 gap-y-1 rounded-control border border-line bg-notice px-3.5 py-3 text-sm">
+        <div className="mb-4 flex max-w-[560px] flex-wrap items-center gap-x-3 gap-y-1 rounded-control border border-line bg-notice px-3.5 py-3 text-sm">
           <Icon name="image" size={18} />
           <span className="flex-1">{t("read.images.blocked")}</span>
           <button type="button" onClick={() => setImages("shown")} className="font-bold underline underline-offset-4">

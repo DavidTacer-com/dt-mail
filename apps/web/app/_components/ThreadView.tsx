@@ -91,7 +91,7 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-28 md:px-10 md:pb-10">
         {/* h2: the list title is the page's h1 (both are visible on wide screens). */}
-        <h2 ref={heading} tabIndex={-1} className="max-w-[680px] font-read text-[26px] leading-tight font-semibold outline-none md:text-[28px]">
+        <h2 ref={heading} tabIndex={-1} className="max-w-[560px] font-read text-[26px] leading-tight font-semibold outline-none md:text-[28px]">
           {d.subject?.trim() || t("list.noSubject")}
         </h2>
         <p className="mt-1.5 mb-2 text-sm text-muted">{tn("read.messages", d.messages.length)}</p>

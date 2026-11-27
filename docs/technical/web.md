@@ -74,7 +74,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   api gives signed URLs).
 - `MailFrame.tsx` + `_lib/mail-frame.ts` (ADR-028): links normalised (`normalizeLinks`), srcdoc iframe, sandbox without
   scripts or forms, CSP meta (images only from `/api/v1/img/` and `/api/v1/attachments/`), height from the body
-  (ResizeObserver, capped at 20 000 px), 24 px page padding, frame at most 680 px wide. Messages open at opening time
+  (ResizeObserver, capped at 20 000 px), 24 px page padding, frame at most 560 px wide (≈ 66 characters per line). Messages open at opening time
   stay open after mark-read; focus goes to the subject (h2); closing replaces the history entry. "Prikaži slike" asks for
   `images=shown`: remote images then load through the signed same-origin proxy.
 
