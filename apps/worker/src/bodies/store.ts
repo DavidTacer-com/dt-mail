@@ -59,8 +59,10 @@ export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messa
         )
         .execute();
     }
-    const refreshed = await refreshThreads(trx, mailbox, await threadsOf(trx, mailbox, [messageId]));
-    await recordMailChanges(trx, mailbox, { messageUpserts: [messageId], threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted });
+    const threads = await threadsOf(trx, mailbox, [messageId]);
+    const refreshed = await refreshThreads(trx, mailbox, threads);
+    // An unthreaded message is not visible yet: threading records it (review round 1).
+    await recordMailChanges(trx, mailbox, { messageUpserts: threads.length ? [messageId] : [], threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted });
     return true;
   });
 }
@@ -90,10 +92,10 @@ export async function markBodyRetry(db: Kysely<Database>, mailbox: MailboxRef, m
       .where("tenant_id", "=", mailbox.tenantId)
       .where("mailbox_id", "=", mailbox.mailboxId)
       .where("body_state", "=", "pending")
-      .returning("body_state")
+      .returning(["body_state", "thread_id"])
       .executeTakeFirst();
     // Only giving up is visible to clients (bodyState); a counted retry is not.
-    if (row?.body_state === "failed") await recordMailChanges(trx, mailbox, { messageUpserts: [messageId] });
+    if (row?.body_state === "failed" && row.thread_id) await recordMailChanges(trx, mailbox, { messageUpserts: [messageId] });
   });
 }
 
@@ -103,14 +105,21 @@ export async function markBodyRetry(db: Kysely<Database>, mailbox: MailboxRef, m
  */
 export async function markBodyFailed(db: Kysely<Database>, mailbox: MailboxRef, messageId: string, error: string): Promise<void> {
   await db.transaction().execute(async (trx) => {
-    const res = await trx
+    const before = await trx
+      .selectFrom("messages")
+      .select(["body_state", "thread_id"])
+      .where("id", "=", messageId)
+      .where("tenant_id", "=", mailbox.tenantId)
+      .where("mailbox_id", "=", mailbox.mailboxId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!before || before.body_state === "fetched") return;
+    await trx
       .updateTable("messages")
       .set({ body_state: "failed", body_error: error.slice(0, 100), updated_at: sql<Date>`now()` })
       .where("id", "=", messageId)
-      .where("body_state", "!=", "fetched")
-      .where("tenant_id", "=", mailbox.tenantId)
-      .where("mailbox_id", "=", mailbox.mailboxId)
-      .executeTakeFirst();
-    if (Number(res.numUpdatedRows) > 0) await recordMailChanges(trx, mailbox, { messageUpserts: [messageId] });
+      .execute();
+    // Visible only when the state changes (pending → failed) on a threaded message.
+    if (before.body_state === "pending" && before.thread_id) await recordMailChanges(trx, mailbox, { messageUpserts: [messageId] });
   });
 }

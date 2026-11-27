@@ -155,7 +155,8 @@ export async function saveFolders(
     }
     await recordMailChanges(trx, mailbox, {
       ...changes,
-      threadUpserts: [...(changes.threadUpserts ?? []), ...shifted.filter((id) => !changes.threadDeletes?.includes(id))],
+      // A thread both upserted here and deleted by the purge ends deleted (deletes are recorded after upserts).
+      threadUpserts: [...(changes.threadUpserts ?? []), ...shifted],
       labelUpserts,
       labelDeletes: purge,
     });

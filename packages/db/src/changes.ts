@@ -41,7 +41,7 @@ export async function recordChange(db: Kysely<Database>, change: ChangeInput): P
 
 /**
  * Appends many change records in one go (sync batches touch hundreds of messages): the same per-user locks as
- * `recordChange`, taken once per user in ascending user id order, then bulk inserts in input order. Repeats of the same
+ * `recordChange`, taken once per user in ascending lock-key order, then bulk inserts in input order. Repeats of the same
  * entity + id are collapsed to the last one (its op wins, at the position of its last occurrence), so a thread that is
  * upserted and then deleted in one transaction ends as one `delete`. Call it as the last step of the transaction: the
  * locks are held until commit.
@@ -56,9 +56,11 @@ export async function recordChanges(db: Kysely<Database>, changes: readonly Chan
     last.set(key, c);
   }
   const rows = [...last.values()];
-  for (const userId of [...new Set(rows.map((c) => c.userId))].sort()) {
-    await sql`select pg_advisory_xact_lock(${CHANGES_LOCK_CLASS}, hashtext(${userId}))`.execute(db);
-  }
+  // In ascending order of the lock key itself (hashtext), not of the user id: two users whose ids hash to the same key
+  // would otherwise be locked in opposite orders by two writers (review round 1).
+  const users = [...new Set(rows.map((c) => c.userId))];
+  await sql`select pg_advisory_xact_lock(${CHANGES_LOCK_CLASS}, k)
+    from (select distinct hashtext(u) as k from unnest(${users}::text[]) as u order by 1) keys`.execute(db);
   // 5 parameters per row; stay far below the 65 535 bind-parameter limit.
   for (let i = 0; i < rows.length; i += 2000) {
     await db

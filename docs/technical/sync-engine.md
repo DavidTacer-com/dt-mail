@@ -171,18 +171,20 @@ Every change a client can see becomes a record for `GET /api/v1/sync` (`changes`
 `recordMailChanges` → `recordChanges` (`@dt-mail/db`) for the mailbox's user, as the **last** statement of the
 transaction that changes the data: the per-user change lock is last in the lock order (envelope mailbox lock → folder
 lock → thread lock → rows → change lock), so it is never held while waiting for a row. `detachFolders` and
-`refreshThreads` only return what changed; their callers record it.
+`refreshThreads` only return what changed; their callers record it. A message is visible only with its thread, so an
+unthreaded message (right after its first store, or when threading failed) never gets a record: threading records it.
 
 | Writer | Records |
 |---|---|
 | `threadMessages` | `message` upsert for newly threaded messages and messages moved by a merge; `thread` upsert for every refreshed thread, delete for merged and emptied threads |
-| `storeEnvelopeBatch` | `message` + `thread` upsert for messages of the batch that already have a thread (flags, a new folder). New messages are recorded when threading gives them a thread: a message is visible only with its thread |
-| `storeBody`, `markBodyFailed`, `markBodyRetry` | `message` upsert (snippet, `bodyState`) and the refreshed thread; a retry that stays pending records nothing |
-| `detachFolders` (UIDVALIDITY reset in `beginFolderPass`, purge in `saveFolders`) | `message` delete for messages left without a location, upsert for those that keep one; `thread` upsert/delete from the refresh |
+| `storeEnvelopeBatch` | `message` upsert for threaded messages whose location was added or changed or whose derived flags changed (a location stored again unchanged is not rewritten: the upsert's `where … is distinct from excluded`); their threads are refreshed in the same transaction and upserted. New messages are recorded when threading gives them a thread |
+| `storeBody`, `markBodyFailed`, `markBodyRetry` | `message` upsert (snippet, `bodyState`) and the refreshed thread; only a pending → failed change counts as a failure; a retry that stays pending records nothing |
+| `detachFolders` (UIDVALIDITY reset in `beginFolderPass`, purge in `saveFolders`) | `message` delete for threaded messages left without a location, upsert for threaded ones that keep one; `thread` upsert/delete from the refresh |
 | `saveFolders` | `label` upsert for added, changed and newly missing folders, delete for purged ones; `thread` upsert for threads in folders that went missing or came back (thread `folderIds` skip missing folders) |
 
-A run that changes nothing records nothing (tested). An initial sync records every folder, thread and message once,
-plus a thread upsert per batch and threading pass that touches it (clients replay them once). Within one transaction an
+A run that changes nothing records nothing, also a batch stored again after a crash (tested). An initial sync records
+every folder, thread and message once, plus a thread upsert per batch and threading pass that touches it (clients
+replay them once); a message in several folders adds a record per further folder. Within one transaction an
 entity's repeats collapse to its last op (`recordChanges`), deletes after upserts.
 
 ## Next for stream B (open items, as of TASK-031-2)
@@ -228,8 +230,8 @@ user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17;
   concurrent runs, UIDVALIDITY reset, purge with orphan cleanup), `bodies/sync.int.test.ts` (14-message regression
   corpus, fixture mailbox, 90-day rule, vanished message, lazy fetch by id), `threads/assign.int.test.ts` (arrival
   orders, merge, subject fallback, mailbox isolation, aggregates, concurrency, the fixture conversation end to end),
-  `changes.int.test.ts` (records of an initial sync, a no-op run, a flag-changing batch, bodies, UIDVALIDITY reset,
-  merge, folders missing and purged). The 10k mailbox is loaded with `bulkImportInbox`
+  `changes.int.test.ts` (records of an initial sync, a no-op run, a flag-changing batch and the same batch again, bodies,
+  failures and retries, unthreaded messages, UIDVALIDITY reset, merge, folders missing and purged). The 10k mailbox is loaded with `bulkImportInbox`
   (`packages/test-mail`, `doveadm import` in the container) in about a second. Each test uses a fresh Dovecot user
   (static passdb: any user on `dt-mail.test` logs in with the shared test password), so tests never see each other's
   folders and do not depend on `pnpm env:seed`. A server without SPECIAL-USE is simulated by deleting the capability

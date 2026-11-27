@@ -1,7 +1,7 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 import { recordMailChanges, type MailChanges } from "../changes.js";
 import type { MailboxRef } from "../folders/store.js";
-import { lockThreads, refreshThreads, threadsOfFolders } from "../threads/assign.js";
+import { lockThreads, refreshThreads, threadsOf, threadsOfFolders } from "../threads/assign.js";
 import type { EnvelopeRow } from "./parse.js";
 
 /** Server state of a folder when the initial pass (re)starts on it. */
@@ -50,9 +50,10 @@ export async function detachFolders(
   await lockThreads(trx, mailbox.mailboxId);
   const affected = await trx
     .selectFrom("message_locations")
-    .select("message_id")
+    .innerJoin("messages", "messages.id", "message_locations.message_id")
+    .select(["message_locations.message_id", "messages.thread_id"])
     .distinct()
-    .where("folder_id", "in", folderIds)
+    .where("message_locations.folder_id", "in", folderIds)
     .execute();
   // Before the locations go: afterwards nothing links these threads to the folders.
   const threads = await threadsOfFolders(trx, mailbox, folderIds);
@@ -63,7 +64,14 @@ export async function detachFolders(
   await refreshDerivedFlags(trx, kept);
   // Counts and snippets follow; threads left without messages go.
   const refreshed = await refreshThreads(trx, mailbox, threads);
-  return { messageUpserts: kept, messageDeletes: [...deleted], threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted };
+  // Only threaded messages were ever visible to clients (review round 1): no records for the others.
+  const visible = new Set(affected.filter((r) => r.thread_id !== null).map((r) => r.message_id));
+  return {
+    messageUpserts: kept.filter((id) => visible.has(id)),
+    messageDeletes: [...deleted].filter((id) => visible.has(id)),
+    threadUpserts: refreshed.upserted,
+    threadDeletes: refreshed.deleted,
+  };
 }
 
 /** Deletes the messages of the mailbox that no longer have any location (their folder was purged or reset); their ids. */
@@ -107,7 +115,7 @@ export async function beginFolderPass(
     if (!row) throw new FolderChangedError("folder row gone");
 
     const reset = row.uidvalidity !== null && row.uidvalidity !== snap.uidvalidity;
-    if (reset) await recordMailChanges(trx, mailbox, await detachFolders(trx, mailbox, [folderId], "locations"));
+    const changes = reset ? await detachFolders(trx, mailbox, [folderId], "locations") : {};
     if (reset || row.uidvalidity === null || row.initial_sync_floor === null) {
       await trx
         .updateTable("folders")
@@ -121,6 +129,8 @@ export async function beginFolderPass(
         })
         .where("id", "=", folderId)
         .execute();
+      // Last in the transaction: the per-user change lock is the last lock taken.
+      await recordMailChanges(trx, mailbox, changes);
       return { floor: Number(snap.uidnext), done: false, reset };
     }
     return { floor: Number(row.initial_sync_floor), done: row.initial_synced_at !== null, reset: false };
@@ -160,6 +170,8 @@ export async function storeEnvelopeBatch(
 
     let created = 0;
     const idByKey = new Map<string, string>();
+    // Messages whose location was added or changed, or whose derived flags changed: only those are new to clients.
+    const changed = new Set<string>();
     if (rows.length) {
       // One row per identity key in this batch (a folder can hold the same message twice under two UIDs), sorted so
       // concurrent batches of two folders lock shared messages in the same order (no deadlock).
@@ -227,23 +239,42 @@ export async function storeEnvelopeBatch(
             draft: eb.ref("excluded.draft"),
             keywords: eb.ref("excluded.keywords"),
             updated_at: sql<Date>`now()`,
-          })),
+          }))
+          // A row stored again unchanged (resume after a crash, an unchanged re-read) is left alone and returns nothing.
+          .where(
+            sql<boolean>`(message_locations.message_id, message_locations.modseq, message_locations.seen, message_locations.flagged,
+              message_locations.answered, message_locations.draft, message_locations.keywords)
+              is distinct from (excluded.message_id, excluded.modseq, excluded.seen, excluded.flagged, excluded.answered,
+              excluded.draft, excluded.keywords)`,
+          ),
         )
-        .execute();
+        .returning("message_id")
+        .execute()
+        .then((rows) => rows.forEach((r) => changed.add(r.message_id)));
 
-      await refreshDerivedFlags(trx, [...idByKey.values()]);
+      for (const id of await refreshDerivedFlags(trx, [...idByKey.values()])) changed.add(id);
     }
-    // Messages already in a thread changed (flags, a new folder) and so did their threads' folder lists; new messages
-    // become visible with their thread, so threading records them (threadMessages).
-    const threaded = idByKey.size
+    // Messages already in a thread changed (flags, a new folder), so did their threads: refreshed here, so the thread
+    // record describes the committed state (review round 1). New messages become visible with their thread, so threading
+    // records them (threadMessages).
+    const threaded = changed.size
       ? await trx
           .selectFrom("messages")
-          .select(["id", "thread_id"])
+          .select("id")
           .where("mailbox_id", "=", mailbox.mailboxId)
-          .where("id", "in", [...idByKey.values()])
+          .where("id", "in", [...changed])
           .where("thread_id", "is not", null)
           .execute()
       : [];
+    const refreshed = await refreshThreads(
+      trx,
+      mailbox,
+      await threadsOf(
+        trx,
+        mailbox,
+        threaded.map((r) => r.id),
+      ),
+    );
 
     await trx
       .updateTable("folders")
@@ -255,7 +286,7 @@ export async function storeEnvelopeBatch(
       })
       .where("id", "=", folder.id)
       .execute();
-    await recordMailChanges(trx, mailbox, { messageUpserts: threaded.map((r) => r.id), threadUpserts: threaded.map((r) => r.thread_id!) });
+    await recordMailChanges(trx, mailbox, { messageUpserts: threaded.map((r) => r.id), threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted });
     return { messages: created, locations: rows.length, messageIds: [...idByKey.values()] };
   });
 }
@@ -264,9 +295,9 @@ export async function storeEnvelopeBatch(
  * `messages.seen` = seen in every location; flagged / answered = in any; draft = in every location (a sent message
  * whose earlier version is still in Drafts under the same Message-ID is not a draft).
  */
-export async function refreshDerivedFlags(trx: Kysely<Database>, messageIds: readonly string[]): Promise<void> {
-  if (!messageIds.length) return;
-  await sql`
+export async function refreshDerivedFlags(trx: Kysely<Database>, messageIds: readonly string[]): Promise<string[]> {
+  if (!messageIds.length) return [];
+  const rows = await sql<{ id: string }>`
     update messages m set
       seen = agg.seen, flagged = agg.flagged, answered = agg.answered, draft = agg.draft, updated_at = now()
     from (
@@ -275,9 +306,9 @@ export async function refreshDerivedFlags(trx: Kysely<Database>, messageIds: rea
       from message_locations where message_id = any(${messageIds}::uuid[]) group by message_id
     ) agg
     where m.id = agg.message_id
-      and (m.seen, m.flagged, m.answered, m.draft) is distinct from (agg.seen, agg.flagged, agg.answered, agg.draft)`.execute(
-    trx,
-  );
+      and (m.seen, m.flagged, m.answered, m.draft) is distinct from (agg.seen, agg.flagged, agg.answered, agg.draft)
+    returning m.id`.execute(trx);
+  return rows.rows.map((r) => r.id);
 }
 
 /** Marks the initial pass of a folder complete (the floor reached its oldest message). */

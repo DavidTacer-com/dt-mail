@@ -2,7 +2,7 @@ import { migrateToLatest, sql } from "@dt-mail/db";
 import { createTestDatabase, createTestMailbox, type TestDatabase } from "@dt-mail/db/test-util";
 import { buildFixtureMailbox, connectImap, FIXTURE_USERS } from "@dt-mail/test-mail";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { markBodyFailed } from "./bodies/store.js";
+import { markBodyFailed, markBodyRetry } from "./bodies/store.js";
 import { syncBodies } from "./bodies/sync.js";
 import { ENVELOPE_QUERY, envelopeRow } from "./envelopes/parse.js";
 import { beginFolderPass, storeEnvelopeBatch } from "./envelopes/store.js";
@@ -88,11 +88,29 @@ describe("change records of the sync engine", () => {
     const mid = await lastSeq(userId);
     await markBodyFailed(t.db, account, victim.id, "gone");
     expect((await changesOf(userId, mid)).map((r) => [r.entity, r.entity_id, r.op])).toEqual([["message", victim.id, "upsert"]]);
-    // Already failed: nothing changes, nothing recorded.
+    // Already failed, or fetched: nothing visible changes, nothing recorded.
     const end = await lastSeq(userId);
+    await markBodyFailed(t.db, account, victim.id, "gone");
     await t.db.updateTable("messages").set({ body_state: "fetched" }).where("id", "=", victim.id).execute();
     await markBodyFailed(t.db, account, victim.id, "gone");
     expect(await changesOf(userId, end)).toEqual([]);
+
+    // A transient failure that uses the last attempt becomes failed: recorded; one that stays pending: not.
+    await t.db.updateTable("messages").set({ body_state: "pending", body_attempts: 1 }).where("id", "=", victim.id).execute();
+    const retry = await lastSeq(userId);
+    await markBodyRetry(t.db, account, victim.id, "imap:UNAVAILABLE", 3);
+    expect(await changesOf(userId, retry)).toEqual([]);
+    await t.db.updateTable("messages").set({ body_attempts: 3 }).where("id", "=", victim.id).execute();
+    await markBodyRetry(t.db, account, victim.id, "imap:UNAVAILABLE", 3);
+    expect((await changesOf(userId, retry)).map((r) => [r.entity, r.entity_id, r.op])).toEqual([["message", victim.id, "upsert"]]);
+
+    // An unthreaded message (threading failed or not run yet) gets no record for its body or failure.
+    await t.db.updateTable("messages").set({ thread_id: null, body_state: "pending" }).where("id", "=", victim.id).execute();
+    const hidden = await lastSeq(userId);
+    await markBodyFailed(t.db, account, victim.id, "gone");
+    await t.db.updateTable("messages").set({ body_state: "pending" }).where("id", "=", victim.id).execute();
+    expect((await syncBodies(deps(account), account.mailboxId, { messageIds: [victim.id] })).fetched).toBe(1);
+    expect(await changesOf(userId, hidden)).toEqual([]);
   });
 
   it("a batch that changes flags of threaded messages records them and their threads; nothing for the batch's new messages", async () => {
@@ -121,10 +139,16 @@ describe("change records of the sync engine", () => {
       ["thread", msg.thread_id, "upsert"],
       ["message", msg.id, "upsert"],
     ]);
-    // An unthreaded message (as right after its first store) gets no record from the batch.
+    // The thread was refreshed in the same transaction: the record describes the committed state.
+    expect((await t.db.selectFrom("threads").select("flagged").where("id", "=", msg.thread_id!).executeTakeFirstOrThrow()).flagged).toBe(true);
+    // The same batch stored again (resume after a crash): nothing changed, nothing recorded.
+    const same = await lastSeq(userId);
+    await storeEnvelopeBatch(t.db, account, { id: inbox.id, uidvalidity: inbox.uidvalidity! }, rows, 1);
+    expect(await changesOf(userId, same)).toEqual([]);
+    // An unthreaded message (as right after its first store) gets no record from the batch, even when it changes.
     await t.db.updateTable("messages").set({ thread_id: null }).where("id", "=", msg.id).execute();
     const mid = await lastSeq(userId);
-    await storeEnvelopeBatch(t.db, account, { id: inbox.id, uidvalidity: inbox.uidvalidity! }, rows, 1);
+    await storeEnvelopeBatch(t.db, account, { id: inbox.id, uidvalidity: inbox.uidvalidity! }, rows.map((r) => ({ ...r, seen: !r.seen })), 1);
     expect(await changesOf(userId, mid)).toEqual([]);
   });
 
