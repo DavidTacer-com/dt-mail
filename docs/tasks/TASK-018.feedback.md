@@ -170,3 +170,57 @@ Reported to the coordinator for stream B (timing-sensitive under load).
 
 ## Suggested commit message
 feat: drafts and uploads API with transactional mail jobs (TASK-018-1)
+
+# Part 3 (018-UI): the web composer
+
+## Models used
+- Spec, implementation, tests, docs — high — no (stream C lead).
+- Code review round 1 — high — yes (fresh context, read-only). Design review round 1 — high — yes (fresh context, screenshots only).
+
+## What I implemented
+- `apps/web`: `Composer.tsx` (dock, windows, fields, attachments, autosave status, conflict banner), `RecipientField.tsx`,
+  `RichEditor.tsx` (TipTap, ADR-029); reply / reply all / forward (`ReplyBar` in `MessageCard`), "Nadaljuj z urejanjem"
+  on draft messages; compose buttons in the sidebar and on the phone.
+- `_lib/compose.ts` (address rule, recipients, reply set-up, draft body, links), `_lib/compose-store.ts`,
+  `_lib/use-draft.ts` (autosave), `_lib/format.ts`; `MailApi` + live/fake: identities, drafts, uploads; fixtures with a
+  `DraftStore` and a draft thread.
+- i18n (sl, en) `compose.*`; ADR-029; `web.md` §Composer; spec `TASK-018-composer.md`.
+
+## Deviations
+1. Sending is TASK-019: "Pošlji" says so and keeps the draft.
+2. ~1 900 changed lines (over the ~1 500 guide): tests (~420) and review fixes; the composer is one feature.
+3. The quoted original passes through the editor schema (tables, images, colours are lost in replies; ADR-029).
+4. Signatures are inserted when `GET /identities` returns `signatureHtml` (the api returns null until signature
+   settings exist); changing "Od" does not swap the signature.
+5. No real-server check that a draft reaches IMAP Drafts from the browser (needs the web-against-api recipe, TASK-012);
+   the api → IMAP path is covered by TASK-018-2's integration tests.
+
+## New dependencies
+`@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/core` 3.33.1 (exact; published 2026-11-10) — Owner
+approved 2026-11-27 ("TipTap (priporočam)").
+
+## Deliberate breaks
+| # | Break | Failing output |
+|---|---|---|
+| D1 | a retried create gets a new Idempotency-Key | `✘ lost response › the retry resends the same request with its key …`, `Expected: "6987…"`, `Received: "62bb…"` |
+| D2 | no CSRF header on draft writes | `✘ a new message autosaves once typed …`, `Expected: "fixture-csrf-token"`, `Received: null` |
+| D3 | "empty" ignores the starting text (signature) | `✘ typed and cleared again is still empty …` (a draft was written) |
+| D4 | the window limit drops the oldest window even with unsaved changes | `× beyond the limit the oldest saved window gives way …`, `Tests 1 failed \| 2 passed (3)` |
+| D5 | `safeLink` accepts any scheme | `× allows web and mail links only`, `Tests 1 failed \| 11 passed (12)` |
+All restored; the same tests pass again.
+
+## Review round 1 — code (fresh-context high-tier: 6 bugs, 4 risks/nits on state, a11y and tests)
+| # | Finding | Action |
+|---|---|---|
+| B1 | typed-then-cleared new message: "saving" forever, window cannot close | empty → not dirty, status idle; e2e |
+| B2 | a retry made a new Idempotency-Key: duplicate draft after a lost response, false 409 on PUT | the pending request (body + key) is resent unchanged until answered; newer edits follow; mock replays by key; e2e (D1) |
+| B3 | 404 on PUT retried forever; DELETE 404 trapped the window; failed discard stopped autosave | PUT 404 re-creates the draft with the text; DELETE 404 = done; autosave resumes after a failed discard; e2e |
+| B4 | opening a 4th window dropped one with unsaved changes | the oldest *saved* window gives way, else a toast and nothing opens; unit test (D4) |
+| B5 | untouched quote/signature stored with empty `text` | editor reports its starting HTML/text (`onStart`); e2e |
+| B6 | client accepted addresses the api rejects (isEmail rules), names > 200, > 100 recipients, parallel uploads over 25 MB, > 50 files | isEmail label/dot/length/TLD rules; names capped; recipients beyond 100 marked invalid; running uploads counted; 50-file limit; unit tests |
+| R1 | closing during an upload | close waits for running uploads, then saves |
+| R2 | reopening a just-removed draft may conflict with its own last save | not changed: the banner resolves it ("Obdrži mojo"); noted |
+| R3/R4 | conflict load failure silent; double Escape | toast on failure; close guarded |
+| a11y | phone/expanded window not modal; focus not returned; status not announced; Minimise in expanded; link button state | page behind `inert` + `aria-modal` (e2e); focus returns to the opener (e2e); polite `status` for "Shranjeno ob"; Minimise hidden when expanded; `aria-expanded` |
+| other | relative links accepted; Reply all with only own address; reopen did not bring a draft forward; test gaps | `safeLink` needs a host / valid mailto; own addresses excluded; reopened window moves to the front (unit); forward link and close-after-retry asserted |
+| not done | toolbar roving tabindex, Backspace chip announcement, zero-width/bidi in addresses (api too) | nits / reported for the api |
