@@ -149,10 +149,21 @@ export function identityKey(messageId: string | null, date: Date | null, from: M
 
 const SYSTEM_FLAGS = new Set(["\\seen", "\\flagged", "\\answered", "\\draft", "\\recent", "\\deleted"]);
 
+/** Location flags of an IMAP flag set: the four system flags we store, plus every other flag/keyword (sorted). */
+export function flagState(flags: Set<string> | undefined): { seen: boolean; flagged: boolean; answered: boolean; draft: boolean; keywords: string[] } {
+  const all = flags ?? new Set<string>();
+  const lower = new Set([...all].map((f) => f.toLowerCase()));
+  return {
+    seen: lower.has("\\seen"),
+    flagged: lower.has("\\flagged"),
+    answered: lower.has("\\answered"),
+    draft: lower.has("\\draft"),
+    keywords: [...all].filter((f) => !SYSTEM_FLAGS.has(f.toLowerCase())).map(cleanText).sort(),
+  };
+}
+
 export function envelopeRow(msg: FetchMessageObject): EnvelopeRow {
   const env = msg.envelope ?? {};
-  const flags = msg.flags ?? new Set<string>();
-  const lower = new Set([...flags].map((f) => f.toLowerCase()));
   const from = addresses(env.from);
   const sentAt = validDate(env.date);
   const subject = env.subject === undefined ? null : cleanText(env.subject);
@@ -181,10 +192,6 @@ export function envelopeRow(msg: FetchMessageObject): EnvelopeRow {
     receivedAt: internalDate ?? sentAt ?? new Date(0),
     size,
     hasAttachments: hasAttachment(msg.bodyStructure),
-    seen: lower.has("\\seen"),
-    flagged: lower.has("\\flagged"),
-    answered: lower.has("\\answered"),
-    draft: lower.has("\\draft"),
-    keywords: [...flags].filter((f) => !SYSTEM_FLAGS.has(f.toLowerCase())).map(cleanText).sort(),
+    ...flagState(msg.flags),
   };
 }
