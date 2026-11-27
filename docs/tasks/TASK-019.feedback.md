@@ -51,7 +51,8 @@ None.
 | 10 | note: a queued `draft.append` may leave a Drafts copy after sending | 019-2: queue `draft.remove` (same key, merges) when sent |
 
 ## Test results (019-1)
-Filled in below from this session's run.
+2026-11-27 ~18:50 UTC after the review fixes, `pnpm env:reset`: lint clean, typecheck no errors, `pnpm test`
+`Tests 353 passed (353)`, build Done, `api:check` current, `pnpm test:int` `Tests 255 passed (255)`.
 
 ## NOT RUN
 - The worker side (019-2).
