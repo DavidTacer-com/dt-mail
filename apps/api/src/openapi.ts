@@ -7,7 +7,7 @@ export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
     .setTitle("DT Mail API")
     .setVersion("1")
     .addServer("/")
-    .addCookieAuth("dt_session", { type: "apiKey", in: "cookie" }, "cookie")
+    .addCookieAuth("__Host-dt_session", { type: "apiKey", in: "cookie" }, "cookie")
     .addBearerAuth({ type: "http", scheme: "bearer" }, "bearer")
     .build();
   return withIdempotencyHeader(SwaggerModule.createDocument(app, config));

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTestDatabase, pgCode, type TestDatabase } from "./db.test-util.js";
+import { createTestDatabase, createTestMailbox, pgCode, type TestDatabase } from "./db.test-util.js";
 import { migrateToLatest } from "./migrate.js";
 import { DEFAULT_TENANT_ID, type NewMessage } from "./schema.js";
 
@@ -8,6 +8,7 @@ let t: TestDatabase;
 beforeAll(async () => {
   t = await createTestDatabase();
   await migrateToLatest(t.db);
+  await createTestMailbox(t.db, { id: mailbox });
 });
 afterAll(async () => {
   await t.drop();
@@ -39,7 +40,7 @@ describe("messages", () => {
   it("one row per identity key per mailbox", async () => {
     await newMessage({ identity_key: "m:same@h" });
     expect(await pgCode(newMessage({ identity_key: "m:same@h" }))).toBe("23505");
-    await newMessage({ identity_key: "m:same@h", mailbox_id: randomUUID() });
+    await newMessage({ identity_key: "m:same@h", mailbox_id: await createTestMailbox(t.db) });
   });
   it.each([
     ["a negative size", { size: -1 }],
@@ -78,7 +79,7 @@ describe("message_locations", () => {
   it("cannot point at a folder or message of another tenant", async () => {
     const other = (await t.db.insertInto("tenants").values({ name: "O", slug: "o-msg" }).returning("id").executeTakeFirstOrThrow()).id;
     const folder = await newFolder();
-    const foreign = await newMessage({ tenant_id: other });
+    const foreign = await newMessage({ tenant_id: other, mailbox_id: await createTestMailbox(t.db, { tenantId: other }) });
     expect(await pgCode(location(folder, foreign, 1))).toBe("23503");
   });
 });

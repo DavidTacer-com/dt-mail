@@ -56,13 +56,31 @@ refused when `NODE_ENV=production`.
 
 Output: loaded versions, active version, rows per version, ids of rows that could not be opened (exit 1). Nothing else.
 
-## Production (planned, TASK-007 — Owner steps, not done yet)
-The api image will contain the CLI (`node node_modules/@dt-mail/vault/dist/cli.js`) once the api depends on the vault.
-TASK-007 adds, with the Owner's ok, a key file `/opt/dt-mail/vault-keys` (mode 600, owner uid 1000 = `node` in the
-images) mounted read-only into `api` and `worker`, and `DT_VAULT_KEYS_FILE` pointing at it. The Owner keeps an
-off-server copy (password manager): **losing all key versions loses every stored mailbox password**; users would
-then sign in again, mail on the IMAP server is not affected. Create a key with `openssl rand -base64 32` (prefix
-`v1:`); the agent never sees it.
+## Production (TASK-007)
+`infra/prod/compose.yml` mounts `/opt/dt-mail/secrets` read-only at `/run/dt-secrets` into `api` and `worker`, with
+`DT_VAULT_KEYS_FILE=/run/dt-secrets/vault-keys`. A directory mount, not a compose secret: a missing file would make a
+compose secret fail `up` for the api (tested locally: `bind source path does not exist`), while a missing key in the
+directory only makes sign-in answer 503 `unavailable` (the api loads the vault on first use). The images run as uid
+1000 (`node`), so the directory and file belong to uid 1000, modes 700 and 600.
+
+Owner steps (server, as root), before or right after the first release with TASK-007:
+```sh
+# 1. Create the key on the server. It is never printed; an existing file is never overwritten.
+install -d -m 700 -o 1000 -g 1000 /opt/dt-mail/secrets
+f=/opt/dt-mail/secrets/vault-keys
+if [ -e "$f" ]; then echo "vault-keys exists, left as it is"; else
+  (umask 077; printf 'v1:%s\n' "$(openssl rand -base64 32)" > "$f") && chown 1000:1000 "$f" && chmod 600 "$f" && echo "vault-keys created"
+fi
+# 2. Check (after the release): versions only, never the key.
+cd /opt/dt-mail && docker compose run --rm --no-deps api node node_modules/@dt-mail/vault/dist/cli.js status
+```
+Expected: `dt-vault: loaded key versions 1; active 1` and `dt-vault: no credentials` (or a count after sign-ins).
+
+**Separate step — off-server copy (Owner only):** copy the content of `/opt/dt-mail/secrets/vault-keys` into the
+password manager (for example open it in your own SSH terminal and copy the line). Never paste it into a chat, a
+ticket or the repository. Losing every key version loses every stored mailbox password: users sign in again, mail on
+the IMAP server is not affected. The nightly database backup does not contain the key (by design); a restore on a new
+server needs this file too.
 
 ## Rotation runbook
 1. Generate the next key (`openssl rand -base64 32`), append `v<N+1>:<key>` to the key file; keep the old lines.

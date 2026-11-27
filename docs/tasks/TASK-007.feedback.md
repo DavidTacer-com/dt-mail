@@ -1,0 +1,107 @@
+# TASK-007 feedback
+Status: PARTIAL — 007-1 (web sessions) built on `feat/TASK-007-sign-in`; 007-2 (native tokens, devices) next.
+
+## Part 007-1 — sign-in, cookie sessions, CSRF, rate limit, tenant by host
+
+### Models used (part — tier — subagent yes/no)
+- Spec, implementation, tests, docs — high — no (stream A lead). Final review — high — fresh-context subagent.
+
+### Pipeline (CI duration, deploy duration, runs triggered)
+- Filled in after the PR run.
+
+### What I implemented
+Migration `0009_accounts`; `apps/api`: `tenant/tenant.ts` (tenant by Host, cached 60 s), `auth/` (tokens and cookie,
+CSRF derivation, rate limit, IMAP login, lazy vault, sign-in service, cookie principal source, controller with
+sign-in / sign-out / me), `trust proxy`; prod compose vault directory mount; `createTestMailbox` test helper and
+stream B's tests moved onto real mailbox rows; generated client updated.
+
+### Files changed (path — why)
+- `packages/db/src/{migrations/0009_accounts.ts,migrations/index.ts,schema.ts,db.test-util.ts}` — tables, FKs, helper.
+- `packages/db/src/{folders,messages}.int.test.ts`, `apps/worker/src/{folders,envelopes}/sync.int.test.ts` — stream B's
+  tests insert real mailboxes now (the new FKs reject random ids); one new FK test in `folders.int.test.ts`.
+- `apps/api/src/auth/*`, `tenant/tenant.ts`, `setup.ts`, `test-app.test-util.ts` (overrides, no real DNS in tests),
+  `int.test-util.ts` (`realAuth`), `openapi.test.ts` (sign-in is public), `package.json` (vault, imapflow, test-mail;
+  `dev` uses the dev key).
+- `infra/prod/compose.yml`, `packages/api-client/{openapi.json,src/schema.ts}`, `pnpm-lock.yaml`.
+- Docs: `api.md`, `vault.md`, `deployment.md`, `database.md`, this spec and feedback.
+
+### Deviations from the task (and why)
+1. Split into 007-1 / 007-2 (ADR-023 size). Native tokens, device list and revoke are 007-2.
+2. Vault keys through a **directory mount**, not a compose secret: a missing secret file fails `up` for the api
+   (`bind source path does not exist`, reproduced locally), which would be an outage if a release came before the
+   Owner step. With the directory, a missing key only makes sign-in 503.
+3. CSRF token is derived from the session token (no column, no cookie); `GET /me` returns it after a reload.
+4. Rate limit counts in Postgres (`auth_attempts`, hashed keys) instead of Redis: no new dependency, one write per
+   failure. Concurrent bursts can exceed the limit by the number of parallel requests (documented).
+5. Mailbox uniqueness by `lower(address)` (case-insensitive) instead of the exact address.
+6. Stream B's integration tests changed (FKs requested by the coordinator); behaviour unchanged.
+
+### New dependencies (package@version — why)
+None new to the repo (api now lists `imapflow@^2.12.2`, `@dt-mail/vault`, `@dt-mail/test-mail` dev).
+
+### How to verify (command — expected result)
+- `pnpm test:int` — `apps/api/src/auth/sign-in.int.test.ts` 15 tests pass against the local Dovecot.
+- `pnpm --filter @dt-mail/api dev`, then `curl -i -X POST localhost:3001/api/v1/auth/sign-in -H 'Content-Type:
+  application/json' -d '{"email":"alice@dt-mail.test","password":"dtmail-local"}'` — 401 until a profile for
+  `dt-mail.test` exists locally (insert one as in the test); with it, 200 and `Set-Cookie: dt_session=…`.
+
+### Test results (real outputs, counts)
+2026-11-27 ~15:27 UTC, this branch:
+```
+pnpm lint       → eslint . --max-warnings=0 (no findings)
+pnpm typecheck  → no errors
+pnpm test       → Tests 163 passed (163)
+pnpm build      → Done
+pnpm api:check  → api:check: openapi.json and src/schema.ts are current
+pnpm test:int   → Tests 145 passed (145)
+docker compose config (prod compose) → valid; pnpm test:sh → server-doc.test: all passed
+```
+
+### Deliberate breaks (what was broken → failing output → restored → passing output)
+1. Tenant filter removed from the cookie source → `× a session of one tenant is not valid on another tenant's host …`,
+   `Tests 1 failed | 14 passed (15)`.
+2. CSRF check off → `× sign-out needs the CSRF header; afterwards the session is revoked`, `Tests 1 failed | 14 passed (15)`.
+3. Rate-limit check off → `× the 4th attempt for an address is 429 …`, `× 10 failures from one IP …`,
+   `Tests 2 failed | 13 passed (15)`.
+4. Exact-case mailbox lookup → first undetected (the test signed in lower case first); test changed to sign in with
+   mixed case first → `× GET /me with the cookie; the next sign-in of the same address (any case) reuses the account`,
+   `Tests 1 failed | 14 passed (15)`.
+Restored → `Tests 15 passed (15)`.
+
+### NOT RUN (item — reason)
+- Sign-in against `mail.datavallis.com` — never automated; the Owner's first real sign-in after the release (needs the
+  vault key on the server).
+- Local prod-compose run with images — compose validated, the mount behaviour reproduced with a minimal compose file.
+
+### Review round 1 (fresh-context high-tier security review: 2 bugs, 6 risks, 5 nits)
+| # | Finding | Action |
+|---|---|---|
+| 1 | bug: parallel requests beat the rate limit (30 parallel → 30 IMAP logins) | check + reserve in one transaction under advisory locks before the IMAP login; given back on 503; test: 8 parallel → exactly 3 logins, 5 × 429. Break: no reservation → 3 tests fail |
+| 2 | bug: login CSRF through a form (urlencoded accepted, cookie set cross-site) | JSON only (400), cross-site `Origin`/`null`/`Sec-Fetch-Site` → 403; tested. Break: check removed → `× login CSRF …` |
+| 3 | risk: existing account entered through another configured server (forged MX) or a case-different login | existing mailbox signs in only via its own profile, with its stored username, as primary mailbox; tested (credential unchanged). Break: rule off → `× an existing account cannot be entered …` |
+| 4 | risk: suspended users not refused | sign-in 401, sessions join `users.status = active`; tested |
+| 5 | risk: trailing-dot Host fell back to the default tenant; cache cleared wholesale | dot stripped (tested), oldest entry dropped. Unknown hosts still use the default tenant (architecture §8) |
+| 6 | risk: cookie tossing from a sibling subdomain | `__Host-dt_session`, `Path=/`; every value tried (tested: planted first value) |
+| 7 | risk: IPv6 rotation inside a /64 | IP key per /64, IPv4-mapped unwrapped (unit tests) |
+| 8 | risk: `trust proxy` uniquelocal broad | kept with reasoning in `deployment.md` (port bound to 127.0.0.1; Caddy replaces XFF); `DT_TRUST_PROXY` to narrow |
+| 9 | nit: Dovecot penalty per api IP | documented in `deployment.md` |
+| 10 | nit: DNS/DB work before the limit check | limit checked first (canonical key computed without DNS); DNS failure 503 not counted (test: 11 from one IP, then 200) |
+| 11 | nit: sign-out audit row without a revoked session | only when a row changed |
+| 12 | nit: prod-test creates `infra/prod/secrets` | `.gitignore` |
+| 13 | nit: test gaps | parallel, DNS error, form, cross-site, suspended, trailing dot, other server, secondary mailbox, planted cookie added |
+
+After the fixes (2026-11-27 ~15:42 UTC): lint clean, typecheck no errors, `pnpm test` `Tests 166 passed (166)`, build
+Done, `api:check` current, `pnpm test:int` `Tests 149 passed (149)`, `pnpm test:sh` passed.
+
+Merged `origin/dev` (stream B's TASK-010, `0008_message_bodies`): migration renamed `0008_accounts` → `0009_accounts`;
+B's new `bodies` tests moved onto real mailbox rows like the others; local stack reset. Then (2026-11-27 ~15:55 UTC):
+lint clean, typecheck no errors, `pnpm test` `Tests 195 passed (195)`, build Done, `api:check` current, `pnpm test:int`
+`Tests 159 passed (159)`.
+
+### Owner actions
+Before (or right after) the release that contains this PR: the server block in `docs/technical/vault.md` §Production
+(creates `/opt/dt-mail/secrets/vault-keys`, never prints it), then the separate off-server copy step.
+
+### Open questions / risks
+- Dovecot (and likely the real server) delays failed logins ~2 s; sign-in latency on a wrong password follows.
+- Migration number 0008 is re-checked against `origin/dev` right before merge.

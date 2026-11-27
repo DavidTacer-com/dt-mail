@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTestDatabase, pgCode, type TestDatabase } from "./db.test-util.js";
+import { createTestDatabase, createTestMailbox, pgCode, type TestDatabase } from "./db.test-util.js";
 import { migrateToLatest } from "./migrate.js";
 import { DEFAULT_TENANT_ID } from "./schema.js";
 
@@ -17,7 +17,7 @@ const newMessage = async () =>
   (
     await t.db
       .insertInto("messages")
-      .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: randomUUID(), identity_key: `m:${randomUUID()}`, received_at: new Date(), size: 1 })
+      .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: await createTestMailbox(t.db), identity_key: `m:${randomUUID()}`, received_at: new Date(), size: 1 })
       .returning(["id", "body_state"])
       .executeTakeFirstOrThrow()
   );

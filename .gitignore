@@ -11,3 +11,6 @@ coverage/
 .DS_Store
 apps/web/test-results/
 apps/web/playwright-report/
+
+# Created by the prod-compose test run (docs/technical/deployment.md); vault keys never belong in the repo.
+infra/prod/secrets/

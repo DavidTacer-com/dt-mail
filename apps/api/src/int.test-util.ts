@@ -16,14 +16,15 @@ export interface IntApp {
 
 const PG_VARS = ["PGHOST", "PGPORT", "PGUSER", "PGPASSWORD", "PGDATABASE"] as const;
 
-export async function createIntApp(controllers: Type[] = []): Promise<IntApp> {
+/** `realAuth`: the real cookie principal source instead of `X-Test-Principal`. */
+export async function createIntApp(controllers: Type[] = [], options: { realAuth?: boolean; overrides?: [unknown, unknown][] } = {}): Promise<IntApp> {
   const t = await createTestDatabase();
   await migrateToLatest(t.db);
   const saved = Object.fromEntries(PG_VARS.map((k) => [k, process.env[k]]));
   Object.assign(process.env, Object.fromEntries(PG_VARS.map((k) => [k, t.env[k]])));
   let started: { app: INestApplication; url: string };
   try {
-    started = await createTestApp({ realDb: true, controllers, principal: headerPrincipal });
+    started = await createTestApp({ realDb: true, controllers, ...(options.realAuth ? {} : { principal: headerPrincipal }), ...(options.overrides ? { overrides: options.overrides } : {}) });
   } finally {
     for (const k of PG_VARS) {
       if (saved[k] === undefined) delete process.env[k];
