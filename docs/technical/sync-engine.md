@@ -1,6 +1,6 @@
 # Sync engine — `apps/worker`
 
-Status: **Built** (TASK-008 folder discovery). Not yet wired into the running worker: there is no mailbox source in
+Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync). Not yet wired into the running worker: there is no mailbox source in
 prod until the account tables of stream A exist (TASK-007); scheduling, the mailbox lock and IDLE come in TASK-012.
 Design: `docs/02-ARCHITECTURE.md` §4.
 
@@ -12,6 +12,9 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/folders/discover.ts` | `listServerFolders(client)`, `mapFolderList(entries)`, `IncompleteFolderListError` |
 | `src/folders/store.ts` | `saveFolders(db, mailbox, folders, { now?, purgeAfterMs? })` → `{ added, updated, missing, removed, unchanged }` |
 | `src/folders/sync.ts` | `syncFolders(deps, mailboxId)`: directory → connect → LIST → logout → save, one log line |
+| `src/envelopes/parse.ts` | `ENVELOPE_QUERY`, `envelopeRow(msg)`, `normalizeMessageId`, `parseReferences`, `hasAttachment`, `identityKey` |
+| `src/envelopes/store.ts` | `beginFolderPass`, `storeEnvelopeBatch`, `finishFolderPass`, `refreshDerivedFlags`, `deleteOrphanMessages`, `FolderChangedError` |
+| `src/envelopes/sync.ts` | `syncEnvelopes(deps, mailboxId, { batchSize?, onBatch? })` → `{ folders, batches, messages, locations, resets }` |
 | `src/sync.test-util.ts` | Test-only: `freshUser(prefix)` (a new empty Dovecot user), `testAccount(user)` |
 
 ## Mailbox source
@@ -43,6 +46,33 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
 - A rename on the server is a delete + add (IMAP has no folder id); the envelope sync re-reads the new folder.
 - Read-only on the IMAP server.
 
+## Initial envelope sync (TASK-009)
+- Runs after folder discovery, over selectable, non-missing folders whose initial pass is not complete: INBOX first,
+  then Sent, Drafts, Archive, …, the rest by path, Junk and Trash last. Each folder is opened read-only (EXAMINE).
+- **Start of a pass** (`beginFolderPass`): first time, stores UIDVALIDITY, UIDNEXT and HIGHESTMODSEQ from the SELECT
+  answer and sets `initial_sync_floor = UIDNEXT`. Mail that arrives later has UIDs ≥ that UIDNEXT and is TASK-012's.
+  UIDVALIDITY differs from the stored one → every location of the folder is dropped, orphaned messages deleted, the
+  pass restarts (`resets` in the result).
+- **Batches**: `UID SEARCH 1:<floor-1>`, newest first, 500 UIDs per batch, `UID FETCH low:high` (envelope, flags,
+  BODYSTRUCTURE, INTERNALDATE, RFC822.SIZE, `References` header). Each batch commits in one transaction together with
+  the new floor (= lowest UID of the batch), under a per-folder advisory lock, and only if the folder's UIDVALIDITY
+  is still the one the batch was read with. The inbox is usable after its first batch.
+- **Resumable, no duplicates**: a crash before commit loses the batch (it is fetched again); a crash after commit
+  resumes below the stored floor; a batch stored twice changes nothing (upserts on `(mailbox_id, identity_key)` and
+  `(folder_id, uid)`). Two workers on one mailbox store each message once (tested; the single-owner lock is TASK-012).
+- **De-duplication** (architecture §4.5): identity key `m:<Message-ID>`, or `h:<sha256 of date, first sender, subject,
+  size>` when there is no usable Message-ID. The same message in two folders is one `messages` row with two
+  `message_locations`. `received_at` is the earliest INTERNALDATE.
+- **Flags**: per location (the server's truth, incl. keywords such as `$Forwarded`); `messages.seen` = seen in every
+  location, `flagged` / `answered` / `draft` = in any (recomputed for the touched messages in the same transaction).
+- **Attachments**: `has_attachments` from BODYSTRUCTURE — a part with `Content-Disposition: attachment`, a named
+  part, a non-text part without Content-ID, or an embedded message; inline images with a Content-ID do not count. No
+  attachment or body content is fetched (bodies: TASK-010).
+- Messages that lose their last location (folder purged by discovery, UIDVALIDITY reset) are deleted with it.
+- Not yet: change records for `GET /sync` (need `mailboxes` → user, stream A), threads (TASK-011), new mail, flag
+  changes and expunges after the initial pass (TASK-012).
+- Measured locally: 10 000 INBOX messages in 20 batches, both runs of the resume test together ≈ 3 s.
+
 ## Connection errors
 `ImapConnectError.kind`: `auth` (any NO to LOGIN — the code separates `AUTHENTICATIONFAILED` from a transient
 `UNAVAILABLE`), `network` (errno codes, `CONNECT_TIMEOUT`, `GREETING_TIMEOUT`, `NoConnection`), `tls` (certificate or
@@ -60,7 +90,11 @@ user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17;
 
 ## Tests
 - Unit (`pnpm test`): `folders/discover.test.ts`, `imap/connect.test.ts`.
-- Integration (`pnpm test:int`, needs `pnpm env:up`): `folders/sync.int.test.ts`. Each test uses a fresh Dovecot user
+- Unit: `envelopes/parse.test.ts`.
+- Integration (`pnpm test:int`, needs `pnpm env:up`): `folders/sync.int.test.ts`, `envelopes/sync.int.test.ts` (fixture
+  mailbox, cross-folder de-duplication, 10 000-message resume after a simulated crash, the same batch twice, two
+  concurrent runs, UIDVALIDITY reset, purge with orphan cleanup). The 10k mailbox is loaded with `bulkImportInbox`
+  (`packages/test-mail`, `doveadm import` in the container) in about a second. Each test uses a fresh Dovecot user
   (static passdb: any user on `dt-mail.test` logs in with the shared test password), so tests never see each other's
   folders and do not depend on `pnpm env:seed`. A server without SPECIAL-USE is simulated by deleting the capability
   from imapflow's capability map after login (Dovecot always advertises it), so the name fallback runs on a real LIST.

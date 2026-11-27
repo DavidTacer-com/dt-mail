@@ -91,6 +91,16 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 |---|---|---|
 | `folders` | `id`, `tenant_id`, `mailbox_id`, `path`, `name`, `parent_path`, `delimiter`, `special_use`, `special_use_source`, `subscribed`, `selectable`, `uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`, `missing_since`, `created_at`, `updated_at` | unique (`mailbox_id`, `path`); one folder per `special_use` per mailbox (partial unique index); `special_use` in inbox/drafts/sent/trash/junk/archive/all/flagged with `special_use_source` server/name, both or neither; no role when not `selectable` or `missing_since` set (missing folders are kept for a grace period, readers skip them); `delimiter` one character or null; `uidvalidity` > 0; bigint columns come back as strings; unique (`tenant_id`, `id`) |
 
+## Tables (`0005_messages`, TASK-009)
+| Table | Columns | Rules |
+|---|---|---|
+| `messages` | `id`, `tenant_id`, `mailbox_id`, `identity_key`, `message_id_hdr`, `in_reply_to`, `references` (text[]), `subject`, `from_addrs`, `to_addrs`, `cc_addrs`, `bcc_addrs`, `reply_to_addrs` (jsonb arrays of `{name, address}`), `sent_at`, `received_at`, `size`, `has_attachments`, `seen`, `flagged`, `answered`, `draft`, `thread_id`, `created_at`, `updated_at` | unique (`mailbox_id`, `identity_key`) = de-duplication; flags derived from the locations; `thread_id` set by TASK-011; index (`mailbox_id`, `received_at` desc); unique (`tenant_id`, `id`) |
+| `message_locations` | `folder_id`, `uid`, `tenant_id`, `message_id`, `modseq`, `seen`, `flagged`, `answered`, `draft`, `keywords` (text[]), `created_at`, `updated_at` | primary key (`folder_id`, `uid`); UID 1…2³²−1; FK (`tenant_id`, `folder_id`) → folders and (`tenant_id`, `message_id`) → messages, both cascade (a location can never cross tenants) |
+| `folders` (added) | `initial_sync_floor`, `initial_synced_at` | progress of the initial newest-first pass (TASK-009) |
+
+These tables hold mail data (subjects, addresses): they are the cache of ADR-002. Nothing from them goes into logs.
+`messages.mailbox_id` gets its FK to `mailboxes` together with `folders.mailbox_id`.
+
 `folders.mailbox_id` has **no foreign key yet**: `mailboxes` is stream A's table (ADR-023). The migration that
 creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailboxes (tenant_id, id) on delete cascade`
 (column comment says the same). Writer: the sync engine (`docs/technical/sync-engine.md`).
