@@ -134,7 +134,7 @@ export class CapabilityUrls {
   }
 
   /**
-   * For the image proxy and attachment endpoints (follow-up): claims of a valid token of that kind, or null. The
+   * For the image proxy and attachment endpoints (TASK-030c, `apps/api/src/media/`): claims of a valid token of that kind, or null. The
    * consumer still checks: `tenantId` equals the request host's tenant; the message or attachment exists and belongs to
    * that tenant and user; the user is active; it serves `claims.disposition` / `claims.url`, never the query values.
    */

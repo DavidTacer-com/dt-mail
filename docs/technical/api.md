@@ -172,12 +172,48 @@ vault master key — no extra secret; the active version signs, every loaded ver
 the vault key, signing throws `CapabilityUnavailableError` (render images blocked) and `verify` returns null. The vault
 is one per process (`VaultModule`, global).
 
-Consumers (the image proxy and attachment endpoints, follow-up) must still check: `claims.tenantId` equals the request
+Consumers (the image proxy and attachment endpoints, TASK-030c) must still check: `claims.tenantId` equals the request
 host's tenant (one key signs for every tenant); the message or attachment exists and belongs to that tenant and user;
 the user is active (a token outlives sign-out by up to an hour); they serve `claims.url` / `claims.disposition`, never
 the query values; the proxy guards SSRF (private, loopback and link-local addresses, also after redirects and DNS
 rebinding) and sends `Referrer-Policy: no-referrer`. Tokens are bearer credentials in URLs: no log line may contain
 `/api/v1/img/…` or `t=` (the api logs route templates only).
+
+## Image proxy and attachment content (TASK-030c)
+Both are `@Public()`: the capability token is the permission (`apps/api/src/media/`). Every token failure (bad
+signature, expired, other kind, a tenant other than the request host's, a user no longer active, a message or
+attachment that is not that user's) answers the same 404 `not_found`, so a token never says why it does not work.
+
+`GET /api/v1/img/<token>` — remote image of a message:
+- Target: `claims.url` only (http/https, ports 80, 443, 8080, 8443, no credentials). SSRF guard on every hop
+  (`ssrf.ts`, `safe-fetch.ts`): the host is resolved once; **every** answer must be a public unicast address (refused:
+  private, loopback, link-local/metadata, CGNAT, multicast, reserved, documentation, IPv4-mapped/compatible, NAT64,
+  6to4, Teredo, unique-local, site-local); the connection goes to the checked address (pinned through `lookup`, so a
+  second DNS answer — rebinding — is never used) and the socket's peer is checked again. Redirects (301/302/303/307/308)
+  are followed by hand, at most 3, each target checked again. Refused target → 403 `forbidden`.
+- Upstream request: `Accept: image/…`, `Accept-Encoding: identity`, `User-Agent: DT-Mail-Image-Proxy/1`; never the
+  user's cookies, referrer, user agent or IP headers. Caps: 10 MB (declared or streamed), 5 s socket inactivity, 15 s
+  in all. Upstream error, non-200, too large, timeout → 404 `not_found` (`Image not available`).
+- The type comes from the bytes only (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF); SVG, HTML and anything unrecognised →
+  404. Response headers: `Content-Type` = the sniffed type, `Cache-Control: private, max-age=3600`,
+  `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`,
+  `Referrer-Policy: no-referrer`, `Content-Disposition: inline`; upstream headers (cookies …) are never passed on.
+- At most 6 fetches per user at once in a process, 200 waiting, beyond that 429 `rate_limited`.
+
+`GET /api/v1/attachments/<id>/content?disposition=&t=` — attachment bytes:
+- The path id and `disposition` must equal the token's (a mismatch is 404); the token's disposition is served.
+- Streamed from IMAP on demand (`imap-part.ts`): the mailbox's server profile and sealed credential, read-only SELECT
+  of a present folder holding the message, `UIDVALIDITY` must equal the synced value, `FETCH` of the part by
+  `attachments.part_id`, transfer encoding removed, text not converted (the file's own bytes). A connection per
+  download, at most 3 per mailbox at once (Dovecot allows 10 per user and IP), 50 waiting, beyond that 429. Message,
+  part or folder gone, stale UIDVALIDITY → 404; server unreachable or login refused → 503 `unavailable`.
+- Headers: `Content-Type` = the stored type without parameters (else `application/octet-stream`);
+  `Content-Disposition` with an ASCII `filename` and RFC 5987 `filename*=UTF-8''…` (control characters, quotes, `%`,
+  `/` and `\` removed or replaced). `inline` only for images (not SVG), `text/plain`, PDF, common audio and video;
+  every other type (HTML, SVG, scripts …) is a download even when the token says inline. `nosniff`,
+  `Content-Security-Policy: default-src 'none'; sandbox` (PDF: `default-src 'none'; object-src 'self'`, viewers do
+  not run sandboxed), `Cache-Control: private, max-age=3600`, `Referrer-Policy: no-referrer`. No `Content-Length`
+  (the stored size is the encoded one).
 
 ## Pagination
 Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last
