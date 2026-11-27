@@ -20,5 +20,6 @@ import { defaultMxLookup, MX_LOOKUP, SignInService } from "./sign-in.service.js"
     SignInService,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
+  exports: [TenantResolver],
 })
 export class AuthModule {}
