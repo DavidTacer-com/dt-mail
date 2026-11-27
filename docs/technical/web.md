@@ -84,7 +84,9 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   "Novo" button, a message's Odgovori / Odgovori vsem / Posreduj (`ReplyBar` in `MessageCard`, on the latest message
   that is not a draft) and "Nadaljuj z urejanjem" on a draft message that has a `draftId`.
 - `Composer.tsx`: ≥ 768 px docked bottom right (560 px, newest on the right), minimise, "Povečaj" (centred, 920 px,
-  modal); below 768 px the newest window takes the screen. Fields: Od (identities, `GET /identities`), Za, Kp/Skp
+  modal); a reply or forward (`inline: threadId`) is written under its conversation (`InlineComposers` in `ThreadView`,
+  send row sticky at the pane's bottom) and docks when that conversation is closed; below 768 px the newest window
+  takes the screen and the page behind is inert. Fields: Od (identities, `GET /identities`), Za, Kp/Skp
   (`RecipientField`: chips on `,` `;` Enter Tab or blur, pasted lists split, invalid entries kept as marked chips and never
   sent), Zadeva, body (`RichEditor`, TipTap, ADR-030), attachments (`POST /uploads`, 25 MB in total checked before
   upload). Escape or "Shrani in zapri" saves at once and closes (a window whose save failed stays open).

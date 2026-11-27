@@ -11,7 +11,9 @@ The user writes a new message, a reply, reply all or forward in a docked compose
 ### 1. Windows
 - "Novo sporočilo" (sidebar), "Novo" (phone), Odgovori / Odgovori vsem / Posreduj on the latest message of a
   conversation, "Nadaljuj z urejanjem" on a draft message with a `draftId`.
-- ≥ 768 px docked bottom right, several side by side (at most 3), minimise, expand; below 768 px full screen.
+- ≥ 768 px: new messages and reopened drafts docked bottom right, several side by side (at most 3), minimise, expand;
+  replies and forwards written under their conversation in the reading pane (send row sticky at the pane's bottom),
+  docked when that conversation is closed. Below 768 px the newest window takes the screen (page behind inert).
 - Escape / "Shrani in zapri" saves and closes; discard deletes the draft.
 ### 2. Fields
 - From: identities (`GET /identities`), the thread's mailbox for replies, else the default.
