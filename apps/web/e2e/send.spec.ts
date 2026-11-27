@@ -25,7 +25,8 @@ const test = base.extend<{ errors: string[]; api: MockState; mockOptions: MockOp
 });
 
 const composer = (page: Page) => page.locator('[role="dialog"], [role="region"]:not([aria-label="Pogovor"])').filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
-const toast = (page: Page) => page.getByRole("status").filter({ has: page.getByRole("button", { name: "Zapri" }) });
+// The toast is in the polite region, or in the alert region when it reports a failure.
+const toast = (page: Page) => page.locator('[role="status"], [role="alert"]').filter({ has: page.getByRole("button", { name: "Zapri" }) });
 
 async function advance(page: Page, api: MockState, ms: number) {
   api.skew += ms;
@@ -56,14 +57,14 @@ test("send: the window closes, the countdown offers undo, then the message is se
   await expect(composer(page)).toHaveCount(0);
   await expect(toast(page)).toContainText("Sporočilo bo poslano.");
   const undo = toast(page).getByRole("button", { name: "Razveljavi pošiljanje" });
-  await expect(undo).toContainText(/Razveljavi\s*(10|9)/);
+  await expect(undo).toContainText(/Razveljavi\s*\((10|9)\s/);
   // The latest text was saved before the send; the send carries the undo window, CSRF and an Idempotency-Key.
   expect(api.draftWrites.at(-1)!.body!.text).toContain("Pozdravljeni");
   expect(api.sends).toHaveLength(1);
   expect(api.sends[0]).toMatchObject({ body: { undoSeconds: 10 }, csrf: "fixture-csrf-token" });
   expect(api.sends[0]!.key).toMatch(/^[0-9a-f-]{36}$/);
   await advance(page, api, 5_000);
-  await expect(undo).toContainText(/Razveljavi\s*[45]/);
+  await expect(undo).toContainText(/Razveljavi\s*\([45]\s/);
   await advance(page, api, 7_000);
   await expect(toast(page)).toContainText("Sporočilo je poslano.");
   expect(api.cancels).toEqual([]);
@@ -110,7 +111,7 @@ test("a failed send says why and the draft opens again for editing", async ({ pa
   const c = await writeMessage(page);
   await send(page, c);
   await advance(page, api, 12_000);
-  await expect(toast(page)).toContainText("Strežnik je zavrnil sporočilo, zato ni poslano.");
+  await expect(page.getByRole("alert").filter({ hasText: "Sporočilo ni bilo poslano." })).toContainText("Strežnik ga je zavrnil.");
   // An error stays until acted on (no timeout).
   await advance(page, api, 30_000);
   await toast(page).getByRole("button", { name: "Odpri osnutek" }).click();
@@ -191,4 +192,54 @@ test("a reply sent under its conversation and undone opens there again", async (
   await toast(page).getByRole("button", { name: "Razveljavi pošiljanje" }).click();
   await expect(reader.getByRole("region").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) })).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("the send request itself finds the draft already sending: the window says so and can still close", async ({ page, api }) => {
+  const c = await writeMessage(page);
+  await expect(c.getByText(/^Shranjeno ob/).first()).toBeVisible();
+  const id = api.draftWrites.find((w) => w.method === "POST")!.id ?? [...api.drafts.drafts.keys()].at(-1)!;
+  api.drafts.send(id, 30); // sent from another tab, before any autosave here noticed
+  await c.getByRole("button", { name: "Pošlji" }).click();
+  await expect(c.getByRole("alert")).toHaveText("To sporočilo se že pošilja.");
+  await expect(c.getByRole("button", { name: "Pošlji" })).toBeFocused();
+  await c.getByRole("textbox", { name: "Besedilo sporočila" }).pressSequentially("!");
+  await expect(c.getByRole("alert")).toHaveText("To sporočilo se pošilja ali je že poslano, zato sprememb ni mogoče shraniti.");
+  await page.keyboard.press("Escape");
+  await expect(composer(page)).toHaveCount(0);
+});
+
+test("a double click sends once", async ({ page, api }) => {
+  const c = await writeMessage(page);
+  await c.getByRole("button", { name: "Pošlji" }).dblclick();
+  await expect(toast(page)).toContainText("Sporočilo bo poslano.");
+  expect(api.sends).toHaveLength(1);
+});
+
+test("a replayed answer whose window is over shows no countdown", async ({ page, api }) => {
+  const c = await writeMessage(page);
+  api.loseNextSendResponse = true;
+  await c.getByRole("button", { name: "Pošlji" }).click();
+  await expect(c.getByRole("alert")).toHaveText("Pošiljanje ni uspelo. Preverite povezavo in poskusite znova.");
+  await advance(page, api, 12_000);
+  await c.getByRole("button", { name: "Pošlji" }).click();
+  await expect(composer(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Razveljavi pošiljanje" })).toHaveCount(0);
+  await expect(toast(page)).toContainText("Sporočilo je poslano.");
+  expect(api.sends.map((x) => x.key)).toEqual([api.sends[0]!.key, api.sends[0]!.key]);
+});
+
+test("a second send's countdown is not replaced by the first one's outcome", async ({ page, api }) => {
+  const first = await writeMessage(page);
+  await send(page, first);
+  await advance(page, api, 8_000);
+  await page.getByRole("button", { name: /^(Novo sporočilo|Novo)$/ }).filter({ visible: true }).first().click();
+  const second = composer(page).last();
+  await second.getByRole("textbox", { name: "Za", exact: true }).fill("bor@primer.si,");
+  await second.getByRole("textbox", { name: "Zadeva" }).fill("Drugo sporočilo");
+  await send(page, second);
+  await advance(page, api, 4_000); // the first one is sent now
+  await expect(toast(page).getByRole("button", { name: "Razveljavi pošiljanje" })).toBeVisible();
+  await expect(toast(page)).toContainText("Sporočilo bo poslano.");
+  await advance(page, api, 8_000); // the second countdown ends, the waiting outcome follows
+  await expect(toast(page)).toContainText("Sporočilo je poslano.");
 });

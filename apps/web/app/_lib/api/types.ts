@@ -64,9 +64,10 @@ export interface MailApi {
   upload(file: File): Promise<Upload>;
   /**
    * Schedules the draft's send after `undoSeconds` (TASK-019); the draft is frozen until then. 409 `conflict` with
-   * issue `sending`/`sent`, 400 `to: required`, 429 `rate_limited` with `retryAfter`.
+   * issue `sending`/`sent`, 400 `to: required`, 429 `rate_limited` with `retryAfter`. `remainingMs`: time left until
+   * `sendAt` by the server's clock (`Date` header), when known: a replayed answer can be past its window.
    */
-  sendDraft(id: string, undoSeconds: number, idempotencyKey?: string): Promise<SendResult>;
+  sendDraft(id: string, undoSeconds: number, idempotencyKey?: string): Promise<SendResult & { remainingMs?: number }>;
   outbox(id: string): Promise<Outbox>;
   /** Undo a scheduled send; 409 `conflict` with issue `expired`, `sending`, `sent`, `failed` or `cancelled`. */
   cancelSend(id: string): Promise<void>;

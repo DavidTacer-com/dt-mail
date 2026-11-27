@@ -25,7 +25,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
    * Mutations: CSRF token, an Idempotency-Key (a retried request is replayed, not applied twice), and the error format.
    * Plain fetch, so thread actions (not yet in the generated client) and multipart uploads share one path.
    */
-  async function send<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, key: string = crypto.randomUUID()): Promise<T> {
+  async function send<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, key: string = crypto.randomUUID(), onResponse?: (r: Response) => void): Promise<T> {
     const headers: Record<string, string> = { accept: "application/json" };
     if (!csrfToken) await api.me(); // the token is only known after /me (e.g. after a reload)
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
@@ -37,6 +37,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       init.body = JSON.stringify(body);
     }
     const response = await fetchImpl(new Request(`${origin}${path}`, init));
+    onResponse?.(response);
     const json: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
     if (!response.ok) throw fail(response.status, json, response.headers.get("retry-after"));
     if (response.status === 204) return undefined as T;
@@ -108,7 +109,15 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       form.append("file", file, file.name);
       return send<Upload>("POST", "/api/v1/uploads", form);
     },
-    sendDraft: (id, undoSeconds, key) => send<SendResult>("POST", `/api/v1/drafts/${encodeURIComponent(id)}/send`, { undoSeconds }, key),
+    async sendDraft(id, undoSeconds, key) {
+      let serverNow: number | null = null;
+      const result = await send<SendResult>("POST", `/api/v1/drafts/${encodeURIComponent(id)}/send`, { undoSeconds }, key, (r) => {
+        const date = Date.parse(r.headers.get("date") ?? "");
+        serverNow = Number.isNaN(date) ? null : date;
+      });
+      // The Date header has whole seconds: the remaining time is only used to shorten the local countdown.
+      return serverNow === null ? result : { ...result, remainingMs: Date.parse(result.sendAt) - serverNow };
+    },
     async outbox(id) {
       return unwrap(client.GET("/api/v1/outbox/{id}", { params: { path: { id } } }));
     },

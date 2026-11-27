@@ -105,6 +105,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<SendError | null>(null);
   /** One Idempotency-Key per draft version: a retry after a lost answer is replayed by the api, not sent twice. */
+  const sendButton = useRef<HTMLButtonElement>(null);
   const sendKey = useRef<{ draftId: string; version: number; key: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -200,7 +201,10 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
       await Promise.allSettled([...uploads.current]);
       await save.flush();
       const draftId = save.draftId();
-      if (save.locked()) return setSendError({ kind: "sending" });
+      if (save.locked()) {
+        setSendError({ kind: "sending" });
+        return;
+      }
       if (!draftId || save.hasChanges()) return setSendError({ kind: "save" });
       const version = save.version();
       const prev = sendKey.current;
@@ -211,18 +215,23 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
         await sendDraft(draftId, { key, ...(win.inline ? { inline: win.inline } : {}) });
       } catch (error) {
         const reason = sendErrorOf(error);
-        // Already being sent or sent (another tab): nothing here may change it any more.
-        if (reason.kind !== "sending" && reason.kind !== "sent") save.resume();
-        return setSendError(reason);
+        // Already being sent or sent (another tab): nothing here may change it any more; the window may close.
+        if (reason.kind === "sending" || reason.kind === "sent") save.lock();
+        else save.resume();
+        setSendError(reason);
+        return;
       }
       close(win.key);
     } finally {
       closingRef.current = false;
       setSending(false);
+      // Refused: the form was inert while sending, so focus went away; it returns to Pošlji (no-op once closed).
+      requestAnimationFrame(() => sendButton.current?.focus());
     }
   };
 
   const discard = async () => {
+    if (closingRef.current) return;
     try {
       await save.discard();
       close(win.key);
@@ -282,6 +291,9 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
       role={layout === "inline" ? "region" : "dialog"}
       aria-modal={layout === "inline" ? undefined : layout === "expanded" || phone}
       aria-labelledby={titleId}
+      aria-busy={sending || undefined}
+      // While the send request is out nothing may change the draft (typing would be lost, discard would race it).
+      inert={sending}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -371,6 +383,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
               footer={
           <footer className="flex flex-wrap items-center gap-2 px-4 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:pb-[max(1rem,env(safe-area-inset-bottom))]">
             <button
+              ref={sendButton}
               type="button"
               aria-disabled={sending}
               aria-keyshortcuts="Control+Enter Meta+Enter"

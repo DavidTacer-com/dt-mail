@@ -213,7 +213,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const key = req.headers()["idempotency-key"] ?? null;
       state.sends.push({ draftId: sendMatch[1]!, body, csrf: req.headers()["x-csrf-token"] ?? null, key });
       const seen = key ? sendReplies.get(key) : undefined;
-      if (seen) return route.fulfill({ status: 201, json: seen });
+      const date = { date: new Date(Date.now() + clock.skew).toUTCString() };
+      if (seen) return route.fulfill({ status: 201, headers: { ...date, "idempotent-replayed": "true" }, json: seen });
       if (state.sendLimited !== null)
         return route.fulfill({ status: 429, headers: { "retry-after": String(state.sendLimited) }, json: { error: { code: "rate_limited", message: "rate_limited", requestId: "00000000-0000-4000-8000-000000000000" } } });
       const undo = body.undoSeconds;
@@ -227,7 +228,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         state.loseNextSendResponse = false;
         return error(route, 502, "unavailable");
       }
-      return route.fulfill({ status: 201, json: r });
+      return route.fulfill({ status: 201, headers: date, json: r });
     }
     const outboxMatch = path.match(/^\/api\/v1\/outbox\/([0-9a-f-]{36})$/);
     if (outboxMatch) {

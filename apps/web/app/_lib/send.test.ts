@@ -74,3 +74,26 @@ describe("fake api: send and undo (TASK-019 contract)", () => {
     await expect(api.sendDraft(draft.id, 10)).rejects.toMatchObject({ status: 400, details: [{ field: "to", issue: "required" }] });
   });
 });
+
+describe("toast queue", () => {
+  it("a countdown is only replaced by another countdown; a sticky failure waits behind a new countdown", async () => {
+    const { useToast, waits } = await import("./toast");
+    const now = 1000;
+    expect(waits({ id: 1, message: "a", until: now + 5 }, { message: "b" }, now)).toBe(true);
+    expect(waits({ id: 1, message: "a", until: now + 5 }, { message: "b", until: now + 9 }, now)).toBe(false);
+    expect(waits({ id: 1, message: "a", until: now - 1 }, { message: "b" }, now)).toBe(false);
+    expect(waits({ id: 1, message: "a", error: true, sticky: true }, { message: "b" }, now)).toBe(true);
+    expect(waits({ id: 1, message: "a", error: true, sticky: true }, { message: "b", error: true }, now)).toBe(false);
+
+    const s = useToast.getState();
+    const countdown = s.show({ message: "countdown", until: Date.now() + 60_000 });
+    const outcome = s.show({ message: "sent" });
+    expect(useToast.getState().toast?.message).toBe("countdown");
+    s.dismiss(countdown);
+    expect(useToast.getState().toast?.id).toBe(outcome);
+    const failure = s.show({ message: "failed", error: true, sticky: true });
+    s.show({ message: "next countdown", until: Date.now() + 60_000 });
+    s.dismiss(useToast.getState().toast!.id);
+    expect(useToast.getState().toast?.id).toBe(failure);
+  });
+});

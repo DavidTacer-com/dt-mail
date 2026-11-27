@@ -28,7 +28,7 @@ function Tracked({ send }: { send: TrackedSend }) {
         queryClient.removeQueries({ queryKey: ["draft", send.draftId] });
         show({ message: t("send.sent") });
       } else {
-        show({ message: t(failureKey(row.errorCode)), error: true, sticky: true, action: { label: t("send.openDraft"), run: () => void reopen(send) } });
+        show({ title: t(row.errorCode === "smtp_unknown" ? "send.failed.unknownTitle" : "send.failed.title"), message: t(failureKey(row.errorCode)), error: true, sticky: true, action: { label: t("send.openDraft"), run: () => void reopen(send) } });
       }
     },
     [queryClient, remove, reopen, send, show, t],
@@ -52,6 +52,8 @@ function Tracked({ send }: { send: TrackedSend }) {
       noted = kind;
       toastIds.push(show(kind === "sending" ? { message: tRef.current("send.sending"), sticky: true } : { message: tRef.current("send.slow") }));
     };
+    /** A sticky "sending" note must not outlive this send's tracking. */
+    const clearNotes = () => toastIds.forEach((id) => useToast.getState().dismiss(id));
     const poll = async () => {
       if (stopped) return;
       const elapsed = Date.now() - send.undoUntil;
@@ -60,12 +62,14 @@ function Tracked({ send }: { send: TrackedSend }) {
         if (stopped) return;
         if (row.state === "sent" || row.state === "failed" || row.state === "cancelled") {
           stopped = true;
+          if (row.state === "cancelled") clearNotes();
           outcomeRef.current(row);
           return;
         }
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) {
           stopped = true;
+          clearNotes();
           remove(send.outboxId);
           return;
         }
@@ -73,6 +77,7 @@ function Tracked({ send }: { send: TrackedSend }) {
       }
       if (stopped) return;
       if (elapsed >= GIVE_UP_MS) {
+        clearNotes();
         remove(send.outboxId); // the Sent folder shows it once it went; nothing more to say here
         return;
       }
@@ -83,6 +88,7 @@ function Tracked({ send }: { send: TrackedSend }) {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearNotes();
     };
     // One poll loop per send; the latest handlers are read through refs.
   }, [api, remove, send.outboxId, send.undoUntil, show]);

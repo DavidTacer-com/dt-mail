@@ -187,7 +187,7 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
     [flush],
   );
 
-  const unsaved = status === "saving" || status === "error" || status === "invalid" || status === "conflict";
+  const unsaved = status === "saving" || status === "error" || status === "invalid" || status === "conflict"; // not "locked": nothing can be saved
   // Leaving the page with an unsaved change asks first.
   useEffect(() => {
     if (!unsaved) return;
@@ -201,6 +201,14 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
     stopped.current = true;
     clearTimeout(timer.current);
   }, []);
+  /** A send (here or elsewhere) froze the draft: nothing more is saved and the window may close. */
+  const lock = useCallback(() => {
+    stopped.current = true;
+    conflicted.current = true;
+    locked.current = true;
+    clearTimeout(timer.current);
+    setStatus("locked");
+  }, []);
   /** The send was refused: saving goes on (a change made meanwhile is saved after the usual pause). */
   const resume = useCallback(() => {
     stopped.current = false;
@@ -211,6 +219,7 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
     status,
     stop,
     resume,
+    lock,
     version: () => version.current,
     locked: () => locked.current,
     savedAt,

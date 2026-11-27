@@ -120,8 +120,16 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   is editable again). A reload stops following (the send goes on; Sent shows it).
 - A draft frozen by a send elsewhere (another tab, a reopened draft): saves answer 409 `sending`/`sent` → status
   `locked` ("To sporočilo se pošilja ali je že poslano …"), nothing more is saved and the window may close.
-- Toasts (`_lib/toast.ts`) gained `until` (deadline with countdown), `sticky`, `action` (a second button) and
-  `undoLabel`; `show()` returns the toast's id.
+- While the send request is out the window is `inert` (typing would be lost, discard would race the send); a refused
+  send returns focus to "Pošlji". A 409 `sending`/`sent` on the send itself locks the draft too.
+- `remainingMs` (live client: `sendAt` minus the response's `Date` header) only ever shortens the countdown: a replayed
+  answer whose window is over shows "Pošiljanje …" instead of an undo.
+- Toasts (`_lib/toast.ts`) gained `until` (deadline with countdown "Razveljavi (9 s)"), `sticky`, `action` (a second
+  button), `title` (bold lead) and `undoLabel`; `show()` returns the toast's id. A queue keeps what matters on screen
+  (`waits`): a running countdown is only replaced by another countdown, a sticky failure only by another failure or a
+  countdown (and comes back after it); waiting toasts follow when the current one ends. Errors are shown with a
+  warning mark and a light left edge and live in a `role="alert"` region; the rest in the polite `role="status"`.
+  Below 768 px the toast spans the gutters, text above the actions; controls are 44 px there.
 
 ## Theme
 - Tokens come from `@dt-mail/tokens`; `globals.css` maps them to Tailwind colours (`bg-paper`, `text-muted`, …),

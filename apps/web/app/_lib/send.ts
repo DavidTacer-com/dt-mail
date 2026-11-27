@@ -102,7 +102,8 @@ export function useReopen() {
   return useCallback(
     (s: Pick<TrackedSend, "draftId" | "inline">) => {
       queryClient.removeQueries({ queryKey: ["draft", s.draftId] });
-      return open({ draftId: s.draftId, ...(s.inline ? { inline: s.inline } : {}), opener: null });
+      // Focus returns to the main area when this window closes (the toast that opened it is gone by then).
+      return open({ draftId: s.draftId, ...(s.inline ? { inline: s.inline } : {}), opener: document.getElementById("main") });
     },
     [open, queryClient],
   );
@@ -117,14 +118,17 @@ function useUndoSend() {
   const reopen = useReopen();
   const undo = useCallback(
     async (s: TrackedSend): Promise<void> => {
-      show({ message: t("send.undoing"), sticky: true });
+      const pending = show({ message: t("send.undoing"), sticky: true });
       try {
         await api.cancelSend(s.outboxId);
       } catch (error) {
         const issue = conflictIssue(error);
         if (issue === "expired" || issue === "sending") show({ message: t("send.tooLate"), sticky: true });
-        else if (issue === "sent" || issue === "failed") return; // the tracker reports the outcome
-        else if (issue === "cancelled") remove(s.outboxId);
+        else if (issue === "sent" || issue === "failed") useToast.getState().dismiss(pending); // the tracker reports the outcome
+        else if (issue === "cancelled") {
+          remove(s.outboxId); // undone in another tab: the draft is editable there
+          useToast.getState().dismiss(pending);
+        }
         else if (Date.now() < s.undoUntil)
           show({ message: t("send.undoFailed"), error: true, undo: () => void undo(s), undoLabel: t("send.undoLabel"), until: s.undoUntil });
         else show({ message: t("send.undoFailed"), error: true });
@@ -152,15 +156,17 @@ export function useSendDraft() {
     async (draftId: string, opts: { inline?: string; key: string }) => {
       const result = await api.sendDraft(draftId, UNDO_SECONDS, opts.key);
       const now = Date.now();
+      // Never longer than the window asked for; shorter when the server says less is left (a replayed answer).
+      const windowMs = Math.min(UNDO_SECONDS * 1000, result.remainingMs ?? Infinity);
       const tracked: TrackedSend = {
         outboxId: result.outboxId,
         draftId,
         ...(opts.inline ? { inline: opts.inline } : {}),
-        undoUntil: now + Math.max(0, UNDO_SECONDS * 1000 - UNDO_MARGIN_MS),
+        undoUntil: now + Math.max(0, windowMs - UNDO_MARGIN_MS),
         startedAt: now,
       };
       add(tracked);
-      if (UNDO_SECONDS > 0) show({ message: t("send.scheduled"), undo: () => void undo(tracked), undoLabel: t("send.undoLabel"), until: tracked.undoUntil });
+      if (windowMs - UNDO_MARGIN_MS >= 1000) show({ message: t("send.scheduled"), undo: () => void undo(tracked), undoLabel: t("send.undoLabel"), until: tracked.undoUntil });
       else show({ message: t("send.sending"), sticky: true });
       return result;
     },
