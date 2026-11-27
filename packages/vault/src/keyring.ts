@@ -37,9 +37,12 @@ export function parseKeyFile(text: string, options: { production?: boolean } = {
     // Only the line number: the line itself may be a mistyped key.
     if (!match) throw new VaultConfigError(`vault key file line ${index + 1}: expected v<version>:<base64 of 32 bytes>`);
     const version = Number(match[1]);
+    // 43 base64 characters and one "=" always decode to KEY_BYTES (32) bytes.
     const key = Buffer.from(match[2]!, "base64");
-    if (key.length !== KEY_BYTES) throw new VaultConfigError(`vault key file line ${index + 1}: key is not 32 bytes`);
     if (keys.has(version)) throw new VaultConfigError(`vault key file: version ${version} appears twice`);
+    const same = [...keys].find(([, k]) => k.equals(key));
+    // A copied line would make a "rotation" that changes nothing.
+    if (same) throw new VaultConfigError(`vault key file: version ${version} has the same key as version ${same[0]}`);
     if (options.production && DEV_KEY_FINGERPRINTS.includes(fingerprint(key))) {
       throw new VaultConfigError(`vault key file: version ${version} is the public development key; refused in production`);
     }

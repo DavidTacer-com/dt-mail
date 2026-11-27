@@ -4,6 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_TENANT_ID, migrateToLatest, sql } from "@dt-mail/db";
+import { createDb } from "@dt-mail/db";
 import { createTestDatabase, pgCode, type TestDatabase } from "@dt-mail/db/test-util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -63,6 +64,31 @@ describe("credentials", () => {
     expect(await readCredential(t.db, v1, { id, tenantId: DEFAULT_TENANT_ID })).toBe(MARKER);
   });
 
+  it("user B cannot read, replace or delete user A's credential; the row is unchanged", async () => {
+    const id = await store();
+    const bob = (await t.db.insertInto("users").values({ tenant_id: DEFAULT_TENANT_ID }).returning("id").executeTakeFirstOrThrow()).id;
+    const asBob = { id, tenantId: DEFAULT_TENANT_ID, userId: bob };
+    await expect(readCredential(t.db, v1, asBob)).rejects.toBeInstanceOf(CredentialNotFoundError);
+    await expect(replaceCredential(t.db, v1, asBob, "x")).rejects.toBeInstanceOf(CredentialNotFoundError);
+    expect(await deleteCredential(t.db, asBob)).toBe(false);
+    // Asking for a tenant-level row does not find a user's row either.
+    await expect(readCredential(t.db, v1, { id, tenantId: DEFAULT_TENANT_ID, userId: null })).rejects.toBeInstanceOf(CredentialNotFoundError);
+    expect(await readCredential(t.db, v1, { id, tenantId: DEFAULT_TENANT_ID, userId: user })).toBe(MARKER);
+    const tenantLevel = await store(MARKER, v1, DEFAULT_TENANT_ID, null);
+    expect(await readCredential(t.db, v1, { id: tenantLevel, tenantId: DEFAULT_TENANT_ID, userId: null })).toBe(MARKER);
+    await expect(readCredential(t.db, v1, { id: tenantLevel, tenantId: DEFAULT_TENANT_ID, userId: user })).rejects.toBeInstanceOf(CredentialNotFoundError);
+  });
+
+  it("a row moved to another owner or tenant in the database does not open", async () => {
+    const id = await store();
+    const bob = (await t.db.insertInto("users").values({ tenant_id: DEFAULT_TENANT_ID }).returning("id").executeTakeFirstOrThrow()).id;
+    await sql`update credentials set user_id = ${bob} where id = ${id}`.execute(t.db);
+    await expect(readCredential(t.db, v1, { id, tenantId: DEFAULT_TENANT_ID, userId: bob })).rejects.toBeInstanceOf(VaultError);
+    const tenantLevel = await store(MARKER, v1, DEFAULT_TENANT_ID, null);
+    await sql`update credentials set tenant_id = ${otherTenant} where id = ${tenantLevel}`.execute(t.db);
+    await expect(readCredential(t.db, v1, { id: tenantLevel, tenantId: otherTenant })).rejects.toBeInstanceOf(VaultError);
+  });
+
   it("sealed values swapped between rows do not open", async () => {
     const a = await store("secret-a");
     const b = await store("secret-b");
@@ -117,14 +143,39 @@ describe("rotation", () => {
     expect(await rotateCredentials(t.db, v12)).toEqual({ rewrapped: 0, failed: [] });
   });
 
-  it("reports rows it cannot open by id and leaves them unchanged", async () => {
+  it("reports rows it cannot open by id (broken data key or broken secret) and leaves them unchanged", async () => {
     await t.db.deleteFrom("credentials").execute();
     const good = await store("good");
     const broken = await store("broken");
+    const brokenSecret = await store("broken-secret");
     await sql`update credentials set wrapped_dek = ${randomBytes(60)} where id = ${broken}`.execute(t.db);
-    expect(await rotateCredentials(t.db, v12)).toEqual({ rewrapped: 1, failed: [broken] });
+    await sql`update credentials set ciphertext = ${randomBytes(30)} where id = ${brokenSecret}`.execute(t.db);
+    const result = await rotateCredentials(t.db, v12);
+    expect(result.rewrapped).toBe(1);
+    expect([...result.failed].sort()).toEqual([broken, brokenSecret].sort());
     expect(await readCredential(t.db, only2, { id: good, tenantId: DEFAULT_TENANT_ID })).toBe("good");
     expect((await t.db.selectFrom("credentials").where("id", "=", broken).select("key_version").executeTakeFirstOrThrow()).key_version).toBe(1);
+  });
+});
+
+describe("rotation and a concurrent replace", () => {
+  it("a replace that commits while rotation waits for the row is not overwritten", async () => {
+    await t.db.deleteFrom("credentials").execute();
+    const id = await store("old-password");
+    const other = createDb({ env: t.env, max: 1 });
+    try {
+      let rotation!: Promise<unknown>;
+      await other.transaction().execute(async (trx) => {
+        await trx.selectFrom("credentials").select("id").where("id", "=", id).forUpdate().execute();
+        rotation = rotateCredentials(t.db, v12);
+        await new Promise((r) => setTimeout(r, 300)); // rotation is now blocked on the row lock
+        await replaceCredential(trx, v12, { id, tenantId: DEFAULT_TENANT_ID }, "new-password");
+      });
+      expect(await rotation).toEqual({ rewrapped: 0, failed: [] });
+      expect(await readCredential(t.db, only2, { id, tenantId: DEFAULT_TENANT_ID })).toBe("new-password");
+    } finally {
+      await other.destroy();
+    }
   });
 });
 
@@ -164,5 +215,15 @@ describe("dt-vault CLI", () => {
     expect(refused.out).not.toContain(secret);
     expect(refused.out).not.toContain("localhost");
     expect(run(["decrypt"], line(1, k1))).toEqual({ code: 1, out: "dt-vault: usage: dt-vault status | rotate\n" });
+  });
+
+  it("rotate exits 1 and names unreadable credentials by id only", async () => {
+    await t.db.deleteFrom("credentials").execute();
+    const id = await store(MARKER);
+    await sql`update credentials set wrapped_dek = ${randomBytes(60)} where id = ${id}`.execute(t.db);
+    expect(run(["rotate"], `${line(1, k1)}\n${line(2, k2)}`)).toEqual({
+      code: 1,
+      out: `dt-vault: loaded key versions 1, 2; active 2\ndt-vault: rewrapped 0\ndt-vault: could not open credential ${id}\ndt-vault: key version 1: 1 credential(s)\n`,
+    });
   });
 });

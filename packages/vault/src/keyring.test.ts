@@ -37,6 +37,8 @@ describe("key file", () => {
     configError(() => parseKeyFile(`v1:${randomBytes(31).toString("base64")}`), /line 1/);
     configError(() => parseKeyFile(`v0:${randomBytes(32).toString("base64")}`), /line 1/);
     configError(() => parseKeyFile(`${keyLine(2)}\n${keyLine(2)}`), /version 2 appears twice/);
+    const same = randomBytes(32);
+    configError(() => parseKeyFile(`${keyLine(1, same)}\n${keyLine(2, same)}`), /version 2 has the same key as version 1/);
     configError(() => parseKeyFile("# nothing\n"), /no keys/);
   });
 
@@ -52,6 +54,7 @@ describe("key file", () => {
     configError(() => loadKeyRing({}), /set DT_VAULT_KEYS_FILE/);
     const dir = mkdtempSync(join(tmpdir(), "dt-vault-"));
     configError(() => loadKeyRing({ DT_VAULT_KEYS_FILE: join(dir, "missing") }), /cannot be read \(ENOENT\)/, dir);
+    configError(() => loadKeyRing({ DT_VAULT_KEYS_FILE: dir }), /cannot be read \(EISDIR\)/, dir);
     writeFileSync(join(dir, "keys"), keyLine(7));
     expect(loadKeyRing({ DT_VAULT_KEYS_FILE: join(dir, "keys") }).active).toBe(7);
     configError(() => loadKeyRing({ DT_VAULT_KEYS_FILE: devFile.pathname, NODE_ENV: "production" }), /refused in production/);

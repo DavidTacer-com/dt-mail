@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { parseKeyFile } from "./keyring.js";
 import { MAX_SECRET_BYTES, Vault, VaultError, type Sealed } from "./vault.js";
@@ -59,16 +59,19 @@ describe("Vault", () => {
       ["nonce", { ...s, nonce: flip(s.nonce) }],
       ["wrapped dek", { ...s, wrappedDek: flip(s.wrappedDek, 20) }],
       ["dek nonce", { ...s, wrappedDek: flip(s.wrappedDek, 0) }],
+      ["dek tag", { ...s, wrappedDek: flip(s.wrappedDek, 59) }],
     ];
     for (const [, sealed] of bad) vaultError(() => v1.open(sealed, CTX), /failed authentication/);
     vaultError(() => v1.open(s, "credential|id-2|tenant-1|mailbox_password"), /failed authentication/);
     vaultError(() => new Vault(parseKeyFile(line(1, randomBytes(32)))).open(s, CTX), /failed authentication/);
     // Same DEK wrap claimed as version 2: the version is bound into the wrap.
-    const k2claims = new Vault(parseKeyFile(`${line(1, k1)}\n${line(2, k1)}`));
+    // (A ring built by hand: the key file refuses one key under two versions.)
+    const k2claims = new Vault({ active: 2, versions: [1, 2], key: (v) => (v === 1 || v === 2 ? k1 : undefined) });
     vaultError(() => k2claims.open({ ...s, keyVersion: 2 }, CTX), /failed authentication/);
     vaultError(() => only2.open(s, CTX), /master key version 1 is not loaded/);
     vaultError(() => v1.open({ ...s, wrappedDek: s.wrappedDek.subarray(1) }, CTX), /malformed/);
     vaultError(() => v1.open({ ...s, nonce: Buffer.alloc(11) }, CTX), /malformed/);
+    vaultError(() => v1.open({ ...s, ciphertext: s.ciphertext.subarray(0, 15) }, CTX), /malformed/);
   });
 
   it("accepts 1 and 4096 bytes, rejects 0 and 4097", () => {
@@ -91,5 +94,23 @@ describe("Vault", () => {
     expect(v12.rewrap(rewrapped, CTX)).toBe(rewrapped);
     vaultError(() => v12.rewrap(old, "credential|other|tenant-1|mailbox_password"), /failed authentication/);
     expect(v12.seal(SECRET, CTX).keyVersion).toBe(2);
+  });
+
+  it("the secret's own AAD binds the context even when the data key unwraps (defence in depth)", () => {
+    // Built by hand: DEK wrapped for context B, secret sealed with the DEK for context A.
+    const gcm = (key: Buffer, data: Buffer, aad: string) => {
+      const nonce = randomBytes(12);
+      const c = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: 16 });
+      c.setAAD(Buffer.from(aad));
+      return { nonce, sealed: Buffer.concat([c.update(data), c.final(), c.getAuthTag()]) };
+    };
+    const ctxB = "credential|id-2|tenant-1|mailbox_password";
+    const dek = randomBytes(32);
+    const wrap = gcm(k1, dek, `dt-mail/dek/v1|${ctxB}|k1`);
+    const dataForB = gcm(dek, Buffer.from(SECRET), `dt-mail/secret/v1|${ctxB}`);
+    const dataForA = gcm(dek, Buffer.from(SECRET), `dt-mail/secret/v1|${CTX}`);
+    const sealed = (d: { nonce: Buffer; sealed: Buffer }): Sealed => ({ keyVersion: 1, wrappedDek: Buffer.concat([wrap.nonce, wrap.sealed]), nonce: d.nonce, ciphertext: d.sealed });
+    expect(v1.open(sealed(dataForB), ctxB)).toBe(SECRET); // the hand-built format is the real one
+    vaultError(() => v1.open(sealed(dataForA), ctxB), /failed authentication/);
   });
 });

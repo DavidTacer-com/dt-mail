@@ -10,9 +10,19 @@ export interface CredentialOwner {
   userId: string | null;
 }
 
-/** The context a sealed value is bound to: moving it to another row, tenant or purpose makes it unreadable. */
-export const credentialContext = (id: string, tenantId: string, purpose: CredentialPurpose): string =>
-  `credential|${id}|${tenantId}|${purpose}`;
+/** The context a sealed value is bound to: moving it to another row, tenant, owner or purpose makes it unreadable. */
+export const credentialContext = (id: string, tenantId: string, userId: string | null, purpose: CredentialPurpose): string =>
+  `credential|${id}|${tenantId}|${userId ?? "tenant"}|${purpose}`;
+
+/**
+ * Which credential, and whose. `userId` given → the row must belong to that user (null = a tenant-level row). Callers
+ * that act for a user always pass it; only system code (sync worker for a mailbox it owns) may leave it out.
+ */
+export interface CredentialRef {
+  id: string;
+  tenantId: string;
+  userId?: string | null;
+}
 
 export class CredentialNotFoundError extends Error {
   override name = "CredentialNotFoundError";
@@ -24,7 +34,7 @@ export async function storeCredential(
   input: CredentialOwner & { purpose: CredentialPurpose; secret: string },
 ): Promise<string> {
   const id = randomUUID();
-  const sealed = vault.seal(input.secret, credentialContext(id, input.tenantId, input.purpose));
+  const sealed = vault.seal(input.secret, credentialContext(id, input.tenantId, input.userId, input.purpose));
   await db
     .insertInto("credentials")
     .values({
@@ -48,44 +58,41 @@ const sealedOf = (row: { key_version: number; wrapped_dek: Buffer; nonce: Buffer
   ciphertext: row.ciphertext,
 });
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- any Kysely query builder with a user_id column
+function owned<Q extends { where: (...args: any[]) => Q }>(q: Q, ref: CredentialRef): Q {
+  q = q.where("id", "=", ref.id).where("tenant_id", "=", ref.tenantId);
+  if (ref.userId === undefined) return q;
+  return ref.userId === null ? q.where("user_id", "is", null) : q.where("user_id", "=", ref.userId);
+}
+
 /** The secret in memory, for connecting only. Never return it from an API or log it (ADR-007). */
-export async function readCredential(db: Kysely<Database>, vault: Vault, ref: { id: string; tenantId: string }): Promise<string> {
-  const row = await db
-    .selectFrom("credentials")
-    .select(["purpose", "key_version", "wrapped_dek", "nonce", "ciphertext"])
-    .where("id", "=", ref.id)
-    .where("tenant_id", "=", ref.tenantId)
-    .executeTakeFirst();
+export async function readCredential(db: Kysely<Database>, vault: Vault, ref: CredentialRef): Promise<string> {
+  const row = await owned(db.selectFrom("credentials").select(["user_id", "purpose", "key_version", "wrapped_dek", "nonce", "ciphertext"]), ref).executeTakeFirst();
   if (!row) throw new CredentialNotFoundError("credential not found");
-  return vault.open(sealedOf(row), credentialContext(ref.id, ref.tenantId, row.purpose));
+  return vault.open(sealedOf(row), credentialContext(ref.id, ref.tenantId, row.user_id, row.purpose));
 }
 
 /** New secret for the same credential (mailbox password changed on the server, ADR-012): new DEK, active key. */
 export async function replaceCredential(
   db: Kysely<Database>,
   vault: Vault,
-  ref: { id: string; tenantId: string },
+  ref: CredentialRef,
   secret: string,
 ): Promise<void> {
-  const row = await db
-    .selectFrom("credentials")
-    .select("purpose")
-    .where("id", "=", ref.id)
-    .where("tenant_id", "=", ref.tenantId)
-    .executeTakeFirst();
+  const row = await owned(db.selectFrom("credentials").select(["user_id", "purpose"]), ref).executeTakeFirst();
   if (!row) throw new CredentialNotFoundError("credential not found");
-  const sealed = vault.seal(secret, credentialContext(ref.id, ref.tenantId, row.purpose));
-  const result = await db
-    .updateTable("credentials")
-    .set({ key_version: sealed.keyVersion, wrapped_dek: sealed.wrappedDek, nonce: sealed.nonce, ciphertext: sealed.ciphertext, updated_at: sql`now()` })
-    .where("id", "=", ref.id)
-    .where("tenant_id", "=", ref.tenantId)
-    .executeTakeFirst();
+  const sealed = vault.seal(secret, credentialContext(ref.id, ref.tenantId, row.user_id, row.purpose));
+  const result = await owned(
+    db
+      .updateTable("credentials")
+      .set({ key_version: sealed.keyVersion, wrapped_dek: sealed.wrappedDek, nonce: sealed.nonce, ciphertext: sealed.ciphertext, updated_at: sql`now()` }),
+    ref,
+  ).executeTakeFirst();
   if (result.numUpdatedRows === 0n) throw new CredentialNotFoundError("credential not found");
 }
 
-export async function deleteCredential(db: Kysely<Database>, ref: { id: string; tenantId: string }): Promise<boolean> {
-  const result = await db.deleteFrom("credentials").where("id", "=", ref.id).where("tenant_id", "=", ref.tenantId).executeTakeFirst();
+export async function deleteCredential(db: Kysely<Database>, ref: CredentialRef): Promise<boolean> {
+  const result = await owned(db.deleteFrom("credentials"), ref).executeTakeFirst();
   return result.numDeletedRows > 0n;
 }
 
@@ -120,14 +127,18 @@ export async function rotateCredentials(db: Kysely<Database>, vault: Vault, opti
       const done = await db.transaction().execute(async (trx) => {
         const row = await trx
           .selectFrom("credentials")
-          .select(["tenant_id", "purpose", "key_version", "wrapped_dek", "nonce", "ciphertext"])
+          .select(["tenant_id", "user_id", "purpose", "key_version", "wrapped_dek", "nonce", "ciphertext"])
           .where("id", "=", id)
           .forUpdate()
           .executeTakeFirst();
         if (!row || row.key_version === active) return false;
         let sealed: Sealed;
         try {
-          sealed = vault.rewrap(sealedOf(row), credentialContext(id, row.tenant_id, row.purpose));
+          const context = credentialContext(id, row.tenant_id, row.user_id, row.purpose);
+          // Full open first (plaintext discarded): a row whose secret no longer opens is reported, not counted as
+          // rotated, so "no row at the old version" really means the old key is no longer needed.
+          vault.open(sealedOf(row), context);
+          sealed = vault.rewrap(sealedOf(row), context);
         } catch (error) {
           if (error instanceof VaultError) {
             result.failed.push(id);
