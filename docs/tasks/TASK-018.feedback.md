@@ -43,7 +43,7 @@ that `@nestjs/platform-express` already runs on (resolved through it, no direct 
 ## Test results (real outputs, counts)
 Before review (2026-11-27 ~17:40 UTC): lint clean, typecheck no errors, `pnpm test` `Tests 320 passed (320)`, build Done,
 `api:check` current, `pnpm test:int` `Tests 210 passed (210)`.
-After review fixes and the merge of `dev`: see below.
+After review fixes and the merge of `dev`: see "Results after review fixes and merge".
 
 ## Deliberate breaks (what was broken → failing output → restored → passing output)
 Each restored afterwards (file copied back) and the suite passed again.
@@ -78,10 +78,11 @@ Each restored afterwards (file copied back) and the suite passed again.
 | 11 | nit: partial-index predicate as a bound parameter | `sql.lit("queued")` |
 | 12 | nit: unique violations under concurrency → 500 | none possible on the current paths (row lock on the draft); noted |
 
-After the fixes and the merge of `dev`: see the next section.
 
 ## Results after review fixes and merge
-Filled in below from this session's run.
+2026-11-27 ~17:50 UTC, after merging `dev` (2ed22c1) and renaming to `0013_drafts`, `pnpm env:reset`: lint clean,
+typecheck no errors, `pnpm test` `Tests 328 passed (328)`, build Done, `api:check` current, `pnpm test:int`
+`Tests 231 passed (231)`.
 
 ## NOT RUN (item — reason)
 - Upload concurrency limits under real parallel load — limiter unit-tested in TASK-030c; not load-tested.
