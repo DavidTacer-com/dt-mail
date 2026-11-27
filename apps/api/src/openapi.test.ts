@@ -14,7 +14,7 @@ type Operation = {
 type Doc = { info: { title: string }; paths: Record<string, Record<string, Operation>> };
 
 /** Operations that need no principal (@Public()). Every other operation must declare its security. */
-const PUBLIC_OPERATIONS = ["get /api/v1/health", "post /api/v1/auth/sign-in"];
+const PUBLIC_OPERATIONS = ["get /api/v1/health", "post /api/v1/auth/sign-in", "post /api/v1/auth/token", "post /api/v1/auth/refresh"];
 
 class ProbeDto {
   @ApiProperty({ type: String }) name!: string;

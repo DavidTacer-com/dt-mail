@@ -48,7 +48,13 @@ export interface SessionsTable {
   device_id: string | null;
   /** Absolute end of a sliding session; `expires_at` moves on use but never past this. */
   max_expires_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** `cookie` (web), `access` (native, 15 min) or `refresh` (native, rotating). TASK-007-2. */
+  kind: Generated<SessionKind>;
+  /** Set on a rotated refresh token: the token that replaced it (reuse → device revoked). */
+  replaced_by: string | null;
 }
+
+export type SessionKind = "cookie" | "access" | "refresh";
 
 export interface AuditLogTable {
   id: Generated<string>;
@@ -374,6 +380,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "revoked_at",
     "device_id",
     "max_expires_at",
+    "kind",
+    "replaced_by",
   ],
   audit_log: ["id", "tenant_id", "user_id", "action", "target", "at"],
   idempotency_keys: [

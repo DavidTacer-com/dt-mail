@@ -56,3 +56,13 @@ None new (imapflow, @dt-mail/vault, @dt-mail/mail-servers are in the repo).
 ## Acceptance criteria
 - A fixture mailbox signs in with address + password only; user B cannot read user A; brute force is throttled.
 - All checks pass locally and in CI; breaks shown; feedback written; Owner block ready.
+
+## Scope (007-2)
+- Migration `0010_session_kinds`: `sessions.kind` (`cookie` | `access` | `refresh`, default `cookie`), `replaced_by`.
+- `POST /auth/token` (native sign-in, platform required, same rules and limits), `POST /auth/refresh` (rotation, reuse →
+  device revoked), bearer principal (`Authorization` wins over a cookie), `GET /devices`, `DELETE /devices/:id`,
+  sign-out revokes the device.
+- Tests: pair and lifetimes, bearer without CSRF, kinds not interchangeable, rotation and reuse, expiry of both,
+  platforms, rate limit, device list with current, revoke another device (CSRF for cookie), user B cannot see or
+  revoke A's devices, current web device clears the cookie, native sign-out spends the refresh token.
+- Breaks: reuse detection, rotation, device owner filter, bearer kind filter.
