@@ -36,7 +36,28 @@ export class MeMailboxDto {
   @ApiProperty({ type: Boolean }) primary!: boolean;
 }
 
+export class MeUserDto {
+  @ApiProperty({ type: String, format: "uuid" }) id!: string;
+  @ApiProperty({ type: String, nullable: true, description: "Display name of the primary mailbox" }) name!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "Address of the primary mailbox" }) email!: string | null;
+  @ApiProperty({ type: String, enum: ["sl", "en"] }) locale!: "sl" | "en";
+}
+
+export class TenantThemeDto {
+  @ApiProperty({ type: String, nullable: true, description: "https URL or a path on this host" }) logoUrl!: string | null;
+  @ApiProperty({ type: "object", additionalProperties: { type: "string" }, description: "Design token overrides (name → CSS value)" })
+  tokens!: Record<string, string>;
+}
+
+export class MeTenantDto {
+  @ApiProperty({ type: String, format: "uuid" }) id!: string;
+  @ApiProperty({ type: String }) name!: string;
+  @ApiProperty({ type: () => TenantThemeDto }) theme!: TenantThemeDto;
+}
+
 export class MeDto {
+  @ApiProperty({ type: () => MeUserDto }) user!: MeUserDto;
+  @ApiProperty({ type: () => MeTenantDto }) tenant!: MeTenantDto;
   @ApiProperty({ type: String, format: "uuid" }) userId!: string;
   @ApiProperty({ type: String, format: "uuid" }) tenantId!: string;
   @ApiProperty({ type: String, enum: ["sl", "en"] }) locale!: "sl" | "en";

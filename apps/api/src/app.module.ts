@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { AccountModule } from "./account/account.module.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { VaultModule } from "./auth/vault.provider.js";
 import { CapabilityModule } from "./capability/capability-urls.js";
@@ -7,5 +8,5 @@ import { HealthModule } from "./health/health.module.js";
 import { IdempotencyModule } from "./idempotency/idempotency.module.js";
 import { SyncModule } from "./sync/sync.module.js";
 
-@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule] })
+@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, AccountModule] })
 export class AppModule {}

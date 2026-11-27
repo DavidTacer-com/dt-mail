@@ -1,0 +1,147 @@
+import { Controller, Get, Header, Inject, Query } from "@nestjs/common";
+import { ApiOkResponse, ApiTags } from "@nestjs/swagger";
+import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { ApiAuth } from "../auth/auth.guard.js";
+import { CurrentPrincipal, type Principal } from "../auth/principal.js";
+import { ApiErrors, ApiException } from "../common/errors.js";
+import { DB } from "../db/db.module.js";
+import { FolderListDto, FolderQueryDto, IdentityListDto, MailboxListDto, VIEWS, ViewListDto, type View } from "./account.dto.js";
+
+/** Account data for the web shell (TASK-030): mailboxes, folders with counts, unified views, sender identities. */
+@ApiTags("account")
+@ApiAuth()
+@Controller()
+export class AccountController {
+  constructor(@Inject(DB) private readonly db: Kysely<Database>) {}
+
+  @Get("mailboxes")
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ type: MailboxListDto })
+  @ApiErrors("unauthenticated")
+  async mailboxes(@CurrentPrincipal() p: Principal): Promise<MailboxListDto> {
+    const rows = await this.db
+      .selectFrom("mailboxes as m")
+      .leftJoin("folders as f", (j) => j.onRef("f.mailbox_id", "=", "m.id").on("f.missing_since", "is", null).on("f.selectable", "=", true))
+      .select([
+        "m.id",
+        "m.address",
+        "m.display_name",
+        "m.status",
+        "m.created_at",
+        sql<Date | null>`max(f.last_synced_at)`.as("last_synced_at"),
+        sql<string>`count(f.id)`.as("folders"),
+        sql<string>`count(f.id) filter (where f.initial_synced_at is null)`.as("pending"),
+      ])
+      .where("m.tenant_id", "=", p.tenantId)
+      .where("m.user_id", "=", p.userId)
+      .groupBy(["m.id", "m.address", "m.display_name", "m.status", "m.created_at"])
+      .orderBy("m.created_at")
+      .execute();
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        address: r.address,
+        displayName: r.display_name,
+        // No folders yet, or a folder whose first sync is not done: still syncing.
+        syncState: r.status === "auth_failed" ? "error" : Number(r.folders) === 0 || Number(r.pending) > 0 ? "syncing" : "ok",
+        lastSyncedAt: r.last_synced_at ? new Date(r.last_synced_at).toISOString() : null,
+      })),
+    };
+  }
+
+  @Get("folders")
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ type: FolderListDto })
+  @ApiErrors("validation_failed", "unauthenticated", "not_found")
+  async folders(@CurrentPrincipal() p: Principal, @Query() query: FolderQueryDto): Promise<FolderListDto> {
+    if (query.mailboxId) {
+      const own = await this.db.selectFrom("mailboxes").select("id").where("id", "=", query.mailboxId).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).executeTakeFirst();
+      if (!own) throw new ApiException("not_found", "Mailbox not found");
+    }
+    let q = this.db
+      .selectFrom("folders as f")
+      .innerJoin("mailboxes as m", "m.id", "f.mailbox_id")
+      .leftJoin("message_locations as l", "l.folder_id", "f.id")
+      .select([
+        "f.id",
+        "f.mailbox_id",
+        "f.name",
+        "f.path",
+        "f.parent_path",
+        "f.special_use",
+        sql<string>`count(l.uid)`.as("total"),
+        sql<string>`count(l.uid) filter (where not l.seen)`.as("unread"),
+      ])
+      .where("f.tenant_id", "=", p.tenantId)
+      .where("m.tenant_id", "=", p.tenantId)
+      .where("m.user_id", "=", p.userId)
+      .where("f.missing_since", "is", null)
+      .where("f.selectable", "=", true)
+      .groupBy(["f.id", "f.mailbox_id", "f.name", "f.path", "f.parent_path", "f.special_use"])
+      .orderBy("f.mailbox_id")
+      .orderBy("f.path");
+    if (query.mailboxId) q = q.where("f.mailbox_id", "=", query.mailboxId);
+    const rows = await q.execute();
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        mailboxId: r.mailbox_id,
+        name: r.name,
+        path: r.path,
+        parentPath: r.parent_path,
+        specialUse: r.special_use,
+        unreadCount: Number(r.unread),
+        totalCount: Number(r.total),
+      })),
+    };
+  }
+
+  /**
+   * Unified views across all of the user's mailboxes: each role view sums the folders with that role; `starred` counts
+   * distinct flagged messages wherever they are. Until threads exist (stream B) these count messages, not threads.
+   */
+  @Get("views")
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ type: ViewListDto })
+  @ApiErrors("unauthenticated")
+  async views(@CurrentPrincipal() p: Principal): Promise<ViewListDto> {
+    const byRole = await this.db
+      .selectFrom("folders as f")
+      .innerJoin("mailboxes as m", "m.id", "f.mailbox_id")
+      .innerJoin("message_locations as l", "l.folder_id", "f.id")
+      .select(["f.special_use", sql<string>`count(*)`.as("total"), sql<string>`count(*) filter (where not l.seen)`.as("unread")])
+      .where("m.tenant_id", "=", p.tenantId)
+      .where("m.user_id", "=", p.userId)
+      .where("f.missing_since", "is", null)
+      .where("f.special_use", "in", ["inbox", "drafts", "sent", "archive", "trash", "junk"])
+      .groupBy("f.special_use")
+      .execute();
+    const starred = await this.db
+      .selectFrom("messages as msg")
+      .innerJoin("mailboxes as m", "m.id", "msg.mailbox_id")
+      .select([sql<string>`count(*)`.as("total"), sql<string>`count(*) filter (where not msg.seen)`.as("unread")])
+      .where("m.tenant_id", "=", p.tenantId)
+      .where("m.user_id", "=", p.userId)
+      .where("msg.flagged", "=", true)
+      .executeTakeFirstOrThrow();
+    const counts = new Map<string, { total: number; unread: number }>(byRole.map((r) => [r.special_use!, { total: Number(r.total), unread: Number(r.unread) }]));
+    counts.set("starred", { total: Number(starred.total), unread: Number(starred.unread) });
+    return { items: VIEWS.map((view: View) => ({ view, unreadCount: counts.get(view)?.unread ?? 0, totalCount: counts.get(view)?.total ?? 0 })) };
+  }
+
+  @Get("identities")
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ type: IdentityListDto })
+  @ApiErrors("unauthenticated")
+  async identities(@CurrentPrincipal() p: Principal): Promise<IdentityListDto> {
+    const user = await this.db.selectFrom("users").select("primary_mailbox_id").where("id", "=", p.userId).where("tenant_id", "=", p.tenantId).executeTakeFirstOrThrow();
+    const rows = await this.db
+      .selectFrom("mailboxes")
+      .select(["id", "address", "display_name"])
+      .where("tenant_id", "=", p.tenantId)
+      .where("user_id", "=", p.userId)
+      .orderBy("created_at")
+      .execute();
+    return { items: rows.map((r) => ({ mailboxId: r.id, address: r.address, displayName: r.display_name, signatureHtml: null, isDefault: r.id === user.primary_mailbox_id })) };
+  }
+}
