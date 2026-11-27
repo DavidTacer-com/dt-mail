@@ -1,5 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { fixtureMailboxes, fixtureMe, fixtureViews } from "../app/_lib/api/fixtures";
+import { fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "../app/_lib/api/fixtures";
+import type { ThreadAction } from "../app/_lib/api/threads";
 
 export interface MockOptions {
   /** Start signed in (default true). */
@@ -13,6 +14,10 @@ export interface MockOptions {
   signInError?: { status: number; code: string } | "network";
   /** Sign-out answers 500. */
   signOutFails?: boolean;
+  /** Thread actions answer 500 (to test rollback). */
+  actionsFail?: boolean;
+  /** Every thread list answers empty. */
+  noThreads?: boolean;
 }
 
 export interface MockState {
@@ -23,6 +28,11 @@ export interface MockState {
   meCalls: number;
   /** Address of the signed-in user (sign-in switches it, to catch data from a previous user). */
   email: string;
+  threads: ThreadStore;
+  /** Query strings of GET /threads, in order. */
+  listQueries: URLSearchParams[];
+  /** Bodies of POST /threads/actions, with their CSRF header. */
+  actions: { threadIds: string[]; action: ThreadAction; csrf: string | null }[];
 }
 
 const error = (route: Route, status: number, code: string) =>
@@ -30,7 +40,10 @@ const error = (route: Route, status: number, code: string) =>
 
 /** Answers /api/v1 in the browser with the shared fixtures, so e2e runs the real (live) client without a backend. */
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
-  const state: MockState = { signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "" };
+  const state: MockState = {
+    signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
+    threads: new ThreadStore(Date.now()), listQueries: [], actions: [],
+  };
   const password = options.password ?? "pravilno-geslo";
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request();
@@ -60,6 +73,29 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
     if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: fixtureMailboxes(Date.now()) } });
     if (path === "/api/v1/views") return route.fulfill({ json: { items: fixtureViews } });
+    if (path === "/api/v1/threads" && req.method() === "GET") {
+      const q = new URL(req.url()).searchParams;
+      state.listQueries.push(q);
+      if (options.noThreads) return route.fulfill({ json: { items: [], nextCursor: null } });
+      const page = state.threads.list({
+        view: q.get("view") as never,
+        mailboxId: q.get("mailboxId") ?? undefined,
+        unread: q.get("unread") === "true",
+        cursor: q.get("cursor"),
+        limit: Number(q.get("limit") ?? 50),
+      });
+      return route.fulfill({ json: page });
+    }
+    if (path === "/api/v1/threads/actions" && req.method() === "POST") {
+      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction };
+      state.actions.push({ ...body, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (options.actionsFail) return error(route, 500, "internal");
+      try {
+        return route.fulfill({ json: { items: state.threads.act(body.threadIds, body.action) } });
+      } catch {
+        return error(route, 404, "not_found");
+      }
+    }
     return error(route, 404, "not_found");
   });
   return state;

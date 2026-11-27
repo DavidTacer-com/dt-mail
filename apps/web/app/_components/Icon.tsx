@@ -15,6 +15,9 @@ const paths = {
   moon: ["M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"],
   monitor: ["M3 5h18v11H3z", "M8 20h8", "M12 16v4"],
   read: ["M4 6h16v12H4z", "M4 7l8 6 8-6"],
+  opened: ["M4 10l8-6 8 6v10H4z", "M4 10l8 5 8-5"],
+  clip: ["M8 12l6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l7-7"],
+  restore: ["M4 12a8 8 0 1 0 2.3-5.6", "M4 4v4h4"],
 } as const;
 
 export type IconName = keyof typeof paths;

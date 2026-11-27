@@ -1,4 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
+import type { Page, ThreadSummary } from "./threads";
 import { ApiError, type MailApi } from "./types";
 
 /**
@@ -16,6 +17,19 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     throw new ApiError(response.status, isApiError(error) ? error.error.code : "internal");
   }
   const csrf = () => ({ headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {} });
+
+  /** Endpoints not yet in the generated client (TASK-031): same conventions, plain fetch. */
+  async function raw<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (body !== undefined) headers["content-type"] = "application/json";
+    if (method !== "GET" && csrfToken) headers["X-CSRF-Token"] = csrfToken;
+    const init: RequestInit = { method, headers, credentials: "same-origin" };
+    if (body !== undefined) init.body = JSON.stringify(body);
+    const response = await fetchImpl(new Request(`${origin}${path}`, init));
+    const json: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
+    if (!response.ok) throw new ApiError(response.status, isApiError(json) ? json.error.code : "internal");
+    return json as T;
+  }
 
   const api: MailApi = {
     async me() {
@@ -50,6 +64,16 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
         if (!(error instanceof ApiError && error.status === 401)) throw error;
       }
       csrfToken = null;
+    },
+    async threads({ view, mailboxId, unread, cursor, limit = 50 }) {
+      const q = new URLSearchParams({ view, limit: String(limit) });
+      if (mailboxId) q.set("mailboxId", mailboxId);
+      if (unread) q.set("unread", "true");
+      if (cursor) q.set("cursor", cursor);
+      return raw<Page<ThreadSummary>>("GET", `/api/v1/threads?${q}`);
+    },
+    async threadAction(threadIds, action) {
+      return (await raw<{ items: ThreadSummary[] }>("POST", "/api/v1/threads/actions", { threadIds, action })).items;
     },
   };
   return api;

@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import type { View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
@@ -9,6 +11,8 @@ import { useUi } from "../_lib/ui-store";
 import { DtMark } from "./BrandMark";
 import { Icon } from "./Icon";
 import { Sidebar } from "./Sidebar";
+import { ThreadList } from "./ThreadList";
+import { Toaster } from "./Toaster";
 
 /** Search entry; the search itself arrives with TASK-020. */
 function SearchField({ className = "" }: { className?: string }) {
@@ -23,7 +27,7 @@ function SearchField({ className = "" }: { className?: string }) {
 }
 
 /** Off-canvas sidebar for narrow screens: Escape and the backdrop close it, focus moves in and back. */
-function Drawer({ view }: { view: View }) {
+function Drawer({ view, mailboxId }: { view: View; mailboxId: string | undefined }) {
   const { t } = useT();
   const { drawerOpen, setDrawerOpen } = useUi();
   const panel = useRef<HTMLDivElement>(null);
@@ -43,28 +47,38 @@ function Drawer({ view }: { view: View }) {
     <div className="fixed inset-0 z-30 md:hidden">
       <button type="button" aria-label={t("shell.closeMenu")} className="absolute inset-0 bg-[rgb(30_28_23/0.45)] dark:bg-black/60" onClick={() => setDrawerOpen(false)} />
       <div ref={panel} role="dialog" aria-modal="true" aria-label={t("shell.menu")} className="absolute inset-y-0 left-0 w-[min(300px,85vw)] border-r border-line shadow-2xl">
-        <Sidebar current={view} onNavigate={() => setDrawerOpen(false)} />
+        <Sidebar current={view} mailboxId={mailboxId} onNavigate={() => setDrawerOpen(false)} />
       </div>
     </div>
   );
 }
 
-function ListPane({ view }: { view: View }) {
+function ListPane({ view, mailboxId }: { view: View; mailboxId: string | undefined }) {
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
   const mailboxes = useQuery({ queryKey: ["mailboxes"], queryFn: () => api.mailboxes() });
   const unread = counts.data?.find((c) => c.view === view)?.unreadCount ?? 0;
   const failed = counts.isError || mailboxes.isError;
+  const mailbox = mailboxes.data?.find((m) => m.id === mailboxId);
   return (
     <section aria-labelledby="list-title" className="flex min-h-0 flex-col bg-surface md:border-r md:border-line">
       <SearchField className="mx-4 mt-4 mb-2 hidden md:flex" />
-      <header className="flex items-baseline justify-between px-4 pt-4 pb-3 md:px-5 md:pt-2.5">
+      <header className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 pt-4 pb-3 md:px-5 md:pt-2.5">
         <h1 id="list-title" className="font-read text-[26px] font-semibold">{t(`view.${view}`)}</h1>
-        {unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>}
+        {!mailboxId && unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>}
+        {mailboxId && (
+          <span className="flex basis-full items-center gap-2 text-sm text-muted">
+            <span aria-hidden className="size-2.5 bg-ink dark:bg-muted" />
+            <span className="truncate">{mailbox?.address}</span>
+            <Link href={`/mail/${view}`} className="ml-auto font-semibold text-ink underline underline-offset-4">
+              {t("list.allMailboxes")}
+            </Link>
+          </span>
+        )}
       </header>
-      {failed ? (
-        <div role="alert" className="border-t border-line px-5 py-6">
+      {failed && (
+        <div role="alert" className="border-t border-line px-5 py-4">
           <p className="text-danger">{t("shell.loadError")}</p>
           <button
             type="button"
@@ -77,10 +91,8 @@ function ListPane({ view }: { view: View }) {
             {t("shell.retry")}
           </button>
         </div>
-      ) : (
-        /* The thread list arrives with TASK-015. */
-        <p className="border-t border-line px-5 py-6 text-muted">{t("list.placeholder")}</p>
       )}
+      <ThreadList key={`${view}-${mailboxId ?? "all"}`} view={view} mailboxId={mailboxId} />
     </section>
   );
 }
@@ -99,6 +111,7 @@ function ReadingPane() {
 export function MailShell({ view }: { view: View }) {
   const { t } = useT();
   const { drawerOpen, setDrawerOpen } = useUi();
+  const mailboxId = useSearchParams().get("mailbox") ?? undefined;
   if (useRequireSession()) return null;
   return (
     <>
@@ -114,14 +127,15 @@ export function MailShell({ view }: { view: View }) {
           <DtMark />
         </header>
         <aside className="hidden min-h-0 md:block">
-          <Sidebar current={view} />
+          <Sidebar current={view} mailboxId={mailboxId} />
         </aside>
         <main id="main" tabIndex={-1} className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
-          <ListPane view={view} />
+          <ListPane view={view} mailboxId={mailboxId} />
           <ReadingPane />
         </main>
       </div>
-      <Drawer view={view} />
+      <Drawer view={view} mailboxId={mailboxId} />
+      <Toaster />
       <button
         type="button"
         inert={drawerOpen}

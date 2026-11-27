@@ -64,7 +64,7 @@ function Account() {
   );
 }
 
-export function Sidebar({ current, onNavigate }: { current: View; onNavigate?: () => void }) {
+export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mailboxId?: string | undefined; onNavigate?: () => void }) {
   const { t } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
@@ -94,7 +94,7 @@ export function Sidebar({ current, onNavigate }: { current: View; onNavigate?: (
                 <Link
                   href={`/mail/${v}`}
                   {...(onNavigate ? { onClick: onNavigate } : {})}
-                  aria-current={v === current ? "page" : undefined}
+                  aria-current={v === current && !mailboxId ? "page" : undefined}
                   className="flex items-center gap-3 rounded-control px-3 py-2.5 hover:bg-hover aria-[current=page]:bg-selected aria-[current=page]:font-bold"
                 >
                   <Icon name={v} />
@@ -115,9 +115,17 @@ export function Sidebar({ current, onNavigate }: { current: View; onNavigate?: (
         </h2>
         <ul className="flex flex-col">
           {mailboxes.data?.map((m) => (
-            <li key={m.id} className="flex items-center gap-3 px-3 py-1.5 text-sm" title={m.displayName ?? undefined}>
-              <span aria-hidden className="size-2.5 shrink-0 bg-ink dark:bg-muted" />
-              <span className="truncate">{m.address}</span>
+            <li key={m.id}>
+              <Link
+                href={`/mail/${current}?mailbox=${m.id}`}
+                {...(onNavigate ? { onClick: onNavigate } : {})}
+                aria-current={m.id === mailboxId ? "page" : undefined}
+                title={m.displayName ?? undefined}
+                className="flex items-center gap-3 rounded-control px-3 py-1.5 text-sm hover:bg-hover aria-[current=page]:bg-selected aria-[current=page]:font-bold"
+              >
+                <span aria-hidden className="size-2.5 shrink-0 bg-ink dark:bg-muted" />
+                <span className="truncate">{m.address}</span>
+              </Link>
             </li>
           ))}
         </ul>

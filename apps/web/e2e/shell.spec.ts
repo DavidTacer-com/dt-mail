@@ -129,7 +129,7 @@ test.describe("both layouts", () => {
     await page.unrouteAll();
     await mockApi(page, { fail: true });
     await page.goto("/mail/inbox");
-    const alert = page.getByRole("alert").filter({ hasText: "Podatkov ni bilo mogoče naložiti." });
+    const alert = page.getByRole("alert").filter({ hasText: "Podatkov ni bilo mogoče naložiti." }).first();
     await expect(alert).toBeVisible();
     await alert.getByRole("button", { name: "Poskusi znova" }).click();
     // The mock keeps failing, so the alert comes back after the retry.

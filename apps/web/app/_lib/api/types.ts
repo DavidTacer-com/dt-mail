@@ -1,4 +1,5 @@
 import type { components } from "@dt-mail/api-client";
+import type { Page, ThreadAction, ThreadQuery, ThreadSummary } from "./threads";
 
 /** The shell talks to /api/v1 only through `MailApi` (ADR-013); types come from the generated client. */
 export const views = ["inbox", "starred", "sent", "drafts", "archive", "junk", "trash"] as const;
@@ -35,4 +36,6 @@ export interface MailApi {
   viewCounts(): Promise<ViewCount[]>;
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
+  threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;
+  threadAction(threadIds: string[], action: ThreadAction): Promise<ThreadSummary[]>;
 }
