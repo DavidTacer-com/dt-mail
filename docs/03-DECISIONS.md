@@ -335,3 +335,30 @@ Decision:
   replays return the stored response with `Idempotent-Replayed: true`; 5xx outcomes are not stored.
 Consequences: Five dependencies. DTO classes carry decorators (Nest style) and are the single source of the contract.
 Generated files make some PR diffs larger.
+
+## ADR-023 — Parallel streams to the beta; spec in the feature PR; PRs up to ~1500 lines
+Date: 2026-11-27 · Status: Accepted (Owner: streams, spec in PR, size, beta scope; agent: coordination rules) ·
+Supersedes: DEVELOPMENT-RULES §4 step 1 "spec first" as a separate PR, §5 / §13 PR size ~800
+
+Context: The Owner wants a first usable version sooner ("predolgo traja, niti bete še ni … daj več agentov hkrati").
+Beta scope (Owner): sign-in with the mailbox password, folder and mail sync, thread list, reading, compose and send.
+No search, AI or Web Push in the beta.
+Decision:
+- Three cloud sessions work in parallel, each a lead agent for one stream, in mode B (HANDOFF):
+  - **A — API and accounts:** TASK-004b-2 → 005 → 006 → 007, then 019 (send pipeline).
+  - **B — sync engine (worker):** 008 → 009 → 010 → 011 → 012 → 013.
+  - **C — web:** 014 → 015 → 016 → 018 (UI against the API contract, fake client until the endpoints exist).
+  The coordinating session reviews each PR in a fresh context, merges green PRs to `dev`, keeps HANDOFF and the task
+  index, and opens the release PR `dev → main` for the Owner.
+- The task spec goes into the same PR as the code (`docs/tasks/TASK-XXX-name.md` + feedback). PRs may be up to ~1500
+  changed lines (tests count; lockfile and generated files do not).
+- Shared-file rules: streams do not edit `docs/HANDOFF.md` or `docs/tasks/README.md` (the coordinator does). A new
+  migration or ADR takes the next free number on `origin/dev` **right before merge**; a stream renames its file if
+  another stream merged first, and resets its local database (`pnpm env:reset`). `apps/api/src/app.module.ts`,
+  `package.json` and the lockfile are merged from `dev`, never overwritten. Every PR is a new branch from the latest
+  `origin/dev`.
+- Cross-stream contracts: API shapes live in DTOs + the generated client (stream A owns endpoints; C uses the
+  generated types and asks A for missing ones through the coordinator); tables of mail data are owned by B, account
+  tables by A.
+Consequences: Faster to the beta; more merge conflicts in shared files and more review load on the coordinator. A
+stream that is blocked on another reports it to the coordinator instead of building a workaround.

@@ -378,7 +378,7 @@ Status values: Proposed · Accepted · Superseded by ADR-XXX · Open.
 | Environments and URLs | local only for dev (ADR-019) · prod: `https://dtmail.davidtacer.com` on the shared Rendera server (`docs/SERVER.md`) |
 | Test commands | lint: `pnpm lint` · typecheck: `pnpm typecheck` · unit: `pnpm test` · build: `pnpm build` (TASK-001) · integration: `pnpm test:int` (created in TASK-002) · e2e: `pnpm test:e2e` (created in TASK-014) |
 | CI duration / deploy duration | PR CI ≈ 2 min 35 s (`verify`, then `integration` ∥ `images`, TASK-003a) / prod deploy 2 min 39 s (images 1 m 43 s, deploy + smoke 46 s; TASK-003b first run) |
-| PR size guideline | ~800 changed lines |
+| PR size guideline | ~1500 changed lines, spec in the same PR (ADR-023) |
 | AI-use policy | trailer + `Prompt:` line: yes |
 | Model tiers (§15) | high / standard / light = the strongest / mid / smallest current model of the coding tool in use; concrete names recorded in `docs/HANDOFF.md` |
 | Pipeline budgets (§16) | PR CI ≤ 10 min · merge-to-main prod deploy ≤ 5 min (ADR-019) · measured: PR CI ≈ 2 min 35 s (TASK-003a, with `images`); merge-to-main deploy 2 min 39 s (first run, cold cache) |
