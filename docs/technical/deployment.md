@@ -92,6 +92,13 @@ infra/deploy/smoke.sh http://127.0.0.1:3200 $DT_IMAGE_TAG http://127.0.0.1:3201
 docker compose -p dt-mail-prodtest -f infra/prod/compose.yml down -v
 ```
 
+### Vault key directory (TASK-007)
+`api` and `worker` mount `/opt/dt-mail/secrets` read-only at `/run/dt-secrets`; `DT_VAULT_KEYS_FILE` points at
+`vault-keys` in it. Missing file → the api runs, sign-in answers 503. Owner steps and the off-server copy:
+`vault.md` §Production. `DT_TRUST_PROXY` (optional, Express "trust proxy" syntax, default `loopback, uniquelocal`)
+decides from which peers `X-Forwarded-For` is believed for the sign-in rate limit; Caddy reaches the api over the
+Docker bridge (a private address).
+
 ## Migrations on deploy (TASK-004, ADR-020, ADR-021)
 
 `migrate` runs `node node_modules/@dt-mail/db/dist/cli.js latest` from the api image of the deployed SHA with

@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTestDatabase, pgCode, type TestDatabase } from "./db.test-util.js";
+import { createTestDatabase, createTestMailbox, pgCode, type TestDatabase } from "./db.test-util.js";
 import { migrateToLatest } from "./migrate.js";
 import { DEFAULT_TENANT_ID, type NewFolder } from "./schema.js";
 
 let t: TestDatabase;
+let defaultMailbox: string;
 beforeAll(async () => {
   t = await createTestDatabase();
   await migrateToLatest(t.db);
+  defaultMailbox = await createTestMailbox(t.db);
 });
 afterAll(async () => {
   await t.drop();
@@ -15,7 +17,7 @@ afterAll(async () => {
 
 const folder = (over: Partial<NewFolder> = {}): NewFolder => ({
   tenant_id: DEFAULT_TENANT_ID,
-  mailbox_id: randomUUID(),
+  mailbox_id: defaultMailbox,
   path: "Projects",
   name: "Projects",
   parent_path: null,
@@ -37,17 +39,17 @@ describe("folders", () => {
   });
 
   it("one row per path per mailbox; the same path in another mailbox is fine", async () => {
-    const mailbox_id = randomUUID();
+    const mailbox_id = await createTestMailbox(t.db);
     await ins(folder({ mailbox_id }));
     expect(await pgCode(ins(folder({ mailbox_id })))).toBe("23505");
-    await ins(folder());
+    await ins(folder({ mailbox_id: await createTestMailbox(t.db) }));
   });
 
   it("one folder per role per mailbox", async () => {
-    const mailbox_id = randomUUID();
+    const mailbox_id = await createTestMailbox(t.db);
     await ins(folder({ mailbox_id, path: "Sent", special_use: "sent", special_use_source: "server" }));
     expect(await pgCode(ins(folder({ mailbox_id, path: "Sent Items", special_use: "sent", special_use_source: "name" })))).toBe("23505");
-    await ins(folder({ path: "Sent", special_use: "sent", special_use_source: "server" }));
+    await ins(folder({ mailbox_id: await createTestMailbox(t.db), path: "Sent", special_use: "sent", special_use_source: "server" }));
   });
 
   it.each([
@@ -64,6 +66,14 @@ describe("folders", () => {
   });
 
   it("requires an existing tenant", async () => {
-    expect(await pgCode(ins(folder({ tenant_id: randomUUID() })))).toBe("23503");
+    expect(await pgCode(ins(folder({ tenant_id: randomUUID(), path: "No tenant" })))).toBe("23503");
+  });
+
+  it("requires an existing mailbox of the same tenant and goes with it (TASK-007)", async () => {
+    expect(await pgCode(ins(folder({ mailbox_id: randomUUID() })))).toBe("23503");
+    const mailbox_id = await createTestMailbox(t.db);
+    await ins(folder({ mailbox_id, path: "Gone" }));
+    await t.db.deleteFrom("mailboxes").where("id", "=", mailbox_id).execute();
+    expect(await t.db.selectFrom("folders").where("mailbox_id", "=", mailbox_id).select("id").execute()).toEqual([]);
   });
 });
