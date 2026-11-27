@@ -125,19 +125,27 @@ Tenant: `tenants.primary_domain` = Host (port and a trailing dot stripped, lower
 suspended tenant's host → 403. Cached 60 s, at most 1000 hosts (oldest dropped). Client IP for limits: `X-Forwarded-For` from trusted peers only (`DT_TRUST_PROXY`, `deployment.md`).
 Native clients (access + refresh tokens) and the device list come in TASK-007-2.
 
-## Capability URLs (TASK-031)
+## Capability URLs (TASK-030a)
 Links the sandboxed mail iframe loads without a cookie: `CapabilityUrls` (`apps/api/src/capability/capability-urls.ts`,
 global `CapabilityModule`; inject it with `@Inject(CapabilityUrls)`).
-- `signImageUrl(principal, messageId, url)` → `/api/v1/img/<token>` (absolute http/https only, ≤ 2048 chars, else
-  `TypeError`).
+- `signImageUrl(principal, messageId, url)` → `/api/v1/img/<token>`. `messageId` a lower-case UUID; `url` absolute
+  http/https without credentials; the token carries its normalized form (`URL.href`: ASCII, percent-encoded), at most
+  2048 characters, else `TypeError`.
 - `signAttachmentUrl(principal, attachmentId, "inline" | "attachment")` →
-  `/api/v1/attachments/<id>/content?disposition=<d>&t=<token>`.
-- `verify(token)` → claims (`kind` `img` / `att`, tenant, user, target, `exp`) or null.
-Token = base64url JSON claims (`v`, key version `k`, …) + `.` + HMAC-SHA256 over `dt-mail/cap/v1|<payload>`. Key: HKDF
-(SHA-256, info `dt-mail/capability-url/v1`) of the vault master key — no extra secret; the active version signs, every
-loaded version verifies. Lifetime 1 hour. Without the vault key, signing throws `CapabilityUnavailableError` (render
-images blocked) and `verify` returns null. The image proxy and attachment endpoints that consume the tokens come in a
-follow-up; until then those paths answer 404.
+  `/api/v1/attachments/<uuid>/content?disposition=<d>&t=<token>` (`attachmentId` must be a UUID).
+- `verify(token, "img" | "att")` → the claims of that kind (tenant, user, target, `exp`) or null; shapes are checked.
+Token = base64url JSON claims (`v`, key version `k`, …) + `.` + HMAC-SHA256 over `dt-mail/cap/v1|<payload>`, at most 4096
+characters (one path segment), canonical encoding only. Key: HKDF (SHA-256, info `dt-mail/capability-url/v1`) of the
+vault master key — no extra secret; the active version signs, every loaded version verifies. Lifetime 1 hour. Without
+the vault key, signing throws `CapabilityUnavailableError` (render images blocked) and `verify` returns null. The vault
+is one per process (`VaultModule`, global).
+
+Consumers (the image proxy and attachment endpoints, follow-up) must still check: `claims.tenantId` equals the request
+host's tenant (one key signs for every tenant); the message or attachment exists and belongs to that tenant and user;
+the user is active (a token outlives sign-out by up to an hour); they serve `claims.url` / `claims.disposition`, never
+the query values; the proxy guards SSRF (private, loopback and link-local addresses, also after redirects and DNS
+rebinding) and sends `Referrer-Policy: no-referrer`. Tokens are bearer credentials in URLs: no log line may contain
+`/api/v1/img/…` or `t=` (the api logs route templates only).
 
 ## Pagination
 Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last

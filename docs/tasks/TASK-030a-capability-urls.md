@@ -1,4 +1,4 @@
-# TASK-031 — Capability URL signer (images, attachments)
+# TASK-030a — Capability URL signer (images, attachments)
 Depends on: TASK-005 (vault), TASK-007-1 (principal)
 Read first: docs/02-ARCHITECTURE.md §7.3, docs/technical/api.md, docs/technical/vault.md
 
