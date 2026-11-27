@@ -13,7 +13,7 @@ them. The envelope sync (TASK-009) starts from these rows.
 
 ## Scope
 
-### 1. Migration `0002_folders` (`packages/db`)
+### 1. Migration `0004_folders` (`packages/db`)
 - Table `folders`: `id`, `tenant_id` (FK tenants), `mailbox_id`, `path` (decoded from modified UTF-7), `name`,
   `parent_path`, `delimiter` (one character or null), `special_use`, `special_use_source` (`server` | `name`),
   `subscribed`, `selectable`, `uidvalidity`, `uidnext`, `highestmodseq` (bigint, nullable, set from TASK-009),

@@ -52,6 +52,6 @@ describe("dt-db CLI", () => {
     const down = run(["down"], { ...t.env, NODE_ENV: "production" });
     expect(down.code).toBe(1);
     expect(down.out).toContain("down is refused in production");
-    expect(Object.keys(await columnsOf(t.db))).toContain("tenants");
+    expect(Object.keys(await columnsOf(t.db))).toContain("changes");
   });
 });

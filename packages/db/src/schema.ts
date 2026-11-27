@@ -57,6 +57,42 @@ export interface AuditLogTable {
   at: CreatedAt;
 }
 
+export type IdempotencyMethod = "POST" | "PUT" | "PATCH" | "DELETE";
+export type IdempotencyState = "in_progress" | "completed";
+
+export interface IdempotencyKeysTable {
+  tenant_id: string;
+  /** `user:<uuid>` or `anonymous`. */
+  principal: string;
+  /** Client-chosen key, 1–255 printable ASCII. */
+  key: string;
+  method: IdempotencyMethod;
+  /** Route template (`/api/v1/things/:id`), not the concrete path. */
+  route: string;
+  /** SHA-256 of method, route and canonical JSON body (32 bytes). */
+  request_hash: Buffer;
+  state: Generated<IdempotencyState>;
+  response_status: number | null;
+  /** Stored response; may contain personal data (24 h retention, never logged). */
+  response_body: ColumnType<unknown, string | null | undefined, string | null>;
+  created_at: CreatedAt;
+  expires_at: ColumnType<Date, Date | string | undefined, Date | string>;
+}
+
+export type ChangeEntity = "thread" | "message" | "label" | "mailbox";
+export type ChangeOp = "upsert" | "delete";
+
+export interface ChangesTable {
+  /** bigint identity; pg returns it as a string. */
+  seq: ColumnType<string, never, never>;
+  tenant_id: string;
+  user_id: string;
+  entity: ChangeEntity;
+  entity_id: string;
+  op: ChangeOp;
+  at: CreatedAt;
+}
+
 /** Role of a folder: RFC 6154 special-use attribute (lower case, without the backslash) or `inbox`. */
 export type FolderSpecialUse = "inbox" | "drafts" | "sent" | "trash" | "junk" | "archive" | "all" | "flagged";
 /** `server`: SPECIAL-USE attribute from LIST; `name`: matched by folder name (server without SPECIAL-USE, or INBOX). */
@@ -95,6 +131,8 @@ export interface Database {
   users: UsersTable;
   sessions: SessionsTable;
   audit_log: AuditLogTable;
+  idempotency_keys: IdempotencyKeysTable;
+  changes: ChangesTable;
   folders: FoldersTable;
 }
 
@@ -108,6 +146,8 @@ export type Session = Selectable<SessionsTable>;
 export type NewSession = Insertable<SessionsTable>;
 export type AuditEntry = Selectable<AuditLogTable>;
 export type NewAuditEntry = Insertable<AuditLogTable>;
+export type IdempotencyKeyRow = Selectable<IdempotencyKeysTable>;
+export type Change = Selectable<ChangesTable>;
 export type Folder = Selectable<FoldersTable>;
 export type NewFolder = Insertable<FoldersTable>;
 export type FolderUpdate = Updateable<FoldersTable>;
@@ -129,6 +169,20 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "revoked_at",
   ],
   audit_log: ["id", "tenant_id", "user_id", "action", "target", "at"],
+  idempotency_keys: [
+    "tenant_id",
+    "principal",
+    "key",
+    "method",
+    "route",
+    "request_hash",
+    "state",
+    "response_status",
+    "response_body",
+    "created_at",
+    "expires_at",
+  ],
+  changes: ["seq", "tenant_id", "user_id", "entity", "entity_id", "op", "at"],
   folders: [
     "id",
     "tenant_id",

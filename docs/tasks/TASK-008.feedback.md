@@ -9,7 +9,7 @@ Status: DONE (Built; not scheduled in the running worker until stream A's `mailb
 - Filled in after the PR run (see the PR). No deploy: a push to `dev` starts no workflow (ADR-019).
 
 ## What I implemented
-- Migration `0002_folders`: `folders` table (tenant, mailbox, path, name, parent, delimiter, role + role source,
+- Migration `0004_folders`: `folders` table (tenant, mailbox, path, name, parent, delimiter, role + role source,
   subscribed, selectable, sync-state columns for TASK-009/012), one role per mailbox, role only on selectable folders.
   No FK on `mailbox_id` yet (stream A owns `mailboxes`).
 - `@dt-mail/db/test-util` export (source condition only) so worker integration tests reuse the throwaway database.
@@ -20,7 +20,7 @@ Status: DONE (Built; not scheduled in the running worker until stream A's `mailb
   `syncFolders` orchestration with content-free logging.
 
 ## Files changed (path — why)
-- `packages/db/src/migrations/0002_folders.ts`, `migrations/index.ts`, `schema.ts` — the table and its types.
+- `packages/db/src/migrations/0004_folders.ts`, `migrations/index.ts`, `schema.ts` — the table and its types.
 - `packages/db/src/folders.int.test.ts` — constraints by SQLSTATE.
 - `packages/db/src/migrate.int.test.ts`, `cli.int.test.ts` — derive migration names from the registry.
 - `packages/db/package.json` — `./test-util` export.
@@ -118,8 +118,8 @@ export), `monorepo.md` (worker row), `docs/technical/README.md` (map row).
 ## Open questions / risks
 - **FK `folders.mailbox_id → mailboxes`** must be added by the migration that creates `mailboxes` (stream A,
   TASK-007), or by stream B right after it lands. Needs agreement through the coordinator.
-- Migration number `0002` is taken right before merge (ADR-023); if stream A merges a migration first, this file is
-  renamed.
+- Migration number: written as `0002`, renamed to `0004_folders` after stream A merged `0002_idempotency_keys` and
+  `0003_changes` (merge of `dev` into this branch); rename again if another migration lands first.
 - Name heuristics can pick a user folder named like a role on a server without SPECIAL-USE (ties broken
   alphabetically by imapflow). Accepted for now; a per-mailbox override can come with settings later.
 
@@ -130,7 +130,7 @@ throwaway scripts. No blockers. Findings and what was done:
    `protocol`. **Fixed:** explicit network codes, new kind `tls`; unit cases for each. `auth` on a transient
    `NO [UNAVAILABLE]` documented (the code tells it apart).
 2. should-fix — a short but valid LIST (only INBOX, backend hiccup) deleted every other folder row; from TASK-009 that
-   would cascade to cached mail. **Fixed:** soft delete. New column `missing_since` (in `0002`, not merged yet); a
+   would cascade to cached mail. **Fixed:** soft delete. New column `missing_since` (in this migration, not merged yet); a
    missing folder loses its role and is purged only when still missing ≥ 10 min later; a returning folder keeps its row
    and sync state. New integration test + deliberate break 5.
 3. nit — a `\Noselect` container can take imapflow's name pick, leaving the role empty. **Documented** as a known gap
@@ -145,6 +145,16 @@ throwaway scripts. No blockers. Findings and what was done:
 8. nit — `selectable` never asserted against the real server. **Fixed:** the first integration test asserts it
    (`Projects` is `\NonExistent \Noselect` → false).
 9. nit — one path over 1000 characters would fail the whole mailbox's transaction. **Fixed:** such entries are skipped.
+
+## Merge of `dev` (TASK-004b-2)
+- After the merge, on a reset local stack (`pnpm env:reset && pnpm env:up && pnpm env:seed`): lint ok, typecheck 0
+  errors, `pnpm test` 16 files / 115 tests, build ok, api:check current, `pnpm test:int` 11 files / 79 tests, all
+  green; `db:migrate` applies 0001–0004.
+- Conflicts in `migrations/index.ts`, `schema.ts` (both kept) and the two migration tests (kept the registry-driven
+  version; `dev` had listed `0002_idempotency_keys`/`0003_changes` literally). Migration renamed `0004_folders`.
+- `changes` / `recordChange` (stream A): folder discovery writes no change records yet. Change records are per
+  `user_id`, and the worker cannot map a mailbox to its user until `mailboxes` exists. Folder add/rename/remove
+  should then emit `label` changes inside the same transaction (TASK-017 or the first task after TASK-007).
 
 ## Suggested commit message
 `feat: folder discovery and folders table (TASK-008)`

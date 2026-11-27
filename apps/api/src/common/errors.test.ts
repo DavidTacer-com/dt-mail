@@ -3,6 +3,7 @@ import { ApiProperty } from "@nestjs/swagger";
 import { IsInt, IsString, Max, Min, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Public } from "../auth/principal.js";
 import { createTestApp } from "../test-app.test-util.js";
 import { toErrorBody } from "./error.filter.js";
 import { ApiException } from "./errors.js";
@@ -59,6 +60,7 @@ class ProbeBody {
   @ApiProperty({ type: String }) @IsString() name!: string;
   @ApiProperty({ type: () => Inner }) @ValidateNested() @Type(() => Inner) inner!: Inner;
 }
+@Public()
 @Controller("probe")
 class ProbeController {
   @Post()
