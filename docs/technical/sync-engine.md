@@ -15,6 +15,7 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/envelopes/parse.ts` | `ENVELOPE_QUERY`, `envelopeRow(msg)`, `normalizeMessageId`, `parseReferences`, `hasAttachment`, `identityKey` |
 | `src/envelopes/store.ts` | `beginFolderPass`, `storeEnvelopeBatch`, `finishFolderPass`, `refreshDerivedFlags`, `deleteOrphanMessages`, `FolderChangedError` |
 | `src/envelopes/sync.ts` | `syncEnvelopes(deps, mailboxId, { batchSize?, onBatch? })` → `{ folders, batches, messages, locations, resets }` |
+| `src/envelopes/incremental.ts` | `storeNewMail` (phase A), `applyServerChanges` (phase B), `syncMailboxIncremental` → `{ folders, failedFolders, resets, newMessages, flagChanges, expunged, threadingFailures, modes }` (TASK-012-1) |
 | `src/bodies/structure.ts` | `planBody(bodyStructure)`: which text parts to download, attachment metadata |
 | `src/bodies/sanitize.ts` | `sanitizeMailHtml(html)` → `{ html, remoteImages }` (sanitize-html, ADR-025) |
 | `src/bodies/fetch.ts` | `fetchBody(client, uid)`, `makeSnippet(text)`, `BodyGoneError` |
@@ -103,6 +104,37 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
 - Messages that lose their last location (folder purged by discovery, UIDVALIDITY reset) are deleted with it.
 - Not yet: new mail, flag changes and expunges after the initial pass (TASK-012). Change records: §Change records.
 - Measured locally: 10 000 INBOX messages in 20 batches, both runs of the resume test together ≈ 3 s.
+
+## Incremental sync (TASK-012-1, architecture §4.3)
+`syncMailboxIncremental` runs over folders whose initial pass is complete (`initial_synced_at` set), Inbox first, each
+opened read-only, in two phases:
+- **Phase A, every folder** (`storeNewMail`): UIDVALIDITY differs from the stored one → `beginFolderPass` reset (every
+  location dropped, orphans deleted, threads refreshed, the initial pass runs again; `resets`). Otherwise new mail:
+  strict `UID SEARCH <stored UIDNEXT>:<UIDNEXT of this SELECT − 1>`, batches through `storeEnvelopeBatch` (a repeated
+  batch stores nothing twice), threaded after each batch.
+- **Phase B, every folder that passed A** (`applyServerChanges`), for all UIDs below phase A's UIDNEXT:
+  - flags (`applyFlagChanges`, only changed locations written, derived flags, threads, change records): CONDSTORE
+    `UID FETCH (FLAGS) (CHANGEDSINCE <stored HIGHESTMODSEQ>)`, skipped when HIGHESTMODSEQ did not move; else a full
+    FLAGS fetch in windows of 5000 UIDs;
+  - expunges (`removeLocations`, exclusive mailbox lock, orphans deleted, threads refreshed): with QRESYNC every UID of
+    the `VANISHED (EARLIER)` the SELECT with the stored HIGHESTMODSEQ reports — trusted only when imapflow marks the
+    SELECT as QRESYNC (`mailbox.qresync`; not for a reused open mailbox, NOMODSEQ or another UIDVALIDITY); else a strict
+    `UID SEARCH` diff against the stored UIDs. A failed or truncated SEARCH fails the folder; it never looks like mass
+    deletion;
+  - `advanceFolder` stores phase A's UIDNEXT and HIGHESTMODSEQ, never backwards, only after both phases committed.
+Why two phases: a message moved from INBOX to Archive gets its Archive location before its INBOX one is removed, so it
+keeps its row, body, draft links and client state (review round 1; one phase deleted and re-created it).
+Crash safety: a crash anywhere repeats the pass; all VANISHED UIDs are applied (also UIDs above the stored UIDNEXT,
+stored by a pass that crashed before it advanced — review blocker). A HIGHESTMODSEQ below the stored one (index rebuild
+with the same UIDVALIDITY) makes CHANGEDSINCE report nothing: that pass runs in full-diff mode and stores the server's
+value. Mode per folder in `modes`: `qresync` / `condstore` / `full` (tests model a server without the extensions by
+connecting without `ENABLE QRESYNC` and hiding the capabilities). Measured locally, no-op pass over a 10 000-message
+INBOX: 90 ms with QRESYNC, 457 ms in full-diff mode (single-phase version; phase B adds one SELECT per folder). Not yet
+scheduled (TASK-012-2).
+Removal of many locations (folder purge, UIDVALIDITY reset, `removeLocations`) deletes orphans only among the affected
+messages, in statements of 5000 (`ORPHAN_CHUNK`): each deleted message fires five foreign-key checks, and one
+70 000-row delete took 4.3 s idle and passed the 10 s statement timeout under load. The threads to refresh come from the
+same read as the affected messages (no second join). The 70 000-message purge test runs with a 3 s statement budget.
 
 ## Bodies (TASK-010, ADR-011, ADR-025)
 - **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the
@@ -241,8 +273,9 @@ entity's repeats collapse to its last op (`recordChanges`), deletes after upsert
 - **TASK-031** (read endpoints, change records): built — `GET /api/v1/threads`, `GET /api/v1/threads/:id`,
   `GET /api/v1/messages/:id/body` (TASK-031-1, `api.md` §Threads and messages); change records above (TASK-031-2).
   Follow-up TASK-031-3: `messages.draft_id` from the `X-DT-Draft-Id` header (for TASK-018's drafts).
-- **TASK-012**: scheduling (BullMQ), mailbox owner lock, IDLE, CONDSTORE/QRESYNC, flag changes and expunges after the
-  initial pass, lazy body fetch requested by the API; batch BODYSTRUCTURE fetches (TASK-010 review note).
+- **TASK-012-2**: scheduling, mailbox owner lease, IDLE, the database-backed mailbox directory, lazy body runs, a
+  budget for received HTML before sanitising, the local-stack recipe; batch BODYSTRUCTURE fetches (TASK-010 review
+  note). The incremental pass itself is built (TASK-012-1).
 - **TASK-013**: write-back queue, plus the action endpoints `POST /threads/actions` and `POST /messages/actions`
   (`{ threadIds[1..500], action, folderId? }` → `{ items: ThreadSummary[] }`, `{ messageIds[1..500], action }` →
   `{ items: MessageMeta[] }`; the read DTOs and queries are in `apps/api/src/mail`).
@@ -279,7 +312,9 @@ user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17;
   concurrent runs, UIDVALIDITY reset, purge with orphan cleanup), `bodies/sync.int.test.ts` (14-message regression
   corpus, fixture mailbox, 90-day rule, vanished message, lazy fetch by id), `threads/assign.int.test.ts` (arrival
   orders, merge, subject fallback, mailbox isolation, aggregates, concurrency, the fixture conversation end to end),
-  `changes.int.test.ts` (records of an initial sync, a no-op run, a flag-changing batch and the same batch again, bodies,
+  `envelopes/incremental.int.test.ts` (each in QRESYNC, CONDSTORE and full mode: new mail, flags and keywords added and removed,
+  adjacent expunges, move keeps the row, no-op; UIDVALIDITY reset; failing SEARCH; crash before advance; VANISHED after
+  a crashed pass; HIGHESTMODSEQ going backwards), `changes.int.test.ts` (records of an initial sync, a no-op run, a flag-changing batch and the same batch again, bodies,
   failures and retries, unthreaded messages, UIDVALIDITY reset, merge, folders missing and purged). The 10k mailbox is loaded with `bulkImportInbox`
   (`packages/test-mail`, `doveadm import` in the container) in about a second. Each test uses a fresh Dovecot user
   (static passdb: any user on `dt-mail.test` logs in with the shared test password), so tests never see each other's
