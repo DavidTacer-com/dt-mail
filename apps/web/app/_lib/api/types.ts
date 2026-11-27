@@ -1,8 +1,6 @@
-/**
- * Shapes of the /api/v1 endpoints the shell needs, as agreed with the coordinator (stream C → A/B, 2026-11-27).
- * Until they exist in the generated client, the web app runs against a fake with exactly these shapes.
- * When an endpoint lands, its type here is replaced by the generated `components["schemas"][...]` type.
- */
+import type { components } from "@dt-mail/api-client";
+
+/** The shell talks to /api/v1 only through `MailApi` (ADR-013); types come from the generated client. */
 export const views = ["inbox", "starred", "sent", "drafts", "archive", "junk", "trash"] as const;
 export type View = (typeof views)[number];
 
@@ -10,30 +8,31 @@ export function isView(value: unknown): value is View {
   return typeof value === "string" && (views as readonly string[]).includes(value);
 }
 
-/** GET /api/v1/me */
-export interface Me {
-  user: { id: string; name: string; email: string; locale: "sl" | "en" };
-  tenant: { id: string; name: string; theme: { logoUrl: string | null; tokens: Record<string, string> } };
+type Schemas = components["schemas"];
+export type Me = Schemas["MeDto"];
+export type Mailbox = Schemas["MailboxDto"];
+export type ViewCount = Schemas["ViewDto"];
+export type SignInResult = Schemas["SignInResponseDto"];
+
+/** A failed /api/v1 call: HTTP status and the error code (`unauthenticated`, `rate_limited`, …). */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(`api ${status} ${code}`);
+    this.name = "ApiError";
+  }
 }
 
-/** GET /api/v1/mailboxes → items */
-export interface Mailbox {
-  id: string;
-  address: string;
-  displayName: string | null;
-  syncState: "ok" | "syncing" | "error";
-  lastSyncedAt: string | null;
-}
-
-/** GET /api/v1/views → items (unified counts per role across the user's mailboxes) */
-export interface ViewCount {
-  view: View;
-  unreadCount: number;
-  totalCount: number;
+export function isUnauthenticated(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
 }
 
 export interface MailApi {
   me(): Promise<Me>;
   mailboxes(): Promise<Mailbox[]>;
   viewCounts(): Promise<ViewCount[]>;
+  signIn(email: string, password: string): Promise<SignInResult>;
+  signOut(): Promise<void>;
 }

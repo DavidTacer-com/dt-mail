@@ -1,15 +1,16 @@
 import { createFakeApi } from "./fake";
+import { createLiveApi } from "./live";
 import type { MailApi } from "./types";
 
 export * from "./types";
 
 /**
- * The shell talks to /api/v1 only through this interface (ADR-013). Until stream A/B ship the endpoints
- * (`/me` theme, `/mailboxes`, `/views`), every build uses the fake. `?fake=fail` and `?fake=slow` exercise
- * the error and loading states, `?fake=tenant` returns tenant colours (white-label).
+ * Live API by default. A build with NEXT_PUBLIC_DT_API=fake uses synthetic data (UI work without a backend); there
+ * `?fake=fail|slow|tenant` exercise the error, loading and white-label states.
  */
-export function createApi(search = ""): MailApi {
-  const mode = new URLSearchParams(search).get("fake");
+export function createApi(location: { origin: string; search: string } | null): MailApi {
+  if (process.env.NEXT_PUBLIC_DT_API !== "fake") return createLiveApi(location?.origin ?? "");
+  const mode = new URLSearchParams(location?.search ?? "").get("fake");
   return createFakeApi({
     fail: mode === "fail",
     delay: mode === "slow" ? 1500 : 0,

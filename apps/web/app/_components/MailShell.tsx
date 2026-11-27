@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
+import { useRequireSession } from "../_lib/auth";
 import { useUi } from "../_lib/ui-store";
 import { DtMark } from "./BrandMark";
 import { Icon } from "./Icon";
@@ -98,6 +99,7 @@ function ReadingPane() {
 export function MailShell({ view }: { view: View }) {
   const { t } = useT();
   const { drawerOpen, setDrawerOpen } = useUi();
+  if (useRequireSession()) return null;
   return (
     <>
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-ink focus:px-4 focus:py-2 focus:text-inverse">
