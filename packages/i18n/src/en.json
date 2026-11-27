@@ -100,11 +100,13 @@
   "read.bodyFailed": "The message could not be fetched from the server.",
   "read.truncated": "This message is very long; only the beginning is shown.",
   "read.attachments": "Attachments",
-  "read.downloadSoon": "Download coming soon",
   "read.frameTitle": "Message from {name}",
   "read.messages.one": "{count} message",
   "read.messages.two": "{count} messages",
   "read.messages.few": "{count} messages",
   "read.messages.other": "{count} messages",
-  "read.region": "Conversation"
+  "read.region": "Conversation",
+  "read.download": "Download {name}",
+  "read.downloadUnavailable": "Download is not available right now. Try again in a few minutes.",
+  "read.preview": "Preview"
 }

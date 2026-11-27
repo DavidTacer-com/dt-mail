@@ -70,8 +70,8 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   star/unstar (moves and mark unread close the conversation). Thread queries are invalidated after every action.
 - `MessageCard.tsx`: the latest and unread messages open, older read ones collapsed to one line; header with initials,
   sender, recipients, date; body `["body", id, images]` (`GET /messages/:id/body`), polled every 4 s while `pending`
-  (until the sync feed, TASK-017); failed and truncated states; non-inline attachments as chips (no download until the
-  api gives signed URLs).
+  (until the sync feed, TASK-017); failed and truncated states; non-inline attachments as download links (signed `downloadUrl`, 1 h), image
+  thumbnails and a "Predogled" link (signed `previewUrl`, new tab, no opener); disabled when the server cannot sign.
 - `MailFrame.tsx` + `_lib/mail-frame.ts` (ADR-028): links normalised (`normalizeLinks`), srcdoc iframe, sandbox without
   scripts or forms, CSP meta (images only from `/api/v1/img/` and `/api/v1/attachments/`), height from the body
   (ResizeObserver, capped at 20 000 px), 24 px page padding, frame at most 560 px wide (≈ 66 characters per line). Messages open at opening time

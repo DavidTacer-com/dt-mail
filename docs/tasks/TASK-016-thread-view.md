@@ -21,7 +21,8 @@ remote images blocked until asked, attachments listed; actions work from the ope
   base-uri 'none'` …), `<base target="_blank">`, no referrer. Images: blocked notice + "Prikaži slike" → `images=shown`
   (signed same-origin proxy URLs).
 ### 4. Attachments
-- Chips with name and size. Download needs a signed URL from the api (asked 2026-11-27); until then no download.
+- Chips with name and size; download via the signed `downloadUrl`, image thumbnail and "Predogled" via `previewUrl`
+  (TASK-031-3); disabled state when the server returns no URL.
 ### 5. Toolbar
 - Move out of the view, delete, mark unread, star/unstar; moves and "mark unread" close the conversation.
 

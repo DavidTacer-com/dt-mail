@@ -100,11 +100,13 @@
   "read.bodyFailed": "Vsebine ni bilo mogoče prenesti s strežnika.",
   "read.truncated": "Sporočilo je zelo dolgo, prikazan je le začetek.",
   "read.attachments": "Priponke",
-  "read.downloadSoon": "Prenos bo na voljo kmalu",
   "read.frameTitle": "Vsebina sporočila od {name}",
   "read.messages.one": "{count} sporočilo",
   "read.messages.two": "{count} sporočili",
   "read.messages.few": "{count} sporočila",
   "read.messages.other": "{count} sporočil",
-  "read.region": "Pogovor"
+  "read.region": "Pogovor",
+  "read.download": "Prenesi {name}",
+  "read.downloadUnavailable": "Prenos trenutno ni na voljo. Poskusite znova čez nekaj minut.",
+  "read.preview": "Predogled"
 }

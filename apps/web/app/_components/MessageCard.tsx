@@ -34,17 +34,43 @@ function Attachments({ items }: { items: AttachmentMeta[] }) {
   const files = items.filter((a) => !a.inline);
   if (!files.length) return null;
   return (
-    <section aria-label={t("read.attachments")} className="mt-8 flex flex-wrap gap-2">
-      {files.map((a) => (
-        // Download arrives with signed URLs from the api (TASK-031-3); until then the chip only describes the file.
-        <div key={a.id} title={t("read.downloadSoon")} className="flex max-w-full items-center gap-3 rounded-control border border-line px-3.5 py-2.5">
-          <Icon name="drafts" size={20} />
-          <span className="min-w-0">
-            <span className="block max-w-[28ch] truncate">{a.filename ?? a.mime}</span>
-            <small className="block text-muted">{size(a.size, locale)}</small>
+    <section aria-label={t("read.attachments")} className="mt-8 flex max-w-[560px] flex-wrap gap-2">
+      {files.map((a) => {
+        const name = a.filename ?? a.mime;
+        const body = (
+          <>
+            {a.previewUrl && a.mime.startsWith("image/") ? (
+              // eslint-disable-next-line @next/next/no-img-element -- signed same-origin URL, not an optimisable asset
+              <img src={a.previewUrl} alt="" className="size-10 shrink-0 rounded-[3px] object-cover" />
+            ) : (
+              <Icon name="drafts" size={20} />
+            )}
+            <span className="min-w-0">
+              <span className="block max-w-[28ch] truncate">{name}</span>
+              <small className="block text-muted">{size(a.size, locale)}</small>
+            </span>
+            {a.downloadUrl && <Icon name="download" size={18} />}
+          </>
+        );
+        const chip = "flex max-w-full items-center gap-3 rounded-control border border-line px-3.5 py-2.5";
+        // Signed 1 h URLs from the api (TASK-031-3); null when the server cannot sign right now.
+        return a.downloadUrl ? (
+          <span key={a.id} className="flex items-stretch gap-1">
+            <a href={a.downloadUrl} download={a.filename ?? true} title={t("read.download", { name })} className={`${chip} hover:bg-hover`}>
+              {body}
+            </a>
+            {a.previewUrl && (
+              <a href={a.previewUrl} target="_blank" rel="noopener noreferrer" className="flex items-center rounded-control border border-line px-3 text-sm font-semibold underline underline-offset-4 hover:bg-hover">
+                {t("read.preview")}
+              </a>
+            )}
           </span>
-        </div>
-      ))}
+        ) : (
+          <div key={a.id} title={t("read.downloadUnavailable")} aria-disabled="true" className={`${chip} opacity-70`}>
+            {body}
+          </div>
+        );
+      })}
     </section>
   );
 }
@@ -127,7 +153,7 @@ export function MessageCard({ meta, open }: { meta: MessageMeta; open: boolean }
   const recipients = [...meta.to, ...meta.cc].map((a) => who(a)).join(", ");
   return (
     <article aria-labelledby={nameId} className="border-b border-line py-5 last:border-b-0">
-      <header className="mb-4 flex items-start gap-3">
+      <header className="mb-4 flex max-w-[560px] items-start gap-3">
         <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-control bg-chip font-bold text-chip-ink">
           {initials(sender)}
         </span>

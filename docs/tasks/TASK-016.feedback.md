@@ -1,6 +1,6 @@
 # TASK-016 feedback
-Status: DONE except attachment download/preview — deferred to TASK-031-3, which adds signed `downloadUrl`/`previewUrl`
-to the attachment entries (coordinator, 2026-11-27). The chips are there; the button follows.
+Status: DONE. Attachment download/preview landed during review: TASK-031-3 (merged into this branch) added signed
+`downloadUrl`/`previewUrl` to the attachment entries.
 
 ## Models used (part — tier — subagent yes/no)
 - Implementation, tests, docs — high — no (lead session, stream C).
@@ -13,7 +13,8 @@ to the attachment entries (coordinator, 2026-11-27). The chips are there; the bu
 ## What I implemented
 - `?thread=<id>` opens a conversation (reading pane ≥ 1280 px, instead of the list below), silent mark-read on open.
 - `ThreadView` (labelled toolbar, subject, message count), `MessageCard` (open/collapsed, header, body states, image
-  notice, attachments as chips), `MailFrame` + `mail-frame.ts` (ADR-028: link normalisation, sandbox, CSP).
+  notice, attachments: download link, image thumbnail + "Predogled" in a new tab, disabled when the server cannot
+  sign), `MailFrame` + `mail-frame.ts` (ADR-028: link normalisation, sandbox, CSP).
 - Live client for `GET /threads/:id` and `GET /messages/:id/body`; fixtures and e2e mock for both and for the proxy.
 
 ## Files changed (path — why)
@@ -24,7 +25,6 @@ to the attachment entries (coordinator, 2026-11-27). The chips are there; the bu
   this spec + feedback.
 
 ## Deviations from the task (and why)
-- Attachment download/preview: deferred (no signed URL for the client yet; TASK-031-3).
 - `allow-same-origin` in the sandbox (the architecture said none): needed to size the frame; safe without
   `allow-scripts`; agreed with the coordinator, recorded as ADR-028.
 - HTML mail shows Georgia when it has no fonts of its own (our web font cannot load inside the frame).
@@ -33,10 +33,19 @@ to the attachment entries (coordinator, 2026-11-27). The chips are there; the bu
 None.
 
 ## How to verify (command — expected result)
-- `pnpm build && pnpm test:e2e` — 67 passed, 37 skipped (layout-specific and opt-in screenshot specs).
+- `pnpm build && pnpm test:e2e` — 69 passed, 37 skipped (layout-specific and opt-in screenshot specs).
 
 ## Test results (real outputs, counts)
-See "Final checks" at the end.
+```
+pnpm lint      → exit 0
+pnpm typecheck → exit 0
+pnpm test      → Tests 349 passed (349)  (after merging TASK-031-3)
+pnpm test:sh   → server-doc.test: all passed
+pnpm build     → exit 0
+pnpm api:check → openapi.json and src/schema.ts are current
+pnpm test:int  → Test Files 27 passed (27), Tests 241 passed (241)
+pnpm test:e2e  → 37 skipped, 69 passed; thread-view + mail-security ×3: 51 passed
+```
 
 ## Deliberate breaks (what was broken → failing output → restored → passing output)
 1. CSP meta removed → `✘ hostile HTML cannot run…` / tracker and frame URLs answered instead of blocked (`- Array [
@@ -65,10 +74,11 @@ already blocked): 4 Medium, 7 Low — all fixed:
 Design review round 1: FAIL (dark frame without padding, ~100-character lines, unlabelled toolbar, mobile sender block
 wrapping, envelope glyph on the image notice) → fixed: padded bordered sheet, 560 px frame (≈ 66 characters), labelled
 toolbar on wide screens, one-line name with the date and a truncated address line, image glyph, paragraph text.
-Round 2: see the PR description.
+Round 2: FAIL (≈ 84 characters per line; focus ring painted around the subject because the global `:focus-visible`
+rule beat the `outline-none` utility; 16 px gap above attachments) → sheet capped at 560 px, the focus rule moved into
+`@layer base`, 32 px gap. Round 3: **PASS** (all 8/10); Low note applied (header aligned to the sheet column).
 
 ## NOT RUN (item — reason)
-- Attachment download e2e — feature deferred (TASK-031-3).
 - Real-server run of the view — no documented local "web against local api" recipe yet (asked of stream B2).
 
 ## Docs updated

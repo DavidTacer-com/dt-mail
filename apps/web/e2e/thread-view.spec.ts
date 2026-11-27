@@ -96,6 +96,20 @@ test("attachments are listed with name and size", async ({ page }) => {
   const files = reader(page).getByRole("region", { name: "Priponke" });
   await expect(files).toContainText("Ponudba_v2.pdf");
   await expect(files).toContainText("254 KB");
+  const download = page.waitForEvent("download");
+  await files.getByRole("link", { name: /Ponudba_v2\.pdf/ }).click();
+  expect((await download).suggestedFilename()).toBe("Ponudba_v2.pdf");
+});
+
+test("image attachments show a thumbnail and a preview link", async ({ page, api }) => {
+  const t = api.threads.threads[4]!; // flagged, with attachments
+  await page.goto(`/mail/inbox?thread=${t.id}`);
+  const files = reader(page).getByRole("region", { name: "Priponke" });
+  await expect(files).toContainText("Tloris.png");
+  const preview = files.getByRole("link", { name: "Predogled" });
+  await expect(preview).toHaveAttribute("target", "_blank");
+  await expect(preview).toHaveAttribute("rel", "noopener noreferrer");
+  await expect.poll(() => api.imageLoads.some((p) => p.startsWith("/api/v1/attachments/30000000"))).toBe(true);
 });
 
 test("on phones the conversation replaces the list and Back returns", async ({ page, isMobile }) => {

@@ -21,6 +21,7 @@ const paths = {
   back: ["M15 6l-6 6 6 6"],
   image: ["M3 5h18v14H3z", "M3 16l5-5 4 4 3-3 6 6"],
   folder: ["M3 7h7l2 2h9v10H3z"],
+  download: ["M12 4v11", "M7 10l5 5 5-5", "M5 20h14"],
 } as const;
 
 export type IconName = keyof typeof paths;

@@ -97,6 +97,13 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       });
       return route.fulfill({ json: page });
     }
+    if (path.startsWith("/api/v1/attachments/") && path.endsWith("/content") && new URL(req.url()).searchParams.get("disposition") === "inline") {
+      state.imageLoads.push(path);
+      return route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(PIXEL_PNG_BASE64, "base64") });
+    }
+    if (path.startsWith("/api/v1/attachments/") && path.endsWith("/content")) {
+      return route.fulfill({ status: 200, contentType: "application/octet-stream", headers: { "content-disposition": 'attachment; filename="Ponudba_v2.pdf"' }, body: "%PDF-1.4 synthetic" });
+    }
     if (path.startsWith("/api/v1/img/")) {
       state.imageLoads.push(path);
       return route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(PIXEL_PNG_BASE64, "base64") });
