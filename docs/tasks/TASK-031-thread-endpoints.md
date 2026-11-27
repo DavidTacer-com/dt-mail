@@ -49,11 +49,13 @@ visible change the sync engine makes to a message, thread or folder is a change 
   files except docs); feedback: `TASK-031-2.feedback.md`.
 
 ### 5. Draft link (TASK-031-3, coordinator 2026-11-27)
-- Migration: `messages.draft_id uuid null` (+ partial index); the FK `(tenant_id, draft_id) → drafts on delete set
-  null` comes with stream A's `drafts` table (TASK-018).
-- Envelope sync fetches `X-DT-Draft-Id` with `References`; a single valid UUID sets `draft_id` only when a `drafts` row
-  with that id exists for the same tenant and mailbox (nothing is linked before the table exists); `MessageMeta.draftId`
-  reads the column; a changed link is a `message` change record.
+- Migration `0014_message_draft_id`: `messages.draft_id uuid null`, FK `(tenant_id, draft_id) → drafts on delete set
+  null (draft_id)` (`drafts` from TASK-018-1), partial index.
+- Envelope sync fetches `X-DT-Draft-Id` with `References`; a single valid UUID on a `\Draft` message sets `draft_id`
+  only when a `drafts` row with that id exists for the same tenant and mailbox; `MessageMeta.draftId` reads the column;
+  a changed link is a `message` change record.
+- `MessageMeta.attachments[]` gets `downloadUrl` and `previewUrl` (signed, 1 h; preview only for types the content
+  endpoint serves inline) — coordinator, for stream C's downloads.
 
 ## Decisions already made (do not re-decide)
 - Endpoint shapes above (stream C, coordinator). Subject fallback of threading stays as in TASK-011.

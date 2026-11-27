@@ -6,6 +6,7 @@ import { CurrentPrincipal, type Principal } from "../auth/principal.js";
 import { cursorField, decodeCursor } from "../common/cursor.js";
 import { ApiErrors, ApiException } from "../common/errors.js";
 import { ApiPage, toPage, type Page } from "../common/page.js";
+import { CapabilityUrls } from "../capability/capability-urls.js";
 import { DB } from "../db/db.module.js";
 import { IdParam, ThreadDetailDto, ThreadListQueryDto, ThreadSummaryDto } from "./mail.dto.js";
 import { messageMetas, notFound, scopeOf, summaries, THREAD_COLUMNS, threadExtras, threadOf, viewCondition } from "./mail.queries.js";
@@ -17,7 +18,10 @@ const THREAD_CURSOR = { lastMessageAt: cursorField.timestamp, id: cursorField.uu
 @ApiAuth()
 @Controller("threads")
 export class ThreadsController {
-  constructor(@Inject(DB) private readonly db: Kysely<Database>) {}
+  constructor(
+    @Inject(DB) private readonly db: Kysely<Database>,
+    @Inject(CapabilityUrls) private readonly caps: CapabilityUrls,
+  ) {}
 
   /**
    * Threads of a view, newest first (`lastMessageAt` desc, `id` desc). A thread is in a view when one of its messages
@@ -102,7 +106,7 @@ export class ThreadsController {
   async get(@CurrentPrincipal() p: Principal, @Param() params: IdParam): Promise<ThreadDetailDto> {
     const scope = await scopeOf(this.db, p);
     const thread = await threadOf(this.db, p, scope, params.id);
-    const [extras, messages] = await Promise.all([threadExtras(this.db, thread.id), messageMetas(this.db, p, scope, { threadId: thread.id, mailboxId: thread.mailbox_id })]);
+    const [extras, messages] = await Promise.all([threadExtras(this.db, thread.id), messageMetas(this.db, p, scope, { threadId: thread.id, mailboxId: thread.mailbox_id }, this.caps)]);
     return { id: thread.id, mailboxId: thread.mailbox_id, subject: extras.subject, folderIds: extras.folderIds, messages };
   }
 }

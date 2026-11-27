@@ -151,10 +151,10 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 | `threads` | index `threads_mailbox_list (mailbox_id, last_message_at desc, id desc)` = keyset order of `GET /threads`; replaces `threads_mailbox_last` |
 | `messages` | `body_requested_at` (timestamptz, null): a client opened the message while its body was pending (lazy fetch); partial index (`mailbox_id`, `body_requested_at`) where pending and requested |
 
-## `0013_message_draft_id` (TASK-031-3)
+## `0014_message_draft_id` (TASK-031-3)
 | Table | Change |
 |---|---|
-| `messages` | `draft_id` (uuid, null): the `drafts` row of an IMAP draft copy (header `X-DT-Draft-Id`); partial index where not null. FK `(tenant_id, draft_id) → drafts (tenant_id, id) on delete set null` is added by the migration that creates `drafts` (TASK-018) |
+| `messages` | `draft_id` (uuid, null): the `drafts` row of an IMAP draft copy (header `X-DT-Draft-Id`); FK `(tenant_id, draft_id) → drafts (tenant_id, id) on delete set null (draft_id)` — the column list matters: a plain `set null` would also null `tenant_id` and fail (review); partial index where not null |
 
 These tables hold mail data (subjects, addresses): they are the cache of ADR-002. Nothing from them goes into logs.
 `messages.mailbox_id` gets its FK to `mailboxes` together with `folders.mailbox_id`.
@@ -165,6 +165,16 @@ creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailbox
 
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
+
+## Tables of `0013_drafts` (TASK-018)
+- `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the
+  beta like bodies, ADR-025). Per user at most 250 MB stored (checked under a per-user advisory lock). Orphans (never
+  attached, or their draft deleted/sent) are cleaned up by TASK-024.
+- `drafts`: composer working copy, owned by user and mailbox; `version` for optimistic concurrency; recipients as
+  jsonb `[{ name, address }]`; `html` sanitised before it is stored; `attachment_ids` = upload ids; `deleted_at` set by
+  DELETE until the worker has removed the IMAP copy. Reply/forward references are set null when the message goes.
+- `mail_jobs`: generic IMAP write-back jobs (`sync-engine.md` §Mail jobs). Rows are inserted with `enqueueMailJob`
+  in the transaction of the data change.
 
 ## Tests
 - Unit (`pnpm test`): `createDb` config errors, registry names unique and sorted, CLI argument parsing.

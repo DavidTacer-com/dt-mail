@@ -226,7 +226,7 @@ describe("change records of the sync engine", () => {
 
   it("X-DT-Draft-Id links a message to an existing draft of the same mailbox only (TASK-031-3)", async () => {
     const user = freshUser("c031f");
-    const [own, foreign, unknown] = [randomUUID(), randomUUID(), randomUUID()];
+    const [own, foreign, unknown, notDraft] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
     const raw = (id: string, draft: string) =>
       `From: me@dt-mail.test\r\nSubject: Draft ${id}\r\nMessage-ID: <${id}@dt-mail.test>\r\nX-DT-Draft-Id: ${draft}\r\n\r\nBody\r\n`;
     const c = await connectImap(user);
@@ -234,6 +234,8 @@ describe("change records of the sync engine", () => {
       await c.append("INBOX", raw("own", own.toUpperCase()), ["\\Draft"]);
       await c.append("INBOX", raw("foreign", foreign), ["\\Draft"]);
       await c.append("INBOX", raw("unknown", unknown), ["\\Draft"]);
+      // A sent copy that still carries the header: never linked (no \Draft flag).
+      await c.append("INBOX", raw("sent", notDraft), ["\\Seen"]);
     } finally {
       await c.logout();
     }
@@ -246,13 +248,20 @@ describe("change records of the sync engine", () => {
       Object.fromEntries(
         (await t.db.selectFrom("messages").select(["message_id_hdr", "draft_id"]).where("mailbox_id", "=", account.mailboxId).execute()).map((r) => [r.message_id_hdr, r.draft_id]),
       );
-    // No `drafts` table yet (stream A, TASK-018): nothing is linked.
-    expect(await links()).toEqual({ "own@dt-mail.test": null, "foreign@dt-mail.test": null, "unknown@dt-mail.test": null });
+    // No draft rows yet: nothing is linked.
+    const none = { "own@dt-mail.test": null, "foreign@dt-mail.test": null, "unknown@dt-mail.test": null, "sent@dt-mail.test": null };
+    expect(await links()).toEqual(none);
 
-    // Stand-in for TASK-018's table (when its migration lands, this test inserts into the real one).
-    await sql`create table if not exists drafts (id uuid primary key, tenant_id uuid not null, mailbox_id uuid not null)`.execute(t.db);
     const other = await createTestMailbox(t.db);
-    await sql`insert into drafts (id, tenant_id, mailbox_id) values (${own}, ${account.tenantId}, ${account.mailboxId}), (${foreign}, ${account.tenantId}, ${other})`.execute(t.db);
+    const ownerOf = async (mb: string) => (await t.db.selectFrom("mailboxes").select("user_id").where("id", "=", mb).executeTakeFirstOrThrow()).user_id;
+    await t.db
+      .insertInto("drafts")
+      .values([
+        { id: own, tenant_id: account.tenantId, user_id: userId, mailbox_id: account.mailboxId },
+        { id: notDraft, tenant_id: account.tenantId, user_id: userId, mailbox_id: account.mailboxId },
+        { id: foreign, tenant_id: account.tenantId, user_id: await ownerOf(other), mailbox_id: other },
+      ])
+      .execute();
     const inbox = await t.db.selectFrom("folders").select(["id", "uidvalidity"]).where("mailbox_id", "=", account.mailboxId).where("special_use", "=", "inbox").executeTakeFirstOrThrow();
     const c2 = await connectImap(user);
     const rows = [];
@@ -268,12 +277,15 @@ describe("change records of the sync engine", () => {
     }
     const before = await lastSeq(userId);
     await storeEnvelopeBatch(t.db, account, { id: inbox.id, uidvalidity: inbox.uidvalidity! }, rows, 1);
-    expect(await links()).toEqual({ "own@dt-mail.test": own, "foreign@dt-mail.test": null, "unknown@dt-mail.test": null });
+    expect(await links()).toEqual({ ...none, "own@dt-mail.test": own });
     const ownId = (await t.db.selectFrom("messages").select("id").where("mailbox_id", "=", account.mailboxId).where("message_id_hdr", "=", "own@dt-mail.test").executeTakeFirstOrThrow()).id;
     expect(idsOf(await changesOf(userId, before), "message", "upsert")).toEqual(new Set([ownId]));
     // Stored again: the link is unchanged, nothing recorded.
     const again = await lastSeq(userId);
     await storeEnvelopeBatch(t.db, account, { id: inbox.id, uidvalidity: inbox.uidvalidity! }, rows, 1);
     expect(await changesOf(userId, again)).toEqual([]);
+    // Deleting the draft clears only the link (FK on delete set null (draft_id)).
+    await t.db.deleteFrom("drafts").where("id", "=", own).execute();
+    expect(await links()).toEqual(none);
   });
 });

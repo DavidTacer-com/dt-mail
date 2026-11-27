@@ -69,10 +69,11 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   new floor (= lowest UID of the batch, the floor only ever goes down), under the shared mailbox lock and the folder
   lock, and only if the folder's UIDVALIDITY is still the one the batch was read with. The inbox is usable after its
   first batch. A SELECT answer without UIDVALIDITY or UIDNEXT fails the folder.
-- **Draft link** (TASK-031-3): the fetch also asks for `X-DT-Draft-Id`; exactly one valid UUID (any case) sets
-  `messages.draft_id`, and only when a `drafts` row with that id belongs to the same tenant and mailbox (any sender can
-  write the header). Nothing is linked while the `drafts` table does not exist (stream A, TASK-018); a message without
-  the header keeps its link; a changed link is recorded like a flag change.
+- **Draft link** (TASK-031-3): the fetch also asks for `X-DT-Draft-Id`; exactly one valid UUID (any case) on a message
+  flagged `\Draft` sets `messages.draft_id`, and only when a `drafts` row with that id belongs to the same tenant and
+  mailbox (any sender can write the header; a sent copy still carrying it never becomes editable). The row always
+  exists first: TASK-018's `draft.append` job is enqueued in the transaction that writes it. A message without the
+  header keeps its link; deleting the draft clears it (FK); a changed link is recorded like a flag change.
 - **Hostile headers**: every string is cleaned (NUL removed, lone UTF-16 surrogates → U+FFFD), ids over 500 UTF-8
   bytes are not stored (a too long Message-ID becomes the key `m#<sha256>`), size is clamped to the integer column.
   If the database still refuses a batch with a data error (SQLSTATE class 22 or 54), the batch is stored message by
@@ -170,6 +171,22 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   window is measured from the thread's span); the database does not enforce that a message and its thread belong to
   the same mailbox (all writers scope by mailbox; a composite FK can be added later).
 - Change records: see §Change records.
+
+## Mail jobs (`mail_jobs`, TASK-018)
+IMAP write-backs queued by the api (and later by stream B's write-back paths, TASK-013) in the transaction of the data
+change, run by the worker. One table for every kind:
+| Column | Meaning |
+|---|---|
+| `kind` | `draft.append`, `draft.remove` (TASK-018); stream B adds its kinds (`flags.*`, `move`, `delete` …) |
+| `payload` | jsonb, kind-specific (`{ draftId, version }`, `{ draftId, mailboxId }`); never mail content or addresses |
+| `dedupe_key` | debounce: at most one **queued** job per `(mailbox_id, dedupe_key)`; a new one merges into it (kind and payload replaced), a **running** one never blocks the next |
+| `state` | `queued` → `running` → `done` / `failed`; `attempts`, `run_after` (backoff), `last_error_code` (a code, never server text) |
+Writers: `enqueueMailJob(trx, { tenantId, mailboxId, kind, payload, dedupeKey? })` from `@dt-mail/db`. Consumer rules
+(the worker loop, TASK-018-2): claim due jobs with `for update skip locked`, at most one running job per mailbox, the
+handler reads the current data (e.g. the latest draft version) rather than trusting the payload alone. Drafts:
+`draft.append` replaces every copy with the same `X-DT-Draft-Id` in the mailbox's Drafts folder (so an append merged
+over a queued remove is still correct); `draft.remove` deletes the copies in the job's mailbox unless the draft is
+live in that mailbox.
 
 ## Change records (TASK-031-2)
 Every change a client can see becomes a record for `GET /api/v1/sync` (`changes`, ADR-013), written by

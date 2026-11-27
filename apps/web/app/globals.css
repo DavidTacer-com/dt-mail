@@ -43,3 +43,36 @@ body {
     animation: none !important;
   }
 }
+
+/* Checkbox in the token colours: an outline at rest (both themes), ink when checked. */
+.dt-check {
+  appearance: none;
+  display: grid;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1.5px solid var(--dt-color-field);
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+.dt-check:checked,
+.dt-check:indeterminate {
+  border-color: var(--dt-color-ink);
+  background: var(--dt-color-ink);
+}
+.dt-check:checked::after {
+  content: "";
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid var(--dt-color-inverse);
+  border-bottom: 2px solid var(--dt-color-inverse);
+  transform: translateY(-1px) rotate(-45deg);
+}
+.dt-check:indeterminate::after {
+  content: "";
+  width: 9px;
+  height: 2px;
+  background: var(--dt-color-inverse);
+}

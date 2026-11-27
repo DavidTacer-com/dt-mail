@@ -197,7 +197,9 @@ unknown id is 404 `not_found`, a malformed id 400.
   `folderIds` without missing folders; `draftCount` = messages with `\Draft`.
 - `MessageMeta.from` = first From address (null when none); `Addr.name` null when the header had no display name;
   `draftId` = `messages.draft_id` (TASK-031-3: set by the envelope sync from `X-DT-Draft-Id` for an existing draft of the
-  mailbox; null before TASK-018's drafts); attachments in part order, inline images included (`inline`, `contentId`).
+  mailbox); attachments carry `downloadUrl` (`signAttachmentUrl(…, "attachment")`) and `previewUrl` (`…, "inline"`,
+  only for the types the content endpoint serves inline: `INLINE_SAFE` of `media/attachments.controller.ts`, else
+  null), both 1 h and null without the vault key; attachments in part order, inline images included (`inline`, `contentId`).
 - Body: `pending` sets `messages.body_requested_at` once (lazy fetch, picked up by the worker's body run) and returns
   nulls; the client asks again after the message's next change record. `failed` returns nulls. HTML is the stored
   sanitised HTML with `@dt-mail/core` `rewriteMailImages`: every `cid:` image gets `signAttachmentUrl(…, "inline")` (no
@@ -255,6 +257,38 @@ attachment that is not that user's) answers the same 404 `not_found`, so a token
   `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: no-store` (mail content stays out of the disk
   cache), `Referrer-Policy: no-referrer`; all header values are built before the first is set. No `Content-Length`
   (the stored size is the encoded one).
+
+## Drafts and uploads (TASK-018)
+`apps/api/src/drafts/`. All need a principal; every id is checked against the caller (tenant + user).
+| Endpoint | What |
+|---|---|
+| `GET /api/v1/drafts/:id` | `Draft` |
+| `POST /api/v1/drafts` | `{ mailboxId, replyToMessageId?, forwardOfMessageId?, to, cc, bcc: [{ name?, address }], subject, html, text, attachmentIds }` → 201 `Draft` |
+| `PUT /api/v1/drafts/:id` | same fields + `version` → `Draft` with `version + 1`; another version → 409 `conflict` (`details: [{ field: "version", issue: "stale" }]`) |
+| `DELETE /api/v1/drafts/:id` | 204 |
+| `POST /api/v1/uploads` | multipart, one field `file` → 201 `{ id, filename, mime, size }` |
+`Draft` = `{ id, mailboxId, version, replyToMessageId, forwardOfMessageId, to, cc, bcc, subject, html, text,
+attachmentIds, attachments: [{ id, filename, mime, size }], createdAt, updatedAt }`.
+- Ownership: `mailboxId`, the reply/forward message and every upload must be the caller's, else 400
+  `validation_failed` with `details: [{ field, issue: "unknown" }]`; another user's draft is 404.
+- Addresses: a plain `local@domain.tld` (Unicode allowed; no quoted local part, spaces, controls, quotes, commas,
+  angle brackets, semicolons, backslashes or brackets; a dot in the domain) — these values go into MIME headers.
+  Names: no CR/LF (400); other control characters and U+2028/2029 in names and the subject become spaces.
+- Limits: ≤ 100 recipients per list, subject ≤ 998, text ≤ 1 000 000 characters, ≤ 50 attachments, ≤ 500 live
+  drafts per user (`details: [{ field: "drafts", issue: "quota" }]`). HTML ≤ 2 000 000 characters in and stored (after
+  sanitising, which can grow it: `issue: "max_length"`), ≤ 30 000 tags (`issue: "too_complex"`; the sanitiser is
+  quadratic on deep unclosed nesting). JSON bodies up to 5 MB on `/api/v1/drafts` only; every other route keeps 100 KB.
+- Uploads: ≤ 25 MB (`details: [{ field: "file", issue: "too_large" }]`, also when the declared length is larger, before
+  the body is read), one file, no other fields; at most 2 uploads per user and 8 in all at once in a process (multer
+  buffers the file), beyond the queue 429; filename without path, control or bidi characters, raw UTF-8 names
+  re-decoded; type/subtype only; ≤ 250 MB stored per user (`issue: "quota"`). An `Idempotency-Key` on an upload does not
+  cover the file (the hash is taken before multer reads it): reuse a key only to retry the same file.
+- HTML is sanitised with the mail sanitiser (`@dt-mail/mail-html`, ADR-025) before it is stored; the user's own
+  remote images stay in `src` (`remoteImages: "keep"`).
+- IMAP (ADR-002): every create/update queues `draft.append` (`{ draftId, version }`) and DELETE `draft.remove`
+  (`{ draftId, mailboxId }`) in `mail_jobs`, in the same transaction, key `draft:<id>` (a queued job is merged with the
+  next one: kind and payload replaced). Moving a draft to another mailbox also queues `draft.remove` for the old one. The worker writes the Drafts folder (TASK-018-2).
+- Drafts are not yet in `changes`/`GET /sync`.
 
 ## Pagination
 Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last

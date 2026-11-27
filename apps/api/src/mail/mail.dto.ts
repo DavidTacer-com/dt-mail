@@ -85,6 +85,10 @@ export class AttachmentMetaDto {
   @ApiProperty({ type: "integer", description: "Encoded size on the server, bytes" }) size!: number;
   @ApiProperty({ type: Boolean, description: "An inline image referenced from the HTML by Content-ID" }) inline!: boolean;
   @ApiProperty({ type: String, nullable: true }) contentId!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "Signed download URL (1 h); null only when the signing key is not loaded" })
+  downloadUrl!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "Signed inline URL (1 h) for types the content endpoint shows inline (raster images, audio, video); else null" })
+  previewUrl!: string | null;
 }
 
 export class MessageMetaDto {

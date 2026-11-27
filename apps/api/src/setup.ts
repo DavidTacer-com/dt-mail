@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import type { INestApplication } from "@nestjs/common";
 import type { OpenAPIObject } from "@nestjs/swagger";
 import { ErrorFilter } from "./common/error.filter.js";
@@ -5,6 +6,14 @@ import { requestIdMiddleware } from "./common/request-id.js";
 import { validationPipe } from "./common/validation.js";
 import { buildOpenApiDocument } from "./openapi.js";
 import { API_PREFIX } from "./prefix.js";
+
+// express.json from the Express that @nestjs/platform-express runs on (no second copy, no new dependency).
+const nestExpress = createRequire(createRequire(import.meta.url).resolve("@nestjs/platform-express"));
+const largeJson = (nestExpress("express") as { json(o: { limit: string }): (req: unknown, res: unknown, next: (e?: unknown) => void) => void }).json({ limit: "5mb" });
+/** Named: Nest skips its own parser only for a middleware called `jsonParser`, which this must not be taken for. */
+function draftsJsonParser(req: unknown, res: unknown, next: (e?: unknown) => void): void {
+  largeJson(req, res, next);
+}
 
 /** Everything main.ts, tests and the OpenAPI CLI share, so they see the same app. */
 export function configureApp(app: INestApplication): OpenAPIObject {
@@ -15,6 +24,9 @@ export function configureApp(app: INestApplication): OpenAPIObject {
     "trust proxy",
     process.env.DT_TRUST_PROXY ?? "loopback, uniquelocal",
   );
+  // Draft bodies up to 5 MB (HTML up to 2 million characters, TASK-018); every other route keeps Express's 100 KB, also
+  // the public ones. This parser runs first and marks the body parsed, so Nest's own json parser skips it.
+  app.use(`/${API_PREFIX}/drafts`, draftsJsonParser);
   app.use(requestIdMiddleware);
   app.useGlobalPipes(validationPipe());
   app.useGlobalFilters(new ErrorFilter());
