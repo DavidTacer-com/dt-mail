@@ -4,7 +4,9 @@ import { createTestDatabase, createTestMailbox, type TestDatabase } from "@dt-ma
 import { connectImap, mailEnv } from "@dt-mail/test-mail";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { claimNextJob } from "../jobs/queue.js";
-import { StaticMailboxDirectory, type MailboxAccount } from "../mailbox/account.js";
+import type { ImapFlow } from "imapflow";
+import { connectMailbox } from "../imap/connect.js";
+import { MailboxNotFoundError, StaticMailboxDirectory, type MailboxAccount } from "../mailbox/account.js";
 import { freshUser, testAccount } from "../sync.test-util.js";
 import { acquireLeases, releaseLeases, renewLeases } from "./lease.js";
 import { startSyncRunner, type SyncRunner } from "./sync-runner.js";
@@ -182,7 +184,8 @@ describe("sync runner against Dovecot", () => {
     const account = testAccount(user, { password: `${mailEnv.password}-wrong` });
     await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     const logs: Record<string, unknown>[] = [];
-    const r = start([account], { idle: false }, logs);
+    // IDLE on (as in prod): the IDLE connection is the first login.
+    const r = start([account], {}, logs);
     await until("auth_failed", async () => (await t.db.selectFrom("mailboxes").select("status").where("id", "=", account.mailboxId).executeTakeFirstOrThrow()).status === "auth_failed");
     await until("lease released", async () => (await t.db.selectFrom("mailbox_leases").select("owner").where("mailbox_id", "=", account.mailboxId).executeTakeFirst()) === undefined);
     expect(r.owned()).toEqual([]);
@@ -204,5 +207,64 @@ describe("sync runner against Dovecot", () => {
     // A failing task does not block the next one.
     await expect(r.withMailbox("m", async () => Promise.reject(new Error("x")))).rejects.toThrow("x");
     expect(await r.withMailbox("m", async () => 42)).toBe(42);
+  });
+
+  it("a server that ends the IDLE connection right away is retried with backoff, not in a login loop", async () => {
+    const { account } = await mailbox("r012f", ["f1"]);
+    let logins = 0;
+    const connect = async (a: MailboxAccount) => {
+      logins++;
+      const c = await connectMailbox(a);
+      // Ends every session as soon as it idles (a server or proxy dropping IDLE).
+      const idle = c.idle.bind(c);
+      c.idle = (async () => {
+        setTimeout(() => void c.close(), 20);
+        return idle();
+      }) as typeof c.idle;
+      return c;
+    };
+    start([account], { connect, bodyRequestMs: 100 });
+    await until("initial sync", () => has(account.mailboxId, "f1"));
+    const before = logins;
+    await new Promise((r) => setTimeout(r, 6_000));
+    // Backoff 2 s, 4 s, …: at most a few IDLE attempts (and their catch-up cycles) in 6 s, not one every 100 ms.
+    expect(logins - before).toBeLessThanOrEqual(8);
+  });
+
+  it("no IDLE connection is left open when a mailbox stops (dropped, or stop during connect)", async () => {
+    const { account } = await mailbox("r012g", ["g1"]);
+    const clients: ImapFlow[] = [];
+    let available = true;
+    const directory = {
+      get: async (id: string) => {
+        if (!available) throw new MailboxNotFoundError(id);
+        return account;
+      },
+    };
+    const connect = async (a: MailboxAccount) => {
+      const c = await connectMailbox(a);
+      clients.push(c);
+      return c;
+    };
+    const r = startSyncRunner({ db: t.db, directory, log: () => {} }, { leaseTickMs: 200, pollMs: 300, bodyRequestMs: 200, connect });
+    runners.push(r);
+    await until("initial sync", () => has(account.mailboxId, "g1"));
+    await until("idle open", async () => clients.some((c) => c.usable && c.idling));
+    available = false;
+    await until("dropped", async () => r.owned().length === 0);
+    await until("all connections closed", async () => clients.every((c) => !c.usable), 5_000);
+  });
+
+  it("busy(): true while a task of the mailbox runs (the job runner claims other mailboxes' jobs then)", async () => {
+    const r = start([], { idle: false });
+    let release!: () => void;
+    const held = r.withMailbox("m1", () => new Promise<void>((res) => (release = res)));
+    expect(r.busy("m1")).toBe(true);
+    expect(r.busy("m2")).toBe(false);
+    await until("task started", async () => typeof release === "function");
+    release();
+    await held;
+    await new Promise((res) => setTimeout(res, 0));
+    expect(r.busy("m1")).toBe(false);
   });
 });

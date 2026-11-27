@@ -1,5 +1,6 @@
 # TASK-019 feedback
-Status: PART 1 BUILT — send requests, undo, freeze, rate limits (019-1). Part 2 (worker SMTP submit) follows.
+Status: BUILT — part 1 (send requests, undo, freeze, rate limits; PR #57, merged) and part 2 (worker: SMTP submit,
+Sent copy, `\Answered`; this PR).
 
 ## Models used (part — tier — subagent yes/no)
 - Spec, implementation, tests, docs — high — no (stream A lead).
@@ -56,3 +57,74 @@ None.
 
 ## NOT RUN
 - The worker side (019-2).
+
+---
+
+# Part 2 (019-2): the worker sends
+
+## What I implemented
+- `apps/worker/src/jobs/send.ts`: `runSendJob`, `nodemailerSubmit`, `classifySmtpError`, `finishFailedSend`.
+- `runner.ts`: kinds `draft.append`, `draft.remove`, `outbox.send`; send errors mapped; a terminal failure of a send
+  ends its outbox row. `queue.ts`: the lease recovery does the same for sends it fails.
+- `nodemailer` in the worker (fixed stack, ADR-003; already used by `@dt-mail/mail-servers` and `@dt-mail/mime`).
+- Docs: `sync-engine.md` §Mail jobs (Send), spec §Tests (019-2).
+
+## Deviations
+1. The Sent copy keeps the Bcc header (the user's own copy, as other clients do); only the wire message drops it. The
+   brief said "no X-DT-Draft-Id on the message you send (SMTP and the Sent copy)" — both have none.
+2. Migration `0016_send_followups` (review finding 3): an interrupted submission is never repeated; such a send
+   ends `failed` with `smtp_unknown` (the user decides; the message may or may not have gone out).
+3. The Sent copy is always appended (Dovecot submission does not save one). Servers that save their own copy (Gmail)
+   would get two — OAuth providers are post-MVP (ADR-005); a per-profile switch comes with them.
+
+## Deliberate breaks (019-2)
+| # | Break | Failing output |
+|---|---|---|
+| X1 | submitted again after an accepted submission | `× a retry after an accepted submission never submits again …`, `Tests 1 failed \| 6 passed (7)` |
+| X2 | Bcc header on the wire | `× submits once, files the Sent copy, …`, `Tests 1 failed \| 6 passed (7)` |
+| X3 | cancelled rows sent anyway | `× cancelled before the worker took it: nothing is sent`, `Tests 1 failed \| 6 passed (7)` |
+| X4 | Sent copy duplicated on a retry | `× a retry after an accepted submission …`, `Tests 1 failed \| 6 passed (7)` |
+| X5 | outbox left `sending` after a terminal failure | `× 5xx: failed at once, …`, `Tests 1 failed \| 6 passed (7)` |
+| X6 | lease recovery leaves the outbox `sending` | `× a send whose lease expired …`, `Tests 1 failed \| 6 passed (7)` |
+| X7 | draft id in the sent Message-ID | `× submits once, files the Sent copy, …`, `Tests 1 failed \| 6 passed (7)` |
+Found while writing the test: Mailpit adds its own `Bcc:` line for envelope recipients to the stored raw message; the
+test checks the bytes we submitted instead (captured at the submission).
+
+More breaks after the review:
+| # | Break | Failing output |
+|---|---|---|
+| X8 | resubmit after an unknown outcome | `× an interrupted submission (outcome unknown) is never submitted again`, `Tests 1 failed \| 8 passed (9)` |
+| X9 | final-step claim check off | not caught alone: the earlier claim-scoped write (`smtp_accepted_at`) already stops that run; with both checks off → `× partial recipient refusal …; a lost claim changes nothing`, `Tests 1 failed \| 8 passed (9)` |
+| X10 | sent without a missing attachment | same test fails, `Tests 1 failed \| 8 passed (9)` |
+| X11 | accepted-but-failed send keeps the draft | `× a send whose lease expired …`, `Tests 1 failed \| 8 passed (9)` |
+| X12 | partial refusal not recorded | `× partial recipient refusal …`, `Tests 1 failed \| 8 passed (9)` |
+| X13 | refused SMTP login retried | `× 5xx: failed at once, …`, `Tests 1 failed \| 8 passed (9)` |
+
+## Review round 1 (019-2; fresh-context high-tier review: 2 bugs, 6 risks, 4 nits)
+| # | Finding | Action |
+|---|---|---|
+| 1 | bug: final step not claim-checked: a run that lost its lease could delete the draft of a row recovery had set `failed` | every outbox write names `state = 'sending'` (`ClaimLostError`); the final transaction re-reads under lock; test (X9) |
+| 2 | bug: `retryOrFail` reported `failed` after losing the claim → outbox ended while another run sends | `retryOrFail` returns `lost` on 0 rows; only `failed` ends the send |
+| 3 | risk: accept not recorded (crash/DB error) → resubmission | `submit_started_at` marker (migration 0016), cleared only on definite refusals; unknown outcome → `smtp_unknown`, never resubmitted; accept write retried; tests (X8) |
+| 4 | risk: accepted-then-failed send leaves the draft and its Drafts copy | `finishFailedSend` does what success does (draft deleted, `draft.remove`); test (X11) |
+| 5 | risk: missing upload silently dropped | `draft_missing`, nothing sent; test (X10) |
+| 6 | risk: partial RCPT refusal reported as plain sent | `partial_rejected` on the sent row; test (X12) |
+| 7 | risk: auth failure deferred forever with the draft frozen | send ends `failed` (`smtp_auth`), the mailbox paused; test (X13) |
+| 8 | risk: servers that file their own Sent copy get two | deviation 3 (per-profile switch with OAuth providers, ADR-005) |
+| 9 | nit: TLS minimum, EHLO name, plain SMTP in prod retried | TLS ≥ 1.2, EHLO = sender domain, plain SMTP permanent; "EAUTH = no AUTH offered" stays `smtp_auth` (a profile problem the Owner sees) |
+| 10 | nit: `\Answered` without known UIDVALIDITY; dropped connection hidden | locations without UIDVALIDITY skipped; a dropped connection rethrows (retried) |
+| 11 | nit: case-sensitive recipient dedupe; Date differs on retry | case-insensitive; one Date (request time) for both copies and all retries |
+| 12 | nit: no size check before submitting | 30 MB cap (`message_too_large`) before the submission |
+
+## Results 019-2
+- Before review (2026-11-27 ~19:00 UTC): worker jobs integration `Tests 16 passed (16)`.
+- After the review fixes, first full run: lint clean, typecheck no errors, `pnpm test` `Tests 355 passed (355)`, build Done,
+  `api:check` current, `pnpm test:int` `Tests 1 failed | 263 passed (264)`: `migrate.int.test.ts` — the schema column
+  list had `submit_started_at` in the middle, the column is added last (a real mistake, fixed).
+- Then migration renamed `0016_send_followups` with stream B2's indexes, `dev` merged (389b8bd, TASK-012-1),
+  `pnpm env:reset` (~19:20 UTC): lint clean, typecheck no errors, `pnpm test` `Tests 355 passed (355)`, build Done,
+  `api:check` current, `pnpm test:int` `Tests 275 passed (275)`.
+
+## NOT RUN (019-2)
+- A real provider's SMTP (only the local Dovecot submission relaying to Mailpit, as required).
+- Load or concurrency beyond the claim tests; a server that saves its own Sent copy (deviation 3).

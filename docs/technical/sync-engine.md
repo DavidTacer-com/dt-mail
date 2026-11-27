@@ -145,18 +145,27 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
 - **Ownership** (`runner/lease.ts`): every 20 s the runner renews its `mailbox_leases` (60 s) and takes unowned or
   expired leases of active mailboxes, up to 100 per process. A lease lost to another worker stops that mailbox here;
   `stop()` releases all (Ctrl-C, SIGTERM); a killed worker's mailboxes move after 60 s (tested with two runners).
-- **Per owned mailbox** a loop, all work under `withMailbox` (one task per mailbox in this process; mail jobs of the
-  mailbox run under the same lock and are claimed only for owned mailboxes, `claimNextJob(…, owned)`):
-  1. a cycle: folder discovery (first cycle, then every 10 min) → initial pass of incomplete folders → incremental
-     pass (again the initial pass after a UIDVALIDITY reset) → eager body runs (up to 20 × 500);
+- **Per owned mailbox** a loop. Work runs in steps, each under `withMailbox` (one task per mailbox in this process).
+  The job runner claims jobs (drafts, `outbox.send`) only of owned mailboxes that are not busy (`busy()`), and runs
+  them under the same lock, so a job never waits behind a whole initial pass and never overlaps a sync step:
+  1. a cycle: folder discovery (first cycle, then every 10 min) → initial pass of incomplete folders → incremental pass
+     (again the initial pass after a UIDVALIDITY reset) → eager body runs (up to 20 × 500), each its own step;
   2. the cycle runs at once on an IDLE event and every 2 min otherwise (folders other than INBOX are polled);
-  3. every 3 s: a body requested by a client (`body_requested_at`, pending) → a body run of 50.
+  3. every 3 s: a body requested by a client (`body_requested_at`, pending, fewer than 3 attempts) → a body run of 50;
+     a run that fetched nothing (folder not selectable) is not repeated for 5 min.
   - **IDLE**: a second connection selects INBOX read-only and enters IDLE at once (imapflow's auto-IDLE waits 15 s);
-    `exists` / `expunge` / `flags` wake the loop; a closed connection is opened again on the next turn. imapflow keeps
-    IDLE alive (a socket timeout during IDLE sends NOOP and IDLE resumes).
-  - **Failures**: logged as `describeError` codes; the loop retries with backoff 2 s → 5 min. A refused password
-    (`ImapConnectError` auth, not `UNAVAILABLE`) sets the mailbox `auth_failed` (ADR-012) and releases its lease — no
-    login retries; a sign-in reactivates it. A mailbox the directory no longer returns is dropped.
+    `exists` / `expunge` / `flags` wake the loop. A connection that ends within 60 s of opening counts as a failure and
+    the next one waits 2 s, 4 s, … 5 min (review round 1: a server dropping IDLE caused 161 logins in 6 s without it);
+    after a reconnect one cycle catches up. The IDLE client is closed on every exit path (drop, failed open, stop
+    during connect). imapflow keeps IDLE alive (a socket timeout during IDLE sends NOOP and IDLE resumes).
+  - **Failures**: logged as `describeError` codes; backoff 2 s → 5 min grows until a step succeeds. A **refused
+    password** — `isRefusedPassword`: a NO to LOGIN with `AUTHENTICATIONFAILED`, `AUTHORIZATIONFAILED` or no code — sets
+    the mailbox `auth_failed` (ADR-012) and releases its lease; `UNAVAILABLE`, `LIMIT` (too many connections), `INUSE`
+    and the like are temporary and only back off (also in the job runner). A mailbox the directory no longer returns
+    is dropped. A loop that throws anyway is logged and dropped, never an unhandled rejection.
+  - Known limits: a lease lost mid-cycle finishes the current step before the loop stops (writers are idempotent);
+    `stop()` waits for the running step, so a long initial-pass batch can exceed Docker's 10 s grace period (leases
+    then expire after 60 s).
 - Measured: change by a second IMAP client visible in the cache in < 5 s with a 60 s poll (IDLE test), and through the
   api in 700 ms in the local recipe (`local-environment.md` §Web against the local api).
 - **Received HTML budget**: before sanitising, HTML is cut before its 30 001st tag (`MAX_HTML_TAGS`, body `truncated`);
@@ -258,6 +267,31 @@ Consumer (`apps/worker/src/jobs/`, TASK-018-2):
   neither yet): drains due jobs, then waits 2 s; one pass at a time. One job and one IMAP connection at a time.
 - Mailboxes: `DbMailboxDirectory` (mailbox row, active server profile, password from the vault; only `active`
   mailboxes).
+
+Send (`jobs/send.ts`, TASK-019-2), kind `outbox.send`:
+- Under the outbox row lock (an undo takes the same one): `scheduled` → `sending` once `send_at` has passed (earlier:
+  deferred to `send_at`, `not_due`, no attempt counted); `cancelled`, `sent`, `failed` → nothing.
+- A random Message-ID on the sender's domain is stored before the submission (never the draft id). The wire message has
+  no Bcc header (Bcc recipients are envelope recipients only) and no `X-DT-Draft-Id`; the Sent copy keeps the Bcc header
+  (the user's own copy) and has no `X-DT-Draft-Id` either. In-Reply-To/References from the replied message.
+- SMTP submission at most once (nodemailer, the mailbox's server profile, the vault password, logger off, TLS ≥ 1.2,
+  EHLO name = the sender's domain, plain SMTP refused in production): `submit_started_at` is set right before it and
+  cleared only on a definite refusal (an SMTP reply, or no connection); `smtp_accepted_at` is written right after the
+  server accepted it (retried 3 times). A run that finds `submit_started_at` without `smtp_accepted_at` does not submit
+  again: the outcome is unknown, the send ends `failed` (`smtp_unknown`) — never a second copy. Recipients the server
+  refused while accepting the rest: `last_error_code` `partial_rejected` on a `sent` row (a count is not stored).
+- Every outbox write of a run names `state = 'sending'`; a run that lost its claim (lease expired, the row ended by
+  recovery) stops without touching the row or the draft (`ClaimLostError`); `retryOrFail` reports `lost` and the
+  runner then leaves the outbox alone. A missing attachment fails the send (`draft_missing`) instead of sending without
+  it. The wire message is capped at 30 MB (`message_too_large`).
+- Then, each step safe to repeat: APPEND to Sent (`\Seen`) unless a copy with the Message-ID is there; `\Answered` on
+  every location of the replied message in this mailbox (UIDVALIDITY checked); one transaction: outbox `sent`, the draft
+  soft-deleted, `draft.remove` queued (same key as the draft's jobs, so a queued append is replaced).
+- Errors: refused SMTP login → mailbox `auth_failed` and the send `failed` (`smtp_auth`; not held until a later
+  sign-in); 5xx → failed at once (`smtp_rejected`); 4xx, network, a later step → retried (`send_step`); draft or
+  attachment gone → `draft_missing`; unknown outcome → `smtp_unknown`. Whenever a send job ends for good (also by an
+  expired lease with no attempts left) the outbox row ends too: `sent` if SMTP had accepted it (the draft deleted and
+  `draft.remove` queued, as on success; code kept), else `failed` (the draft is editable and can be sent again).
 
 Drafts (`jobs/drafts.ts`):
 - `draft.append` (queued by the api 10 s after the first save of a pause, later saves merge): builds the current version

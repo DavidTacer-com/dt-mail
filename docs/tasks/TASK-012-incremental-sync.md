@@ -26,7 +26,7 @@ deletes, moves) appears within seconds; a worker that dies hands its mailboxes t
 - Change records through the existing writers.
 
 ### 2. Running the engine (TASK-012-2)
-- Migration `0016_mailbox_leases`; `runner/lease.ts` (acquire, renew, release; 60 s lease, 20 s tick); ADR-029.
+- Migration `0017_mailbox_leases`; `runner/lease.ts` (acquire, renew, release; 60 s lease, 20 s tick); ADR-029.
 - `runner/sync-runner.ts`: per owned mailbox a loop — discovery (every 10 min), initial pass, incremental pass (on IDLE
   events and every 2 min), eager bodies; requested bodies every 3 s; IDLE on INBOX on a second connection; backoff;
   a refused password → `auth_failed` + lease released; `withMailbox` shared with the mail job runner, which claims jobs

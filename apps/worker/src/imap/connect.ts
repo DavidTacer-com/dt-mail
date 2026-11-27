@@ -73,3 +73,13 @@ export function classifyConnectError(error: unknown): ImapConnectError {
   if (code && (/^E[A-Z]+$/.test(code) || NETWORK_CODES.has(code))) return new ImapConnectError("network", code);
   return new ImapConnectError("protocol", code);
 }
+
+/**
+ * A NO to LOGIN that means "this password is wrong" (RFC 5530 `AUTHENTICATIONFAILED` / `AUTHORIZATIONFAILED`, or no
+ * code at all). Everything else (`UNAVAILABLE`, `LIMIT` for too many connections, `INUSE`, …) is temporary: pausing the
+ * mailbox for it would wrongly ask the user to sign in again (TASK-012-2 review: one IDLE connection more per mailbox
+ * makes connection limits likelier).
+ */
+export function isRefusedPassword(error: unknown): boolean {
+  return error instanceof ImapConnectError && error.kind === "auth" && (error.code === "AUTHENTICATIONFAILED" || error.code === "AUTHORIZATIONFAILED");
+}

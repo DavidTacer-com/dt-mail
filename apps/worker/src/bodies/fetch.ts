@@ -35,7 +35,6 @@ export class NoStructureError extends Error {
   }
 }
 
-/** List-preview text: quoted lines, attribution lines and signatures dropped, whitespace collapsed, ≤ 200 chars. */
 /**
  * Tags of received HTML passed to the sanitiser (TASK-012-2). sanitize-html is quadratic in unclosed nesting (stream A
  * measured 160 000 nested `<b>` ≈ 10 s), and the parts are up to 1 MB: a body run must not stall a mailbox on one mail.
@@ -51,6 +50,7 @@ export function capTags(html: string, max: number): string | null {
   return null;
 }
 
+/** List-preview text: quoted lines, attribution lines and signatures dropped, whitespace collapsed, ≤ 200 chars. */
 export function makeSnippet(text: string | null): string | null {
   if (!text) return null;
   const lines: string[] = [];
@@ -148,9 +148,10 @@ export async function fetchBody(client: ImapFlow, uid: number): Promise<FetchedB
           : `<div style="white-space:pre-wrap">${escapeHtml(textOf(p))}</div>`,
       )
       .join("\n");
-    const capped = capTags(cleanText(html), MAX_HTML_TAGS);
+    const clean = cleanText(html);
+    const capped = capTags(clean, MAX_HTML_TAGS);
     if (capped !== null) truncated = true;
-    sanitized = sanitizeMailHtml(capped ?? cleanText(html));
+    sanitized = sanitizeMailHtml(capped ?? clean);
   }
   return {
     text,

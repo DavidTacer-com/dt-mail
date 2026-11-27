@@ -429,6 +429,8 @@ export interface OutboxTable {
   state: Generated<OutboxState>;
   send_at: ColumnType<Date, Date | string, Date | string>;
   message_id: string | null;
+  /** Set before the SMTP submission, cleared on a definite refusal (TASK-019-2). */
+  submit_started_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   smtp_accepted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   sent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   last_error_code: string | null;
@@ -674,7 +676,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
   ],
   mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
-  outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at"],
+  outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at"],
 };
 
 /** Fixed id of the `mail.datavallis.com` profile inserted by `0007_mail_servers`. */

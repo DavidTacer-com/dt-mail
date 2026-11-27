@@ -624,7 +624,7 @@ export interface components {
              */
             state: "pending" | "fetched" | "failed";
             text: string | null;
-            /** @description A text part was longer than the stored limit */
+            /** @description Part of the body is missing: a text part was longer than the stored limit, or the HTML had more tags than the sanitiser budget */
             truncated: boolean;
         };
         MessageMetaDto: {
