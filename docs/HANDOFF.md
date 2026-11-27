@@ -119,7 +119,7 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   decided with attachment caching), #37 TASK-007-1 web sign-in (0009: mailboxes, devices, auth_attempts; FKs
   folders/messages → mailboxes; mailbox-scoped test rows via `createTestMailbox`). Next free: migration 0010, ADR-026.
 - Endpoint ownership adjusted (coordinator, within ADR-023): stream B builds the thread/message read and action
-  endpoints over its tables (TASK-031); stream A builds account endpoints, image proxy and attachment content
+  endpoints over its tables (TASK-030a); stream A builds account endpoints, image proxy and attachment content
   (TASK-030). Web endpoint shapes: stream C's request, routed 2026-11-27.
 
 ## Owner's open actions

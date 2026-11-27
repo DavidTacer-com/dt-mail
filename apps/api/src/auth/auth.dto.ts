@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { IsOptional, IsString, MaxLength, MinLength } from "class-validator";
+import { IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
 
 export class SignInDto {
   @ApiProperty({ type: String, maxLength: 320, example: "ana@example.com" })
@@ -42,4 +42,53 @@ export class MeDto {
   @ApiProperty({ type: String, enum: ["sl", "en"] }) locale!: "sl" | "en";
   @ApiProperty({ type: String, nullable: true, description: "CSRF token of this cookie session (null for other auth)" }) csrfToken!: string | null;
   @ApiProperty({ type: () => [MeMailboxDto] }) mailboxes!: MeMailboxDto[];
+}
+
+export const NATIVE_PLATFORMS = ["ios", "android", "macos", "windows", "linux", "other"] as const;
+export type NativePlatform = (typeof NATIVE_PLATFORMS)[number];
+
+export class NativeSignInDto extends SignInDto {
+  @ApiProperty({ type: String, enum: NATIVE_PLATFORMS })
+  @IsIn(NATIVE_PLATFORMS)
+  platform!: NativePlatform;
+}
+
+export class TokenPairDto {
+  @ApiProperty({ type: String, description: "Send as Authorization: Bearer <token>" }) accessToken!: string;
+  @ApiProperty({ type: String, format: "date-time" }) accessExpiresAt!: string;
+  @ApiProperty({ type: String, description: "One use: POST /auth/refresh returns a new pair; reusing an old one revokes the device" }) refreshToken!: string;
+  @ApiProperty({ type: String, format: "date-time" }) refreshExpiresAt!: string;
+}
+
+export class NativeSignInResponseDto extends TokenPairDto {
+  @ApiProperty({ type: String, format: "uuid" }) userId!: string;
+  @ApiProperty({ type: String, format: "uuid" }) mailboxId!: string;
+  @ApiProperty({ type: String, format: "uuid" }) deviceId!: string;
+  @ApiProperty({ type: Boolean }) created!: boolean;
+}
+
+export class RefreshDto {
+  @ApiProperty({ type: String })
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{43}$/)
+  refreshToken!: string;
+}
+
+export class DeviceDto {
+  @ApiProperty({ type: String, format: "uuid" }) id!: string;
+  @ApiProperty({ type: String }) name!: string;
+  @ApiProperty({ type: String, enum: ["web", ...NATIVE_PLATFORMS] }) platform!: string;
+  @ApiProperty({ type: String, format: "date-time" }) createdAt!: string;
+  @ApiProperty({ type: String, format: "date-time" }) lastSeenAt!: string;
+  @ApiProperty({ type: Boolean, description: "The device of this request" }) current!: boolean;
+}
+
+export class DeviceListDto {
+  @ApiProperty({ type: () => [DeviceDto] }) items!: DeviceDto[];
+}
+
+export class DeviceIdParam {
+  @ApiProperty({ type: String, format: "uuid" })
+  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+  id!: string;
 }

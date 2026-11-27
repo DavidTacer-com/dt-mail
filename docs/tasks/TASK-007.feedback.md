@@ -1,5 +1,5 @@
 # TASK-007 feedback
-Status: PARTIAL — 007-1 (web sessions) built on `feat/TASK-007-sign-in`; 007-2 (native tokens, devices) next.
+Status: DONE — 007-1 merged (PR #37); 007-2 (native tokens, devices) built on `feat/TASK-007-2-native-tokens`.
 
 ## Part 007-1 — sign-in, cookie sessions, CSRF, rate limit, tenant by host
 
@@ -105,3 +105,43 @@ Before (or right after) the release that contains this PR: the server block in `
 ### Open questions / risks
 - Dovecot (and likely the real server) delays failed logins ~2 s; sign-in latency on a wrong password follows.
 - Migration number 0008 is re-checked against `origin/dev` right before merge.
+
+## Part 007-2 — native access + refresh tokens, devices
+
+### Models used (part — tier — subagent yes/no)
+- Implementation, tests, docs — high — no. Final review — high — fresh-context subagent.
+
+### What I implemented
+Migration `0010_session_kinds`; `SignInService` issues a cookie (web) or an access + refresh pair (native), `refresh`
+with rotation and reuse detection, `revokeDevice`; bearer principal source; `POST /auth/token`, `POST /auth/refresh`,
+`GET /devices`, `DELETE /devices/:id`; sign-out revokes the device; DTOs and generated client.
+
+### Deviations from the task (and why)
+1. Tokens live in `sessions` (a `kind` column) instead of a separate table: one lookup path, one revoke path per device.
+2. No absolute end for refresh chains (the Owner set "60 days from the last use"); revoke by device or reuse.
+3. Rotation does not revoke the previous access token: it expires within 15 minutes; device revoke kills it at once.
+
+### Test results (real outputs, counts)
+2026-11-27 ~16:05 UTC: lint clean, typecheck no errors, `pnpm test` `Tests 195 passed (195)`, build Done, `api:check`
+current, `pnpm test:int` `Tests 167 passed (167)` (auth: 27). After review round 1 (~16:14 UTC): `pnpm test` 195, `pnpm test:int`
+`Tests 173 passed (173)` (auth: 33), lint, typecheck, build, `api:check` green.
+
+### Deliberate breaks (what was broken → failing output → restored → passing output)
+1. Reuse detection off → `× refresh rotates: … reusing it revokes the whole device`, `Tests 1 failed | 7 passed (8)`.
+2. Old refresh token not revoked on rotation → same test fails, `Tests 1 failed | 7 passed (8)`.
+3. Device owner filter removed from revoke → `× user B cannot see or revoke user A's devices …`, `Tests 1 failed | 7 passed (8)`.
+4. Bearer kind filter removed → `× tokens are not interchangeable …`, `Tests 1 failed | 7 passed (8)`.
+Restored → `Tests 8 passed (8)`.
+
+### Review round 1 (007-2, fresh-context high-tier security review: 2 bugs, 2 risks, 3 nits)
+| # | Finding | Action |
+|---|---|---|
+| 1 | bug: two parallel refreshes with one token revoked a legitimate device (5/5 runs) | grace: within 30 s of the rotation and while the replacement is unused, 401 without revoke; test (3 races: one 200, one 401, device alive) and the "replacement already used → revoke" case. Break: grace off → race test fails |
+| 2 | bug: refresh vs sign-out deadlocked (6/6 → 500), device survived | one lock order: device row `for update` first, then the session; `last_seen_at` before issuing. Test: 3 races, no 500, device revoked when sign-out returned 204. Break: old order → test fails |
+| 3 | risk: after a rollback, native rows would pass as cookies (no kind filter in the old code; refresh without an end) | native tokens hashed with their kind as domain (no plain-SHA-256 match), every native row has `max_expires_at`, `down()` deletes native rows first; tested |
+| 4 | risk: missing tests | added: concurrent refresh, refresh vs sign-out, other tenant's host (bearer and refresh), suspended user (bearer and refresh), garbage bearer + valid cookie + CSRF on a mutation |
+| 5 | nits: replacement looked up by hash; JS clock for expiry; no index on `replaced_by` | id from the insert; `expires_at > now()` in SQL; index `sessions_replaced_by` |
+
+### Open questions / risks
+- Refresh requests are not rate-limited (tokens are 256-bit random; guessing is not feasible).
+- Migration number 0010 is re-checked against `origin/dev` right before merge.

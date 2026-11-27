@@ -1,7 +1,7 @@
 # Database — `packages/db` (TASK-004, ADR-020)
 
 Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46002728437: `dt-db: up 0001_baseline: Success`).
-`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005), `0007_mail_servers`: Built (TASK-006), `0009_accounts`: Built (TASK-007); not yet released.
+`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005), `0007_mail_servers`: Built (TASK-006), `0009_accounts`: Built (TASK-007), `0010_session_kinds`: Built (TASK-007-2); not yet released.
 
 ## Package layout (`@dt-mail/db`)
 | File | What |
@@ -103,6 +103,9 @@ mailboxes (cascade). Test helper `createTestMailbox(db, { id?, tenantId?, addres
 creates a mailbox with its user, a placeholder credential and (outside the default tenant) a profile, for tests of
 mailbox-scoped tables.
 
+`0010_session_kinds` (TASK-007-2): `sessions.kind` (`cookie` default, `access`, `refresh`) and `sessions.replaced_by`
+(FK to sessions, set null) for refresh rotation.
+
 Helpers: `recordChange(db, change)` appends a change and returns its `seq` (a string: pg returns bigint as text). Call
 it inside the transaction of the data change; given a plain `Kysely` it opens one. It first takes
 `pg_advisory_xact_lock(0x0dc4, hashtext(user_id))`, so one user's changes commit in `seq` order and a sync client
@@ -133,7 +136,7 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 | `message_bodies` | `message_id` (PK), `tenant_id`, `text_body`, `html_body` (sanitised, ADR-025), `remote_images`, `truncated`, `fetched_at` | FK (`tenant_id`, `message_id`) → messages, cascade |
 | `attachments` | `id`, `tenant_id`, `message_id`, `part_id`, `filename`, `mime`, `size` (encoded, bigint), `content_id`, `inline`, `storage_key` | unique (`message_id`, `part_id`); `part_id` like `2` or `1.2`; `storage_key` null = fetch from IMAP on demand; FK cascade |
 
-## Tables (`0010_threads`, TASK-011)
+## Tables (`0011_threads`, TASK-011)
 | Table | Columns | Rules |
 |---|---|---|
 | `threads` | `id`, `tenant_id`, `mailbox_id`, `subject_norm`, `first_message_at`, `last_message_at`, `message_count`, `unread_count`, `has_attachments`, `flagged`, `participants` (jsonb, senders latest first ≤ 10), `snippet`, `created_at`, `updated_at` | `subject_norm` ≤ 500 bytes; FK (`tenant_id`, `mailbox_id`) → mailboxes, cascade; `unread_count` ≤ `message_count`; index (`mailbox_id`, `last_message_at` desc) for the list; partial index on (`mailbox_id`, `subject_norm`, `last_message_at`) for the subject fallback; unique (`tenant_id`, `id`) |

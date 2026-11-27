@@ -11,7 +11,7 @@ folders change.
 
 ## Scope
 
-### 1. Migration `0010_threads` (`packages/db`)
+### 1. Migration `0011_threads` (`packages/db`)
 - `threads`: `id`, `tenant_id`, `mailbox_id`, `subject_norm`, `first_message_at`, `last_message_at`, `message_count`,
   `unread_count`, `has_attachments`, `flagged`, `participants` (jsonb), `snippet`, timestamps; list and subject indexes.
 - `thread_refs` (`mailbox_id`, `ref_id`) → `thread_id`: every Message-ID a thread has seen.

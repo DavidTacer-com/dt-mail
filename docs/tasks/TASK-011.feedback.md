@@ -9,7 +9,7 @@ Status: DONE (Built; runs inside the envelope sync, which is not scheduled until
 - Recorded on the PR. No deploy (ADR-019).
 
 ## What I implemented
-- Migration `0010_threads`: `threads` (list aggregates), `thread_refs` (Message-ID → thread), FK
+- Migration `0011_threads`: `threads` (list aggregates), `thread_refs` (Message-ID → thread), FK
   `messages.thread_id → threads` (set null), indexes.
 - Worker `threads/`: `normalizeSubject`; `threadMessages` (refs → merge → subject fallback → new thread, chunks of 500
   resolved in memory and written in bulk, thread lock); `refreshThreads` (aggregates, empty threads deleted).
@@ -17,7 +17,7 @@ Status: DONE (Built; runs inside the envelope sync, which is not scheduled until
   snippet; `detachFolders` refreshes/deletes affected threads.
 
 ## Files changed (path — why)
-- `packages/db/src/migrations/0010_threads.ts`, `migrations/index.ts`, `schema.ts`, `threads.int.test.ts`.
+- `packages/db/src/migrations/0011_threads.ts`, `migrations/index.ts`, `schema.ts`, `threads.int.test.ts`.
 - `apps/worker/src/threads/{subject,assign}.ts`, `subject.test.ts`, `assign.int.test.ts`.
 - `apps/worker/src/envelopes/{store,sync}.ts`, `sync.int.test.ts` — thread wiring, `messageIds` in batch results.
 - `apps/worker/src/bodies/store.ts` — thread lock + snippet refresh.
@@ -42,16 +42,16 @@ None.
 - `pnpm env:up && pnpm env:seed && pnpm test:int` — see "Test results".
 
 ## Test results (real outputs, counts)
-Final, after review round 1 and the merge of `dev` (TASK-007-1), on a reset stack:
+Final, after review round 1 and the merges of `dev` (TASK-007-1, TASK-007-2, TASK-030a), on a reset stack:
 ```
-pnpm db:migrate      → … up 0009_accounts: Success · up 0010_threads: Success
+pnpm db:migrate      → … up 0009_accounts · up 0010_session_kinds · up 0011_threads: Success
 pnpm lint            → exit 0
 pnpm typecheck       → 0 errors
-pnpm test            → Test Files 23 passed (23) · Tests 215 passed (215)
+pnpm test            → Test Files 24 passed (24) · Tests 224 passed (224)
 pnpm build           → ok
 pnpm api:check       → current
-pnpm test:int        → Test Files 20 passed (20) · Tests 174 passed (174) · Duration 87.36s
-10k envelope sync (with threading, thread lock in batches): 6089 ms (both runs)
+pnpm test:int        → Test Files 21 passed (21) · Tests 188 passed (188) · Duration 115.59s
+10k envelope sync (with threading, thread lock in batches): 6089 ms (both runs, previous merge state)
 ```
 Before the review (first commit):
 ```
@@ -102,7 +102,7 @@ purge of a folder deletes its single-message thread.
 
 ## Open questions / risks
 - `threads.mailbox_id` needs the FK to `mailboxes` with `folders` and `messages` (stream A).
-- Migration renamed `0009_threads` → `0010_threads` after stream A merged `0009_accounts` (TASK-007-1); FK
+- Migration renamed `0009_threads` → `0010_threads` → `0011_threads` after stream A merged `0009_accounts` (TASK-007-1) and `0010_session_kinds` (TASK-007-2); FK
   `threads → mailboxes` added, tests converted to `createTestMailbox`.
 
 ## Review round 1 (fresh-context subagent, high tier)
