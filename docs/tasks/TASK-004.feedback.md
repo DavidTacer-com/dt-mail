@@ -8,7 +8,9 @@ Status: PARTIAL — built and proven locally; Live only after the Owner reinstal
 - Final review — high — yes (fresh-context subagent, read the code, ran all suites); findings in "Review round 1".
 
 ## Pipeline (CI duration, deploy duration, runs triggered)
-- Before (TASK-003a): PR CI ≈ 2 min 35 s. After: recorded from this PR's run in the PR and in HANDOFF.
+- Before (TASK-003a): PR CI ≈ 2 min 35 s. PR #20, first push (9cf5427): `verify` 61 s, `integration` 54 s, `images`
+  92 s, total 2 min 35 s. Review-fix push (6a06124): `verify` 44 s, `integration` 48 s, `images` 2 min 7 s, total
+  2 min 53 s (images slower: cache of the changed api layer). Two runs, both green; merged as 36a02f9.
 - No deploy: a push to `dev` starts no workflow (ADR-019).
 
 ## What I implemented
