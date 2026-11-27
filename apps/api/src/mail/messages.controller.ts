@@ -70,11 +70,17 @@ export class MessagesController {
         .where("message_id", "=", message.id)
         .where("tenant_id", "=", p.tenantId)
         .where("content_id", "is not", null)
+        // Inline image parts only (the worker sets `inline` for image/* with a Content-ID, not marked as attachment):
+        // a PDF or HTML part with a Content-ID never gets an inline URL (review round 1).
+        .where("inline", "=", true)
+        .orderBy(sql`string_to_array(part_id, '.')::int[]`)
         .execute();
-      const byCid = new Map(parts.map((a) => [a.content_id!, a.id]));
+      // Content-IDs compared case-insensitively; with duplicates the first part wins.
+      const byCid = new Map<string, string>();
+      for (const a of parts) if (!byCid.has(a.content_id!.toLowerCase())) byCid.set(a.content_id!.toLowerCase(), a.id);
       html = rewriteMailImages(html, {
         cid: (cid) => {
-          const id = byCid.get(cid);
+          const id = byCid.get(cid.toLowerCase());
           return id ? attempt(() => this.caps.signAttachmentUrl(p, id, "inline")) : null;
         },
         ...(q.images === "shown" ? { remote: (url: string) => attempt(() => this.caps.signImageUrl(p, message.id, url)) } : {}),

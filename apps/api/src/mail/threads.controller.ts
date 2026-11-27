@@ -57,21 +57,34 @@ export class ThreadsController {
     const inView = await viewCondition(this.db, p.tenantId, mailboxIds, q.view, q.folderId);
     if (!inView) return { items: [], nextCursor: null };
 
-    let query = this.db
-      .selectFrom("threads as t")
-      .select([...THREAD_COLUMNS])
-      .where("t.tenant_id", "=", p.tenantId)
-      .where("t.mailbox_id", "in", mailboxIds)
-      .where("t.last_message_at", "is not", null)
-      .where(sql<boolean>`exists (select 1 from messages m join message_locations l on l.message_id = m.id where m.thread_id = t.id and ${inView})`);
-    if (q.unread === true) query = query.where("t.unread_count", ">", 0);
-    if (q.unread === false) query = query.where("t.unread_count", "=", 0);
-    if (after) query = query.where(sql<boolean>`(t.last_message_at, t.id) < (${String(after.lastMessageAt)}::timestamptz, ${String(after.id)}::uuid)`);
-    const rows = await query
-      .orderBy("t.last_message_at", "desc")
-      .orderBy("t.id", "desc")
-      .limit(q.limit + 1)
-      .execute();
+    // One keyset query per mailbox (each walks threads_mailbox_list in order), merged here: `mailbox_id in (…)` would
+    // sort every thread of the user on each page (review round 1). Users have a handful of mailboxes.
+    const perMailbox = await Promise.all(
+      mailboxIds.map((mailboxId) => {
+        let query = this.db
+          .selectFrom("threads as t")
+          .select([...THREAD_COLUMNS])
+          .where("t.tenant_id", "=", p.tenantId)
+          .where("t.mailbox_id", "=", mailboxId)
+          .where("t.last_message_at", "is not", null)
+          .where(
+            sql<boolean>`exists (select 1 from messages m join message_locations l on l.message_id = m.id
+              where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and ${inView})`,
+          );
+        if (q.unread === true) query = query.where("t.unread_count", ">", 0);
+        if (q.unread === false) query = query.where("t.unread_count", "=", 0);
+        if (after) query = query.where(sql<boolean>`(t.last_message_at, t.id) < (${String(after.lastMessageAt)}::timestamptz, ${String(after.id)}::uuid)`);
+        return query
+          .orderBy("t.last_message_at", "desc")
+          .orderBy("t.id", "desc")
+          .limit(q.limit + 1)
+          .execute();
+      }),
+    );
+    const rows = perMailbox
+      .flat()
+      .sort((a, b) => b.last_message_at!.getTime() - a.last_message_at!.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+      .slice(0, q.limit + 1);
     const page = toPage(
       rows,
       q.limit,
@@ -89,7 +102,7 @@ export class ThreadsController {
   async get(@CurrentPrincipal() p: Principal, @Param() params: IdParam): Promise<ThreadDetailDto> {
     const scope = await scopeOf(this.db, p);
     const thread = await threadOf(this.db, p, scope, params.id);
-    const [extras, messages] = await Promise.all([threadExtras(this.db, thread.id), messageMetas(this.db, p, scope, { threadId: thread.id })]);
+    const [extras, messages] = await Promise.all([threadExtras(this.db, thread.id), messageMetas(this.db, p, scope, { threadId: thread.id, mailboxId: thread.mailbox_id })]);
     return { id: thread.id, mailboxId: thread.mailbox_id, subject: extras.subject, folderIds: extras.folderIds, messages };
   }
 }

@@ -71,21 +71,26 @@ interface Extras {
   participants: MailAddress[];
 }
 
-/** Per-thread columns that are not stored on `threads`: first subject, draft count, folders, senders in thread order. */
+/**
+ * Per-thread columns that are not stored on `threads`: first subject, draft count, folders, senders in thread order.
+ * Every subquery also requires the message (and folder) to be in the thread's own mailbox: the schema does not tie
+ * `messages.thread_id` to a thread of the same mailbox, so a corrupt row must not leak another user's mail (review).
+ */
 async function extrasOf(db: Kysely<Database>, threadIds: string[]): Promise<Map<string, Extras>> {
   if (!threadIds.length) return new Map();
   const rows = await sql<Extras>`
     select t.id,
-      (select m.subject from messages m where m.thread_id = t.id order by m.received_at, m.id limit 1) as subject,
-      (select count(*)::int from messages m where m.thread_id = t.id and m.draft) as draft_count,
+      (select m.subject from messages m where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id order by m.received_at, m.id limit 1) as subject,
+      (select count(*)::int from messages m where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id and m.draft) as draft_count,
       (select coalesce(array_agg(distinct l.folder_id::text), '{}'::text[])
          from messages m join message_locations l on l.message_id = m.id join folders f on f.id = l.folder_id
-         where m.thread_id = t.id and f.missing_since is null) as folder_ids,
+         where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id
+           and f.mailbox_id = t.mailbox_id and f.missing_since is null) as folder_ids,
       (select coalesce(jsonb_agg(p.addr order by p.at, p.mid, p.n), '[]'::jsonb) from (
          select addr, at, mid, n from (
            select distinct on (lower(e.addr->>'address')) e.addr as addr, m.received_at as at, m.id as mid, e.n
            from messages m, jsonb_array_elements(m.from_addrs) with ordinality as e(addr, n)
-           where m.thread_id = t.id
+           where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id
            order by lower(e.addr->>'address'), m.received_at, m.id, e.n
          ) d order by at, mid, n limit 4) p) as participants
     from threads t where t.id = any(${threadIds}::uuid[])`.execute(db);
@@ -134,7 +139,12 @@ export async function threadOf(db: Kysely<Database>, p: Principal, scope: Scope,
 }
 
 /** Message metadata of the given messages (all of one mailbox of the caller), oldest first. */
-export async function messageMetas(db: Kysely<Database>, p: Principal, scope: Scope, where: { threadId: string } | { messageIds: string[] }): Promise<MessageMetaDto[]> {
+export async function messageMetas(
+  db: Kysely<Database>,
+  p: Principal,
+  scope: Scope,
+  where: { threadId: string; mailboxId: string } | { messageIds: string[] },
+): Promise<MessageMetaDto[]> {
   if (!scope.mailboxIds.length || ("messageIds" in where && !where.messageIds.length)) return [];
   let q = db
     .selectFrom("messages as m")
@@ -160,7 +170,8 @@ export async function messageMetas(db: Kysely<Database>, p: Principal, scope: Sc
     .where("m.tenant_id", "=", p.tenantId)
     .where("m.mailbox_id", "in", scope.mailboxIds)
     .where("m.thread_id", "is not", null);
-  q = "threadId" in where ? q.where("m.thread_id", "=", where.threadId) : q.where("m.id", "in", where.messageIds);
+  // A thread's messages are those of its own mailbox only.
+  q = "threadId" in where ? q.where("m.thread_id", "=", where.threadId).where("m.mailbox_id", "=", where.mailboxId) : q.where("m.id", "in", where.messageIds);
   const rows = await q.orderBy("m.received_at").orderBy("m.id").execute();
   const attachments = new Map<string, AttachmentMetaDto[]>();
   if (rows.length) {

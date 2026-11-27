@@ -422,7 +422,8 @@ Decision:
 - The summary describes the whole thread in every view (counts, unread, flagged, snippet of the latest message),
   subject = the first message's subject, participants = senders in order of first appearance, deduplicated by address
   (any case), the first four; `isSelf` = one of the user's mailbox addresses.
-- Order and cursor: `last_message_at` desc, `id` desc (index of the same columns).
+- Order and cursor: `last_message_at` desc, `id` desc (index of the same columns); a unified list merges one keyset
+  query per mailbox.
 - A pending body requested by a client sets `messages.body_requested_at`; the worker's body run takes requested
   messages of any age first. No queue until TASK-012.
 Consequences: Gmail-like behaviour for the beta without labels; a thread with one message in Trash shows in Trash and

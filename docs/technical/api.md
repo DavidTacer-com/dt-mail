@@ -185,7 +185,16 @@ unknown id is 404 `not_found`, a malformed id 400.
   such part, or no vault key → `src` removed); with `images=shown` every remote image (`data-dt-src`) gets
   `signImageUrl` — a URL the signer refuses (not http/https, over 2048 characters) or `CapabilityUnavailableError`
   leaves that image blocked. `remoteImages` is the stored count either way. Signed URLs are bearer tokens: never log
-  responses.
+  responses. `cid:` matches inline image parts only (`attachments.inline`), Content-IDs compared case-insensitively,
+  the first part wins.
+- Isolation: every subquery of a thread also requires the message (and folder) to be in the thread's own mailbox — the
+  schema does not tie `messages.thread_id` to a thread of the same mailbox, so a corrupt row cannot leak another user's
+  mail (tested with a stray message in another user's and in the caller's other mailbox).
+- Unified lists run one keyset query per mailbox (each walks `threads_mailbox_list` in order) and merge them; a single
+  `mailbox_id in (…)` query sorted every thread of the user on each page (review round 1, EXPLAIN on 2 × 30k threads).
+- Known limits: the cursor carries milliseconds; it relies on `last_message_at` being written from JS dates (all
+  writers do). A requested body whose message has no location in a listed, selectable folder stays `pending` (the body
+  run cannot reach it); `body_requested_at` is not cleared after the fetch.
 
 ## Pagination
 Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last

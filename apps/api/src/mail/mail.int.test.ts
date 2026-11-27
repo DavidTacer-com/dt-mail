@@ -263,6 +263,62 @@ describe("GET /api/v1/threads", () => {
     }
   });
 
+  it("defence in depth: another user's message pointing at the caller's thread leaks nothing (list and detail)", async () => {
+    // The schema does not tie messages.thread_id to a thread of the same mailbox (review round 1).
+    const stray = await t.t.db
+      .insertInto("messages")
+      .values({
+        tenant_id: DEFAULT_TENANT_ID,
+        mailbox_id: bobMailbox,
+        identity_key: `m:${randomUUID()}`,
+        subject: "AAA bob secret",
+        from_addrs: JSON.stringify([{ name: "Bob Secret", address: "secret@bob.test" }]),
+        received_at: new Date(base),
+        size: 1,
+        draft: true,
+        thread_id: T.conv!.id,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await t.t.db.insertInto("message_locations").values({ folder_id: F.bobInbox!, uid: uid++, tenant_id: DEFAULT_TENANT_ID, message_id: stray.id }).execute();
+    // And one of the caller's own other mailbox: a thread shows only messages of its own mailbox.
+    const own = await t.t.db
+      .insertInto("messages")
+      .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: A.second, identity_key: `m:${randomUUID()}`, received_at: new Date(base), size: 1, thread_id: T.conv!.id })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    try {
+      const list = JSON.stringify((await get(alice, `/threads?mailboxId=${A.main}`)).body);
+      const detail = (await get(alice, `/threads/${T.conv!.id}`)).body as { subject: string; folderIds: string[]; messages: { id: string }[] };
+      for (const text of [list, JSON.stringify(detail)]) {
+        expect(text).not.toContain("bob secret");
+        expect(text).not.toContain("secret@bob.test");
+        expect(text).not.toContain(F.bobInbox!);
+      }
+      expect(detail.messages.map((m) => m.id)).toEqual(T.conv!.messages);
+      const conv = ((await get(alice, `/threads?mailboxId=${A.main}`)).body.items as { id: string; draftCount: number }[]).find((i) => i.id === T.conv!.id)!;
+      expect(conv.draftCount).toBe(1);
+    } finally {
+      await t.t.db.deleteFrom("messages").where("id", "in", [stray.id, own.id]).execute();
+    }
+  });
+
+  it("a unified cursor walk over two mailboxes with limit 1 returns the same threads in the same order", async () => {
+    const all = ids((await get(alice, "/threads")).body);
+    const walked: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const res: { body: Body } = await get(alice, `/threads?limit=1${cursor ? `&cursor=${cursor}` : ""}`);
+      walked.push(...ids(res.body));
+      cursor = res.body.nextCursor as string | null;
+      if (!cursor) break;
+    }
+    expect(walked).toEqual(all);
+    // Both mailboxes are in the walk.
+    expect(all).toContain(T.second!.id);
+    expect(all).toContain(T.conv!.id);
+  });
+
   it("a principal of another tenant (or a user without mailboxes) sees nothing", async () => {
     const { id: tenant } = await t.t.db.insertInto("tenants").values({ name: "Other", slug: `o-${randomUUID().slice(0, 8)}` }).returning("id").executeTakeFirstOrThrow();
     expect((await get({ tenantId: tenant, userId: alice.userId }, "/threads")).body).toEqual({ items: [], nextCursor: null });
@@ -364,6 +420,24 @@ describe("GET /api/v1/messages/:id/body", () => {
     expect(tags[1]).toContain("data-dt-src=");
     expect(tags[1]).not.toContain(" src=");
     expect((await get(alice, `/messages/${fetched}/body?images=all`)).status).toBe(400);
+  });
+
+  it("cid images map to inline image parts only, case-insensitively", async () => {
+    const m = (await thread(A.main, [{ at: 15, bodyState: "fetched", in: [[F.work!]] }])).messages[0]!;
+    await t.t.db
+      .insertInto("message_bodies")
+      .values({ message_id: m, tenant_id: DEFAULT_TENANT_ID, html_body: '<img src="cid:Logo@X" /><img src="cid:doc@x" />' })
+      .execute();
+    await t.t.db
+      .insertInto("attachments")
+      .values([
+        { tenant_id: DEFAULT_TENANT_ID, message_id: m, part_id: "2", mime: "image/png", size: 5, inline: true, content_id: "logo@x" },
+        { tenant_id: DEFAULT_TENANT_ID, message_id: m, part_id: "3", mime: "application/pdf", size: 5, inline: false, content_id: "doc@x" },
+      ])
+      .execute();
+    const tags = srcs((await get(alice, `/messages/${m}/body`)).body.html as string);
+    expect(tags[0]).toMatch(/^<img src="\/api\/v1\/attachments\/[0-9a-f-]{36}\/content\?disposition=inline&amp;t=/);
+    expect(tags[1]).toBe("<img />");
   });
 
   it("without the vault key every image stays blocked (no src at all)", async () => {
