@@ -13,8 +13,9 @@ One PR run (see the PR). The new suite does not run in CI (reason below); CI onl
   migrations, server profile, build, then the stack Playwright project.
 - `apps/web/playwright.stack.config.ts`: built api (:3001), worker, standalone web (:3100), one-origin proxy (:3200).
 - `apps/web/e2e-stack/proxy.mjs`: `/api/*` → api, the rest → web; Host kept; no dependency.
-- `apps/web/e2e-stack/beta.spec.ts`: 5 flows — sign-in + seeded threads; HTML from a second IMAP client synced,
-  sandboxed, remote image blocked, script inert; star and mark unread read back on Dovecot (and put back); reply →
+- `apps/web/e2e-stack/beta.spec.ts`: 6 flows — sign-in + seeded threads; HTML from a second IMAP client synced,
+  sandboxed, remote image blocked, script inert; star and mark unread read back on Dovecot (and put back); archive →
+  the message is in Archive and not in INBOX on Dovecot, undo by the server's token moves it back; reply →
   Mailpit with `In-Reply-To` + Sent copy (`\Seen`); undo send → nothing in Mailpit, the reopened draft sent again arrives.
 - `apps/web` devDependency `@dt-mail/test-mail` (workspace) for the second IMAP client and Mailpit settings.
 
@@ -30,7 +31,7 @@ One PR run (see the PR). The new suite does not run in CI (reason below); CI onl
    and depends on the worker's timing (lease ≤ 20 s, IDLE, job ticks), so a slow runner turns into red PRs that are not
    the PR's fault (§16.3). It runs before each release and after changes to sync, send or sign-in; the coordinator is
    asked to add it to the release checklist (HANDOFF is not edited by streams).
-2. "Mark read / star / archive": archive is not in the flows — the api refuses moves until TASK-013-2.
+2. Archive was added after TASK-013-2 and TASK-015b merged (dev merged into this branch); other moves share its path.
 3. "Arrives live" is "synced": the web app has no push before TASK-017, so the list shows a new message after a reload.
 4. The run wipes the local volumes (with a guard): without it the fixture reseed changes UIDs under a cache from the
    previous run and the first flag action hit messages the sync was still replacing (found in the first runs:
@@ -40,14 +41,18 @@ One PR run (see the PR). The new suite does not run in CI (reason below); CI onl
 None from npm. `@dt-mail/test-mail@workspace:*` as a devDependency of `apps/web`.
 
 ## How to verify (command — expected result)
-`STACK_E2E_RESET=1 pnpm test:e2e:stack` — `5 passed`. Without `STACK_E2E_RESET=1` and no terminal: exit 2 with
+`STACK_E2E_RESET=1 pnpm test:e2e:stack` — `6 passed`. Without `STACK_E2E_RESET=1` and no terminal: exit 2 with
 "set STACK_E2E_RESET=1 …"; with `DOCKER_HOST` set: exit 2 "refusing to run against a non-local Docker engine".
 
 ## Test results (real outputs, counts)
-- Stack suite after review fixes, twice in a row (`STACK_SKIP_BUILD=1`): run 1 `5 passed (1.3m)`, exit 0, 92 s in all;
+- With the archive flow (after merging dev with TASK-013-2 and TASK-015b), twice: `6 passed (1.4m)` and `6 passed
+  (1.3m)`, exit 0, 92 s in all.
+- Stack suite after review fixes (5 flows), twice in a row (`STACK_SKIP_BUILD=1`): run 1 `5 passed (1.3m)`, exit 0, 92 s in all;
   run 2 `5 passed (1.2m)`, exit 0, 85 s.
 - Guards: `sh infra/local/stack-e2e.sh </dev/null` → "stack-e2e: set STACK_E2E_RESET=1 …", exit 2;
   `DOCKER_HOST=tcp://example:2375 STACK_E2E_RESET=1 …` → "refusing to run against a non-local Docker engine", exit 2.
+- Repo checks after merging dev (TASK-013-2, TASK-015b): lint clean, typecheck clean, `pnpm test` `Tests 382 passed
+  (382)`, `api:check` current, `pnpm test:e2e` `130 passed`, `46 skipped`, `pnpm test:int` `Tests 323 passed (323)`.
 - Repo checks (before review fixes, same suite files otherwise): lint clean, typecheck clean, `pnpm test`
   `Tests 381 passed (381)`, build Done, `api:check` current, `pnpm test:e2e` `124 passed`, `46 skipped`,
   `pnpm test:int` `Tests 303 passed (303)`. After review fixes: lint and typecheck clean (only spec, proxy, script, config
@@ -61,7 +66,8 @@ None from npm. `@dt-mail/test-mail@workspace:*` as a devDependency of `apps/web`
 |---|---|---|
 | D1 | `allow-scripts` added to the mail iframe sandbox (`MailFrame.tsx`) | `× a new HTML message …` — `Expected: "allow-same-origin allow-popups allow-popups-to-escape-sandbox" Received: "allow-same-origin allow-scripts …"` |
 | D2 | undo does not call `DELETE /outbox/:id` (`send.ts`) | `× a send undone within the window …` — `Expected substring: "Pošiljanje je preklicano." Received string: "Preklic pošiljanja …"` |
-Both restored; the full stack suite passed twice afterwards (above).
+| D3 | undo of a thread action does not call `restore` (`thread-actions.ts`) | `× archive moves the message …` — `Expected: 1 Received: 0` (the thread never came back) |
+All restored; the full stack suite passed afterwards (above).
 
 ## NOT RUN
 - Mobile project and other browsers: one Chromium desktop project (the mocked suite covers layouts).
@@ -72,7 +78,7 @@ Both restored; the full stack suite passed twice afterwards (above).
 
 ## Open questions / risks
 - Add "`STACK_E2E_RESET=1 pnpm test:e2e:stack` green" to the release checklist (coordinator).
-- Add an archive flow once TASK-013-2 is merged; a live-update flow once TASK-017 pushes changes.
+- Add a live-update flow once TASK-017 pushes changes.
 
 ## Review round 1
 Code review (fresh context, high tier): nothing blocking. Findings and outcome:

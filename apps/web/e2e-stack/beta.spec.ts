@@ -149,6 +149,24 @@ test("star and mark unread show on the IMAP server through a second client", asy
   await expect.poll(() => imapFlags(ALICE, "INBOX", "Welcome to the test mailbox"), { timeout: 60_000 }).toEqual(["\\Seen"]);
 });
 
+test("archive moves the message on the IMAP server; undo by the server's token moves it back", async ({ page }) => {
+  await signIn(page);
+  await waitForThread(page, "Order list");
+  const where = async () => ({ inbox: await imapFlags(ALICE, "INBOX", "Order list"), archive: await imapFlags(ALICE, "Archive", "Order list") });
+  const row = list(page).getByRole("listitem").filter({ hasText: "Order list" }).first();
+  await row.getByRole("checkbox").check();
+  await page.getByRole("toolbar").getByRole("button", { name: "Arhiviraj" }).click();
+  await expect(toast(page)).toContainText("Arhivirano.");
+  await expect(list(page).getByRole("listitem").filter({ hasText: "Order list" })).toHaveCount(0);
+  // A second client sees it in Archive and no longer in INBOX (unread kept: no \Seen).
+  await expect.poll(where, { timeout: 60_000 }).toEqual({ inbox: null, archive: [] });
+
+  await toast(page).getByRole("button", { name: "Razveljavi" }).click();
+  await expect(toast(page)).toContainText("Razveljavljeno.");
+  await expect(list(page).getByRole("listitem").filter({ hasText: "Order list" })).toHaveCount(1);
+  await expect.poll(where, { timeout: 60_000 }).toEqual({ inbox: [], archive: null });
+});
+
 test("reply: Mailpit receives it, threaded, and the Sent copy appears", async ({ page }) => {
   await signIn(page);
   await waitForThread(page, "Room booking for Thursday");

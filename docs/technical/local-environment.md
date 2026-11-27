@@ -110,9 +110,9 @@ Flows (`apps/web/e2e-stack/beta.spec.ts`, Chromium desktop, one worker; a test f
 api answer ≥ 500 or a request to the remote image host): sign in as alice, the seeded threads listed; an HTML message
 appended by a second IMAP client is synced (listed after a reload: no live push before TASK-017), opens sandboxed with
 remote images blocked and its script inert; star and mark unread reach Dovecot (read back by a second client) and are
-put back; a reply is sent, Mailpit receives it with `In-Reply-To`, the Sent copy appears; a send undone in the window
-never reaches Mailpit, and the reopened draft sent again does. Moves (archive) follow with TASK-013-2.
-Measured 2026-11-27 in a cloud session: 5 tests in about 60 s, about 80 s with the stack set-up (without the build).
+put back; archive moves the message to Archive on Dovecot and undo by the server's token moves it back; a reply is sent, Mailpit receives it with `In-Reply-To`, the Sent copy appears; a send undone in the window
+never reaches Mailpit, and the reopened draft sent again does.
+Measured 2026-11-27 in a cloud session: 6 tests in about 80 s, about 92 s with the stack set-up (without the build).
 Not in CI: it needs the full build and every service for a minute of browser time on top of the `e2e` job and depends
 on the worker's timing (IDLE, lease, job ticks); run it before each release and after changes to sync, send or sign-in.
 
