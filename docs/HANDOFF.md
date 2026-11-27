@@ -97,7 +97,7 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   (ADR-022). TASK-004b spec written (PR #25).
 - 2026-11-27: TASK-004b-1 built (database in the api, health 503, OpenAPI + generated client with `api:check` in CI,
   validation, error format). Found and fixed: pg pool idle errors crashed the api when Postgres restarted. Proof in
-  `docs/tasks/TASK-004b.feedback.md`.
+  `docs/tasks/TASK-004b.feedback.md`. PR #26 merged (CI 3 min 25 s; one review round, 4 findings fixed).
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
