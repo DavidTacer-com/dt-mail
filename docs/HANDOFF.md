@@ -97,10 +97,9 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
    the agent names the variable it goes into).
 2. Confirm product name ("DT Mail"). Production domain: `dtmail.davidtacer.com` (Owner, 2026-11-25).
 3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
-4. Before the release with TASK-004: run `docs/SERVER.md` §B.4.2 again (new deploy hook, ADR-021) and paste the
-   output; the agent compares the checksum (`deploy-hook` sha256 `b267532f…a405a07b5d4`). Also paste
-   `docker compose version`. Then release (`dev → main`); the *Deploy prod* log must show
-   `dt-db: up 0001_baseline: Success`.
+4. Release TASK-004: merge a PR `dev → main`; the *Deploy prod* log must show `dt-db: up 0001_baseline: Success`
+   (then TASK-004 is Live). Done before it, 2026-11-27: new deploy hook installed (B.4.2, checksums equal), server
+   Compose v5.1.4.
 5. Done 2026-11-27: server install (B.4.1–B.4.7), GitHub environment `prod`, branch `main`, first deploy.
 
 ## Parked ideas
