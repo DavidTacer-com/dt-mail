@@ -407,3 +407,24 @@ Decision:
 - Only text parts are downloaded (chosen from BODYSTRUCTURE), never attachment parts (ADR-011).
 Consequences: One dependency (plus htmlparser2/postcss transitively). Email layouts relying on `<style>` blocks render
 plainer. Postgres grows with mail volume; moving bodies to object storage later is a migration of `message_bodies`.
+
+## ADR-026 — Thread views by folder membership
+Date: 2026-11-27 · Status: Accepted (agent, within ADR-002 and ADR-013; endpoint shapes agreed with stream C)
+
+Context: TASK-031 serves the thread list over IMAP folders. A thread can span folders (a reply in Sent, an older message
+in Trash), IMAP has no "starred" or "drafts" view, and the shapes from stream C leave open which threads a view holds
+and what the summary counts.
+Decision:
+- A thread is in a view when one of its messages has a location there: inbox, sent, archive, trash, junk = the
+  mailbox's folder with that role (none → empty view), `folder` = the given folder. starred = a location with
+  `\Flagged` outside Trash and Junk; drafts = a location in Drafts, or with `\Draft` outside Trash and Junk. Missing
+  folders (`missing_since`) never count. Unified = the same over all the user's mailboxes.
+- The summary describes the whole thread in every view (counts, unread, flagged, snippet of the latest message),
+  subject = the first message's subject, participants = senders in order of first appearance, deduplicated by address
+  (any case), the first four; `isSelf` = one of the user's mailbox addresses.
+- Order and cursor: `last_message_at` desc, `id` desc (index of the same columns).
+- A pending body requested by a client sets `messages.body_requested_at`; the worker's body run takes requested
+  messages of any age first. No queue until TASK-012.
+Consequences: Gmail-like behaviour for the beta without labels; a thread with one message in Trash shows in Trash and
+in Inbox. Sparse views (Trash, Junk) scan the thread index until a page is full; fine for the beta, a per-folder thread
+table is the option if it is slow.

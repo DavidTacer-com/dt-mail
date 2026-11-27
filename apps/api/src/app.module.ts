@@ -5,7 +5,8 @@ import { CapabilityModule } from "./capability/capability-urls.js";
 import { DbModule } from "./db/db.module.js";
 import { HealthModule } from "./health/health.module.js";
 import { IdempotencyModule } from "./idempotency/idempotency.module.js";
+import { MailModule } from "./mail/mail.module.js";
 import { SyncModule } from "./sync/sync.module.js";
 
-@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule] })
+@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, MailModule] })
 export class AppModule {}

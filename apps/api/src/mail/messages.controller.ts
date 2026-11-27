@@ -1,0 +1,85 @@
+import { Controller, Get, Header, Inject, Param, Query } from "@nestjs/common";
+import { ApiOkResponse, ApiTags } from "@nestjs/swagger";
+import { rewriteMailImages } from "@dt-mail/core";
+import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { ApiAuth } from "../auth/auth.guard.js";
+import { CurrentPrincipal, type Principal } from "../auth/principal.js";
+import { CapabilityUrls } from "../capability/capability-urls.js";
+import { ApiErrors } from "../common/errors.js";
+import { DB } from "../db/db.module.js";
+import { IdParam, MessageBodyDto, MessageBodyQueryDto } from "./mail.dto.js";
+import { notFound, scopeOf } from "./mail.queries.js";
+
+/** null instead of a throw: an image that cannot be signed (bad URL, vault key not loaded) stays blocked. */
+function attempt(sign: () => string): string | null {
+  try {
+    return sign();
+  } catch {
+    return null;
+  }
+}
+
+@ApiTags("messages")
+@ApiAuth()
+@Controller("messages")
+export class MessagesController {
+  constructor(
+    @Inject(DB) private readonly db: Kysely<Database>,
+    @Inject(CapabilityUrls) private readonly caps: CapabilityUrls,
+  ) {}
+
+  /**
+   * The message body. `pending`: not downloaded yet — this request asks the worker for it (lazy fetch, any age); the
+   * client asks again when the message's next change record arrives. `cid:` images always point at the attachment
+   * URL; remote images load through the image proxy only with `images=shown`, otherwise they stay in `data-dt-src`.
+   */
+  @Get(":id/body")
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ type: MessageBodyDto })
+  @ApiErrors("validation_failed", "unauthenticated", "not_found")
+  async body(@CurrentPrincipal() p: Principal, @Param() params: IdParam, @Query() q: MessageBodyQueryDto): Promise<MessageBodyDto> {
+    const scope = await scopeOf(this.db, p);
+    const message = scope.mailboxIds.length
+      ? await this.db
+          .selectFrom("messages as m")
+          .leftJoin("message_bodies as b", "b.message_id", "m.id")
+          .select(["m.id", "m.body_state", "b.text_body", "b.html_body", "b.remote_images", "b.truncated"])
+          .where("m.id", "=", params.id)
+          .where("m.tenant_id", "=", p.tenantId)
+          .where("m.mailbox_id", "in", scope.mailboxIds)
+          .executeTakeFirst()
+      : undefined;
+    if (!message) throw notFound("Message");
+    if (message.body_state !== "fetched") {
+      if (message.body_state === "pending") {
+        await this.db
+          .updateTable("messages")
+          .set({ body_requested_at: sql<Date>`now()` })
+          .where("id", "=", message.id)
+          .where("body_state", "=", "pending")
+          .where("body_requested_at", "is", null)
+          .execute();
+      }
+      return { state: message.body_state, text: null, html: null, remoteImages: 0, truncated: false };
+    }
+    let html = message.html_body;
+    if (html !== null) {
+      const parts = await this.db
+        .selectFrom("attachments")
+        .select(["id", "content_id"])
+        .where("message_id", "=", message.id)
+        .where("tenant_id", "=", p.tenantId)
+        .where("content_id", "is not", null)
+        .execute();
+      const byCid = new Map(parts.map((a) => [a.content_id!, a.id]));
+      html = rewriteMailImages(html, {
+        cid: (cid) => {
+          const id = byCid.get(cid);
+          return id ? attempt(() => this.caps.signAttachmentUrl(p, id, "inline")) : null;
+        },
+        ...(q.images === "shown" ? { remote: (url: string) => attempt(() => this.caps.signImageUrl(p, message.id, url)) } : {}),
+      });
+    }
+    return { state: "fetched", text: message.text_body, html, remoteImages: message.remote_images ?? 0, truncated: message.truncated ?? false };
+  }
+}

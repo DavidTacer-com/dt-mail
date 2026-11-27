@@ -161,6 +161,32 @@ the query values; the proxy guards SSRF (private, loopback and link-local addres
 rebinding) and sends `Referrer-Policy: no-referrer`. Tokens are bearer credentials in URLs: no log line may contain
 `/api/v1/img/…` or `t=` (the api logs route templates only).
 
+## Threads and messages (TASK-031, ADR-026)
+Read endpoints over the sync engine's cache (`apps/api/src/mail`). All need a principal, answer `Cache-Control:
+no-store`, and scope every query by the caller's tenant and mailboxes (`mailboxes.user_id`); another user's or an
+unknown id is 404 `not_found`, a malformed id 400.
+
+| Endpoint | What |
+|---|---|
+| `GET /api/v1/threads?view=&mailboxId=&folderId=&unread=&limit=&cursor=` | `{ items: ThreadSummary[], nextCursor }`, `lastMessageAt` desc, `id` desc; `view` default `inbox`; `folderId` only and always with `view=folder` (400 `required` / `not_allowed`); foreign `mailboxId`/`folderId` or a missing folder → 404; `unread=true\|false` |
+| `GET /api/v1/threads/:id` | `{ id, mailboxId, subject, folderIds, messages: MessageMeta[] }` oldest first |
+| `GET /api/v1/messages/:id/body?images=blocked\|shown` | `{ state, text, html, remoteImages, truncated }` |
+
+- Views (ADR-026): a thread is in a view when one of its messages is in the view's folder (role folder of each
+  mailbox, or `folderId`); starred = flagged outside Trash/Junk; drafts = in Drafts or draft-flagged outside
+  Trash/Junk. The summary is the whole thread: `subject` of the first message, `snippet` of the latest one that has one,
+  `participants` = senders in thread order, deduplicated, at most 4, `isSelf` against all the user's addresses;
+  `folderIds` without missing folders; `draftCount` = messages with `\Draft`.
+- `MessageMeta.from` = first From address (null when none); `Addr.name` null when the header had no display name;
+  `draftId` null until TASK-018; attachments in part order, inline images included (`inline`, `contentId`).
+- Body: `pending` sets `messages.body_requested_at` once (lazy fetch, picked up by the worker's body run) and returns
+  nulls; the client asks again after the message's next change record. `failed` returns nulls. HTML is the stored
+  sanitised HTML with `@dt-mail/core` `rewriteMailImages`: every `cid:` image gets `signAttachmentUrl(…, "inline")` (no
+  such part, or no vault key → `src` removed); with `images=shown` every remote image (`data-dt-src`) gets
+  `signImageUrl` — a URL the signer refuses (not http/https, over 2048 characters) or `CapabilityUnavailableError`
+  leaves that image blocked. `remoteImages` is the stored count either way. Signed URLs are bearer tokens: never log
+  responses.
+
 ## Pagination
 Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last
 page. Keyset only: `where (sort_key, id) < (…)` with an index on the same columns, never `OFFSET`.
