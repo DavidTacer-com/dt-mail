@@ -1,0 +1,77 @@
+# API — `/api/v1` conventions (TASK-004b, ADR-013, ADR-022)
+
+Status: **Built** (004b-1: database, OpenAPI, client, validation, errors). 004b-2 (pagination, idempotency, sync):
+Planned.
+
+## Layout (`apps/api/src`)
+| Path | What |
+|---|---|
+| `setup.ts` | `configureApp(app)`: prefix `api/v1`, request id, validation pipe, error filter, `GET /api/v1/openapi.json`. Used by `main.ts`, tests and the OpenAPI CLI, so all three see the same app |
+| `db/db.module.ts` | Global `DB` (Kysely from `@dt-mail/db`, pool 10, destroyed on shutdown) and `DB_PING` (health) |
+| `common/errors.ts` | `ERROR_CODES`, `ApiException`, error DTOs, `@ApiErrors(...)` |
+| `common/error.filter.ts` | Global filter: every non-2xx body has the error format; 5xx logged as one JSON line |
+| `common/validation.ts` | Global `ValidationPipe`, class-validator errors → `details` |
+| `common/request-id.ts` | `X-Request-Id` handling |
+| `openapi.ts`, `openapi-cli.ts` | Document builder, deterministic JSON, CLI used by `pnpm api:generate` |
+| `test-app.test-util.ts` | Test-only: the real app with the database faked (or real with `realDb`) |
+
+## Rules for every endpoint
+1. A DTO class per body, query and response. **Explicit types everywhere**: `@ApiProperty({ type: String })`,
+   `type: () => Dto` for nested ones, `@Type(() => Number)` for query numbers, `@Inject(TOKEN)` in constructors.
+   Tests and `tsx` run through esbuild, which emits no decorator metadata, so nothing may rely on it (the built
+   image would otherwise behave differently from the tests). The CLI produces the same document from `tsx` and from
+   `dist` (checked in TASK-004b-1).
+2. Declare the success response (`@ApiOkResponse({ type })` etc.) and the errors with `@ApiErrors("not_found", …)`
+   (`internal` is always added). `openapi.test.ts` fails for an operation without a 2xx response or the error schema.
+3. Throw `ApiException(code, message, details?)` for expected failures; anything else becomes `internal`.
+4. Run `pnpm api:generate` and commit `packages/api-client/openapi.json` and `src/schema.ts`. CI runs `pnpm api:check`
+   and fails when they are stale.
+5. User-owned data: every query filters by tenant and user (authorization tests per DEVELOPMENT-RULES §6.6).
+
+## Validation
+Global pipe with `whitelist`, `forbidNonWhitelisted`, `transform`: unknown properties are **rejected**
+(`issue: "unknown_property"`). Constraint names become `issue` in snake case (`isString` → `is_string`, `max`).
+Nested fields are joined with `.` (`inner.n`). Malformed JSON → `validation_failed`.
+
+## Error format
+```json
+{ "error": { "code": "validation_failed", "message": "Request validation failed", "requestId": "<uuid>",
+             "details": [{ "field": "limit", "issue": "max" }] } }
+```
+| Code | Status |
+|---|---|
+| `validation_failed` | 400 (also other 4xx without a code of their own, e.g. 413, 415) |
+| `unauthenticated` | 401 |
+| `forbidden` | 403 |
+| `not_found` | 404 (also 405) |
+| `conflict`, `idempotency_in_progress` | 409 |
+| `idempotency_key_reuse` | 422 |
+| `rate_limited` | 429 |
+| `internal` | 500 (also every other 5xx) — message always `Internal error` |
+| `unavailable` | 503 — message `Service unavailable` |
+
+The status always equals the code's status. Clients branch on `code` only; user-facing text comes from
+`packages/i18n` by code. A 5xx is logged as `{"msg":"request failed","requestId","method","route","status",
+"errorClass"}`: no body, headers, query values or error message. Paths outside `/api/v1` get Express's own 404.
+
+## Request id
+`X-Request-Id` from the client is kept when it is a UUID (lower-cased), otherwise replaced by a new one; it is in the
+response header and in every error body.
+
+## OpenAPI and the client
+- `pnpm api:generate` runs `apps/api/src/openapi-cli.ts` (Nest preview mode: no provider is instantiated, so no
+  database or network) and `openapi-typescript`; output `packages/api-client/openapi.json` (keys sorted) and
+  `packages/api-client/src/schema.ts` (lint-ignored). `pnpm api:check` regenerates into a temp dir and compares.
+- Served at `GET /api/v1/openapi.json` (no auth, `no-store`). No Swagger UI.
+- Security schemes declared for TASK-007: cookie `dt_session` and bearer.
+- `@dt-mail/api-client`: `createApiClient({ baseUrl, fetch?, headers? })` (openapi-fetch, standard `fetch` only),
+  `isApiError(body)`, types `paths`, `components`, `ApiErrorBody`, `ApiErrorCode`.
+
+```ts
+const api = createApiClient({ baseUrl: "https://dtmail.davidtacer.com" });
+const { data, error } = await api.GET("/api/v1/health");
+```
+
+## Health
+`GET /api/v1/health`: `select 1` with a 2 s timeout. 200 `{ status: "ok", …, checks: { db: "ok" } }` or 503
+`{ status: "degraded", …, checks: { db: "fail" } }` without error text. The deploy smoke check needs 200 and `ok`.

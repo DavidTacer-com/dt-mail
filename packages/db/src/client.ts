@@ -12,6 +12,16 @@ export interface CreateDbOptions {
   max?: number;
   /** Environment to read the libpq variables from (default `process.env`). */
   env?: NodeJS.ProcessEnv;
+  /**
+   * Called when an idle pooled connection fails (e.g. the server restarts). Without a listener pg's pool emits an
+   * unhandled "error" event and the process exits. Default: one JSON line on stderr with the error code only.
+   */
+  onIdleError?: (error: Error) => void;
+}
+
+function logIdleError(error: Error): void {
+  const code = (error as { code?: unknown }).code;
+  process.stderr.write(`${JSON.stringify({ msg: "db idle connection error", code: typeof code === "string" ? code : "unknown" })}\n`);
 }
 
 const REQUIRED = ["PGHOST", "PGDATABASE"] as const;
@@ -39,5 +49,7 @@ export function createDb(options: CreateDbOptions = {}): Kysely<Database> {
   };
   if (env.PGUSER) config.user = env.PGUSER;
   if (env.PGPASSWORD !== undefined) config.password = env.PGPASSWORD;
-  return new Kysely<Database>({ dialect: new PostgresDialect({ pool: new pg.Pool(config) }) });
+  const pool = new pg.Pool(config);
+  pool.on("error", options.onIdleError ?? logIdleError);
+  return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
 }

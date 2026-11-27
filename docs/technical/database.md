@@ -17,7 +17,10 @@ Table types are written by hand. The integration test compares `expectedColumns`
 migration that adds or drops a column without updating `schema.ts` fails `pnpm test:int`.
 
 ## Connection
-Only the libpq variables: `PGHOST`, `PGPORT` (default 5432), `PGUSER`, `PGPASSWORD`, `PGDATABASE`. No URL (a random
+Only the libpq variables: `PGHOST`, `PGPORT` (default 5432), `PGUSER`, `PGPASSWORD`, `PGDATABASE`. An idle pooled
+connection that fails (server restart, `57P01`) goes to `onIdleError` (default: one JSON line with the error code);
+without it pg's pool would crash the process (found in TASK-004b-1; integration test). `sql` and `Kysely` are
+re-exported, so consumers use this package's Kysely. No URL (a random
 password can contain `@`, `/`, `:`). `PGHOST` or `PGDATABASE` unset → `DbConfigError` before any connection. The CLI
 prints only migration names and outcomes, never connection settings (tested).
 

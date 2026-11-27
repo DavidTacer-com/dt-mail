@@ -28,6 +28,11 @@ services:
       - path: .env
         required: false
     image: ${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-api:${DT_IMAGE_TAG:?set DT_IMAGE_TAG to the commit SHA}
+    environment:
+      PGHOST: postgres
+      PGUSER: dtmail
+      PGDATABASE: dtmail
+      PGPASSWORD: ${DT_PG_PASSWORD:?set DT_PG_PASSWORD in .env}
     ports:
       - "127.0.0.1:${DT_API_PORT:-3201}:3001"
     mem_limit: 384m

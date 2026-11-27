@@ -9,3 +9,5 @@ export {
 } from "./migrate.js";
 export { migrations } from "./migrations/index.js";
 export * from "./schema.js";
+// Re-exported so consumers use the same Kysely as this package (one version in the tree).
+export { sql, type Kysely } from "kysely";

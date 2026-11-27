@@ -21,4 +21,10 @@ describe("healthReport", () => {
   it("trims surrounding whitespace from the SHA", () => {
     expect(healthReport("web", ` ${sha}\n`, startedAt).sha).toBe(sha);
   });
+
+  it("adds checks and reports degraded when one fails", () => {
+    expect(healthReport("api", "x", startedAt, { db: "ok" })).toMatchObject({ status: "ok", checks: { db: "ok" } });
+    expect(healthReport("api", "x", startedAt, { db: "fail" })).toMatchObject({ status: "degraded", checks: { db: "fail" } });
+    expect(healthReport("api", "x", startedAt)).not.toHaveProperty("checks");
+  });
 });

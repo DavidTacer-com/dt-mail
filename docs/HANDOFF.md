@@ -94,7 +94,10 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 - 2026-11-27: release PR #23 (`dev → main`) merged by the Owner; *Deploy prod* run 46002728437 green (images 2 m 13 s,
   deploy 35 s), `dt-db: up 0001_baseline: Success`, smoke OK. TASK-004: Live on prod. `PREVIOUS_SHA` = 1f65221.
 - 2026-11-27: Owner approved `@nestjs/swagger` + `class-validator` and `openapi-typescript` + `openapi-fetch`
-  (ADR-022). TASK-004b spec written.
+  (ADR-022). TASK-004b spec written (PR #25).
+- 2026-11-27: TASK-004b-1 built (database in the api, health 503, OpenAPI + generated client with `api:check` in CI,
+  validation, error format). Found and fixed: pg pool idle errors crashed the api when Postgres restarted. Proof in
+  `docs/tasks/TASK-004b.feedback.md`.
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
@@ -109,8 +112,9 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-TASK-004b (API foundation), spec `docs/tasks/TASK-004b-api-foundation.md` (ADR-022): 004b-1 (database in the api,
-OpenAPI, client, errors), then 004b-2 (pagination, idempotency, `changes` + `GET /sync`). Open acceptance items of TASK-003, now possible: rollback drill (Owner dispatches *Deploy prod*
+TASK-004b-2 (pagination, idempotency, `changes` + `GET /sync`), spec `docs/tasks/TASK-004b-api-foundation.md` §5–§7.
+Next time the deploy hook changes for another reason: start postgres with `up -d --wait --no-recreate postgres` before
+`run --no-deps migrate`, so a stopped or fresh stack deploys without the manual step (TASK-004b feedback). Open acceptance items of TASK-003, now possible: rollback drill (Owner dispatches *Deploy prod*
 on `main` with `sha` = 1f65221…, then again with 9e66375…; the old compose has no `migrate`, so this also proves the
 skip path of ADR-021 on prod) and a restore drill on the server.
 Latest TASK number: 029 (spec files: TASK-001 to TASK-004b). Latest ADR: ADR-022.
