@@ -117,4 +117,14 @@ More breaks after the review:
 | 12 | nit: no size check before submitting | 30 MB cap (`message_too_large`) before the submission |
 
 ## Results 019-2
-Filled in below.
+- Before review (2026-11-27 ~19:00 UTC): worker jobs integration `Tests 16 passed (16)`.
+- After the review fixes, first full run: lint clean, typecheck no errors, `pnpm test` `Tests 355 passed (355)`, build Done,
+  `api:check` current, `pnpm test:int` `Tests 1 failed | 263 passed (264)`: `migrate.int.test.ts` — the schema column
+  list had `submit_started_at` in the middle, the column is added last (a real mistake, fixed).
+- Then migration renamed `0016_send_followups` with stream B2's indexes, `dev` merged (389b8bd, TASK-012-1),
+  `pnpm env:reset` (~19:20 UTC): lint clean, typecheck no errors, `pnpm test` `Tests 355 passed (355)`, build Done,
+  `api:check` current, `pnpm test:int` `Tests 275 passed (275)`.
+
+## NOT RUN (019-2)
+- A real provider's SMTP (only the local Dovecot submission relaying to Mailpit, as required).
+- Load or concurrency beyond the claim tests; a server that saves its own Sent copy (deviation 3).
