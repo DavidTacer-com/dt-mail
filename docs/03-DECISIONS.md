@@ -407,3 +407,21 @@ Decision:
 - Only text parts are downloaded (chosen from BODYSTRUCTURE), never attachment parts (ADR-011).
 Consequences: One dependency (plus htmlparser2/postcss transitively). Email layouts relying on `<style>` blocks render
 plainer. Postgres grows with mail volume; moving bodies to object storage later is a migration of `message_bodies`.
+
+## ADR-026 — Visual identity "A · Papir" and self-hosted fonts
+Date: 2026-11-27 · Status: Accepted (Owner: direction, logo, fonts) · Refines: ADR-009
+
+Context: DT Mail had no visual identity (ADR-009). davidtacer.com could not be read from the cloud session; the Owner
+then asked for an identity of our own, "lepo berljivo, očem prijazno", keeping his DT block logo with "mail" added.
+Three directions were built as style tiles and reviewed twice by an independent reviewer (`docs/design/BRIEF.md`).
+Decision:
+- Direction **A · Papir** (`docs/design/DESIGN.md`): warm paper surfaces, Literata for reading, Source Sans 3 for the
+  UI, ink for actions and links, the DT green `#8EF503` only as the unread block and in the logo. Light and dark themes.
+- The DT mark stays as supplied; "mail" is built from the same blocks; on light surfaces the mark is drawn in ink.
+- Fonts are self-hosted from Fontsource npm packages (`@fontsource/literata`, `@fontsource/source-sans-3`, OFL): no
+  request to Google Fonts, works with a strict CSP and in the offline shell later.
+- Tenant themes override colour tokens only with validated `#rrggbb` values; only `brand` applies to the dark theme.
+- E2E with `@playwright/test`, pinned to the Playwright version preinstalled in cloud sessions.
+Consequences: Two font packages (≈ 0.3 MB of woff2 per weight across subsets, the browser loads only the subsets it
+needs). The logo is a reconstruction from a raster until the Owner supplies the vector. A tenant cannot fully restyle
+dark mode yet.
