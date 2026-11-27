@@ -4,7 +4,7 @@ import { create } from "zustand";
 export interface Toast {
   id: number;
   message: string;
-  /** Shown as "Razveljavi"; the toast closes when it runs. */
+  /** Shown as "Razveljavi" (shortcut z); the toast closes when it runs. */
   undo?: () => void;
   error?: boolean;
 }
@@ -16,13 +16,11 @@ interface ToastState {
 }
 
 let next = 1;
-/** One toast at a time (a newer one replaces the older), like familiar mail clients. */
+/** One toast at a time (a newer one replaces the older). The Toaster times it out and pauses on hover and focus. */
 export const useToast = create<ToastState>((set, get) => ({
   toast: null,
   show(toast) {
-    const id = next++;
-    set({ toast: { ...toast, id } });
-    setTimeout(() => get().dismiss(id), toast.undo ? 8000 : 5000);
+    set({ toast: { ...toast, id: next++ } });
   },
   dismiss(id) {
     if (id === undefined || get().toast?.id === id) set({ toast: null });

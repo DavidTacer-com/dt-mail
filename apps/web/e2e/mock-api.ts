@@ -18,6 +18,8 @@ export interface MockOptions {
   actionsFail?: boolean;
   /** Every thread list answers empty. */
   noThreads?: boolean;
+  /** Pages after the first answer 503. */
+  failNextPages?: boolean;
 }
 
 export interface MockState {
@@ -72,11 +74,16 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return route.fulfill({ json: { ...fixtureMe, user, tenant: { ...fixtureMe.tenant, theme } } });
     }
     if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: fixtureMailboxes(Date.now()) } });
-    if (path === "/api/v1/views") return route.fulfill({ json: { items: fixtureViews } });
+    if (path === "/api/v1/views") {
+      // Unread counts follow the store, as the real server's do; totals stay as in the fixtures.
+      const items = fixtureViews.map((v) => ({ ...v, unreadCount: v.view === "drafts" ? 0 : state.threads.list({ view: v.view, unread: true, limit: 1000 }).items.length }));
+      return route.fulfill({ json: { items } });
+    }
     if (path === "/api/v1/threads" && req.method() === "GET") {
       const q = new URL(req.url()).searchParams;
       state.listQueries.push(q);
       if (options.noThreads) return route.fulfill({ json: { items: [], nextCursor: null } });
+      if (options.failNextPages && q.get("cursor")) return error(route, 503, "unavailable");
       const page = state.threads.list({
         view: q.get("view") as never,
         mailboxId: q.get("mailboxId") ?? undefined,

@@ -10,8 +10,10 @@ export function listDate(iso: string, now: Date, locale: "sl" | "en", timeZone?:
   if (day(date) === day(now)) {
     return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", ...tz }).format(date);
   }
-  const yesterday = new Date(now.getTime() - 86_400_000);
-  if (day(date) === day(yesterday)) return locale === "sl" ? "včeraj" : "yesterday";
+  // Calendar arithmetic on the local date, not "now minus 24 h" (days have 23 or 25 hours at DST changes).
+  const [y, m, d] = day(now).split("-").map(Number) as [number, number, number];
+  const yesterday = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
+  if (day(date) === yesterday) return locale === "sl" ? "včeraj" : "yesterday";
   const year = (d: Date) => new Intl.DateTimeFormat("en", { year: "numeric", ...tz }).format(d);
   if (year(date) === year(now)) return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", ...tz }).format(date);
   return new Intl.DateTimeFormat(locale, { day: "numeric", month: "numeric", year: "numeric", ...tz }).format(date);

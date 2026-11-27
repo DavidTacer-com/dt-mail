@@ -22,12 +22,17 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
   async function raw<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { accept: "application/json" };
     if (body !== undefined) headers["content-type"] = "application/json";
-    if (method !== "GET" && csrfToken) headers["X-CSRF-Token"] = csrfToken;
+    if (method !== "GET") {
+      if (!csrfToken) await api.me(); // the token is only known after /me (e.g. after a reload)
+      if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+      headers["Idempotency-Key"] = crypto.randomUUID(); // a retried request is replayed, not applied twice
+    }
     const init: RequestInit = { method, headers, credentials: "same-origin" };
     if (body !== undefined) init.body = JSON.stringify(body);
     const response = await fetchImpl(new Request(`${origin}${path}`, init));
     const json: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
     if (!response.ok) throw new ApiError(response.status, isApiError(json) ? json.error.code : "internal");
+    if (json === undefined || json === null || typeof json !== "object") throw new ApiError(response.status, "internal");
     return json as T;
   }
 

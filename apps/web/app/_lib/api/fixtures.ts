@@ -1,5 +1,5 @@
-import { applyAction, type Page, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { Mailbox, Me, View, ViewCount } from "./types";
+import { applyAction, inView, MOVES, type Location, type Page, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
+import type { Mailbox, Me, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -27,13 +27,13 @@ export const fixtureViews: ViewCount[] = [
   { view: "sent", unreadCount: 0, totalCount: 640 },
   { view: "drafts", unreadCount: 0, totalCount: 2 },
   { view: "archive", unreadCount: 0, totalCount: 5310 },
-  { view: "junk", unreadCount: 3, totalCount: 3 },
+  { view: "junk", unreadCount: 0, totalCount: 3 },
   { view: "trash", unreadCount: 0, totalCount: 41 },
 ];
 
-type Location = "inbox" | "archive" | "trash" | "junk" | "sent";
 interface StoredThread extends ThreadSummary {
   location: Location;
+  sent: boolean;
 }
 
 const SAMPLES: [name: string, address: string, subject: string, snippet: string][] = [
@@ -55,7 +55,7 @@ export function fixtureThreads(now: number): StoredThread[] {
   return Array.from({ length: 120 }, (_, i) => {
     const [name, address, subject, snippet] = SAMPLES[i % SAMPLES.length]!;
     const round = Math.floor(i / SAMPLES.length);
-    const location: Location = i % 13 === 7 ? "sent" : i >= 100 ? "archive" : "inbox";
+    const location: Location = i >= 100 ? "archive" : "inbox";
     return {
       id: `00000000-0000-4000-8000-${String(1000 + i).padStart(12, "0")}`,
       mailboxId: boxes[i % boxes.length]!,
@@ -70,12 +70,10 @@ export function fixtureThreads(now: number): StoredThread[] {
       participants: [{ name, address, isSelf: false }],
       folderIds: [],
       location,
+      sent: i % 13 === 7,
     };
   });
 }
-
-const inView = (t: StoredThread, view: View) =>
-  view === "starred" ? t.flagged && t.location !== "trash" : view === "drafts" ? t.draftCount > 0 : t.location === view;
 
 /** Stateful thread store behind the fake API and the e2e mock: same filtering, paging and actions as agreed. */
 export class ThreadStore {
@@ -85,19 +83,23 @@ export class ThreadStore {
   }
   list({ view, mailboxId, unread, cursor, limit = 50 }: ThreadQuery): Page<ThreadSummary> {
     const all = this.threads
-      .filter((t) => inView(t, view) && (!mailboxId || t.mailboxId === mailboxId) && (!unread || t.unreadCount > 0))
+      .filter((t) => inView(view, t) && (!mailboxId || t.mailboxId === mailboxId) && (!unread || t.unreadCount > 0))
       .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt) || b.id.localeCompare(a.id));
-    const start = cursor ? Number(cursor.replace(/^o/, "")) : 0;
-    const items = all.slice(start, start + limit).map(strip);
-    return { items, nextCursor: start + limit < all.length ? `o${start + limit}` : null };
+    // Keyset, as the contract (api.md §Pagination): the cursor is the last row's (lastMessageAt, id).
+    const after = cursor ? (JSON.parse(atob(cursor)) as { at: string; id: string }) : null;
+    const rest = after ? all.filter((t) => t.lastMessageAt < after.at || (t.lastMessageAt === after.at && t.id < after.id)) : all;
+    const page = rest.slice(0, limit);
+    const last = page.at(-1);
+    const nextCursor = rest.length > limit && last ? btoa(JSON.stringify({ at: last.lastMessageAt, id: last.id })) : null;
+    return { items: page.map(strip), nextCursor };
   }
   act(threadIds: string[], action: ThreadAction): ThreadSummary[] {
     const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
     if (found.some((t) => !t)) throw new Error("not_found");
     return (found as StoredThread[]).map((t) => {
       Object.assign(t, applyAction(t, action));
-      const move: Partial<Record<ThreadAction, Location>> = { archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "inbox", spam: "junk", notSpam: "inbox" };
-      if (move[action]) t.location = move[action]!;
+      const target = MOVES[action];
+      if (target) t.location = target;
       return strip(t);
     });
   }
@@ -106,5 +108,6 @@ export class ThreadStore {
 function strip(thread: StoredThread): ThreadSummary {
   const summary: Partial<StoredThread> = { ...thread };
   delete summary.location;
+  delete summary.sent;
   return summary as ThreadSummary;
 }

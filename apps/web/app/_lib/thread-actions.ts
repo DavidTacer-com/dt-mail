@@ -1,13 +1,13 @@
 "use client";
 import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { applyAction, inverseAction, staysInView, type Page, type ThreadAction, type ThreadSummary, type View } from "./api";
+import { applyAction, changes, staysInView, undoAction, type Page, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
 import { useApi } from "./api-context";
 import { useT } from "./i18n";
 import { useToast } from "./toast";
 
 type ThreadPages = InfiniteData<Page<ThreadSummary>, string | null>;
 
-/** Actions offered for a selection in a view (the bulk bar and row buttons). */
+/** Actions offered for a selection in a view (the bulk bar). */
 export function actionsFor(view: View, anyUnread: boolean, allFlagged: boolean): ThreadAction[] {
   const read: ThreadAction = anyUnread ? "markRead" : "markUnread";
   const star: ThreadAction = allFlagged ? "unstar" : "star";
@@ -23,9 +23,23 @@ export function actionsFor(view: View, anyUnread: boolean, allFlagged: boolean):
   }
 }
 
+/** The one move a row offers on hover: out of the view, the way users expect there. */
+export function quickMove(view: View): ThreadAction {
+  return view === "archive" ? "moveToInbox" : view === "trash" ? "untrash" : view === "junk" ? "notSpam" : "archive";
+}
+
+/** Change of the view's unread count when `action` hits these threads (optimistic; the server count follows). */
+export function unreadDelta(view: View, action: ThreadAction, threads: ThreadSummary[]): number {
+  const unread = threads.filter((t) => t.unreadCount > 0).length;
+  if (action === "markRead") return -unread;
+  if (action === "markUnread") return threads.length - unread;
+  return staysInView(view, action) ? 0 : -unread;
+}
+
 /**
- * Applies a thread action optimistically to every cached list, then sends it. Threads that leave the view disappear
- * at once; the toast offers undo (the inverse action). On failure every list is restored.
+ * Applies a thread action optimistically to the current view's lists and counts, then sends it. Threads that leave the
+ * view disappear at once; the toast offers undo for the threads that changed (back to the view they came from). On
+ * failure the lists and counts are refetched (not restored from a snapshot, which could undo a concurrent action).
  */
 export function useThreadAction(view: View) {
   const api = useApi();
@@ -36,9 +50,12 @@ export function useThreadAction(view: View) {
   const mutation = useMutation({
     mutationFn: ({ ids, action }: { ids: string[]; action: ThreadAction; undoable: boolean }) => api.threadAction(ids, action),
     onMutate: async ({ ids, action }) => {
-      await queryClient.cancelQueries({ queryKey: ["threads"] });
-      const snapshot = queryClient.getQueriesData<ThreadPages>({ queryKey: ["threads"] });
+      await queryClient.cancelQueries({ queryKey: ["threads", view] });
       const set = new Set(ids);
+      const known = new Map<string, ThreadSummary>();
+      for (const [, data] of queryClient.getQueriesData<ThreadPages>({ queryKey: ["threads", view] }))
+        data?.pages.forEach((p) => p.items.forEach((th) => set.has(th.id) && known.set(th.id, th)));
+      const touched = [...known.values()];
       queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", view] }, (data) =>
         data && {
           ...data,
@@ -50,26 +67,31 @@ export function useThreadAction(view: View) {
           })),
         },
       );
-      return { snapshot };
+      const delta = unreadDelta(view, action, touched);
+      if (delta)
+        queryClient.setQueryData<ViewCount[]>(["views"], (counts) =>
+          counts?.map((c) => (c.view === view ? { ...c, unreadCount: Math.max(0, c.unreadCount + delta) } : c)),
+        );
+      return { changed: touched.filter((th) => changes(th, action)).map((th) => th.id) };
     },
-    onError: (_error, _vars, context) => {
-      context?.snapshot.forEach(([key, data]) => queryClient.setQueryData(key, data));
+    onError: () => {
       toast.show({ message: t("toast.failed"), error: true });
     },
-    onSuccess: (updated, { ids, action, undoable }) => {
+    onSuccess: (updated, { action, undoable }, context) => {
       const byId = new Map(updated.map((th) => [th.id, th]));
       queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", view] }, (data) =>
         data && { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.map((th) => byId.get(th.id) ?? th) })) },
       );
+      const changed = context?.changed ?? [];
       toast.show({
         message: t(`done.${action}`),
-        ...(undoable ? { undo: () => run(ids, inverseAction[action], false) } : {}),
+        ...(undoable && changed.length ? { undo: () => run(changed, undoAction(view, action), false) } : {}),
       });
     },
-    onSettled: (_data, _error, { undoable }) => {
+    onSettled: () => {
+      // Other views (and this one, after an undo or a failure) catch up with the server.
       void queryClient.invalidateQueries({ queryKey: ["views"] });
-      // An undo brings threads back into other views: refetch the lists rather than guess their position.
-      if (!undoable) void queryClient.invalidateQueries({ queryKey: ["threads"] });
+      void queryClient.invalidateQueries({ queryKey: ["threads"] });
     },
   });
 

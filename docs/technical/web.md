@@ -40,20 +40,27 @@ A build with `NEXT_PUBLIC_DT_API=fake` uses `createFakeApi` (shared synthetic fi
 work without a backend; there `?fake=fail|slow|tenant` exercise error, loading and white-label states.
 
 ## Thread list (TASK-015)
-- `ThreadList.tsx`: `useInfiniteQuery` per `["threads", view, mailboxId | "all"]`, pages of 50 with `nextCursor`; an
-  IntersectionObserver sentinel (400 px ahead) and a "Naloži starejše" button load older pages. `?mailbox=<id>` filters
-  to one mailbox (sidebar links; "Vsi nabiralniki" clears it).
-- Contract types and pure helpers in `_lib/api/threads.ts` (`inverseAction`, `staysInView`, `applyAction`); the live
-  client calls `GET /threads` and `POST /threads/actions` with plain fetch (CSRF header, `ApiError`) until TASK-031 adds
-  them to the generated client.
-- `_lib/thread-actions.ts`: `useThreadAction(view)` cancels list fetches, snapshots every `["threads"]` cache, removes
-  or updates the threads in the current view's lists, sends the action, replaces rows with the server answer, and shows
-  a toast with "Razveljavi" (sends the inverse, then refetches lists). On failure every snapshot is restored and an
-  error toast shows. View counts are refetched after every action. `actionsFor(view, …)` picks the bulk actions.
-- `_lib/toast.ts` + `Toaster.tsx`: one toast at a time (`role=status`, polite), 8 s with undo, 5 s without.
-- Dates: `listDate` from `@dt-mail/core` (today → time, yesterday, day + month, full date).
-- `fixtures.ts` `ThreadStore`: 120 synthetic threads with the agreed filtering, paging and actions; backs the fake API
-  and the e2e mock, so both behave like the contract.
+- `ThreadList.tsx`: `useInfiniteQuery` per `["threads", view, mailboxId | "all"]`, pages of 50 with a keyset
+  `nextCursor`; an IntersectionObserver sentinel (400 px ahead) and a "Naloži starejše" button load older pages. A failed
+  page keeps the loaded rows and shows an inline retry (the sentinel stops until then); only a list that never loaded
+  shows the full error. `?mailbox=<id>` filters to one mailbox (sidebar links; "Vsi nabiralniki" clears it).
+- Row: one 40 px leading slot (unread block at rest; checkbox on hover, focus or while a selection exists; the whole
+  slot is the touch target), sender + message count, star/attachment marks and date on one line, subject, snippet.
+  Quick actions (move out of the view, read/unread) on hover or focus, desktop only. Checkboxes use `.dt-check`.
+- Contract types and pure rules in `_lib/api/threads.ts`: `inView` (one membership rule shared with the fake store),
+  `staysInView`, `applyAction`, `changes`, `undoAction` (moves go back to the view they came from: delete in Junk →
+  undo = `spam`). The live client calls `GET /threads` and `POST /threads/actions` with plain fetch (CSRF header, fetched
+  via `/me` when unknown; `Idempotency-Key`; non-JSON 2xx is an error) until TASK-031 adds them to the generated client.
+- `_lib/thread-actions.ts`: `useThreadAction(view)` updates the current view's lists and its unread count at once, sends
+  the action, replaces rows with the server answer, and shows a toast whose undo covers only the threads that changed.
+  After every action all thread lists and view counts are refetched; a failure refetches instead of restoring a snapshot
+  (a snapshot could undo a concurrent action) and shows an error toast. Keyboard focus moves to the next row (quick
+  action) or the list title (bulk action). `actionsFor`, `quickMove`, `unreadDelta` are unit-tested.
+- `_lib/toast.ts` + `Toaster.tsx`: one toast, bottom left of the content area (never over the sidebar); 8 s with undo,
+  5 s without, paused while hovered or focused; `z` runs the undo outside text fields.
+- Dates: `listDate` from `@dt-mail/core` (today → time, yesterday by calendar day, day + month, full date).
+- `fixtures.ts` `ThreadStore`: 120 synthetic threads with the agreed filtering, keyset paging and actions; backs the fake
+  API and the e2e mock (whose view counts follow the store).
 
 ## Theme
 - Tokens come from `@dt-mail/tokens`; `globals.css` maps them to Tailwind colours (`bg-paper`, `text-muted`, …),
@@ -81,7 +88,9 @@ the defaults.
   projects `desktop` (1440×900) and `mobile` (Pixel 7), against the **standalone** server on port 3100 (static
   assets copied as in the `Dockerfile`), the same server that ships, with the **live** client. `/api/v1` is answered
   in the browser by `e2e/mock-api.ts` (same fixtures as the fake), so no backend is needed. Every test fails on a
-  console or page error. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
+  console or page error. Threads (`threads.spec.ts`): order and unread marks, infinite scroll without duplicates,
+  bulk archive + undo with server state, optimistic counts, Junk undo target, `z` undo, read state, rollback on 500,
+  failed next page, select all, mailbox filter, quick action with focus, empty view. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
   header, an outside `next` ignored.
   Covers redirect, nav and counts, view switching, theme persistence, system theme, no theme flip during load,
   radio groups with arrow keys, tenant colours in both themes, language switch, error state with retry (both

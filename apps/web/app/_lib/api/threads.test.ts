@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ThreadStore } from "./fixtures";
-import { applyAction, inverseAction, staysInView, threadActions } from "./threads";
+import { applyAction, changes, inView, inverseAction, MOVES, staysInView, threadActions, undoAction, type Location } from "./threads";
+import { views } from "./types";
 
 describe("thread actions", () => {
   it("every action has an inverse that undoes it", () => {
@@ -13,6 +14,35 @@ describe("thread actions", () => {
     expect(staysInView("archive", "moveToInbox")).toBe(false);
     expect(staysInView("starred", "unstar")).toBe(false);
     expect(staysInView("trash", "untrash")).toBe(false);
+    expect(staysInView("drafts", "archive")).toBe(true);
+  });
+
+  it("the optimistic rule agrees with the store's view membership for every view and action", () => {
+    for (const location of ["inbox", "archive", "trash", "junk"] as Location[])
+      for (const view of views)
+        for (const action of threadActions) {
+          const before = { location, flagged: true, sent: true, draftCount: 1 };
+          if (!inView(view, before)) continue;
+          const after = { ...before, location: MOVES[action] ?? location, flagged: action === "unstar" ? false : before.flagged };
+          expect(inView(view, after), `${view} ${location} ${action}`).toBe(staysInView(view, action));
+        }
+  });
+
+  it("undo returns a thread to the view it came from", () => {
+    expect(undoAction("junk", "trash")).toBe("spam");
+    expect(undoAction("junk", "archive")).toBe("spam");
+    expect(undoAction("archive", "trash")).toBe("archive");
+    expect(undoAction("inbox", "archive")).toBe("moveToInbox");
+    expect(undoAction("trash", "untrash")).toBe("trash");
+    expect(undoAction("inbox", "markRead")).toBe("markUnread");
+    expect(undoAction("starred", "archive")).toBe("moveToInbox");
+  });
+
+  it("knows which threads an action changes", () => {
+    const t = { unreadCount: 0, flagged: true } as Parameters<typeof changes>[0];
+    expect(changes(t, "markRead")).toBe(false);
+    expect(changes(t, "markUnread")).toBe(true);
+    expect(changes(t, "star")).toBe(false);
   });
 
   it("applies flag changes locally", () => {
@@ -42,6 +72,12 @@ describe("ThreadStore", () => {
     const box = store.threads[0]!.mailboxId;
     expect(store.list({ view: "inbox", mailboxId: box, limit: 100 }).items.every((t) => t.mailboxId === box)).toBe(true);
     expect(store.list({ view: "inbox", unread: true }).items).toHaveLength(4);
+    // keyset: an archive between pages neither skips nor repeats a row
+    const p1 = store.list({ view: "inbox", limit: 10 });
+    store.act([p1.items[0]!.id], "archive");
+    const p2 = store.list({ view: "inbox", limit: 10, cursor: p1.nextCursor });
+    const all = store.list({ view: "inbox", limit: 200 }).items.map((t) => t.id);
+    expect(p2.items[0]!.id).toBe(all[all.indexOf(p1.items[9]!.id) + 1]);
     const id = store.list({ view: "inbox" }).items[0]!.id;
     store.act([id], "archive");
     expect(store.list({ view: "inbox", limit: 100 }).items.some((t) => t.id === id)).toBe(false);

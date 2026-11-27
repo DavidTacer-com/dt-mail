@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -61,11 +61,13 @@ function ListPane({ view, mailboxId }: { view: View; mailboxId: string | undefin
   const unread = counts.data?.find((c) => c.view === view)?.unreadCount ?? 0;
   const failed = counts.isError || mailboxes.isError;
   const mailbox = mailboxes.data?.find((m) => m.id === mailboxId);
+  const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
   return (
     <section aria-labelledby="list-title" className="flex min-h-0 flex-col bg-surface md:border-r md:border-line">
       <SearchField className="mx-4 mt-4 mb-2 hidden md:flex" />
+      <div className="relative">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 pt-4 pb-3 md:px-5 md:pt-2.5">
-        <h1 id="list-title" className="font-read text-[26px] font-semibold">{t(`view.${view}`)}</h1>
+        <h1 id="list-title" tabIndex={-1} className="font-read text-[26px] font-semibold outline-none">{t(`view.${view}`)}</h1>
         {!mailboxId && unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>}
         {mailboxId && (
           <span className="flex basis-full items-center gap-2 text-sm text-muted">
@@ -77,6 +79,9 @@ function ListPane({ view, mailboxId }: { view: View; mailboxId: string | undefin
           </span>
         )}
       </header>
+      {/* The bulk bar covers the header while a selection exists (portal from ThreadList); empty otherwise. */}
+      <div ref={setBarSlot} className="absolute inset-0 empty:hidden" />
+      </div>
       {failed && (
         <div role="alert" className="border-t border-line px-5 py-4">
           <p className="text-danger">{t("shell.loadError")}</p>
@@ -92,7 +97,7 @@ function ListPane({ view, mailboxId }: { view: View; mailboxId: string | undefin
           </button>
         </div>
       )}
-      <ThreadList key={`${view}-${mailboxId ?? "all"}`} view={view} mailboxId={mailboxId} />
+      <ThreadList key={`${view}-${mailboxId ?? "all"}`} view={view} mailboxId={mailboxId} barSlot={barSlot} />
     </section>
   );
 }
