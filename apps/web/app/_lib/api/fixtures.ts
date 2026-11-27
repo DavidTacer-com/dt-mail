@@ -1,5 +1,5 @@
 import { applyAction, inView, MOVES, type Location, type Page, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { Draft, DraftInput, Identity, Mailbox, MessageBody, MessageMeta, Me, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, Draft, DraftInput, Identity, Mailbox, MessageBody, MessageMeta, Me, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -103,6 +103,33 @@ export class ThreadStore {
       if (m) return m;
     }
     return null;
+  }
+  /** Undo snapshots (ADR-031): token → the threads as they were before the action; single use. */
+  readonly snapshots = new Map<string, StoredThread[]>();
+  private undoSeq = 0;
+  /** `POST /threads/actions` as the api answers it: the new state and an undo token when something changed. */
+  perform(threadIds: string[], action: ThreadAction, now = Date.now()): ActionResult {
+    const before = threadIds.map((id) => this.threads.find((t) => t.id === id)).filter((t): t is StoredThread => !!t).map((t) => ({ ...t }));
+    const items = this.act(threadIds, action);
+    const changed = before.filter((b) => {
+      const after = this.threads.find((t) => t.id === b.id)!;
+      return after.location !== b.location || after.unreadCount !== b.unreadCount || after.flagged !== b.flagged;
+    });
+    if (!changed.length) return { items, undo: null };
+    const token = `undo-${++this.undoSeq}`;
+    this.snapshots.set(token, changed);
+    return { items, undo: { token, expiresAt: new Date(now + 600_000).toISOString() } };
+  }
+  /** `action: "restore"`: puts back exactly what the token's action changed; unknown or used → not found. */
+  restore(token: string): ThreadSummary[] | "not_found" {
+    const snapshot = this.snapshots.get(token);
+    if (!snapshot) return "not_found";
+    this.snapshots.delete(token);
+    return snapshot.map((b) => {
+      const t = this.threads.find((x) => x.id === b.id)!;
+      Object.assign(t, b);
+      return strip(t);
+    });
   }
   act(threadIds: string[], action: ThreadAction): ThreadSummary[] {
     const found = threadIds.map((id) => this.threads.find((t) => t.id === id));

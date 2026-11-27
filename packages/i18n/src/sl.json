@@ -170,5 +170,7 @@
   "compose.conflictFailed": "Novejše različice ni bilo mogoče naložiti. Poskusite znova.",
   "compose.mode.reply": "Odgovor",
   "compose.mode.forward": "Posredovanje",
-  "compose.mode.draft": "Osnutek"
+  "compose.mode.draft": "Osnutek",
+  "toast.undone": "Razveljavljeno.",
+  "toast.undoExpired": "Razveljavitev ni več mogoča."
 }

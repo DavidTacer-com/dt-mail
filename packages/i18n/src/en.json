@@ -170,5 +170,7 @@
   "compose.conflictFailed": "The newer version could not be loaded. Try again.",
   "compose.mode.reply": "Reply",
   "compose.mode.forward": "Forward",
-  "compose.mode.draft": "Draft"
+  "compose.mode.draft": "Draft",
+  "toast.undone": "Undone.",
+  "toast.undoExpired": "This can no longer be undone."
 }

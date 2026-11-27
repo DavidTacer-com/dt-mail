@@ -49,17 +49,22 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - Contract types and pure rules in `_lib/api/threads.ts`: `inView` (one membership rule shared with the fake store),
   `staysInView`, `applyAction`, `changes`, `undoAction` (moves go back to the view they came from: delete in Junk →
   undo = `spam`). `GET /threads` goes through the generated client (`ThreadSummaryDto`, TASK-031-1; null subjects show
-  "(brez zadeve)"). `POST /threads/actions` is not built yet: the live client calls the agreed path with plain fetch
-  (CSRF header, fetched via `/me` when unknown; `Idempotency-Key`; non-JSON 2xx is an error).
+  "(brez zadeve)"). `POST /threads/actions` (TASK-013-1, ADR-031) answers `{ items, undo: { token, expiresAt } | null }`;
+  the live client sends it with plain fetch (CSRF header, fetched via `/me` when unknown; `Idempotency-Key`; non-JSON
+  2xx is an error) and `restoreThreads(token)` sends `{ action: "restore", undoToken }`.
 - `_lib/thread-actions.ts`: `useThreadAction(view)` updates the current view's lists and its unread count at once, sends
-  the action, replaces rows with the server answer, and shows a toast whose undo covers only the threads that changed.
+  the action, replaces rows with the server answer, and shows a toast with undo (TASK-015b): the server's token restores
+  exactly what that action changed (once, 10 min; 404 → "Razveljavitev ni več mogoča."; success → "Razveljavljeno.").
+  Without a token a move falls back to the inverse move of the threads that changed (`undoAction`; moves have no token
+  until TASK-013-2), a flag action changed nothing and offers no undo.
   After every action all thread lists and view counts are refetched; a failure refetches instead of restoring a snapshot
   (a snapshot could undo a concurrent action) and shows an error toast. Keyboard focus moves to the next row (quick
   action) or the list title (bulk action). `actionsFor`, `quickMove`, `unreadDelta` are unit-tested.
 - `_lib/toast.ts` + `Toaster.tsx`: one toast, bottom left of the content area (never over the sidebar); 8 s with undo,
   5 s without, paused while hovered or focused; `z` runs the undo outside text fields.
 - Dates: `listDate` from `@dt-mail/core` (today → time, yesterday by calendar day, day + month, full date).
-- `fixtures.ts` `ThreadStore`: 120 synthetic threads with the agreed filtering, keyset paging and actions; backs the fake
+- `fixtures.ts` `ThreadStore`: 120 synthetic threads with the agreed filtering, keyset paging, actions and undo tokens
+  (`perform`, `restore`); backs the fake
   API and the e2e mock (whose view counts follow the store).
 
 ## Thread view (TASK-016)

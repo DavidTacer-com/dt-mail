@@ -17,7 +17,15 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
   const { delay = 0, fail = false, now = Date.now, tenantTokens } = options;
   const respond = <T>(value: () => T) =>
     new Promise<T>((resolve, reject) =>
-      setTimeout(() => (fail ? reject(new Error("fake api failure")) : resolve(structuredClone(value()))), delay),
+      setTimeout(() => {
+        if (fail) return reject(new Error("fake api failure"));
+        // An error thrown by `value` (404, 409, …) rejects the call instead of escaping the timer.
+        try {
+          resolve(structuredClone(value()));
+        } catch (error) {
+          reject(error);
+        }
+      }, delay),
     );
   const store = new ThreadStore(now());
   const drafts = new DraftStore(now, fixtureMe.mailboxes[0]!.id);
@@ -49,11 +57,12 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     threadAction: (ids, action) =>
       respond(() => {
         try {
-          return store.act(ids, action);
+          return store.perform(ids, action, now());
         } catch {
           throw new ApiError(404, "not_found");
         }
       }),
+    restoreThreads: (token) => respond(() => check(store.restore(token))),
     identities: () => respond(() => fixtureIdentities(now())),
     draft: (id) => respond(() => check(drafts.get(id))),
     createDraft: (input) => respond(() => drafts.create(input)),

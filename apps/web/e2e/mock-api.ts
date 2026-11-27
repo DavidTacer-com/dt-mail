@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { DraftStore, fixtureBody, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
 import type { DraftInput } from "../app/_lib/api/types";
-import type { ThreadAction } from "../app/_lib/api/threads";
+import { MOVES, type ThreadAction } from "../app/_lib/api/threads";
 
 export interface MockOptions {
   /** Start signed in (default true). */
@@ -17,6 +17,8 @@ export interface MockOptions {
   signOutFails?: boolean;
   /** Thread actions answer 500 (to test rollback). */
   actionsFail?: boolean;
+  /** Moves answer `undo: null` (the api before TASK-013-2). */
+  noMoveUndo?: boolean;
   /** Every thread list answers empty. */
   noThreads?: boolean;
   /** Pages after the first answer 503. */
@@ -45,7 +47,7 @@ export interface MockState {
   /** Paths of GET /img/<token> (proxied images actually loaded). */
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
-  actions: { threadIds: string[]; action: ThreadAction; csrf: string | null }[];
+  actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; csrf: string | null }[];
   drafts: DraftStore;
   /** Every draft write: method, id (PUT/DELETE), body, CSRF header. */
   draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null; key: string | null }[];
@@ -141,11 +143,18 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return route.fulfill({ json: body });
     }
     if (path === "/api/v1/threads/actions" && req.method() === "POST") {
-      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction };
+      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string };
       state.actions.push({ ...body, csrf: req.headers()["x-csrf-token"] ?? null });
       if (options.actionsFail) return error(route, 500, "internal");
+      if (body.action === "restore") {
+        const items = state.threads.restore(body.undoToken ?? "");
+        return items === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: { items, undo: null } });
+      }
       try {
-        return route.fulfill({ json: { items: state.threads.act(body.threadIds, body.action) } });
+        const result = state.threads.perform(body.threadIds, body.action);
+        // Before TASK-013-2 the api has no undo for moves: the client falls back to the inverse move.
+        if (options.noMoveUndo && MOVES[body.action]) result.undo = null;
+        return route.fulfill({ json: result });
       } catch {
         return error(route, 404, "not_found");
       }

@@ -1,6 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import type { ThreadSummary } from "./threads";
-import { ApiError, type Draft, type MailApi, type Upload } from "./types";
+import { ApiError, type ActionResult, type Draft, type MailApi, type Upload } from "./types";
 
 /**
  * MailApi over the generated client. Same origin as the web app (Caddy routes /api/* in prod; `next dev` rewrites
@@ -92,7 +91,11 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       return unwrap(client.GET("/api/v1/messages/{id}/body", { params: { path: { id }, query: { images } } }));
     },
     async threadAction(threadIds, action) {
-      return (await send<{ items: ThreadSummary[] }>("POST", "/api/v1/threads/actions", { threadIds, action })).items;
+      const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action });
+      return { items: r.items, undo: r.undo ?? null };
+    },
+    async restoreThreads(undoToken) {
+      return (await send<ActionResult>("POST", "/api/v1/threads/actions", { action: "restore", undoToken })).items;
     },
     async identities() {
       return (await unwrap(client.GET("/api/v1/identities"))).items;

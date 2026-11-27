@@ -91,4 +91,18 @@ describe("ThreadStore", () => {
     expect(() => store.act([store.threads[0]!.id, "nope"], "archive")).toThrow("not_found");
     expect(store.threads[0]!.location).toBe("inbox");
   });
+
+  it("undo tokens: only what changed, once; nothing changed → no token (ADR-031 contract)", () => {
+    const store = new ThreadStore(now);
+    const [a, b] = store.list({ view: "inbox", unread: true }).items;
+    const read = store.list({ view: "inbox", limit: 100 }).items.find((t) => t.unreadCount === 0)!;
+    const r = store.perform([a!.id, read.id], "markRead");
+    expect(r.undo?.token).toBeTruthy();
+    expect(store.perform([read.id], "markRead").undo).toBeNull();
+    store.perform([b!.id], "markRead"); // a later, separate action stays
+    expect(store.restore(r.undo!.token)).toHaveLength(1);
+    expect(store.threads.find((t) => t.id === a!.id)!.unreadCount).toBeGreaterThan(0);
+    expect(store.threads.find((t) => t.id === b!.id)!.unreadCount).toBe(0);
+    expect(store.restore(r.undo!.token)).toBe("not_found");
+  });
 });
