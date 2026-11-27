@@ -6,6 +6,10 @@ import { MigrationError, migrateDown, migrateToLatest, migrationStatus } from ".
 import { migrations } from "./migrations/index.js";
 import { DEFAULT_TENANT_ID, expectedColumns } from "./schema.js";
 
+// Derived from the registry, so a new migration (any stream, ADR-023) does not need edits here.
+const ALL = Object.keys(migrations);
+const up = (names: string[]) => names.map((name) => ({ name, direction: "Up", status: "Success" }));
+
 const KYSELY_TABLES = { kysely_migration: ["name", "timestamp"], kysely_migration_lock: ["id", "is_locked"] };
 
 let t: TestDatabase;
@@ -18,9 +22,7 @@ afterEach(async () => {
 
 describe("migrations on a clean database", () => {
   it("latest creates exactly the expected schema and the default tenant", async () => {
-    expect(await migrateToLatest(t.db)).toEqual(
-      ["0001_baseline", "0002_idempotency_keys", "0003_changes"].map((name) => ({ name, direction: "Up", status: "Success" })),
-    );
+    expect(await migrateToLatest(t.db)).toEqual(up(ALL));
     expect(await columnsOf(t.db)).toEqual({ ...expectedColumns, ...KYSELY_TABLES });
     const tenants = await t.db.selectFrom("tenants").selectAll().execute();
     expect(tenants).toHaveLength(1);
@@ -37,11 +39,11 @@ describe("migrations on a clean database", () => {
   it("down removes every application table; latest again rebuilds the same schema", async () => {
     await migrateToLatest(t.db);
     const first = await columnsOf(t.db);
-    for (const name of ["0003_changes", "0002_idempotency_keys", "0001_baseline"]) {
+    for (const name of [...ALL].reverse()) {
       expect(await migrateDown(t.db)).toEqual([{ name, direction: "Down", status: "Success" }]);
     }
     expect(await columnsOf(t.db)).toEqual(KYSELY_TABLES);
-    expect((await migrationStatus(t.db)).map((m) => m.executedAt)).toEqual([null, null, null]);
+    expect((await migrationStatus(t.db)).map((m) => m.executedAt)).toEqual(ALL.map(() => null));
     await migrateToLatest(t.db);
     expect(await columnsOf(t.db)).toEqual(first);
   });
@@ -50,27 +52,25 @@ describe("migrations on a clean database", () => {
     const other = (await import("./client.js")).createDb({ env: t.env, max: 1 });
     try {
       const runs = await Promise.all([migrateToLatest(t.db), migrateToLatest(other)]);
-      expect(runs.flat().map((r) => r.name)).toEqual(Object.keys(migrations));
+      expect(runs.flat().map((r) => r.name)).toEqual(ALL);
       const recorded = await sql<{ name: string }>`select name from kysely_migration order by name`.execute(t.db);
-      expect(recorded.rows).toEqual(Object.keys(migrations).map((name) => ({ name })));
+      expect(recorded.rows).toEqual(ALL.map((name) => ({ name })));
     } finally {
       await other.destroy();
     }
   });
 
   it("an older release on a newer schema runs nothing (rollback)", async () => {
-    const newer = { ...migrations, "0099_newer": { async up(db: Kysely<unknown>) { await sql`create table newer (id int)`.execute(db); } } };
+    const newer = { ...migrations, "9998_newer": { async up(db: Kysely<unknown>) { await sql`create table newer (id int)`.execute(db); } } };
     await migrateToLatest(t.db, newer);
     expect(await migrateToLatest(t.db)).toEqual([]);
     expect(Object.keys(await columnsOf(t.db))).toContain("newer");
   });
 
   it("unknown applied migrations with known ones pending is an error", async () => {
-    await migrateToLatest(t.db, { "0001_baseline": migrations["0001_baseline"]!, "0098_other": { async up() {} } });
-    const pending = { ...migrations, "0097_never_applied": { async up() {} } };
-    await expect(migrateToLatest(t.db, pending)).rejects.toThrow(
-      /unknown to this code \(0098_other\) and pending ones \(0002_idempotency_keys, 0003_changes, 0097_never_applied\)/,
-    );
+    await migrateToLatest(t.db, { ...migrations, "9002_other": { async up() {} } });
+    const pending = { ...migrations, "9001_never_applied": { async up() {} } };
+    await expect(migrateToLatest(t.db, pending)).rejects.toThrow(/unknown to this code \(9002_other\) and pending ones \(9001_never_applied\)/);
   });
 
   it("a failing migration is rolled back completely", async () => {
@@ -81,15 +81,15 @@ describe("migrations on a clean database", () => {
         await sql`select 1 / 0`.execute(db);
       },
     };
-    const list = { ...migrations, "0099_broken": broken };
+    const list = { ...migrations, "9999_broken": broken };
     const error = await migrateToLatest(t.db, list).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(MigrationError);
-    expect((error as MigrationError).message).toMatch(/0099_broken failed: division by zero/);
+    expect((error as MigrationError).message).toMatch(/9999_broken failed: division by zero/);
     expect((error as MigrationError).results.map((r) => r.status)).not.toContain("Success");
     expect(Object.keys(await columnsOf(t.db))).not.toContain("half_done");
     expect((await migrationStatus(t.db, list)).map((m) => [m.name, m.executedAt !== null])).toEqual([
-      ...Object.keys(migrations).map((name) => [name, true]),
-      ["0099_broken", false],
+      ...ALL.map((name) => [name, true]),
+      ["9999_broken", false],
     ]);
   });
 });

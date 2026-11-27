@@ -8,7 +8,7 @@ Status: **Built** (TASK-001, health endpoints TASK-003a). Nothing is deployed ye
 |---|---|---|
 | `apps/web` | `@dt-mail/web` | Next.js (App Router) + Tailwind 4. Presentation only; no server actions; one route handler, `/healthz` (ADR-017, `deployment.md`) |
 | `apps/api` | `@dt-mail/api` | NestJS. Global prefix `api/v1`, port from `PORT` (default 3001). Routes: `GET /api/v1/health`, `GET /api/v1/openapi.json`; conventions in `api.md` |
-| `apps/worker` | `@dt-mail/worker` | Node process; logs JSON lines, health server on `DT_WORKER_HEALTH_PORT` (3002), stops on SIGTERM/SIGINT. Sync and queues come later |
+| `apps/worker` | `@dt-mail/worker` | Node process; logs JSON lines, health server on `DT_WORKER_HEALTH_PORT` (3002), stops on SIGTERM/SIGINT. Sync engine modules (`sync-engine.md`, folder discovery since TASK-008), not yet scheduled |
 | `packages/core` | `@dt-mail/core` | Platform-neutral logic (no DOM, Node, React or framework APIs) |
 | `packages/i18n` | `@dt-mail/i18n` | `sl.json`, `en.json`, typed `t(locale, key)`; default locale `sl` |
 | `packages/tokens` | `@dt-mail/tokens` | Design tokens as data; `cssVariables(theme)` gives `--dt-color-*` |

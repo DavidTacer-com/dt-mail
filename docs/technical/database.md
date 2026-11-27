@@ -13,7 +13,7 @@ Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46
 | `src/migrations/index.ts` | Static registry of all migrations (no file-system scanning) |
 | `src/migrate.ts` | `migrateToLatest`, `migrateDown` (one step), `migrationStatus`; `MigrationError` |
 | `src/cli.ts`, `src/cli-args.ts` | CLI `dt-db latest \| down \| status` |
-| `src/db.test-util.ts` | Test-only helpers (throwaway database per test file); not built into `dist` |
+| `src/db.test-util.ts` | Test-only helpers (throwaway database per test file); not built into `dist`. Other workspaces import it as `@dt-mail/db/test-util` (source condition only, so tests only) |
 
 Table types are written by hand. The integration test compares `expectedColumns` with `information_schema`, so a
 migration that adds or drops a column without updating `schema.ts` fails `pnpm test:int`.
@@ -86,11 +86,22 @@ transactions short; record several users in ascending user id order (no deadlock
 Escape trap: inside the `sql` template a backslash escape such as `\.` is lost (the template string is "cooked").
 Write regex classes as `[.]`, never `\.` (found in review; covered by the audit action test).
 
+## Tables (`0004_folders`, TASK-008)
+| Table | Columns | Rules |
+|---|---|---|
+| `folders` | `id`, `tenant_id`, `mailbox_id`, `path`, `name`, `parent_path`, `delimiter`, `special_use`, `special_use_source`, `subscribed`, `selectable`, `uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`, `missing_since`, `created_at`, `updated_at` | unique (`mailbox_id`, `path`); one folder per `special_use` per mailbox (partial unique index); `special_use` in inbox/drafts/sent/trash/junk/archive/all/flagged with `special_use_source` server/name, both or neither; no role when not `selectable` or `missing_since` set (missing folders are kept for a grace period, readers skip them); `delimiter` one character or null; `uidvalidity` > 0; bigint columns come back as strings; unique (`tenant_id`, `id`) |
+
+`folders.mailbox_id` has **no foreign key yet**: `mailboxes` is stream A's table (ADR-023). The migration that
+creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailboxes (tenant_id, id) on delete cascade`
+(column comment says the same). Writer: the sync engine (`docs/technical/sync-engine.md`).
+
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
 
 ## Tests
 - Unit (`pnpm test`): `createDb` config errors, registry names unique and sorted, CLI argument parsing.
+- Migration tests read the migration names from the registry (`Object.keys(migrations)`), so a new migration needs
+  no edits there; synthetic test migrations use `9xxx_` names.
 - Integration (`pnpm test:int`): each file creates database `dtmail_t_<random>` on the local Postgres and drops it
   afterwards. Schema equals `expectedColumns`; idempotent `latest`; `down` leaves no application table and `latest`
   rebuilds the same schema; every constraint by its SQLSTATE; cascade and set-null on user delete; concurrent runs;
