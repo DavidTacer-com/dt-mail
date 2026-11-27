@@ -54,6 +54,19 @@ describe("migrations on a clean database", () => {
     }
   });
 
+  it("an older release on a newer schema runs nothing (rollback)", async () => {
+    const newer = { ...migrations, "0002_newer": { async up(db: Kysely<unknown>) { await sql`create table newer (id int)`.execute(db); } } };
+    await migrateToLatest(t.db, newer);
+    expect(await migrateToLatest(t.db)).toEqual([]);
+    expect(Object.keys(await columnsOf(t.db))).toContain("newer");
+  });
+
+  it("unknown applied migrations with known ones pending is an error", async () => {
+    await migrateToLatest(t.db, { "0001_baseline": migrations["0001_baseline"]!, "0003_other": { async up() {} } });
+    const pending = { ...migrations, "0002_never_applied": { async up() {} } };
+    await expect(migrateToLatest(t.db, pending)).rejects.toThrow(/unknown to this code \(0003_other\) and pending ones \(0002_never_applied\)/);
+  });
+
   it("a failing migration is rolled back completely", async () => {
     await migrateToLatest(t.db);
     const broken: Migration = {
@@ -66,6 +79,7 @@ describe("migrations on a clean database", () => {
     const error = await migrateToLatest(t.db, list).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(MigrationError);
     expect((error as MigrationError).message).toMatch(/0002_broken failed: division by zero/);
+    expect((error as MigrationError).results.map((r) => r.status)).not.toContain("Success");
     expect(Object.keys(await columnsOf(t.db))).not.toContain("half_done");
     expect((await migrationStatus(t.db, list)).map((m) => [m.name, m.executedAt !== null])).toEqual([
       ["0001_baseline", true],

@@ -41,9 +41,12 @@ The root scripts default to the local Postgres of `docker-compose.yml` (`127.0.0
    manual backup (`docs/SERVER.md` §B.5) before the release.
 4. Never edit a merged migration. A wrong one is fixed by a new forward migration; `down` is for local and CI only
    (`dt-db down` refuses with `NODE_ENV=production`).
+5. Rollback to an older release: when the database has migrations the code does not know and every migration the
+   code knows is applied, `latest` does nothing (expand-only keeps old code working). Unknown applied migrations
+   while known ones are still pending is an error.
 
-Kysely runs all pending migrations of one call in one transaction (PostgreSQL has transactional DDL) and holds the
-row lock in `kysely_migration_lock`, so two concurrent runs apply each migration once. A failing migration rolls back
+Kysely runs all pending migrations of one call in one transaction (PostgreSQL has transactional DDL) and holds a
+session advisory lock (`pg_advisory_lock`), so two concurrent runs apply each migration once. A failing migration rolls back
 completely (tested). Bookkeeping tables: `kysely_migration`, `kysely_migration_lock`.
 
 ## Conventions
@@ -60,6 +63,9 @@ passwords (DEVELOPMENT-RULES §17).
 | `sessions` | `id`, `tenant_id`, `user_id`, `token_hash`, `user_agent`, `created_at`, `last_seen_at`, `expires_at`, `revoked_at` | FK (`tenant_id`, `user_id`) → users, cascade; `token_hash` = SHA-256 of the token, exactly 32 bytes, unique; `user_agent` ≤ 512; `expires_at > created_at` |
 | `audit_log` | `id` (bigint), `tenant_id`, `user_id`, `action`, `target`, `at` | `action` dotted (`session.created`); `target` an entity reference (`user:<uuid>`), ≤ 200; deleting a user keeps its entries with `user_id` null |
 
+Escape trap: inside the `sql` template a backslash escape such as `\.` is lost (the template string is "cooked").
+Write regex classes as `[.]`, never `\.` (found in review; covered by the audit action test).
+
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
 
@@ -68,7 +74,8 @@ Default tenant (inserted by the migration): id `00000000-0000-4000-8000-00000000
 - Integration (`pnpm test:int`): each file creates database `dtmail_t_<random>` on the local Postgres and drops it
   afterwards. Schema equals `expectedColumns`; idempotent `latest`; `down` leaves no application table and `latest`
   rebuilds the same schema; every constraint by its SQLSTATE; cascade and set-null on user delete; concurrent runs;
-  atomic failure; CLI (missing `PGHOST`, password never printed, `down` refused in production).
+  atomic failure; rollback onto a newer schema; CLI (missing `PGHOST`, wrong password and refused connection print
+  neither the password nor host and port, `down` refused in production).
 
 ## Production
 Migrations run on every deploy before any container is replaced (`deployment.md` §Migrations on deploy).

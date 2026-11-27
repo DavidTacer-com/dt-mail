@@ -51,7 +51,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       id bigint generated always as identity primary key,
       tenant_id uuid not null references tenants (id) on delete restrict,
       user_id uuid,
-      action text not null check (action ~ '^[a-z]+(\.[a-z_]+)+$'),
+      action text not null check (action ~ '^[a-z]+([.][a-z_]+)+$'),
       target text check (length(target) <= 200),
       at timestamptz not null default now(),
       foreign key (tenant_id, user_id) references users (tenant_id, id) on delete set null (user_id)

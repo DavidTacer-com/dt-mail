@@ -33,12 +33,14 @@ describe("dt-db CLI", () => {
     expect(r.out).toBe("dt-db: database connection not configured: set PGHOST\n");
   });
 
-  it("never prints the password", () => {
+  it("never prints the password or connection settings", () => {
     const secret = "Marker-7f3c-not-a-real-password";
-    const r = run(["latest"], { ...t.env, PGPORT: "1", PGPASSWORD: secret });
-    expect(r.code).toBe(1);
-    expect(r.out).toMatch(/^dt-db: /m);
-    expect(r.out).not.toContain(secret);
+    const wrongPassword = run(["latest"], { ...t.env, PGPASSWORD: secret });
+    expect(wrongPassword.code).toBe(1);
+    expect(wrongPassword.out).toMatch(/^dt-db: .*password authentication failed/m);
+    expect(wrongPassword.out).not.toContain(secret);
+    const refused = run(["latest"], { ...t.env, PGHOST: "localhost", PGPORT: "1", PGPASSWORD: secret });
+    expect(refused).toEqual({ code: 1, out: "dt-db: database connection failed (ECONNREFUSED)\n" });
   });
 
   it("applies, reports and refuses down in production", async () => {

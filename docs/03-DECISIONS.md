@@ -304,7 +304,7 @@ Context: ADR-020 relied on `depends_on: migrate: service_completed_successfully`
 the running version serving when a migration fails. The local prod-compose run of TASK-004 showed otherwise: `up`
 stopped and replaced api, web and worker first; with the failed `migrate` they stayed "Created" and nothing served.
 Decision:
-- `infra/prod/deploy-hook` runs `docker compose run --rm -T migrate` after pulling and before `up`, when the compose
+- `infra/prod/deploy-hook` runs `docker compose run --rm --no-deps -T migrate` after pulling and before `up`, when the compose
   file of the deployed SHA has a `migrate` service. A failure writes `FAILED_SHA` and exits before anything is
   replaced. Compose files without the service (rollback to a SHA before TASK-004) skip the step.
 - The `migrate` service and the `depends_on` conditions stay in `compose.yml` as a second guard: inside `up` the

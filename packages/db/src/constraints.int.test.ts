@@ -103,6 +103,10 @@ describe("deleting a user", () => {
     ]);
   });
   it("rejects an audit action outside the dotted pattern", async () => {
-    expect(await pgCode(t.db.insertInto("audit_log").values({ tenant_id: DEFAULT_TENANT_ID, action: "Login" }).execute())).toBe("23514");
+    const ins = (action: string) => t.db.insertInto("audit_log").values({ tenant_id: DEFAULT_TENANT_ID, action }).execute();
+    expect(await pgCode(ins("Login"))).toBe("23514");
+    expect(await pgCode(ins("session-created"))).toBe("23514");
+    expect(await pgCode(ins("session"))).toBe("23514");
+    await ins("session.created");
   });
 });

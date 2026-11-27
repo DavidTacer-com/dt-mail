@@ -95,7 +95,7 @@ docker create $R/dt-mail-api:$SHA
 docker cp cid123:/app/deploy/compose.yml $dir/compose.yml.new
 docker rm cid123
 docker compose -p dt-mail -f $dir/compose.yml config --services
-docker compose -p dt-mail -f $dir/compose.yml run --rm -T migrate
+docker compose -p dt-mail -f $dir/compose.yml run --rm --no-deps -T migrate
 docker compose -p dt-mail -f $dir/compose.yml up -d --wait --wait-timeout 300 --remove-orphans
 docker compose -p dt-mail -f $dir/compose.yml exec -T worker wget -qO- http://127.0.0.1:3002/healthz
 docker image ls --filter reference=$R/dt-mail-* --format {{.Repository}}:{{.Tag}}

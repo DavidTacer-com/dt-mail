@@ -85,7 +85,8 @@ services (`docker-compose.yml`, TASK-002) are also compose project `dt-mail` wit
 
 ```bash
 export DT_IMAGE_REGISTRY=local DT_IMAGE_TAG=$(git rev-parse HEAD) DT_PG_PASSWORD=local-only
-docker compose -p dt-mail-prodtest -f infra/prod/compose.yml run --rm -T migrate   # as the deploy hook does
+docker compose -p dt-mail-prodtest -f infra/prod/compose.yml up -d --wait postgres
+docker compose -p dt-mail-prodtest -f infra/prod/compose.yml run --rm --no-deps -T migrate   # as the deploy hook does
 docker compose -p dt-mail-prodtest -f infra/prod/compose.yml up -d --wait
 infra/deploy/smoke.sh http://127.0.0.1:3200 $DT_IMAGE_TAG http://127.0.0.1:3201
 docker compose -p dt-mail-prodtest -f infra/prod/compose.yml down -v
@@ -94,8 +95,9 @@ docker compose -p dt-mail-prodtest -f infra/prod/compose.yml down -v
 ## Migrations on deploy (TASK-004, ADR-020, ADR-021)
 
 `migrate` runs `node node_modules/@dt-mail/db/dist/cli.js latest` from the api image of the deployed SHA with
-`PGHOST=postgres`, `PGUSER`/`PGDATABASE` `dtmail`, `PGPASSWORD=${DT_PG_PASSWORD}`. The deploy hook runs it on its own
-(`run --rm`) **before** `up`, because `up` stops the old app containers before it evaluates `depends_on`: a migration
+`PGHOST=postgres`, `PGUSER`/`PGDATABASE` `dtmail`, `PGPASSWORD=${DT_PG_PASSWORD}` and
+`PGOPTIONS=-c lock_timeout=30s -c statement_timeout=300s` (a migration stuck on a lock fails instead of hanging the
+deploy). The deploy hook runs it on its own (`run --rm --no-deps`, postgres is not touched) **before** `up`, because `up` stops the old app containers before it evaluates `depends_on`: a migration
 failing inside `up` left api, web and worker only "Created" and nothing serving (measured locally, TASK-004 feedback).
 
 | Case | Result |
@@ -103,6 +105,8 @@ failing inside `up` left api, web and worker only "Created" and nothing serving 
 | Pending migrations succeed | applied in one transaction → `up` (its own `migrate` run prints `nothing to do`) → health → smoke |
 | A migration fails | `FAILED_SHA` written, hook exits 1 before `up`; nothing replaced, the running version keeps serving; the failed migration is rolled back completely |
 | Rollback to a SHA before TASK-004 | no `migrate` service: step skipped; `--remove-orphans` removes the old `migrate` container; old code ignores the new tables |
+| postgres not running (e.g. after "Stop dt-mail only") | `run --no-deps` cannot connect → hook fails before `up`; start postgres first: `DT_IMAGE_TAG=$(cat DEPLOYED_SHA) docker compose -p dt-mail up -d --wait postgres`, then deploy again |
+| Rollback to an older SHA after a newer migration | its `migrate` sees applied migrations it does not know, all its own applied → `nothing to do` (`database.md` §Writing a migration) |
 
 Migrations must stay backward compatible with the previous release (`database.md` §Writing a migration).
 
@@ -139,7 +143,7 @@ cancelled), 10 min timeout:
 - `docker compose -p dt-mail up -d --wait --remove-orphans` → the worker's `/healthz` must report the SHA →
   writes `DEPLOYED_SHA` and `PREVIOUS_SHA`.
 - Removes `dt-mail-*` images other than the deployed and previous SHA, by name. No prune, no other project.
-- Migrations (TASK-004): when the compose file has a `migrate` service, `docker compose run --rm -T migrate` runs
+- Migrations (TASK-004): when the compose file has a `migrate` service, `docker compose run --rm --no-deps -T migrate` runs
   before `up` (see below). A compose file without it (rollback to a SHA before TASK-004) skips the step.
 - Tested by `infra/prod/deploy-hook.test.sh` (stub `docker`/`hostname`, 24 cases) in CI `verify` (`pnpm test:sh`).
 

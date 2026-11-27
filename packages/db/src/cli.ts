@@ -29,8 +29,17 @@ async function main(): Promise<void> {
   }
 }
 
+/** Message only: a stack or the error object could carry connection details. */
+export function describeError(error: unknown): string {
+  const cause = error instanceof Error && error.cause !== undefined ? error.cause : error;
+  const first = cause instanceof AggregateError ? (cause.errors[0] as unknown) : cause;
+  const code = (first as { code?: unknown } | null)?.code;
+  // Node socket errors (ECONNREFUSED, ENOTFOUND, …) name host and port in their message: print the code only.
+  if (typeof code === "string" && /^E[A-Z]+$/.test(code)) return `database connection failed (${code})`;
+  return error instanceof Error ? error.message || error.name : String(error);
+}
+
 main().catch((error: unknown) => {
-  // Message only: a stack or the error object could carry connection details.
-  console.error(`dt-db: ${error instanceof Error ? error.message : String(error)}`);
+  console.error(`dt-db: ${describeError(error)}`);
   process.exitCode = 1;
 });

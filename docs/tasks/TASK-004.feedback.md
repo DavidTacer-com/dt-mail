@@ -5,8 +5,7 @@ Status: PARTIAL — built and proven locally; Live only after the Owner reinstal
 ## Models used (part — tier — subagent yes/no)
 - Spec, ADR-020/021, implementation, tests, docs — high — no (one lead context; the task was small enough that
   splitting it would have cost more review than it saved).
-- Final review — to be done in a fresh context before merge (DEVELOPMENT-RULES §15.1), recorded below as a review
-  round.
+- Final review — high — yes (fresh-context subagent, read the code, ran all suites); findings in "Review round 1".
 
 ## Pipeline (CI duration, deploy duration, runs triggered)
 - Before (TASK-003a): PR CI ≈ 2 min 35 s. After: recorded from this PR's run in the PR and in HANDOFF.
@@ -120,8 +119,9 @@ E  new again                           → exit=0 "dt-db: nothing to do", all he
 
 ## NOT RUN (item — reason)
 - Migration on prod — needs the release (`dev → main`, Owner) and, for the safe failure path, the hook reinstall.
-- Server Compose version check — Owner action (HANDOFF); `run --rm -T` and `service_completed_successfully` exist
-  since Compose v2, so an old v2 is fine.
+- Server Compose version check — Owner action (HANDOFF). `up --wait` next to an exited one-shot service was proven
+  only on Compose v5.7.1; some older v2 releases may report it as a `--wait` failure (hook would then write
+  `FAILED_SHA` although the new containers are up). Check the version before the release.
 - Rollback and restore drills on the server (TASK-003 open items) — still open.
 
 ## Docs updated
@@ -134,6 +134,24 @@ E  new again                           → exit=0 "dt-db: nothing to do", all he
 - The api and worker still have no database connection; TASK-004b adds the first database-backed endpoint and the DB
   health check.
 - `audit_log` is append-only by convention, not by trigger (a trigger would also block the `set null` on user delete).
+
+## Review round 1 (fresh-context high-tier review, 8 findings)
+| # | Finding | Action |
+|---|---|---|
+| 1 | bug: `\.` in the `sql` template became `.`, so `audit_log.action` accepted `session-created` (verified in Postgres) | fixed: `[.]`; test asserts `session-created` and `session` → `23514`. Break: back to `\.` → `× rejects an audit action outside the dotted pattern`, `Tests 1 failed \| 25 passed (26)`; restored → 26 passed |
+| 2 | risk: rollback to an older release after a newer migration → Kysely "corrupted migrations … is missing" → rollback blocked | fixed: `migrateToLatest` returns `[]` when all known migrations are applied and the rest are unknown; error when known ones are still pending. Two int tests. Break: guard disabled → both fail with `corrupted migrations: previously executed migration 0002_newer is missing`; restored → 26 passed |
+| 3 | risk: no timeout; a migration waiting on a lock hangs the deploy | fixed: `PGOPTIONS=-c lock_timeout=30s -c statement_timeout=300s` on `migrate` |
+| 4 | risk: `up --wait` with an exited one-shot service proven only on Compose v5.7.1 | Owner check of the server's Compose version before the release (HANDOFF action 4); NOT RUN updated |
+| 5 | nit: `run` could recreate postgres | fixed: `run --rm --no-deps`; postgres-not-running case documented (`deployment.md`) |
+| 6 | nit: `MigrationError.results` showed rolled-back migrations as `Success` | fixed: mapped to `NotExecuted`; asserted in the atomic-failure test |
+| 7 | nit: socket errors printed host and port; AggregateError printed an empty message; password test did not exercise auth | fixed: `describeError` prints `database connection failed (<code>)`; test now runs a wrong password against the real server and a refused `localhost` connection (exact output) |
+| 8 | docs: lock is a `pg_advisory_lock`, not a row lock | fixed in `database.md` |
+
+Prod compose re-run with the fixed api image (`…0004`, hook sequence with `--no-deps`), fresh volumes: old → fix
+`exit=0`, `dt-db: up 0001_baseline: Success`, health sha `…0004`, constraint `CHECK ((action ~ '^[a-z]+([.][a-z_]+)+$'::text))`;
+rollback to old `exit=0`, health sha `…0001`.
+
+Hook test count unchanged (24); `server-doc.test` passes with the regenerated copy. New hook sha256 `b267532f…a405a07b5d4`.
 
 ## Suggested commit message
 `feat: database baseline with Kysely migrations, run by the deploy hook before up (TASK-004)`

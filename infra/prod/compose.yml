@@ -46,6 +46,8 @@ services:
       PGUSER: dtmail
       PGDATABASE: dtmail
       PGPASSWORD: ${DT_PG_PASSWORD:?set DT_PG_PASSWORD in .env}
+      # A migration waiting on a lock (another run, the running api) fails instead of hanging the deploy.
+      PGOPTIONS: "-c lock_timeout=30s -c statement_timeout=300s"
     mem_limit: 128m
     logging:
       driver: json-file
