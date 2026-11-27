@@ -50,7 +50,15 @@ None.
 - `pnpm env:up && pnpm env:seed && pnpm test:int` — green; the endpoint tests are `apps/api/src/mail/mail.int.test.ts`.
 
 ## Test results (real outputs, counts)
-After merging `origin/dev` (TASK-030 account endpoints, TASK-014 web shell; ADR renumbered 026 → 027):
+After merging `origin/dev` again at b4911b2 (TASK-030c image proxy and attachment content; client regenerated with
+both sets of routes):
+```
+pnpm lint / typecheck / build → exit 0
+pnpm test            → Test Files 33 passed (33) · Tests 324 passed (324)
+pnpm api:check       → current
+pnpm test:int        → Test Files 25 passed (25) · Tests 225 passed (225) · Start at 17:33:14 · Duration 121.41s
+```
+After the first merge of `origin/dev` (TASK-030 account endpoints, TASK-014 web shell; ADR renumbered 026 → 027):
 ```
 pnpm lint / typecheck / build → exit 0
 pnpm test            → Test Files 29 passed (29) · Tests 247 passed (247)
