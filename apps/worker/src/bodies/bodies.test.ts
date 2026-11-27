@@ -1,3 +1,4 @@
+import { rewriteMailImages } from "@dt-mail/core";
 import type { MessageStructureObject } from "imapflow";
 import { describe, expect, it } from "vitest";
 import { makeSnippet } from "./fetch.js";
@@ -134,5 +135,37 @@ describe("makeSnippet", () => {
     expect(makeSnippet("Odgovor.\nV pon., 2. nov. 2026 je oseba Ana <a@h> napisal(a):\n> star")).toBe("Odgovor.");
     expect(makeSnippet("Reply\n-----Original Message-----\nFrom: x")).toBe("Reply");
     expect(makeSnippet(null)).toBeNull();
+  });
+});
+
+describe("sanitised HTML through the API's image rewriter (@dt-mail/core rewriteMailImages)", () => {
+  // The rewriter relies on sanitize-html's serialisation (double quotes, escaped attribute values); hostile input here.
+  const hostile = [
+    `<img src="https://t.example/a.png?x=1&y=2" alt='a"b>c' title="<img src=x onerror=alert(1)>">`,
+    `<p title="&quot;><img src=cid:evil>">text &lt;img src="cid:logo@x"&gt;</p>`,
+    `<IMG SRC="HTTPS://T.example/B.png" onerror="alert(1)"><img src = "cid:logo%40x" >`,
+    `<img src="javascript:alert(1)"><img src="data:image/png;base64,AAAA"><img data-dt-src="https://forged.example/">`,
+  ].join("");
+
+  it("finds exactly the remote and cid images, and the result has no script vector", () => {
+    const { html, remoteImages } = sanitizeMailHtml(hostile);
+    const remotes: string[] = [];
+    const cids: string[] = [];
+    const out = rewriteMailImages(html, {
+      remote: (u) => (remotes.push(u), `/img/${remotes.length}`),
+      cid: (c) => (cids.push(c), c === "logo@x" ? "/att/1" : null),
+    });
+    expect(remoteImages).toBe(2);
+    expect(remotes).toEqual(["https://t.example/a.png?x=1&y=2", "HTTPS://T.example/B.png"]);
+    expect(cids).toEqual(["logo@x"]);
+    expect(out).toContain('<img alt="a&quot;b&gt;c" title="&lt;img src=x onerror=alert(1)&gt;" src="/img/1" />');
+    expect(out).toContain('<img src="/att/1" />');
+    expect(out).toContain('src="data:image/png;base64,AAAA"');
+    // Outside quoted values (which hold escaped text only): no handler, no script URL, no forged remote URL.
+    const outsideValues = out.replace(/"[^"]*"/g, '""');
+    expect(outsideValues).not.toMatch(/onerror|javascript/i);
+    expect(out).not.toMatch(/javascript:|forged/i);
+    // The escaped text and attribute stay text: no new tag appeared.
+    expect(out.match(/<img/g)).toHaveLength(6);
   });
 });

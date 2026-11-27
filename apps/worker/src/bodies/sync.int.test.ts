@@ -146,10 +146,14 @@ describe("body sync against Dovecot", () => {
     expect(await state()).toEqual({ recent: "fetched", old: "pending", vanishing: "failed:gone" });
     // A second run fetches nothing: no retry loop on the failed one, the old one waits for an explicit request.
     expect(await syncBodies(deps(account), account.mailboxId)).toEqual({ fetched: 0, failed: 0, retried: 0, skippedFolders: 0 });
-    // Lazy fetch on open: by id, regardless of age.
+    // Lazy fetch on open, requested by the API (body_requested_at, TASK-031): the eager run takes it, whatever its age.
     const old = (await bodies(account.mailboxId)).find((r) => r.subject === "old")!;
-    expect(await syncBodies(deps(account), account.mailboxId, { messageIds: [old.id] })).toMatchObject({ fetched: 1 });
+    await t.db.updateTable("messages").set({ body_requested_at: new Date() }).where("id", "=", old.id).execute();
+    expect(await syncBodies(deps(account), account.mailboxId, { limit: 1 })).toMatchObject({ fetched: 1 });
     expect((await state()).old).toBe("fetched");
+    // By id, regardless of age (the request path of TASK-012's queue).
+    await t.db.updateTable("messages").set({ body_state: "pending" }).where("id", "=", old.id).execute();
+    expect(await syncBodies(deps(account), account.mailboxId, { messageIds: [old.id] })).toMatchObject({ fetched: 1 });
   });
 
   it("failure handling: transient errors retry up to the limit, a connection-killing message is given up, a deleted or reset folder is skipped", async () => {

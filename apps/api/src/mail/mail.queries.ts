@@ -1,0 +1,226 @@
+import { sql, type Database, type Kysely, type MailAddress } from "@dt-mail/db";
+import type { Principal } from "../auth/principal.js";
+import { ApiException } from "../common/errors.js";
+import type { AddrDto, AttachmentMetaDto, MessageMetaDto, ParticipantDto, ThreadSummaryDto, ThreadView } from "./mail.dto.js";
+
+// Read queries of the thread and message endpoints (TASK-031). Every query is scoped by the caller's tenant and the
+// mailboxes of the caller (`mailboxes.user_id`); an id of anyone else is "not found", never "forbidden".
+
+export interface Scope {
+  /** The caller's mailboxes (ids). */
+  mailboxIds: string[];
+  /** The caller's own addresses, lower case (isSelf). */
+  self: Set<string>;
+}
+
+export async function scopeOf(db: Kysely<Database>, p: Principal): Promise<Scope> {
+  const rows = await db.selectFrom("mailboxes").select(["id", "address"]).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
+  return { mailboxIds: rows.map((r) => r.id), self: new Set(rows.map((r) => r.address.toLowerCase())) };
+}
+
+export const notFound = (what: string) => new ApiException("not_found", `${what} not found`);
+
+const addr = (a: MailAddress): AddrDto => ({ name: a.name ? a.name : null, address: a.address });
+
+/** Folders of these mailboxes that are listed on the server (missing ones are ignored by every reader). */
+async function liveFolders(db: Kysely<Database>, tenantId: string, mailboxIds: string[]) {
+  return db
+    .selectFrom("folders")
+    .select(["id", "mailbox_id", "special_use"])
+    .where("tenant_id", "=", tenantId)
+    .where("mailbox_id", "in", mailboxIds)
+    .where("missing_since", "is", null)
+    .execute();
+}
+
+/**
+ * The location condition of a view, as SQL over `message_locations l`: a thread is in the view when one of its
+ * messages has a matching location. null = the view is empty for these mailboxes (no such folder).
+ */
+export async function viewCondition(db: Kysely<Database>, tenantId: string, mailboxIds: string[], view: ThreadView, folderId?: string) {
+  if (view === "folder") return sql<boolean>`l.folder_id = ${folderId!}::uuid`;
+  const folders = await liveFolders(db, tenantId, mailboxIds);
+  const role = (r: string) => folders.filter((f) => f.special_use === r).map((f) => f.id);
+  const usable = folders.filter((f) => f.special_use !== "trash" && f.special_use !== "junk").map((f) => f.id);
+  if (view === "starred") return usable.length ? sql<boolean>`l.flagged and l.folder_id = any(${usable}::uuid[])` : null;
+  if (view === "drafts") {
+    const drafts = role("drafts");
+    if (!drafts.length && !usable.length) return null;
+    return sql<boolean>`(l.folder_id = any(${drafts}::uuid[]) or (l.draft and l.folder_id = any(${usable}::uuid[])))`;
+  }
+  const ids = role(view);
+  return ids.length ? sql<boolean>`l.folder_id = any(${ids}::uuid[])` : null;
+}
+
+interface ThreadRow {
+  id: string;
+  mailbox_id: string;
+  snippet: string | null;
+  last_message_at: Date | null;
+  message_count: number;
+  unread_count: number;
+  flagged: boolean;
+  has_attachments: boolean;
+}
+
+interface Extras {
+  id: string;
+  subject: string | null;
+  draft_count: number;
+  folder_ids: string[];
+  participants: MailAddress[];
+}
+
+/**
+ * Per-thread columns that are not stored on `threads`: first subject, draft count, folders, senders in thread order.
+ * Every subquery also requires the message (and folder) to be in the thread's own mailbox: the schema does not tie
+ * `messages.thread_id` to a thread of the same mailbox, so a corrupt row must not leak another user's mail (review).
+ */
+async function extrasOf(db: Kysely<Database>, threadIds: string[]): Promise<Map<string, Extras>> {
+  if (!threadIds.length) return new Map();
+  const rows = await sql<Extras>`
+    select t.id,
+      (select m.subject from messages m where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id order by m.received_at, m.id limit 1) as subject,
+      (select count(*)::int from messages m where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id and m.draft) as draft_count,
+      (select coalesce(array_agg(distinct l.folder_id::text), '{}'::text[])
+         from messages m join message_locations l on l.message_id = m.id join folders f on f.id = l.folder_id
+         where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id
+           and f.mailbox_id = t.mailbox_id and f.missing_since is null) as folder_ids,
+      (select coalesce(jsonb_agg(p.addr order by p.at, p.mid, p.n), '[]'::jsonb) from (
+         select addr, at, mid, n from (
+           select distinct on (lower(e.addr->>'address')) e.addr as addr, m.received_at as at, m.id as mid, e.n
+           from messages m, jsonb_array_elements(m.from_addrs) with ordinality as e(addr, n)
+           where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id
+           order by lower(e.addr->>'address'), m.received_at, m.id, e.n
+         ) d order by at, mid, n limit 4) p) as participants
+    from threads t where t.id = any(${threadIds}::uuid[])`.execute(db);
+  return new Map(rows.rows.map((r) => [r.id, r]));
+}
+
+export async function summaries(db: Kysely<Database>, scope: Scope, threads: ThreadRow[]): Promise<ThreadSummaryDto[]> {
+  const extras = await extrasOf(
+    db,
+    threads.map((t) => t.id),
+  );
+  return threads.map((t) => {
+    const x = extras.get(t.id);
+    const participants: ParticipantDto[] = (x?.participants ?? []).map((a) => ({ ...addr(a), isSelf: scope.self.has(a.address.toLowerCase()) }));
+    return {
+      id: t.id,
+      mailboxId: t.mailbox_id,
+      subject: x?.subject ?? null,
+      snippet: t.snippet,
+      lastMessageAt: (t.last_message_at ?? new Date(0)).toISOString(),
+      messageCount: t.message_count,
+      unreadCount: t.unread_count,
+      draftCount: x?.draft_count ?? 0,
+      flagged: t.flagged,
+      hasAttachments: t.has_attachments,
+      participants,
+      folderIds: [...(x?.folder_ids ?? [])].sort(),
+    };
+  });
+}
+
+export const THREAD_COLUMNS = ["t.id", "t.mailbox_id", "t.snippet", "t.last_message_at", "t.message_count", "t.unread_count", "t.flagged", "t.has_attachments"] as const;
+
+/** A thread of the caller, or 404. */
+export async function threadOf(db: Kysely<Database>, p: Principal, scope: Scope, id: string): Promise<ThreadRow> {
+  if (!scope.mailboxIds.length) throw notFound("Thread");
+  const row = await db
+    .selectFrom("threads as t")
+    .select([...THREAD_COLUMNS])
+    .where("t.id", "=", id)
+    .where("t.tenant_id", "=", p.tenantId)
+    .where("t.mailbox_id", "in", scope.mailboxIds)
+    .executeTakeFirst();
+  if (!row) throw notFound("Thread");
+  return row;
+}
+
+/** Message metadata of the given messages (all of one mailbox of the caller), oldest first. */
+export async function messageMetas(
+  db: Kysely<Database>,
+  p: Principal,
+  scope: Scope,
+  where: { threadId: string; mailboxId: string } | { messageIds: string[] },
+): Promise<MessageMetaDto[]> {
+  if (!scope.mailboxIds.length || ("messageIds" in where && !where.messageIds.length)) return [];
+  let q = db
+    .selectFrom("messages as m")
+    .leftJoin("message_bodies as b", "b.message_id", "m.id")
+    .select([
+      "m.id",
+      "m.thread_id",
+      "m.from_addrs",
+      "m.to_addrs",
+      "m.cc_addrs",
+      "m.bcc_addrs",
+      "m.reply_to_addrs",
+      "m.sent_at",
+      "m.received_at",
+      "m.seen",
+      "m.flagged",
+      "m.answered",
+      "m.draft",
+      "m.snippet",
+      "m.body_state",
+      "b.remote_images",
+    ])
+    .where("m.tenant_id", "=", p.tenantId)
+    .where("m.mailbox_id", "in", scope.mailboxIds)
+    .where("m.thread_id", "is not", null);
+  // A thread's messages are those of its own mailbox only.
+  q = "threadId" in where ? q.where("m.thread_id", "=", where.threadId).where("m.mailbox_id", "=", where.mailboxId) : q.where("m.id", "in", where.messageIds);
+  const rows = await q.orderBy("m.received_at").orderBy("m.id").execute();
+  const attachments = new Map<string, AttachmentMetaDto[]>();
+  if (rows.length) {
+    const atts = await db
+      .selectFrom("attachments")
+      .select(["id", "message_id", "filename", "mime", "size", "inline", "content_id"])
+      .where("tenant_id", "=", p.tenantId)
+      .where(
+        "message_id",
+        "in",
+        rows.map((r) => r.id),
+      )
+      .orderBy("message_id")
+      .orderBy(sql`string_to_array(part_id, '.')::int[]`)
+      .execute();
+    for (const a of atts) {
+      const list = attachments.get(a.message_id) ?? [];
+      list.push({ id: a.id, filename: a.filename, mime: a.mime, size: Number(a.size), inline: a.inline, contentId: a.content_id });
+      attachments.set(a.message_id, list);
+    }
+  }
+  return rows.map((m) => {
+    const from = m.from_addrs[0];
+    return {
+      id: m.id,
+      threadId: m.thread_id!,
+      from: from ? addr(from) : null,
+      to: m.to_addrs.map(addr),
+      cc: m.cc_addrs.map(addr),
+      bcc: m.bcc_addrs.map(addr),
+      replyTo: m.reply_to_addrs.map(addr),
+      sentAt: m.sent_at?.toISOString() ?? null,
+      receivedAt: m.received_at.toISOString(),
+      seen: m.seen,
+      flagged: m.flagged,
+      answered: m.answered,
+      draft: m.draft,
+      draftId: null,
+      isSelf: from ? scope.self.has(from.address.toLowerCase()) : false,
+      snippet: m.snippet,
+      bodyState: m.body_state,
+      hasRemoteImages: (m.remote_images ?? 0) > 0,
+      attachments: attachments.get(m.id) ?? [],
+    };
+  });
+}
+
+/** Subject (first message) and folders of one thread. */
+export async function threadExtras(db: Kysely<Database>, threadId: string): Promise<{ subject: string | null; folderIds: string[] }> {
+  const x = (await extrasOf(db, [threadId])).get(threadId);
+  return { subject: x?.subject ?? null, folderIds: [...(x?.folder_ids ?? [])].sort() };
+}
