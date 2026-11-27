@@ -1,0 +1,67 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { IsOptional, Matches } from "class-validator";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export class MailboxDto {
+  @ApiProperty({ type: String, format: "uuid" }) id!: string;
+  @ApiProperty({ type: String }) address!: string;
+  @ApiProperty({ type: String, nullable: true }) displayName!: string | null;
+  @ApiProperty({ type: String, enum: ["ok", "syncing", "error"], description: "error: the server refused the stored password (sign in again); syncing: the inbox has not finished its first sync" })
+  syncState!: "ok" | "syncing" | "error";
+  @ApiProperty({ type: String, format: "date-time", nullable: true }) lastSyncedAt!: string | null;
+}
+
+export class MailboxListDto {
+  @ApiProperty({ type: () => [MailboxDto] }) items!: MailboxDto[];
+}
+
+export const SPECIAL_USES = ["inbox", "drafts", "sent", "trash", "junk", "archive", "all", "flagged"] as const;
+
+export class FolderDto {
+  @ApiProperty({ type: String, format: "uuid" }) id!: string;
+  @ApiProperty({ type: String, format: "uuid" }) mailboxId!: string;
+  @ApiProperty({ type: String }) name!: string;
+  @ApiProperty({ type: String }) path!: string;
+  @ApiProperty({ type: String, nullable: true }) parentPath!: string | null;
+  @ApiProperty({ type: String, enum: SPECIAL_USES, nullable: true }) specialUse!: (typeof SPECIAL_USES)[number] | null;
+  @ApiProperty({ type: "integer", minimum: 0 }) unreadCount!: number;
+  @ApiProperty({ type: "integer", minimum: 0 }) totalCount!: number;
+}
+
+export class FolderListDto {
+  @ApiProperty({ type: () => [FolderDto] }) items!: FolderDto[];
+}
+
+export class FolderQueryDto {
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "Only this mailbox's folders (default: all of the user's mailboxes)" })
+  @IsOptional()
+  @Matches(UUID)
+  mailboxId?: string;
+}
+
+export const VIEWS = ["inbox", "starred", "drafts", "sent", "archive", "trash", "junk"] as const;
+export type View = (typeof VIEWS)[number];
+
+export class ViewDto {
+  @ApiProperty({ type: String, enum: VIEWS }) view!: View;
+  @ApiProperty({ type: "integer", minimum: 0 }) unreadCount!: number;
+  @ApiProperty({ type: "integer", minimum: 0 }) totalCount!: number;
+}
+
+export class ViewListDto {
+  @ApiProperty({ type: () => [ViewDto] }) items!: ViewDto[];
+}
+
+export class IdentityDto {
+  @ApiProperty({ type: String, format: "uuid" }) mailboxId!: string;
+  @ApiProperty({ type: String }) address!: string;
+  @ApiProperty({ type: String, nullable: true }) displayName!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "Sanitised HTML; null until signatures exist (TASK-018)" }) signatureHtml!: string | null;
+  @ApiProperty({ type: Boolean, description: "The primary mailbox" }) isDefault!: boolean;
+}
+
+export class IdentityListDto {
+  @ApiProperty({ type: () => [IdentityDto] }) items!: IdentityDto[];
+}
+
