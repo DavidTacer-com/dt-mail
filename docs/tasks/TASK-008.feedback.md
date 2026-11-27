@@ -1,0 +1,117 @@
+# TASK-008 feedback
+Status: DONE (Built; not scheduled in the running worker until stream A's `mailboxes` table exists)
+
+## Models used (part — tier — subagent yes/no)
+- Spec, migration, worker code, tests, docs — high — no (lead, stream B).
+- Final review — high — yes (fresh-context subagent, read the code and ran the suites); findings in "Review round 1".
+
+## Pipeline (CI duration, deploy duration, runs triggered)
+- Filled in after the PR run (see the PR). No deploy: a push to `dev` starts no workflow (ADR-019).
+
+## What I implemented
+- Migration `0002_folders`: `folders` table (tenant, mailbox, path, name, parent, delimiter, role + role source,
+  subscribed, selectable, sync-state columns for TASK-009/012), one role per mailbox, role only on selectable folders.
+  No FK on `mailbox_id` yet (stream A owns `mailboxes`).
+- `@dt-mail/db/test-util` export (source condition only) so worker integration tests reuse the throwaway database.
+- Migration tests in `packages/db` now read the migration list from the registry; the next migration of any stream
+  needs no edits there (they named `0001_baseline` and `0002_*` literally before).
+- Worker: `MailboxDirectory` interface + `StaticMailboxDirectory`, `connectMailbox` + `ImapConnectError`,
+  `mapFolderList` / `listServerFolders`, `saveFolders` (transaction + advisory lock, diff by path, role moves),
+  `syncFolders` orchestration with content-free logging.
+
+## Files changed (path — why)
+- `packages/db/src/migrations/0002_folders.ts`, `migrations/index.ts`, `schema.ts` — the table and its types.
+- `packages/db/src/folders.int.test.ts` — constraints by SQLSTATE.
+- `packages/db/src/migrate.int.test.ts`, `cli.int.test.ts` — derive migration names from the registry.
+- `packages/db/package.json` — `./test-util` export.
+- `apps/worker/src/mailbox/account.ts`, `imap/connect.ts`, `folders/{discover,store,sync}.ts` — the feature.
+- `apps/worker/src/folders/discover.test.ts`, `imap/connect.test.ts`, `folders/sync.int.test.ts`,
+  `sync.test-util.ts` — tests and helpers.
+- `apps/worker/package.json` (`@dt-mail/db`, `imapflow`; dev `@dt-mail/test-mail`), `tsconfig.build.json` (exclude
+  `*.test-util.ts`), `pnpm-lock.yaml`.
+- `docs/tasks/TASK-008-folder-discovery.md` (spec), `docs/technical/sync-engine.md` (new), `database.md`,
+  `monorepo.md`, `docs/technical/README.md`, this file.
+
+## Deviations from the task (and why)
+1. Special-use name heuristics are imapflow's (2.12 ships a table of localized names incl. Slovenian, and picks one
+   folder per role), not our own table. Writing a second table would only disagree with the library that sends the
+   commands. Our layer adds the schema rules (INBOX, non-selectable, server before name, rejected lists).
+2. "A server without special-use" is simulated: Dovecot always advertises SPECIAL-USE and its special-use folders are
+   configured for every user, so the test deletes `SPECIAL-USE` (and `XLIST`, `IMAP4rev2`) from imapflow's capability
+   map after login. The LIST answer is real; only imapflow's decision to trust attributes is switched off. A second
+   Dovecot configuration without special-use was judged not worth an extra container.
+3. `syncFolders` is not called by `startWorker` yet: there is no mailbox source in prod before TASK-007 (stream A);
+   scheduling and the per-mailbox Redis lock are TASK-012 (architecture §4.1).
+4. `folders` has `tenant_id` (ADR-006) although the architecture table §3 lists only `mailbox_id`; column names follow
+   §3 (`special_use`), plus `special_use_source`, `name`, `parent_path`, `delimiter`, `subscribed`, `selectable`.
+
+## New dependencies (package@version — why)
+None new to the repo. `imapflow@^2.12.2` (already used by `packages/test-mail`, ADR-003) added to `apps/worker`.
+
+## How to verify (command — expected result)
+- `pnpm env:up && pnpm test:int` — 8 files, 51 tests pass (worker 10, db folders 11).
+- `pnpm test` — 12 files, 87 tests pass.
+
+## Test results (real outputs, counts)
+```
+pnpm lint            → eslint . --max-warnings=0 (no output, exit 0)
+pnpm typecheck       → 0 errors
+pnpm test            → Test Files 12 passed (12) · Tests 87 passed (87)
+pnpm build           → ok (web: Done)
+pnpm api:check       → api:check: openapi.json and src/schema.ts are current
+pnpm test:int        → Test Files 8 passed (8) · Tests 51 passed (51)
+```
+Integration tests of this task (verbose reporter):
+```
+✓ folders/sync.int.test.ts > stores every folder with its role, hierarchy and subscription; a second run changes nothing
+✓ … > follows a rename and a delete on the server and keeps the sync state of untouched folders
+✓ … > server without SPECIAL-USE: roles come from folder names (source name)
+✓ … > two concurrent runs for one mailbox store each folder once
+✓ … > wrong password: auth error, nothing stored, no credentials in the log
+✓ … > refused connection is a network error
+✓ … saveFolders > moves a role from one folder to another without violating one-role-per-mailbox
+✓ … saveFolders > parallel saves of one mailbox are serialised: no unique violation, each folder once
+✓ … saveFolders > refuses a list without INBOX and keeps every stored folder
+✓ … saveFolders > touches only the given mailbox
+✓ db folders.int.test.ts: 11 constraint tests (unique path, one role, 7 check rejections, tenant FK, bigint strings)
+```
+Real Dovecot behaviour found by the first run: a parent folder created implicitly by `CREATE Projects/Alpha` is not
+subscribed (`Projects` → `subscribed = false`); the test expectation was corrected to the server's answer.
+
+## Deliberate breaks (what was broken → failing output → restored → passing output)
+1. `saveFolders` INBOX guard removed (`if (false) throw`) →
+   `× refuses a list without INBOX and keeps every stored folder` —
+   `AssertionError: promise resolved "{ added: +0, updated: +0, …(2) }" instead of rejecting` (an empty list would
+   have deleted all folders of the mailbox) → restored → `Tests 10 passed (10)`.
+2. Advisory lock removed. First attempt: the existing tests **still passed** (`Tests 10 passed (10)`), because the
+   saves did not overlap in time. The test was strengthened (pool warmed with `pg_sleep`, 5 rounds × 4 parallel
+   saves); with the lock removed again →
+   `× parallel saves of one mailbox are serialised` — `expected [ { status: 'rejected', … } ] to deeply equal []`,
+   `"code": "23505"` ×3 → restored → `Tests 10 passed (10)`.
+3. Role-move clearing disabled. First attempt: **passed**, because the role moved to a folder written after the one
+   losing it. Test extended with the move back (taker written first) →
+   `× moves a role from one folder to another without violating one-role-per-mailbox` → restored → passed.
+4. `mapFolderList` allowed roles on non-selectable folders → unit
+   `× never gives a role to a folder that cannot be selected` (`Tests 1 failed | 32 passed (33)`) → restored →
+   `Tests 33 passed (33)`.
+
+## NOT RUN (item — reason)
+- Worker Docker image build locally — the CI `images` job builds it on the PR; Docker Hub pulls are rate-limited here
+  (images for `env:up` came from `mirror.gcr.io` and were re-tagged).
+- Against `mail.datavallis.com` — never in automated tests (DEVELOPMENT-RULES §17); its capabilities are an open
+  item for TASK-006.
+
+## Docs updated
+`docs/technical/sync-engine.md` (new), `database.md` (folders table, missing FK, registry-driven tests, test-util
+export), `monorepo.md` (worker row), `docs/technical/README.md` (map row).
+
+## Open questions / risks
+- **FK `folders.mailbox_id → mailboxes`** must be added by the migration that creates `mailboxes` (stream A,
+  TASK-007), or by stream B right after it lands. Needs agreement through the coordinator.
+- Migration number `0002` is taken right before merge (ADR-023); if stream A merges a migration first, this file is
+  renamed.
+- Name heuristics can pick a user folder named like a role on a server without SPECIAL-USE (ties broken
+  alphabetically by imapflow). Accepted for now; a per-mailbox override can come with settings later.
+
+## Suggested commit message
+`feat: folder discovery and folders table (TASK-008)`
