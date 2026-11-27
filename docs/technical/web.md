@@ -1,6 +1,6 @@
 # Web app — `apps/web` (TASK-014)
 
-Status: **Built** (shell and sign-in, TASK-014/014b; thread list TASK-015; thread view TASK-016; compose TASK-018 next). Design: `../design/DESIGN.md`.
+Status: **Built** (shell and sign-in, TASK-014/014b; thread list TASK-015; thread view TASK-016; compose TASK-018; send + undo TASK-018b). Design: `../design/DESIGN.md`.
 
 ## Layout
 | Path | What |
@@ -97,7 +97,39 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - `_lib/compose.ts`: the api's address rule (copy of `PLAIN_ADDRESS`), recipient parsing, reply / reply all / forward
   (`replyInit`: Reply-To else From, own addresses left out of reply all, `Re:` / `Fwd:` once, quoted body), `draftInput`,
   `safeLink` (http, https, mailto only). A new message starts with the identity's `signatureHtml` when there is one.
-- Sending arrives with TASK-019: "Pošlji" says so and keeps the draft.
+
+## Send and undo (TASK-018b)
+- "Pošlji" (or Ctrl/Cmd+Enter; TipTap's own Mod-Enter line break is switched off, Shift+Enter still breaks the line)
+  checks recipients first (none → "Dodajte vsaj enega prejemnika.", an invalid chip blocks), waits for running
+  uploads, saves the latest fields, stops autosave and calls `POST /drafts/:id/send { undoSeconds: 10 }`
+  (`UNDO_SECONDS` in `_lib/send.ts`; a user setting can replace it). One `Idempotency-Key` per draft version: a retry
+  after a lost answer is replayed by the api, never a second send. Scheduled → the window closes.
+- Refused → the window stays open, autosave resumes and the reason replaces the save status (`role="alert"`):
+  429 → "Dosegli ste omejitev pošiljanja. Znova lahko pošljete čez 30 minut." (`Retry-After`, `ApiError.retryAfter`,
+  minutes below two hours, else hours, rounded up), 400 `to` required / too many, 409 sending / sent, 404, network.
+- The countdown toast ("Sporočilo bo poslano." + "Razveljavi 9", accessible name "Razveljavi pošiljanje", shortcut
+  `z`) ends `UNDO_MARGIN_MS` (750 ms) before the window, counted from when the answer arrived (a wrong device clock
+  cannot stretch it); hover does not extend it (the window ends on the server, ADR-032); the duration is read out once (`hint`). The seconds are `aria-hidden`, so the
+  live region speaks once. Undo → `DELETE /outbox/:id` → the draft reopens in a composer (under its conversation for
+  an inline reply); 409 `expired`/`sending` → "Prepozno za razveljavitev …" and the outcome still follows.
+- `SendTracker` (mounted in `MailShell`) follows each send of this tab from `useSends`: after the window it polls
+  `GET /outbox/:id` (1.5 s, after 20 s every 5 s with a "takes longer" note, after 2 min every 15 s, gives up after
+  15 min) and reports once: sent → "Sporočilo je poslano." and thread lists, views and threads are refetched; failed →
+  an error toast that stays (`sticky`), with the reason from `errorCode` (`smtp_rejected`, `smtp_auth`,
+  `message_too_large`, `smtp_unknown` = "check Sent before sending again", else generic) and "Odpri osnutek" (the draft
+  is editable again). A reload stops following (the send goes on; Sent shows it).
+- A draft frozen by a send elsewhere (another tab, a reopened draft): saves answer 409 `sending`/`sent` → status
+  `locked` ("To sporočilo se pošilja ali je že poslano …"), nothing more is saved and the window may close.
+- While the send request is out the window is `inert` (typing would be lost, discard would race the send); a refused
+  send returns focus to "Pošlji". A 409 `sending`/`sent` on the send itself locks the draft too.
+- `remainingMs` (live client: `sendAt` minus the response's `Date` header) only ever shortens the countdown: a replayed
+  answer whose window is over shows "Pošiljanje …" instead of an undo.
+- Toasts (`_lib/toast.ts`) gained `until` (deadline with countdown "Razveljavi (9 s)"), `sticky`, `action` (a second
+  button), `title` (bold lead) and `undoLabel`; `show()` returns the toast's id. A queue keeps what matters on screen
+  (`waits`): a running countdown is only replaced by another countdown, a sticky failure only by another failure or a
+  countdown (and comes back after it); waiting toasts follow when the current one ends. Errors are shown with an
+  alert mark and a bold lead and live in a `role="alert"` region; the rest in the polite `role="status"`.
+  Below 768 px the toast spans the gutters (a failure: text above the actions); controls are 44 px there.
 
 ## Theme
 - Tokens come from `@dt-mail/tokens`; `globals.css` maps them to Tailwind colours (`bg-paper`, `text-muted`, …),
@@ -129,7 +161,9 @@ the defaults.
   bulk archive + undo with server state, optimistic counts, Junk undo target, `z` undo, read state, rollback on 500,
   failed next page, select all, mailbox filter, quick action with focus, empty view. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
-  (`mail-security.spec.ts`): hostile HTML neutralised. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
+  (`mail-security.spec.ts`): hostile HTML neutralised. Send (`send.spec.ts`, `page.clock` moved together with the mock's
+  clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required
+  and invalid recipients, Ctrl+Enter and a replayed lost answer, locked draft, inline reply undo. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
   header, an outside `next` ignored.
   Covers redirect, nav and counts, view switching, theme persistence, system theme, no theme flip during load,
   radio groups with arrow keys, tenant colours in both themes, language switch, error state with retry (both

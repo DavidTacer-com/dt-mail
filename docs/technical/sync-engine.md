@@ -196,7 +196,7 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
   index refused the update and the leftover running job broke every later claim.) A twin starts with fresh attempts, so
   a STORE that keeps failing is retried as long as the user keeps acting; each run still writes every pending row.
 
-### Moves (TASK-013-2, ADR-032)
+### Moves (TASK-013-2, ADR-033)
 - Local first: `applyLocalMoves` (`@dt-mail/db`) renames the location to the target folder under a **placeholder UID**
   (≥ 2³², from `local_uid_seq`) and records the source in `pending_moves` (folder, UID, UIDVALIDITY). The row keeps
   its flags, and pending flag changes follow it (`on update cascade`). A placeholder moved again only changes the

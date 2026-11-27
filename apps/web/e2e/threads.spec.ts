@@ -120,7 +120,7 @@ test("a failed action puts the threads back and says so", async ({ page, errors 
   const id = await rows(page).first().getAttribute("data-thread-id");
   await rows(page).first().getByRole("checkbox").check();
   await page.getByRole("toolbar").getByRole("button", { name: "Arhiviraj" }).click();
-  await expect(page.getByRole("status")).toContainText("Dejanje ni uspelo.");
+  await expect(page.getByRole("alert").filter({ hasText: "Dejanje ni uspelo." })).toBeVisible();
   await expect(page.locator(`li[data-thread-id="${id}"]`)).toHaveCount(1);
   errors.length = 0; // the browser logs the 500
 });

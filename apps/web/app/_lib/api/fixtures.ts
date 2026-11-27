@@ -1,5 +1,5 @@
 import { applyAction, inView, MOVES, type Location, type Page, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { Draft, DraftInput, Identity, Mailbox, MessageBody, MessageMeta, Me, ThreadDetail, Upload, ViewCount } from "./types";
+import type { Draft, DraftInput, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -239,22 +239,73 @@ export class DraftStore {
   get(id: string): Draft | "not_found" {
     return this.drafts.get(id) ?? "not_found";
   }
+  /** Send outcomes after the undo window (TASK-019 contract): `sent`, or `failed` with an error code. */
+  sendOutcome: { state: "sent" } | { state: "failed"; errorCode: string } = { state: "sent" };
+  /** How long a due send stays `sending` before its outcome. */
+  sendingMs = 600;
+  readonly outbox = new Map<string, { id: string; draftId: string; sendAt: number; cancelled: boolean; outcome: { state: "sent" } | { state: "failed"; errorCode: string } }>();
+  /** The outbox row as the api would report it now; a sent draft is removed (the worker deletes it). */
+  outboxRow(id: string): Outbox | "not_found" {
+    const row = this.outbox.get(id);
+    if (!row) return "not_found";
+    const t = this.now();
+    const state = row.cancelled ? "cancelled" : t < row.sendAt ? "scheduled" : t < row.sendAt + this.sendingMs ? "sending" : row.outcome.state;
+    if (state === "sent") this.drafts.delete(row.draftId);
+    return {
+      id: row.id, draftId: row.draftId, state, sendAt: new Date(row.sendAt).toISOString(),
+      sentAt: state === "sent" ? new Date(row.sendAt + this.sendingMs).toISOString() : null,
+      errorCode: state === "failed" && row.outcome.state === "failed" ? row.outcome.errorCode : null,
+    };
+  }
+  /** `sending` / `sent`: the draft has an active or finished send (api: 409 with that issue). */
+  frozen(draftId: string): "sending" | "sent" | null {
+    for (const row of this.outbox.values()) {
+      if (row.draftId !== draftId) continue;
+      const r = this.outboxRow(row.id);
+      if (r !== "not_found" && (r.state === "scheduled" || r.state === "sending")) return "sending";
+      if (r !== "not_found" && r.state === "sent") return "sent";
+    }
+    return null;
+  }
+  send(draftId: string, undoSeconds: number): SendResult | "not_found" | "required" | "sending" | "sent" {
+    const draft = this.drafts.get(draftId);
+    if (!draft) return "not_found";
+    const frozen = this.frozen(draftId);
+    if (frozen) return frozen;
+    if (!draft.to.length && !draft.cc.length && !draft.bcc.length) return "required";
+    const id = `60000000-0000-4000-8000-${String(++this.seq).padStart(12, "0")}`;
+    const sendAt = this.now() + undoSeconds * 1000;
+    this.outbox.set(id, { id, draftId, sendAt, cancelled: false, outcome: this.sendOutcome });
+    return { outboxId: id, sendAt: new Date(sendAt).toISOString() };
+  }
+  /** Undo: only while scheduled and before sendAt, else the current state as the 409 issue. */
+  cancel(id: string): true | "not_found" | "expired" | "sending" | "sent" | "failed" | "cancelled" {
+    const r = this.outboxRow(id);
+    if (r === "not_found") return r;
+    if (r.state !== "scheduled") return r.state;
+    if (this.now() >= Date.parse(r.sendAt)) return "expired";
+    this.outbox.get(id)!.cancelled = true;
+    return true;
+  }
   create(input: DraftInput): Draft {
     const id = `40000000-0000-4000-8000-${String(100 + ++this.seq).padStart(12, "0")}`;
     const draft = this.fill({ id, version: 1, createdAt: new Date(this.now()).toISOString() }, input);
     this.drafts.set(id, draft);
     return draft;
   }
-  update(id: string, input: DraftInput & { version: number }): Draft | "not_found" | "conflict" {
+  update(id: string, input: DraftInput & { version: number }): Draft | "not_found" | "conflict" | "sending" | "sent" {
     const current = this.drafts.get(id);
     if (!current) return "not_found";
+    const frozen = this.frozen(id);
+    if (frozen) return frozen;
     if (current.version !== input.version) return "conflict";
     const { version, ...rest } = input;
     const draft = this.fill({ id, version: version + 1, createdAt: current.createdAt }, rest);
     this.drafts.set(id, draft);
     return draft;
   }
-  remove(id: string): boolean {
+  remove(id: string): boolean | "sending" {
+    if (this.frozen(id) === "sending") return "sending";
     return this.drafts.delete(id);
   }
   upload(filename: string, mime: string, size: number): Upload {

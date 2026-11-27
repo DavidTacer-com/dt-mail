@@ -64,7 +64,7 @@ describe("message_locations", () => {
     expect(await pgCode(location(folder, msg, 4294967295))).toBe("23505");
     expect(await pgCode(location(folder, msg, 0))).toBe("23514");
     expect(await pgCode(location(folder, msg, -1))).toBe("23514");
-    // A placeholder of a move not yet on the server (ADR-032); the pending move's source UID stays 32-bit.
+    // A placeholder of a move not yet on the server (ADR-033); the pending move's source UID stays 32-bit.
     await location(folder, msg, "4294967296");
     expect(await pgCode(location(folder, msg, "4294967296"))).toBe("23505");
   });

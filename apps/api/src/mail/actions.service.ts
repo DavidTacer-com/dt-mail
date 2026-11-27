@@ -23,7 +23,7 @@ import { notFound, scopeOf } from "./mail.queries.js";
 
 // Thread and message actions (TASK-013-1, ADR-031): the change is local at once (the response already shows it), the
 // IMAP write-back is a `writeback.flags` mail job of the mailbox (worker, same per-mailbox lock as the sync), and the
-// previous state is kept as a single-use undo snapshot. Moves (TASK-013-2, ADR-032) move the locations locally and
+// previous state is kept as a single-use undo snapshot. Moves (TASK-013-2, ADR-033) move the locations locally and
 // queue a `writeback.moves` job.
 
 export const WRITEBACK_FLAGS = "writeback.flags";

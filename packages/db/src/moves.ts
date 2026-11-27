@@ -2,7 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { lockThreads, recordMailChanges, refreshDerivedFlags, refreshThreads, threadsOf, type MailboxRef } from "./mail-state.js";
 import type { Database } from "./schema.js";
 
-// Local moves (TASK-013-2, ADR-032). A moved location keeps its row (flags, pending flag changes) and goes to the target
+// Local moves (TASK-013-2, ADR-033). A moved location keeps its row (flags, pending flag changes) and goes to the target
 // folder under a placeholder UID until the worker has moved the message on the server; `pending_moves` remembers the
 // source. Every sync query bounds UIDs by the server's UIDNEXT, so it never touches a placeholder.
 

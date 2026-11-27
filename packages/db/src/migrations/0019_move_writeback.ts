@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 
-// TASK-013-2 (ADR-032): a user's move is local at once. The location keeps its row but moves to the target folder under
+// TASK-013-2 (ADR-033): a user's move is local at once. The location keeps its row but moves to the target folder under
 // a placeholder UID (>= 2^32, outside the IMAP range, from `local_uid_seq`) until the worker has moved the message on
 // the server and knows its new UID. `pending_moves` remembers where it came from (for the IMAP command, the revert and
 // a chain of moves made before the write-back ran). Never edit after merge.

@@ -224,7 +224,7 @@ unknown id is 404 `not_found`, a malformed id 400.
 | `POST /api/v1/messages/actions` | `{ messageIds[1..500], action, undoToken? }` → 200 `{ items: MessageMeta[], undo }` |
 - Flag actions: `markRead`, `markUnread`, `star`, `unstar`; on threads `markUnread` and `star` act on the latest
   message, `markRead` and `unstar` on all (Gmail). `restore` undoes.
-- Move actions (threads only, TASK-013-2, ADR-032) take the thread's locations by the role of their folder:
+- Move actions (threads only, TASK-013-2, ADR-033) take the thread's locations by the role of their folder:
   | Action | Takes locations in | To |
   |---|---|---|
   | `archive` | Inbox | Archive |

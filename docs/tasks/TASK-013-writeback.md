@@ -28,7 +28,7 @@ by a second IMAP client.
 - Mail job `writeback.flags` (one per mailbox, debounced) writes all pending flags (`UID STORE`), removes rows that did
   not change meanwhile; given up → `revertPendingFlags`. The sync keeps pending flags.
 
-## Scope (TASK-013-2, ADR-032)
+## Scope (TASK-013-2, ADR-033)
 ### 4. Moves (`POST /api/v1/threads/actions`)
 - `archive`, `moveToInbox`, `trash`, `untrash`, `spam`, `notSpam`, `move` (+ `folderId`) on whole threads, by folder
   role (`api.md`); a missing target folder → 409 `conflict`, nothing changed; undo moves back.

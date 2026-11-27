@@ -5,7 +5,7 @@ import type { MailboxAccount } from "../mailbox/account.js";
 import type { ClaimedJob } from "./queue.js";
 import { STORE_CHUNK, WRITEBACK_FLAGS } from "./writeback.js";
 
-// IMAP write-back of the user's moves (TASK-013-2, ADR-032). The job carries no data: it moves every pending move of
+// IMAP write-back of the user's moves (TASK-013-2, ADR-033). The job carries no data: it moves every pending move of
 // its mailbox (`pending_moves`) with `UID MOVE`, or without MOVE with `UID COPY` + `\Deleted` + `UID EXPUNGE` (UIDPLUS
 // required: a plain EXPUNGE would remove other messages marked \Deleted). The placeholder location then takes the UID
 // from COPYUID. Runs under the mailbox's lock (sync runner).
@@ -227,7 +227,7 @@ async function restore(db: Kysely<Database>, mailbox: MailboxRef, rows: Row[], f
   });
 }
 
-/** After the last attempt failed: every pending move of the mailbox goes back to its source (ADR-032). */
+/** After the last attempt failed: every pending move of the mailbox goes back to its source (ADR-033). */
 export async function revertPendingMoves(db: Kysely<Database>, tenantId: string, mailboxId: string): Promise<number> {
   const rows = await load(db, { tenantId, mailboxId } as MailboxAccount);
   return restore(db, { tenantId, mailboxId }, rows, true);
