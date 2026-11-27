@@ -12,8 +12,22 @@ export const CSRF_HEADER = "x-csrf-token";
 export const SESSION_IDLE_MS = 30 * 86_400_000;
 export const SESSION_MAX_MS = 90 * 86_400_000;
 
+/** Owner, 2026-11-27: native access tokens 15 minutes, refresh tokens 60 days from the last use (rotating). */
+export const ACCESS_TTL_MS = 15 * 60_000;
+export const REFRESH_IDLE_MS = 60 * 86_400_000;
+
 export const newToken = (): string => randomBytes(32).toString("base64url");
 export const tokenHash = (token: string): Buffer => createHash("sha256").update(token, "utf8").digest();
+
+/**
+ * Native tokens are hashed with their kind as domain: an access or refresh token never matches a cookie row, and
+ * code that predates `sessions.kind` (a rollback to an older release) cannot accept one as a cookie.
+ */
+export const nativeTokenHash = (kind: "access" | "refresh", token: string): Buffer =>
+  createHash("sha256").update(`dt-mail/${kind}/v1|${token}`, "utf8").digest();
+
+/** How long a refresh token that was just rotated may be presented again without counting as theft (lost response). */
+export const REFRESH_GRACE_MS = 30_000;
 
 /**
  * CSRF token of a cookie session, derived from the session token (no storage): a page on another origin cannot
