@@ -1,7 +1,6 @@
 # Web app — `apps/web` (TASK-014)
 
-Status: **Built** (shell and sign-in on the live API, TASK-014/014b; thread list TASK-015 on the agreed contract until
-TASK-031 ships the endpoints; thread view TASK-016, compose TASK-018). Design: `../design/DESIGN.md`.
+Status: **Built** (shell and sign-in, TASK-014/014b; thread list TASK-015; thread view TASK-016; compose TASK-018 next). Design: `../design/DESIGN.md`.
 
 ## Layout
 | Path | What |
@@ -63,6 +62,20 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - `fixtures.ts` `ThreadStore`: 120 synthetic threads with the agreed filtering, keyset paging and actions; backs the fake
   API and the e2e mock (whose view counts follow the store).
 
+## Thread view (TASK-016)
+- `?thread=<id>` opens a conversation: ≥ 1280 px in the reading pane next to the list, below that instead of the list
+  (`ThreadView` toolbar has "Nazaj na seznam"). Rows link there (`ThreadList` `hrefFor`, keeps `?mailbox=`); the open
+  row is marked. Opening an unread conversation sends `markRead` silently (`useThreadAction` option `silent`).
+- `ThreadView.tsx`: `["thread", id]` (`GET /threads/:id`); toolbar: move out of the view, delete, mark unread,
+  star/unstar (moves and mark unread close the conversation). Thread queries are invalidated after every action.
+- `MessageCard.tsx`: the latest and unread messages open, older read ones collapsed to one line; header with initials,
+  sender, recipients, date; body `["body", id, images]` (`GET /messages/:id/body`), polled every 4 s while `pending`
+  (until the sync feed, TASK-017); failed and truncated states; non-inline attachments as chips (no download until the
+  api gives signed URLs).
+- `MailFrame.tsx` + `_lib/mail-frame.ts` (ADR-028): srcdoc iframe, sandbox without scripts or forms, CSP meta allowing
+  images and fonts only from our origin, height from the frame's document (ResizeObserver). "Prikaži slike" asks for
+  `images=shown`: remote images then load through the signed same-origin proxy.
+
 ## Theme
 - Tokens come from `@dt-mail/tokens`; `globals.css` maps them to Tailwind colours (`bg-paper`, `text-muted`, …),
   fonts (`font-ui`, `font-read`) and `rounded-control`.
@@ -91,7 +104,9 @@ the defaults.
   in the browser by `e2e/mock-api.ts` (same fixtures as the fake), so no backend is needed. Every test fails on a
   console or page error. Threads (`threads.spec.ts`): order and unread marks, infinite scroll without duplicates,
   bulk archive + undo with server state, optimistic counts, Junk undo target, `z` undo, read state, rollback on 500,
-  failed next page, select all, mailbox filter, quick action with focus, empty view. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
+  failed next page, select all, mailbox filter, quick action with focus, empty view. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
+  blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
+  (`mail-security.spec.ts`): hostile HTML neutralised. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
   header, an outside `next` ignored.
   Covers redirect, nav and counts, view switching, theme persistence, system theme, no theme flip during load,
   radio groups with arrow keys, tenant colours in both themes, language switch, error state with retry (both
