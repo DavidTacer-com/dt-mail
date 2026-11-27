@@ -166,6 +166,19 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   the same mailbox (all writers scope by mailbox; a composite FK can be added later).
 - Not yet: change records for `GET /sync` — see "Next for stream B".
 
+## Mail jobs (`mail_jobs`, TASK-018)
+IMAP write-backs queued by the api (and later by stream B's write-back paths, TASK-013) in the transaction of the data
+change, run by the worker. One table for every kind:
+| Column | Meaning |
+|---|---|
+| `kind` | `draft.append`, `draft.remove` (TASK-018); stream B adds its kinds (`flags.*`, `move`, `delete` …) |
+| `payload` | jsonb, kind-specific (`{ draftId, version }`, `{ draftId }`); never mail content or addresses |
+| `dedupe_key` | debounce: at most one **queued** job per `(mailbox_id, dedupe_key)`; a new one merges into it (kind and payload replaced), a **running** one never blocks the next |
+| `state` | `queued` → `running` → `done` / `failed`; `attempts`, `run_after` (backoff), `last_error_code` (a code, never server text) |
+Writers: `enqueueMailJob(trx, { tenantId, mailboxId, kind, payload, dedupeKey? })` from `@dt-mail/db`. Consumer rules
+(the worker loop, TASK-018-2): claim due jobs with `for update skip locked`, at most one running job per mailbox, the
+handler reads the current data (e.g. the latest draft version) rather than trusting the payload alone.
+
 ## Next for stream B (open items, as of TASK-011)
 - **Change records** (`recordChange`, `packages/db/src/changes.ts`): not written by the worker yet. `mailboxes.user_id`
   exists since TASK-007-1. To do (TASK-031): `thread` upsert/delete from `refreshThreads`, `message` upsert/delete for

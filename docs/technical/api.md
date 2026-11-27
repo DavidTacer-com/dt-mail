@@ -220,6 +220,30 @@ attachment that is not that user's) answers the same 404 `not_found`, so a token
   cache), `Referrer-Policy: no-referrer`; all header values are built before the first is set. No `Content-Length`
   (the stored size is the encoded one).
 
+## Drafts and uploads (TASK-018)
+`apps/api/src/drafts/`. All need a principal; every id is checked against the caller (tenant + user).
+| Endpoint | What |
+|---|---|
+| `GET /api/v1/drafts/:id` | `Draft` |
+| `POST /api/v1/drafts` | `{ mailboxId, replyToMessageId?, forwardOfMessageId?, to, cc, bcc: [{ name?, address }], subject, html, text, attachmentIds }` → 201 `Draft` |
+| `PUT /api/v1/drafts/:id` | same fields + `version` → `Draft` with `version + 1`; another version → 409 `conflict` (`details: [{ field: "version", issue: "stale" }]`) |
+| `DELETE /api/v1/drafts/:id` | 204 |
+| `POST /api/v1/uploads` | multipart, one field `file` → 201 `{ id, filename, mime, size }` |
+`Draft` = `{ id, mailboxId, version, replyToMessageId, forwardOfMessageId, to, cc, bcc, subject, html, text,
+attachmentIds, attachments: [{ id, filename, mime, size }], createdAt, updatedAt }`.
+- Ownership: `mailboxId`, the reply/forward message and every upload must be the caller's, else 400
+  `validation_failed` with `details: [{ field, issue: "unknown" }]`; another user's draft is 404.
+- Limits: ≤ 100 recipients per list (address checked, name without line breaks), subject ≤ 998 (line breaks become
+  spaces), HTML ≤ 2 000 000 and text ≤ 1 000 000 characters, ≤ 50 attachments; JSON bodies up to 5 MB (all routes).
+  Upload ≤ 25 MB (`details: [{ field: "file", issue: "too_large" }]`), one file, no other fields, filename without
+  path or control characters, type/subtype only; ≤ 250 MB stored per user (`issue: "quota"`).
+- HTML is sanitised with the mail sanitiser (`@dt-mail/mail-html`, ADR-025) before it is stored; the user's own
+  remote images stay in `src` (`remoteImages: "keep"`).
+- IMAP (ADR-002): every create/update queues `draft.append` and DELETE `draft.remove` in `mail_jobs`, in the same
+  transaction, key `draft:<id>` (a queued append is merged with the next write or replaced by the remove). Moving a
+  draft to another mailbox also queues `draft.remove` for the old one. The worker writes the Drafts folder (TASK-018-2).
+- Drafts are not yet in `changes`/`GET /sync`.
+
 ## Pagination
 Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last
 page. Keyset only: `where (sort_key, id) < (…)` with an index on the same columns, never `OFFSET`.

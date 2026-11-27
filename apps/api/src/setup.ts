@@ -15,6 +15,9 @@ export function configureApp(app: INestApplication): OpenAPIObject {
     "trust proxy",
     process.env.DT_TRUST_PROXY ?? "loopback, uniquelocal",
   );
+  // JSON bodies up to 5 MB (draft HTML up to 2 million characters, TASK-018); Express's default is 100 KB. Registered
+  // before Nest's own parser, which then skips json. Multipart uploads have their own limit (uploads.controller.ts).
+  (app as unknown as { useBodyParser(type: "json", options: { limit: string }): void }).useBodyParser("json", { limit: "5mb" });
   app.use(requestIdMiddleware);
   app.useGlobalPipes(validationPipe());
   app.useGlobalFilters(new ErrorFilter());

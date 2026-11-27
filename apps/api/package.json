@@ -15,6 +15,7 @@
   "dependencies": {
     "@dt-mail/core": "workspace:*",
     "@dt-mail/db": "workspace:*",
+    "@dt-mail/mail-html": "workspace:*",
     "@dt-mail/mail-servers": "workspace:*",
     "@dt-mail/vault": "workspace:*",
     "@nestjs/common": "^12.6.1",
