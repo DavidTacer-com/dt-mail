@@ -1,7 +1,7 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 import { recordMailChanges, type MailChanges } from "../changes.js";
 import type { MailboxRef } from "../folders/store.js";
-import { lockThreads, refreshDerivedFlags, refreshThreads, threadsOf } from "@dt-mail/db";
+import { lockThreads, refreshDerivedFlags, refreshThreads, restorePendingMoves, threadsOf } from "@dt-mail/db";
 export { refreshDerivedFlags } from "@dt-mail/db";
 import type { EnvelopeRow } from "./parse.js";
 
@@ -52,6 +52,15 @@ export async function detachFolders(
   if (!folderIds.length) return {};
   await lockMailboxExclusive(trx, mailbox.mailboxId);
   await lockThreads(trx, mailbox.mailboxId);
+  // Pending moves from or to these folders go back to their source first (TASK-013-2): a placeholder in a purged
+  // target would take the only local copy of a message that is still in the source on the server.
+  const moves = await trx
+    .selectFrom("pending_moves")
+    .select(["id", "message_id"])
+    .where("mailbox_id", "=", mailbox.mailboxId)
+    .where((eb) => eb.or([eb("from_folder_id", "in", folderIds), eb("to_folder_id", "in", folderIds)]))
+    .execute();
+  const restored = moves.length ? (await restorePendingMoves(trx, mailbox, moves.map((m) => m.id))).messageIds : [];
   const affected = await trx
     .selectFrom("message_locations")
     .innerJoin("messages", "messages.id", "message_locations.message_id")
@@ -60,17 +69,18 @@ export async function detachFolders(
     .where("message_locations.folder_id", "in", folderIds)
     .execute();
   // Threads of the affected messages, from the same read (a second 70 000-row join timed out under load; TASK-012-1).
-  const threads = [...new Set(affected.map((r) => r.thread_id).filter((x): x is string => x !== null))];
+  const threads = [...new Set([...affected.map((r) => r.thread_id).filter((x): x is string => x !== null), ...(await threadsOf(trx, mailbox, restored))])];
   if (what === "folders") await trx.deleteFrom("folders").where("id", "in", folderIds).execute();
   else await trx.deleteFrom("message_locations").where("folder_id", "in", folderIds).execute();
   // Only the affected messages can have lost their last location: no scan of the whole mailbox.
-  const deleted = new Set(await deleteOrphanMessages(trx, mailbox, affected.map((r) => r.message_id)));
-  const kept = affected.map((r) => r.message_id).filter((id) => !deleted.has(id));
+  const candidates = [...new Set([...affected.map((r) => r.message_id), ...restored])];
+  const deleted = new Set(await deleteOrphanMessages(trx, mailbox, candidates));
+  const kept = candidates.filter((id) => !deleted.has(id));
   await refreshDerivedFlags(trx, kept);
   // Counts and snippets follow; threads left without messages go.
   const refreshed = await refreshThreads(trx, mailbox, threads);
   // Only threaded messages were ever visible to clients (review round 1): no records for the others.
-  const visible = new Set(affected.filter((r) => r.thread_id !== null).map((r) => r.message_id));
+  const visible = new Set([...affected.filter((r) => r.thread_id !== null).map((r) => r.message_id), ...restored]);
   return {
     messageUpserts: kept.filter((id) => visible.has(id)),
     messageDeletes: [...deleted].filter((id) => visible.has(id)),

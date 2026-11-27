@@ -1,9 +1,11 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 import { MimeBuildError } from "@dt-mail/mime";
 import { connectMailbox, ImapConnectError, isRefusedPassword } from "../imap/connect.js";
-import { type MailboxDirectory, MailboxNotFoundError } from "../mailbox/account.js";
+import { type MailboxAccount, type MailboxDirectory, MailboxNotFoundError } from "../mailbox/account.js";
+import type { ImapFlow } from "imapflow";
 import type { Log } from "../worker.js";
 import { DraftTooLargeError, runDraftJob } from "./drafts.js";
+import { MoveUnsupportedError, revertPendingMoves, runMoveWriteback, WRITEBACK_MOVES } from "./moves.js";
 import { revertPendingFlags, runFlagWriteback, WRITEBACK_FLAGS } from "./writeback.js";
 import { ClaimLostError, finishFailedSend, nodemailerSubmit, NotDueError, runSendJob, SendInvalidError, SmtpAuthError, SmtpRejectedError, SmtpUnknownError, type SmtpSubmit } from "./send.js";
 import { claimNextJob, completeJob, deferJob, heartbeat, retryOrFail, type ClaimedJob } from "./queue.js";
@@ -17,7 +19,7 @@ const HEARTBEAT_MS = 60_000;
 
 export const DRAFT_KINDS = ["draft.append", "draft.remove"] as const;
 export const SEND_KIND = "outbox.send";
-export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS] as const;
+export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS, WRITEBACK_MOVES] as const;
 
 export interface RunnerDeps {
   db: Kysely<Database>;
@@ -31,6 +33,8 @@ export interface RunnerDeps {
   scope?: { owned(): string[]; busy(mailboxId: string): boolean; withMailbox<T>(mailboxId: string, fn: () => Promise<T>): Promise<T> };
   /** SMTP submission (tests may replace it); default nodemailer. */
   submit?: SmtpSubmit;
+  /** IMAP connection (tests may hide capabilities); default `connectMailbox`. */
+  connect?: (account: MailboxAccount) => Promise<ImapFlow>;
 }
 
 /** Retry or fail; a send that ends for good also ends its outbox row (never left `sending`, the draft frozen). */
@@ -40,6 +44,7 @@ async function failOrRetry(db: Kysely<Database>, job: ClaimedJob, code: string, 
   if (outcome === "failed" && job.kind === SEND_KIND) await finishFailedSend(db, job.payload.outboxId, code);
   // A flag write-back given up: the cache goes back to the server's state (ADR-031).
   if (outcome === "failed" && job.kind === WRITEBACK_FLAGS) await revertPendingFlags(db, job.tenantId, job.mailboxId);
+  if (outcome === "failed" && job.kind === WRITEBACK_MOVES) await revertPendingMoves(db, job.tenantId, job.mailboxId);
   return outcome;
 }
 
@@ -67,7 +72,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
   }
   let client;
   try {
-    client = await connectMailbox(account);
+    client = await (deps.connect ?? connectMailbox)(account);
   } catch (error) {
     const code = error instanceof ImapConnectError ? `imap_${error.kind}` : "imap_connect";
     if (isRefusedPassword(error)) {
@@ -87,6 +92,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
     const result =
       job.kind === SEND_KIND ? await runSendJob({ db, submit: deps.submit ?? nodemailerSubmit }, client, account, job)
       : job.kind === WRITEBACK_FLAGS ? await runFlagWriteback(db, client, account, job)
+      : job.kind === WRITEBACK_MOVES ? await runMoveWriteback(db, client, account, job)
       : await runDraftJob(db, client, account, job);
     await completeJob(db, job);
     log({ msg: "mail job done", jobId: job.id, kind: job.kind, result });
@@ -106,9 +112,10 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
     }
     // A message that cannot be built, is too large, was refused by SMTP (5xx), may already be out (unknown outcome),
     // has no draft or attachment, or a refused SMTP login: a retry does not help.
-    const permanent = error instanceof MimeBuildError || error instanceof DraftTooLargeError || error instanceof SmtpRejectedError || error instanceof SendInvalidError || error instanceof SmtpUnknownError || error instanceof SmtpAuthError;
+    const permanent = error instanceof MoveUnsupportedError || error instanceof MimeBuildError || error instanceof DraftTooLargeError || error instanceof SmtpRejectedError || error instanceof SendInvalidError || error instanceof SmtpUnknownError || error instanceof SmtpAuthError;
     const code =
-      error instanceof MimeBuildError ? "invalid_message"
+      error instanceof MoveUnsupportedError ? "move_unsupported"
+      : error instanceof MimeBuildError ? "invalid_message"
       : error instanceof DraftTooLargeError ? "message_too_large"
       : error instanceof SmtpRejectedError ? "smtp_rejected"
       : error instanceof SmtpUnknownError ? "smtp_unknown"

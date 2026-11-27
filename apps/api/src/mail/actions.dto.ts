@@ -20,11 +20,16 @@ export class ThreadActionsBodyDto {
   @Matches(UUID, { each: true })
   threadIds?: string[];
 
-  @ApiProperty({ type: String, enum: THREAD_ACTIONS, description: "Moves (archive, trash, spam, move, …) arrive with TASK-013-2" })
+  @ApiProperty({
+    type: String,
+    enum: THREAD_ACTIONS,
+    description:
+      "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). restore: undo.",
+  })
   @IsIn(THREAD_ACTIONS)
   action!: ThreadAction;
 
-  @ApiPropertyOptional({ type: String, format: "uuid", description: "Target folder of `move` (same mailbox)" })
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "Target folder of `move` (required for it; the threads' mailbox)" })
   @IsOptional()
   @Matches(UUID)
   folderId?: string;

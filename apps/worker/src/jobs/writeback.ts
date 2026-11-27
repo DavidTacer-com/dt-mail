@@ -1,4 +1,4 @@
-import { applyLocalFlagChanges, lockThreads, sql, type Database, type Kysely, type WritableFlag } from "@dt-mail/db";
+import { applyLocalFlagChanges, isLocalUid, lockThreads, sql, type Database, type Kysely, type WritableFlag } from "@dt-mail/db";
 import type { ImapFlow } from "imapflow";
 import type { MailboxAccount } from "../mailbox/account.js";
 import type { ClaimedJob } from "./queue.js";
@@ -41,6 +41,9 @@ export async function runFlagWriteback(db: Kysely<Database>, client: ImapFlow, a
     .orderBy("p.seq")
     .execute();
   const result: WritebackResult = { stored: 0, dropped: 0 };
+  // A change on a moved message whose move is not on the server yet (placeholder UID) waits: the move job gives the
+  // location its real UID and queues this job again (TASK-013-2).
+  for (let i = ops.length - 1; i >= 0; i--) if (isLocalUid(ops[i]!.uid)) ops.splice(i, 1);
   const done = async (list: Op[]) => {
     // Only rows unchanged since they were read: a newer change of the same flag waits for the next job.
     for (const o of list) {

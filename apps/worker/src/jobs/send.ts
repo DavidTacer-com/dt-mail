@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ImapFlow } from "imapflow";
 import { createTransport } from "nodemailer";
-import { enqueueMailJob, sql, type Database, type Kysely, type MailAddressInput, type Transaction } from "@dt-mail/db";
+import { enqueueMailJob, LOCAL_UID_BASE, sql, type Database, type Kysely, type MailAddressInput, type Transaction } from "@dt-mail/db";
 import { type Endpoint, getServerProfile } from "@dt-mail/mail-servers";
 import { buildMessage } from "@dt-mail/mime";
 import type { MailboxAccount } from "../mailbox/account.js";
@@ -160,6 +160,7 @@ async function markAnswered(db: Kysely<Database>, client: ImapFlow, mailboxId: s
     .where("f.mailbox_id", "=", mailboxId)
     .where("f.missing_since", "is", null)
     .where("f.uidvalidity", "is not", null)
+    .where("l.uid", "<", String(LOCAL_UID_BASE)) // a move not on the server yet: the moved copy carries the flag later
     .execute();
   for (const loc of locations) {
     let lock;

@@ -42,7 +42,7 @@ async function folder(mb: string, path: string, role: "inbox" | "sent" | null): 
 }
 
 /** A thread of messages (each with the given folders, unread unless `seen`). */
-async function thread(mb: string, msgs: { at: number; in: string[]; seen?: boolean; flagged?: boolean }[]) {
+async function thread(mb: string, msgs: { at: number; in: string[]; seen?: boolean; flagged?: boolean; from?: string }[]) {
   const th = await t.t.db
     .insertInto("threads")
     .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mb, last_message_at: new Date(base + Math.max(...msgs.map((m) => m.at)) * day), message_count: msgs.length })
@@ -52,7 +52,7 @@ async function thread(mb: string, msgs: { at: number; in: string[]; seen?: boole
   for (const m of msgs) {
     const row = await t.t.db
       .insertInto("messages")
-      .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mb, identity_key: `m:${randomUUID()}`, received_at: new Date(base + m.at * day), size: 1, seen: m.seen ?? false, flagged: m.flagged ?? false, thread_id: th.id })
+      .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mb, identity_key: `m:${randomUUID()}`, received_at: new Date(base + m.at * day), size: 1, seen: m.seen ?? false, flagged: m.flagged ?? false, thread_id: th.id, from_addrs: JSON.stringify(m.from ? [{ name: null, address: m.from }] : []) })
       .returning("id")
       .executeTakeFirstOrThrow();
     ids.push(row.id);
@@ -153,7 +153,7 @@ describe("POST /api/v1/threads/actions (flags)", () => {
     expect(await flagsOf(mine.messages[0]!)).toEqual(["S-"]);
   });
 
-  it("validation: ids 1..500 unique lower-case UUIDs, a known action, an undo token for restore; moves not yet", async () => {
+  it("validation: ids 1..500 unique lower-case UUIDs, a known action, an undo token for restore; a move needs its folder", async () => {
     const th = await thread(aliceMb, [{ at: 6, in: [inbox] }]);
     const bad: [unknown, string][] = [
       [{ threadIds: [], action: "markRead" }, "threadIds"],
@@ -170,8 +170,11 @@ describe("POST /api/v1/threads/actions (flags)", () => {
       expect(res.body.error?.details?.[0]?.field).toBe(field);
     }
     expect((await post(alice, "/threads/actions", { threadIds: [th.id], action: "markRead" })).status).toBe(200);
+    // Alice's mailbox has no Archive folder: 409, nothing changes.
     const move = await post(alice, "/threads/actions", { threadIds: [th.id], action: "archive" });
-    expect(move.body.error).toMatchObject({ code: "validation_failed", details: [{ field: "action", issue: "not_supported" }] });
+    expect(move.status).toBe(409);
+    expect(move.body.error).toMatchObject({ code: "conflict", details: [{ field: "action", issue: "no_archive_folder" }] });
+    expect((await post(alice, "/threads/actions", { threadIds: [th.id], action: "move" })).body.error?.details?.[0]).toEqual({ field: "folderId", issue: "required" });
     // 500 ids is fine (validation-wise; unknown ids → 404).
     expect((await post(alice, "/threads/actions", { threadIds: Array.from({ length: 500 }, () => randomUUID()), action: "markRead" })).status).toBe(404);
   });
@@ -191,7 +194,7 @@ describe("POST /api/v1/threads/actions (flags)", () => {
     const res = await post(alice, "/threads/actions", { threadIds: [th.id], action: "markRead" });
     const token = (res.body.undo as { token: string }).token;
     const entries = (await t.t.db.selectFrom("undo_snapshots").select("entries").where("id", "=", token).executeTakeFirstOrThrow()).entries;
-    expect(entries.map((e) => e.uidvalidity)).toEqual(["1"]);
+    expect(entries.map((e) => (e as { uidvalidity?: string }).uidvalidity)).toEqual(["1"]);
     // The folder was reset: the same UID now names another message, which the undo must not touch.
     await t.t.db.updateTable("folders").set({ uidvalidity: 2 }).where("id", "=", work).execute();
     const back = await post(alice, "/threads/actions", { action: "restore", undoToken: token });
@@ -224,5 +227,97 @@ describe("POST /api/v1/messages/actions", () => {
     expect((await post(alice, "/messages/actions", { messageIds: [theirs.messages[0]], action: "markRead" })).status).toBe(404);
     expect((await post(null, "/messages/actions", { messageIds: [th.messages[0]], action: "markRead" })).status).toBe(401);
     expect((await post(null, "/threads/actions", { threadIds: [th.id], action: "markRead" })).status).toBe(401);
+  });
+});
+
+describe("POST /api/v1/threads/actions — moves (TASK-013-2)", () => {
+  let mb = "";
+  let me: Principal;
+  let self = "";
+  const f: Record<string, string> = {};
+  beforeAll(async () => {
+    mb = await createTestMailbox(t.t.db);
+    me = await principalOf(mb);
+    self = (await t.t.db.selectFrom("mailboxes").select("address").where("id", "=", mb).executeTakeFirstOrThrow()).address;
+    for (const [path, role] of [["INBOX", "inbox"], ["Sent", "sent"], ["Drafts", "drafts"], ["Archive", "archive"], ["Trash", "trash"], ["Junk", "junk"], ["Work", null]] as const) f[path] = await folder(mb, path, role as never);
+  });
+  const where = async (messageId: string) =>
+    (
+      await t.t.db.selectFrom("message_locations as l").innerJoin("folders as x", "x.id", "l.folder_id").select(["x.path", "l.uid"]).where("l.message_id", "=", messageId).execute()
+    )
+      .map((r) => `${r.path}${BigInt(r.uid) >= 2n ** 32n ? "*" : ""}`)
+      .sort();
+  const act = (body: Record<string, unknown>) => post(me, "/threads/actions", body);
+
+  it("archive moves only the Inbox copies, locally at once, with one move job, change records and an undo that cancels it", async () => {
+    const th = await thread(mb, [{ at: 1, in: [f.INBOX!] }, { at: 2, in: [f.Sent!], from: self }]);
+    const res = await act({ threadIds: [th.id], action: "archive" });
+    expect(res.status).toBe(200);
+    expect((res.body.items as { id: string }[]).map((i) => i.id)).toEqual([th.id]);
+    expect(await where(th.messages[0]!)).toEqual(["Archive*"]);
+    expect(await where(th.messages[1]!)).toEqual(["Sent"]);
+    expect(await jobsOf(mb)).toEqual([{ kind: "writeback.moves", state: "queued" }]);
+    const rows = await t.t.db.selectFrom("pending_moves").select(["from_folder_id", "to_folder_id"]).where("mailbox_id", "=", mb).execute();
+    expect(rows).toEqual([{ from_folder_id: f.INBOX, to_folder_id: f.Archive }]);
+    const changes = await t.t.db.selectFrom("changes").select("entity_id").where("user_id", "=", me.userId).execute();
+    expect(changes.map((c) => c.entity_id)).toEqual(expect.arrayContaining([th.id, th.messages[0]]));
+    // The thread is in the Archive view now, not in Inbox.
+    const view = async (v: string) => ((await (await fetch(`${t.url}/api/v1/threads?view=${v}&mailboxId=${mb}`, { headers: asPrincipal(me) })).json()) as { items: { id: string }[] }).items.map((i) => i.id);
+    expect(await view("archive")).toContain(th.id);
+    expect(await view("inbox")).not.toContain(th.id);
+
+    // Undo before the write-back: back in Inbox; the pending move now ends where it started (the worker cancels it).
+    const back = await act({ action: "restore", undoToken: (res.body.undo as { token: string }).token });
+    expect(back.status).toBe(200);
+    expect(await where(th.messages[0]!)).toEqual(["INBOX*"]);
+    expect(await t.t.db.selectFrom("pending_moves").select(["from_folder_id", "to_folder_id"]).where("mailbox_id", "=", mb).execute()).toEqual([{ from_folder_id: f.INBOX, to_folder_id: f.INBOX }]);
+    expect(await view("inbox")).toContain(th.id);
+  });
+
+  it("trash takes everything but Drafts; untrash brings received mail to Inbox and the user's own to Sent", async () => {
+    const th = await thread(mb, [{ at: 3, in: [f.INBOX!] }, { at: 4, in: [f.Sent!], from: self }, { at: 5, in: [f.Drafts!], from: self }, { at: 6, in: [f.Archive!] }]);
+    await act({ threadIds: [th.id], action: "trash" });
+    expect(await Promise.all(th.messages.map(where))).toEqual([["Trash*"], ["Trash*"], ["Drafts"], ["Trash*"]]);
+    await act({ threadIds: [th.id], action: "untrash" });
+    expect(await Promise.all(th.messages.map(where))).toEqual([["INBOX*"], ["Sent*"], ["Drafts"], ["INBOX*"]]);
+  });
+
+  it("spam / notSpam, moveToInbox from Archive and ordinary folders, move to a folder (Sent and Drafts stay)", async () => {
+    const th = await thread(mb, [{ at: 7, in: [f.INBOX!] }, { at: 8, in: [f.Work!] }, { at: 9, in: [f.Sent!], from: self }]);
+    await act({ threadIds: [th.id], action: "spam" });
+    expect(await Promise.all(th.messages.map(where))).toEqual([["Junk*"], ["Junk*"], ["Sent"]]);
+    await act({ threadIds: [th.id], action: "notSpam" });
+    expect(await Promise.all(th.messages.map(where))).toEqual([["INBOX*"], ["INBOX*"], ["Sent"]]);
+    const res = await act({ threadIds: [th.id], action: "move", folderId: f.Work });
+    expect(await Promise.all(th.messages.map(where))).toEqual([["Work*"], ["Work*"], ["Sent"]]);
+    await act({ threadIds: [th.id], action: "moveToInbox" });
+    expect(await Promise.all(th.messages.map(where))).toEqual([["INBOX*"], ["INBOX*"], ["Sent"]]);
+    // Undo of the move to Work after later moves: nothing is in Work any more, so nothing changes (no surprise jumps).
+    expect((await act({ action: "restore", undoToken: (res.body.undo as { token: string }).token })).status).toBe(200);
+    expect(await Promise.all(th.messages.map(where))).toEqual([["INBOX*"], ["INBOX*"], ["Sent"]]);
+  });
+
+  it("move: unknown folder, another user's folder and threads of another mailbox are 400; nothing to move → no job, no undo", async () => {
+    const th = await thread(mb, [{ at: 10, in: [f.Archive!] }]);
+    expect((await act({ threadIds: [th.id], action: "move", folderId: randomUUID() })).body.error?.details?.[0]).toEqual({ field: "folderId", issue: "unknown" });
+    expect((await act({ threadIds: [th.id], action: "move", folderId: bobInbox })).body.error?.details?.[0]).toEqual({ field: "folderId", issue: "unknown" });
+    // Unified request: the target folder belongs to one mailbox only.
+    const second = await createTestMailbox(t.t.db, { userId: me.userId });
+    const secondInbox = await folder(second, "INBOX", "inbox");
+    const other = await thread(second, [{ at: 10, in: [secondInbox] }]);
+    expect((await act({ threadIds: [th.id, other.id], action: "move", folderId: f.Work })).body.error?.details?.[0]).toEqual({ field: "folderId", issue: "other_mailbox" });
+    // A role missing in one of the mailboxes: 409 for the whole request.
+    expect((await act({ threadIds: [th.id, other.id], action: "trash" })).status).toBe(409);
+    expect(await where(th.messages[0]!)).toEqual(["Archive"]);
+    const jobsBefore = (await jobsOf(mb)).length;
+    const res = await act({ threadIds: [th.id], action: "archive" });
+    expect(res.status).toBe(200);
+    expect(res.body.undo).toBeNull();
+    expect((await jobsOf(mb)).length).toBe(jobsBefore);
+    expect(await where(th.messages[0]!)).toEqual(["Archive"]);
+    // Another user's thread: 404, nothing changes.
+    const theirs = await thread(bobMb, [{ at: 10, in: [bobInbox] }]);
+    expect((await act({ threadIds: [th.id, theirs.id], action: "trash" })).status).toBe(404);
+    expect(await where(th.messages[0]!)).toEqual(["Archive"]);
   });
 });
