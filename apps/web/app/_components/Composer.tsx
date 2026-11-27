@@ -227,7 +227,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
       className={
         layout === "inline"
           ? `${frame} flex-col bg-surface text-ink`
-          : `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} min-h-0 flex-col overflow-hidden bg-surface text-ink md:relative md:inset-auto md:z-auto md:flex md:border md:border-line md:shadow-[0_16px_40px_rgb(30_28_23/0.24),0_2px_6px_rgb(30_28_23/0.12)] dark:md:border-field dark:md:shadow-[0_16px_40px_rgb(0_0_0/0.65)] ${frame}`
+          : `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} min-h-0 flex-col overflow-hidden bg-surface text-ink md:relative md:inset-auto md:z-auto md:flex md:border md:border-field md:shadow-[0_16px_40px_rgb(30_28_23/0.24),0_2px_6px_rgb(30_28_23/0.12)] dark:md:border-field dark:md:shadow-[0_16px_40px_rgb(0_0_0/0.65)] ${frame}`
       }
     >
       <header className="flex items-center gap-1 border-b border-line bg-paper py-1.5 pr-1.5 pl-4">
