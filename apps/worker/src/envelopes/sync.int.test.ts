@@ -7,7 +7,7 @@ import { StaticMailboxDirectory, type MailboxAccount } from "../mailbox/account.
 import { syncFolders } from "../folders/sync.js";
 import { freshUser, testAccount } from "../sync.test-util.js";
 import { ENVELOPE_QUERY, envelopeRow } from "./parse.js";
-import { beginFolderPass, FolderChangedError, storeEnvelopeBatch } from "./store.js";
+import { beginFolderPass, FolderChangedError, lockMailboxShared, storeEnvelopeBatch } from "./store.js";
 import { syncEnvelopes, type EnvelopeSyncOptions } from "./sync.js";
 
 let t: TestDatabase;
@@ -215,6 +215,78 @@ describe("initial envelope sync against Dovecot", () => {
     expect(await counts(account.mailboxId)).toEqual({ messages: 8, locations: 8, distinctKeys: 8 });
     const uids = await t.db.selectFrom("message_locations as l").innerJoin("folders as f", "f.id", "l.folder_id").select("l.uid").where("f.mailbox_id", "=", account.mailboxId).where("f.path", "=", "INBOX").execute();
     expect(uids.every((u) => Number(u.uid) < 1000)).toBe(true);
+  });
+
+  it("hostile headers (NUL, lone surrogate, huge multibyte Message-ID) are stored cleaned and do not block the folder", async () => {
+    const user = freshUser("e009h");
+    const b64 = (s: Buffer) => s.toString("base64");
+    const poison = [
+      "From: a@dt-mail.test\r\nSubject: =?utf-8?Q?a=00b?=\r\nMessage-ID: <p1@dt-mail.test>\r\n\r\nx\r\n",
+      "From: =?utf-8?Q?A=00?= <a@dt-mail.test>\r\nSubject: p2\r\nMessage-ID: <p2@dt-mail.test>\r\n\r\nx\r\n",
+      `From: =?utf-16be?B?${b64(Buffer.from([0xd8, 0x00, 0x00, 0x41]))}?= <a@dt-mail.test>\r\nSubject: p3\r\nMessage-ID: <p3@dt-mail.test>\r\n\r\nx\r\n`,
+      `From: a@dt-mail.test\r\nSubject: p4\r\nMessage-ID: <=?utf-8?B?${b64(Buffer.from("龍".repeat(330)))}?=@h>\r\n\r\nx\r\n`,
+      "From: a@dt-mail.test\r\nSubject: fine\r\nMessage-ID: <ok@dt-mail.test>\r\n\r\nx\r\n",
+    ];
+    await withServer(user, async (c) => {
+      for (const raw of poison) await c.append("INBOX", raw, []);
+    });
+    const account = testAccount(user);
+    const result = await syncAll(account);
+    expect(result).toMatchObject({ messages: 5, locations: 5, skipped: 0, failedFolders: 0 });
+    const subjects = await t.db.selectFrom("messages").select("subject").where("mailbox_id", "=", account.mailboxId).orderBy("subject").execute();
+    expect(subjects.map((s) => s.subject)).toEqual(["ab", "fine", "p2", "p3", "p4"]);
+  });
+
+  it("a UIDVALIDITY reset of one folder never deletes a message a concurrent batch is giving a location elsewhere", async () => {
+    const user = freshUser("e009i");
+    await withServer(user, (c) => c.append("Archive", "From: a@dt-mail.test\r\nSubject: Shared\r\nMessage-ID: <shared@dt-mail.test>\r\n\r\nx\r\n", []));
+    const account = testAccount(user);
+    await syncAll(account);
+    const folderId = async (path: string) =>
+      (await t.db.selectFrom("folders").select("id").where("mailbox_id", "=", account.mailboxId).where("path", "=", path).executeTakeFirstOrThrow()).id;
+    const archive = await folderId("Archive");
+    const inbox = await folderId("INBOX");
+    const msg = (await t.db.selectFrom("messages").select("id").where("mailbox_id", "=", account.mailboxId).executeTakeFirstOrThrow()).id;
+    await t.db.updateTable("folders").set({ uidvalidity: 1 }).where("id", "=", archive).execute();
+
+    // Transaction B does what a batch of INBOX does for this message: shared mailbox lock, new location, then commit.
+    let inserted!: () => void;
+    const locationWritten = new Promise<void>((r) => (inserted = r));
+    const batch = t.db.transaction().execute(async (trx) => {
+      await lockMailboxShared(trx, account.mailboxId);
+      await trx.insertInto("message_locations").values({ folder_id: inbox, uid: 999, tenant_id: account.tenantId, message_id: msg }).execute();
+      inserted();
+      await sql`select pg_sleep(0.3)`.execute(trx);
+    });
+    await locationWritten;
+    // Transaction A: reset of Archive (drops its locations, deletes orphans) while B is still open.
+    const reset = beginFolderPass(t.db, account, archive, { uidvalidity: "2", uidnext: "5", highestmodseq: null });
+    await Promise.all([batch, reset]);
+    const left = await t.db.selectFrom("message_locations").select(["folder_id", "uid"]).where("message_id", "=", msg).execute();
+    expect(left).toEqual([{ folder_id: inbox, uid: "999" }]);
+  });
+
+  it("flags are recomputed when a folder goes; a sent copy is no draft because an older copy sits in Drafts", async () => {
+    const user = freshUser("e009j");
+    const raw = (id: string) => `From: a@dt-mail.test\r\nSubject: ${id}\r\nMessage-ID: <${id}@dt-mail.test>\r\n\r\nx\r\n`;
+    await withServer(user, async (c) => {
+      await c.mailboxCreate("Old");
+      await c.append("Old", raw("m"), []);
+      await c.append("Archive", raw("m"), ["\\Seen"]);
+      await c.append("Drafts", raw("d"), ["\\Draft", "\\Seen"]);
+      await c.append("Sent", raw("d"), ["\\Seen"]);
+    });
+    const account = testAccount(user);
+    await syncAll(account);
+    const flags = () => t.db.selectFrom("messages").select(["subject", "seen", "draft"]).where("mailbox_id", "=", account.mailboxId).orderBy("subject").execute();
+    expect(await flags()).toEqual([
+      { subject: "d", seen: true, draft: false },
+      { subject: "m", seen: false, draft: false },
+    ]);
+    await withServer(user, (c) => c.mailboxDelete("Old"));
+    await syncFolders(deps(account), account.mailboxId);
+    await syncFolders(deps(account), account.mailboxId, { now: new Date(Date.now() + 11 * 60_000) });
+    expect((await flags()).find((m) => m.subject === "m")).toEqual({ subject: "m", seen: true, draft: false });
   });
 
   it("a folder purged by folder discovery takes its locations and orphaned messages along", async () => {

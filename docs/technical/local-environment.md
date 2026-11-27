@@ -42,7 +42,8 @@ No S3 stand-in yet (ADR-016).
   contents are the same after every run; UIDs grow (as on a real server after delete + append).
 - `bulkImportInbox(user, messages)` loads thousands of synthetic messages into a user's INBOX in about a second: it
   writes a maildir and runs `doveadm import` inside the `imap` container (`docker compose cp` + `exec`), because IMAP
-  APPEND costs ~3 ms per message. Needs the docker CLI (local and CI). Used by the 10k envelope sync test (TASK-009).
+  APPEND costs ~3 ms per message. Needs the docker CLI (local and CI). Used by the 10k envelope sync test (TASK-009). The copied maildirs stay in the
+  container's `/tmp` (the image has no `rm`); `pnpm env:reset` clears them with the container.
 - Adding a fixture: add an entry in `fixtures.ts`, keep it synthetic, update the counts above and the integration test.
 
 ## Commands

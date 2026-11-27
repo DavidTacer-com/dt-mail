@@ -8,6 +8,8 @@ import { ENVELOPE_QUERY, envelopeRow } from "./parse.js";
 import { beginFolderPass, finishFolderPass, storeEnvelopeBatch } from "./store.js";
 
 export const DEFAULT_BATCH_SIZE = 500;
+/** 16 parameters per message row; PostgreSQL allows 65 535 per statement. */
+export const MAX_BATCH_SIZE = 1000;
 
 export interface BatchInfo {
   folderId: string;
@@ -36,6 +38,23 @@ export interface EnvelopeSyncResult {
   messages: number;
   locations: number;
   resets: number;
+  /** Messages that could not be stored even one by one (logged as a count, retried on the next full rebuild). */
+  skipped: number;
+  /** Folders whose pass failed in this run; the others still ran. */
+  failedFolders: number;
+}
+
+/** Wraps an error thrown by the caller's `onBatch`, so the folder loop does not mistake it for a folder error. */
+class CallerAbort extends Error {
+  constructor(readonly inner: unknown) {
+    super("aborted by onBatch");
+  }
+}
+
+/** PostgreSQL data errors (class 22: invalid text, out of range; 54: index row too big) of one bad message. */
+function isDataError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^(22|54)/.test(code);
 }
 
 // Inbox first, so the mailbox is usable after its first batch (architecture §4.2); Junk and Trash last.
@@ -54,8 +73,8 @@ export async function syncEnvelopes(
   options: EnvelopeSyncOptions = {},
 ): Promise<EnvelopeSyncResult> {
   const started = Date.now();
-  const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
-  const result: EnvelopeSyncResult = { folders: 0, batches: 0, messages: 0, locations: 0, resets: 0 };
+  const batchSize = Math.min(Math.max(Math.trunc(options.batchSize ?? DEFAULT_BATCH_SIZE), 1), MAX_BATCH_SIZE);
+  const result: EnvelopeSyncResult = { folders: 0, batches: 0, messages: 0, locations: 0, resets: 0, skipped: 0, failedFolders: 0 };
   try {
     const account = await deps.directory.get(mailboxId);
     const folders = (
@@ -73,8 +92,17 @@ export async function syncEnvelopes(
     const client = await (deps.connect ?? connectMailbox)(account);
     try {
       for (const folder of folders) {
-        await syncFolder(deps.db, client, account, folder, batchSize, result, options.onBatch);
-        result.folders++;
+        try {
+          await syncFolder(deps.db, client, account, folder, batchSize, result, options.onBatch);
+          result.folders++;
+        } catch (error) {
+          // One folder's failure (deleted on the server since discovery, UIDVALIDITY moved mid-pass, ...) must not stop
+          // the others. A dead connection or the caller's abort ends the run.
+          if (error instanceof CallerAbort) throw error.inner;
+          if (!client.usable) throw error;
+          result.failedFolders++;
+          deps.log({ msg: "folder envelope sync failed", mailboxId, folderId: folder.id, error: describeError(error) });
+        }
       }
     } finally {
       await client.logout().catch(() => client.close());
@@ -100,6 +128,8 @@ async function syncFolder(
   try {
     const box = client.mailbox;
     if (!box) throw new Error("no mailbox selected");
+    // UIDVALIDITY and UIDNEXT are required in the SELECT answer (RFC 9051 §7.1); without them nothing is safe to store.
+    if (typeof box.uidValidity !== "bigint" || !(Number(box.uidNext) >= 1)) throw new Error("SELECT without UIDVALIDITY/UIDNEXT");
     const snap = {
       uidvalidity: box.uidValidity.toString(),
       uidnext: String(box.uidNext),
@@ -110,25 +140,52 @@ async function syncFolder(
     if (pass.done) return;
 
     let floor = pass.floor;
-    if (floor > 1 && box.exists > 0) {
-      const found = await client.search({ uid: `1:${floor - 1}` }, { uid: true });
+    if (floor > 1 && box.exists !== 0) {
+      // strict: imapflow otherwise drops unparsable entries and truncates huge answers with only a warning, and the
+      // folder would be marked complete with messages missing (review round 1).
+      const found = await client.search({ uid: `1:${floor - 1}` }, { uid: true, strict: true });
       if (!found) throw new Error("UID SEARCH failed");
       // Only UIDs below the floor: a server may answer `1:n` with the highest UID when n is above it.
       const uids = found.filter((u) => u < floor).sort((a, b) => b - a);
       for (let i = 0; i < uids.length; i += batchSize) {
         const chunk = uids.slice(i, i + batchSize);
         const low = chunk[chunk.length - 1]!;
-        const fetched: FetchMessageObject[] = [];
+        const byUid = new Map<number, FetchMessageObject>();
         for await (const msg of client.fetch(`${low}:${chunk[0]}`, ENVELOPE_QUERY, { uid: true })) {
-          if (msg.uid >= low && msg.uid < floor) fetched.push(msg);
+          // Unsolicited FETCH responses (another client changed flags meanwhile) arrive here too, without an envelope.
+          if (msg.envelope && msg.uid >= low && msg.uid < floor) byUid.set(msg.uid, msg);
         }
         // A message expunged between SEARCH and FETCH is simply absent; the floor still moves past it.
-        const stored = await storeEnvelopeBatch(db, mailbox, { id: folder.id, uidvalidity: snap.uidvalidity }, fetched.map(envelopeRow), low);
+        const rows = [...byUid.values()].map(envelopeRow);
+        const target = { id: folder.id, uidvalidity: snap.uidvalidity };
+        let stored;
+        try {
+          stored = await storeEnvelopeBatch(db, mailbox, target, rows, low);
+        } catch (error) {
+          if (!isDataError(error)) throw error;
+          // One message the database refuses must not block the folder forever: store one by one, skip the bad ones.
+          stored = { messages: 0, locations: 0 };
+          for (const row of rows) {
+            try {
+              const one = await storeEnvelopeBatch(db, mailbox, target, [row], floor);
+              stored.messages += one.messages;
+              stored.locations += one.locations;
+            } catch (rowError) {
+              if (!isDataError(rowError)) throw rowError;
+              result.skipped++;
+            }
+          }
+          await storeEnvelopeBatch(db, mailbox, target, [], low);
+        }
         floor = low;
         result.batches++;
         result.messages += stored.messages;
         result.locations += stored.locations;
-        await onBatch?.({ folderId: folder.id, batch: result.batches, locations: stored.locations, floor });
+        try {
+          await onBatch?.({ folderId: folder.id, batch: result.batches, locations: stored.locations, floor });
+        } catch (error) {
+          throw new CallerAbort(error);
+        }
       }
     }
     await finishFolderPass(db, { id: folder.id, uidvalidity: snap.uidvalidity });

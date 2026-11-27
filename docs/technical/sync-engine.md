@@ -53,20 +53,38 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   answer and sets `initial_sync_floor = UIDNEXT`. Mail that arrives later has UIDs ≥ that UIDNEXT and is TASK-012's.
   UIDVALIDITY differs from the stored one → every location of the folder is dropped, orphaned messages deleted, the
   pass restarts (`resets` in the result).
-- **Batches**: `UID SEARCH 1:<floor-1>`, newest first, 500 UIDs per batch, `UID FETCH low:high` (envelope, flags,
-  BODYSTRUCTURE, INTERNALDATE, RFC822.SIZE, `References` header). Each batch commits in one transaction together with
-  the new floor (= lowest UID of the batch), under a per-folder advisory lock, and only if the folder's UIDVALIDITY
-  is still the one the batch was read with. The inbox is usable after its first batch.
+- **Batches**: `UID SEARCH 1:<floor-1>` (imapflow `strict`, so a truncated or garbled answer fails instead of
+  silently skipping UIDs), newest first, 500 UIDs per batch (max 1000), `UID FETCH low:high` (envelope, flags,
+  BODYSTRUCTURE, INTERNALDATE, RFC822.SIZE, `References` header). Rows without an envelope (unsolicited FETCH flag
+  updates from another client) are ignored; one row per UID. Each batch commits in one transaction together with the
+  new floor (= lowest UID of the batch, the floor only ever goes down), under the shared mailbox lock and the folder
+  lock, and only if the folder's UIDVALIDITY is still the one the batch was read with. The inbox is usable after its
+  first batch. A SELECT answer without UIDVALIDITY or UIDNEXT fails the folder.
+- **Hostile headers**: every string is cleaned (NUL removed, lone UTF-16 surrogates → U+FFFD), ids over 500 UTF-8
+  bytes are not stored (a too long Message-ID becomes the key `m#<sha256>`), size is clamped to the integer column.
+  If the database still refuses a batch with a data error (SQLSTATE class 22 or 54), the batch is stored message by
+  message and the refused ones are counted as `skipped`; the folder goes on. A failing folder is logged and counted
+  (`failedFolders`); the other folders still run. Only a dead connection or the caller's `onBatch` ends the run.
 - **Resumable, no duplicates**: a crash before commit loses the batch (it is fetched again); a crash after commit
   resumes below the stored floor; a batch stored twice changes nothing (upserts on `(mailbox_id, identity_key)` and
-  `(folder_id, uid)`). Two workers on one mailbox store each message once (tested; the single-owner lock is TASK-012).
+  `(folder_id, uid)`). Two runs on one mailbox store each message once (tested).
+- **Locks**: envelope batches take a mailbox-wide advisory lock in shared mode; anything that removes locations (a
+  UIDVALIDITY reset, a folder purge by discovery) takes it exclusively. Without this a removal could delete a message
+  as orphaned while a batch of another folder gave it a new location (reproduced in review, now a test). Lock order:
+  folder-discovery lock → mailbox lock → folder lock. The single-owner mailbox lock (Redis, architecture §4.1) is still
+  TASK-012; until then two concurrent runs are safe but do double work.
 - **De-duplication** (architecture §4.5): identity key `m:<Message-ID>`, or `h:<sha256 of date, first sender, subject,
-  size>` when there is no usable Message-ID. The same message in two folders is one `messages` row with two
-  `message_locations`. `received_at` is the earliest INTERNALDATE.
+  size>` when there is no usable Message-ID (date = Date header, else INTERNALDATE). The same message in two folders
+  is one `messages` row with two `message_locations`. `received_at` is the earliest INTERNALDATE.
+- Known limits of Message-ID identity: copies with the same Message-ID but different content (an older draft and the
+  sent mail, a list copy with a footer) are one row with the envelope of the first copy seen; a mailer that reuses a
+  constant Message-ID merges unrelated mail. Accepted for the beta (architecture §4.5).
 - **Flags**: per location (the server's truth, incl. keywords such as `$Forwarded`); `messages.seen` = seen in every
-  location, `flagged` / `answered` / `draft` = in any (recomputed for the touched messages in the same transaction).
+  location, `flagged` / `answered` = in any, `draft` = in every location. Recomputed in the same transaction for the
+  messages a batch touches and for those that lose a location (reset, purge).
 - **Attachments**: `has_attachments` from BODYSTRUCTURE — a part with `Content-Disposition: attachment`, a named
-  part, a non-text part without Content-ID, or an embedded message; inline images with a Content-ID do not count. No
+  part, a non-text part without Content-ID, or an embedded message; inline images with a Content-ID and S/MIME or
+  OpenPGP signatures do not count. No
   attachment or body content is fetched (bodies: TASK-010).
 - Messages that lose their last location (folder purged by discovery, UIDVALIDITY reset) are deleted with it.
 - Not yet: change records for `GET /sync` (need `mailboxes` → user, stream A), threads (TASK-011), new mail, flag
@@ -78,6 +96,11 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
 `UNAVAILABLE`), `network` (errno codes, `CONNECT_TIMEOUT`, `GREETING_TIMEOUT`, `NoConnection`), `tls` (certificate or
 handshake), `protocol` (anything else). TASK-012 bases retry and backoff on it. The error keeps no `cause`, because
 imapflow's error carries the server response, which can echo the user name.
+
+## Errors passed to callers
+`syncFolders` / `syncEnvelopes` log only name/kind/code, but rethrow the original error. imapflow errors carry server
+response text and pg errors can carry key values in `detail`, so a caller (the scheduler of TASK-012) must log them
+through `describeError` only, never the object.
 
 ## Logging
 JSON lines through the worker's `Log`. Only ids, counts, durations and error name/kind/code — never folder names,

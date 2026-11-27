@@ -20,6 +20,42 @@ export class FolderChangedError extends Error {
 const lockFolder = (trx: Kysely<Database>, folderId: string) =>
   sql`select pg_advisory_xact_lock(hashtextextended(${`envelopes:${folderId}`}, 0))`.execute(trx);
 
+/**
+ * Mailbox-wide lock between writers of locations (shared: envelope batches of any folder) and removers of locations
+ * (exclusive: UIDVALIDITY reset, folder purge). Without it a removal could delete a message as "orphaned" while a
+ * concurrent batch of another folder was giving it a new location (found in review round 1: the NOT EXISTS check
+ * runs on the remover's snapshot). Lock order: mailbox lock before folder lock.
+ */
+export const lockMailboxShared = (trx: Kysely<Database>, mailboxId: string) =>
+  sql`select pg_advisory_xact_lock_shared(hashtextextended(${`envelopes-mailbox:${mailboxId}`}, 0))`.execute(trx);
+export const lockMailboxExclusive = (trx: Kysely<Database>, mailboxId: string) =>
+  sql`select pg_advisory_xact_lock(hashtextextended(${`envelopes-mailbox:${mailboxId}`}, 0))`.execute(trx);
+
+/**
+ * Removes every location of the given folders (or the folders themselves, locations cascade), deletes messages left
+ * without a location and recomputes the derived flags of messages that keep other locations. Call inside a
+ * transaction; takes the exclusive mailbox lock.
+ */
+export async function detachFolders(
+  trx: Kysely<Database>,
+  mailbox: MailboxRef,
+  folderIds: readonly string[],
+  what: "locations" | "folders",
+): Promise<void> {
+  if (!folderIds.length) return;
+  await lockMailboxExclusive(trx, mailbox.mailboxId);
+  const affected = await trx
+    .selectFrom("message_locations")
+    .select("message_id")
+    .distinct()
+    .where("folder_id", "in", folderIds)
+    .execute();
+  if (what === "folders") await trx.deleteFrom("folders").where("id", "in", folderIds).execute();
+  else await trx.deleteFrom("message_locations").where("folder_id", "in", folderIds).execute();
+  await deleteOrphanMessages(trx, mailbox);
+  await refreshDerivedFlags(trx, affected.map((r) => r.message_id));
+}
+
 /** Messages of the mailbox that no longer have any location (their folder was purged or reset). */
 export async function deleteOrphanMessages(trx: Kysely<Database>, mailbox: MailboxRef): Promise<number> {
   const res = await trx
@@ -46,6 +82,8 @@ export async function beginFolderPass(
   snap: FolderSnapshot,
 ): Promise<{ floor: number; done: boolean; reset: boolean }> {
   return db.transaction().execute(async (trx) => {
+    // Exclusive: a reset below removes locations (see lockMailboxShared). One short transaction per folder and run.
+    await lockMailboxExclusive(trx, mailbox.mailboxId);
     await lockFolder(trx, folderId);
     const row = await trx
       .selectFrom("folders")
@@ -58,10 +96,7 @@ export async function beginFolderPass(
     if (!row) throw new FolderChangedError("folder row gone");
 
     const reset = row.uidvalidity !== null && row.uidvalidity !== snap.uidvalidity;
-    if (reset) {
-      await trx.deleteFrom("message_locations").where("folder_id", "=", folderId).execute();
-      await deleteOrphanMessages(trx, mailbox);
-    }
+    if (reset) await detachFolders(trx, mailbox, [folderId], "locations");
     if (reset || row.uidvalidity === null || row.initial_sync_floor === null) {
       await trx
         .updateTable("folders")
@@ -102,6 +137,7 @@ export async function storeEnvelopeBatch(
   floor: number,
 ): Promise<BatchResult> {
   return db.transaction().execute(async (trx) => {
+    await lockMailboxShared(trx, mailbox.mailboxId);
     await lockFolder(trx, folder.id);
     const current = await trx.selectFrom("folders").select("uidvalidity").where("id", "=", folder.id).executeTakeFirst();
     if (!current || current.uidvalidity !== folder.uidvalidity) throw new FolderChangedError("uidvalidity changed");
@@ -184,14 +220,22 @@ export async function storeEnvelopeBatch(
 
     await trx
       .updateTable("folders")
-      .set({ initial_sync_floor: floor, last_synced_at: sql<Date>`now()`, updated_at: sql<Date>`now()` })
+      // Never up: a slower concurrent run must not undo progress (review round 1).
+      .set({
+        initial_sync_floor: sql<string>`least(coalesce(initial_sync_floor, ${floor}), ${floor})`,
+        last_synced_at: sql<Date>`now()`,
+        updated_at: sql<Date>`now()`,
+      })
       .where("id", "=", folder.id)
       .execute();
     return { messages: created, locations: rows.length };
   });
 }
 
-/** `messages.seen` = seen in every location; flagged / answered / draft = in any location. */
+/**
+ * `messages.seen` = seen in every location; flagged / answered = in any; draft = in every location (a sent message
+ * whose earlier version is still in Drafts under the same Message-ID is not a draft).
+ */
 export async function refreshDerivedFlags(trx: Kysely<Database>, messageIds: readonly string[]): Promise<void> {
   if (!messageIds.length) return;
   await sql`
@@ -199,7 +243,7 @@ export async function refreshDerivedFlags(trx: Kysely<Database>, messageIds: rea
       seen = agg.seen, flagged = agg.flagged, answered = agg.answered, draft = agg.draft, updated_at = now()
     from (
       select message_id, bool_and(seen) as seen, bool_or(flagged) as flagged,
-             bool_or(answered) as answered, bool_or(draft) as draft
+             bool_or(answered) as answered, bool_and(draft) as draft
       from message_locations where message_id = any(${messageIds}::uuid[]) group by message_id
     ) agg
     where m.id = agg.message_id

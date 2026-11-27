@@ -1,5 +1,5 @@
 import { sql, type Kysely, type Database, type Folder } from "@dt-mail/db";
-import { deleteOrphanMessages } from "../envelopes/store.js";
+import { detachFolders } from "../envelopes/store.js";
 import { IncompleteFolderListError, type ServerFolder } from "./discover.js";
 
 export interface MailboxRef {
@@ -107,11 +107,8 @@ export async function saveFolders(
     const newlyMissing = absent.filter((row) => row.missing_since === null).map((r) => r.id);
     result.removed = purge.length;
     result.missing = absent.length - purge.length;
-    if (purge.length) {
-      // Locations go with the folder (FK cascade); messages left without any location go too.
-      await trx.deleteFrom("folders").where("id", "in", purge).execute();
-      await deleteOrphanMessages(trx, mailbox);
-    }
+    // Locations go with the folder; messages left without any location go too; the others get their flags recomputed.
+    await detachFolders(trx, mailbox, purge, "folders");
     if (newlyMissing.length) {
       await trx
         .updateTable("folders")

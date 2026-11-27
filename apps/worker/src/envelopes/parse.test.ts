@@ -1,6 +1,15 @@
 import type { FetchMessageObject, MessageStructureObject } from "imapflow";
 import { describe, expect, it } from "vitest";
-import { envelopeRow, hasAttachment, identityKey, normalizeMessageId, parseReferences } from "./parse.js";
+import { cleanText, envelopeRow, hasAttachment, identityKey, MAX_ID_BYTES, normalizeMessageId, parseReferences } from "./parse.js";
+
+describe("cleanText", () => {
+  it("drops NUL and replaces lone surrogates, keeps valid pairs", () => {
+    expect(cleanText("a\u0000b")).toBe("ab");
+    expect(cleanText("x\ud800y\udc00z")).toBe("x\ufffdy\ufffdz");
+    expect(cleanText("emoji \ud83d\ude00 ok")).toBe("emoji \ud83d\ude00 ok");
+    expect(JSON.stringify(cleanText("\ud800"))).toBe('"\ufffd"');
+  });
+});
 
 describe("normalizeMessageId", () => {
   it.each([
@@ -11,7 +20,8 @@ describe("normalizeMessageId", () => {
     [undefined, null],
     ["<>", null],
     ["two words", null],
-    [`<${"a".repeat(999)}@h>`, null],
+    // Long ids are returned; envelopeRow hashes them into the key (test below).
+    [`<${"a".repeat(999)}@h>`, `${"a".repeat(999)}@h`],
   ])("%j → %j", (input, expected) => {
     expect(normalizeMessageId(input)).toBe(expected);
   });
@@ -45,6 +55,8 @@ describe("hasAttachment", () => {
     ["named text part without disposition", leaf("multipart/mixed", { childNodes: [leaf("text/plain"), leaf("text/plain", { parameters: { name: "notes.txt" } })] }), true],
     ["PDF without disposition", leaf("multipart/mixed", { childNodes: [leaf("text/plain"), leaf("application/pdf")] }), true],
     ["forwarded message", leaf("multipart/mixed", { childNodes: [leaf("text/plain"), leaf("message/rfc822")] }), true],
+    ["S/MIME signature only", leaf("multipart/signed", { childNodes: [leaf("text/plain"), leaf("application/pkcs7-signature", { parameters: { name: "smime.p7s" } })] }), false],
+    ["OpenPGP signature only", leaf("multipart/signed", { childNodes: [leaf("text/plain"), leaf("application/pgp-signature")] }), false],
     ["no structure", undefined, false],
   ])("%s → %s", (_label, node, expected) => {
     expect(hasAttachment(node)).toBe(expected);
@@ -102,6 +114,25 @@ describe("envelopeRow", () => {
       keywords: ["$Forwarded"],
       size: 1234,
     });
+  });
+
+  it("an id too long to index is hashed into the key and not stored; strings are cleaned; size is clamped", () => {
+    const longId = `${"漢".repeat(200)}@h`; // 602 bytes in UTF-8, 202 UTF-16 units
+    expect(Buffer.byteLength(longId)).toBeGreaterThan(MAX_ID_BYTES);
+    const row = envelopeRow({
+      ...base,
+      size: 5_000_000_000,
+      envelope: { ...base.envelope, messageId: `<${longId}>`, inReplyTo: `<${longId}>`, subject: "a\u0000b", from: [{ name: "N\u0000\ud800", address: "x@h" }] },
+    });
+    expect(row.identityKey).toMatch(/^m#[0-9a-f]{64}$/);
+    expect(envelopeRow({ ...base, envelope: { ...base.envelope, messageId: `<${longId}>` } }).identityKey).toBe(row.identityKey);
+    expect(row).toMatchObject({ messageIdHdr: null, inReplyTo: null, subject: "ab", from: [{ name: "N\ufffd", address: "x@h" }], size: 2_147_483_647 });
+  });
+
+  it("without Message-ID and Date the INTERNALDATE goes into the hash", () => {
+    const a = envelopeRow({ seq: 1, uid: 1, size: 9, internalDate: new Date("2026-01-01T00:00:00Z"), envelope: { subject: "Alert" } });
+    const b = envelopeRow({ seq: 2, uid: 2, size: 9, internalDate: new Date("2026-01-02T00:00:00Z"), envelope: { subject: "Alert" } });
+    expect(a.identityKey).not.toBe(b.identityKey);
   });
 
   it("survives a message without envelope data or dates", () => {
