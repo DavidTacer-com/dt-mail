@@ -16,6 +16,14 @@ Split:
   APPEND to Sent (`\Seen`); `\Answered` on the replied message; the draft and its IMAP copy removed; retries with backoff
   (4xx), permanent failure on 5xx. Tests against the local Dovecot submission port and Mailpit only.
 
+## Tests (019-2)
+Integration against Dovecot submission + Mailpit: one submission, envelope incl. Bcc, no Bcc header and no
+`X-DT-Draft-Id` on the wire, random Message-ID, threading headers, Sent copy (`\Seen`, Bcc kept), `\Answered`, draft and
+Drafts copy removed, no log of addresses; cancelled → nothing sent; not due → deferred; retry after an accepted
+submission → no second submission, one Sent copy; 5xx failed at once with the draft editable; 4xx retried then failed;
+refused login pauses the mailbox; expired lease with no attempts → outbox failed (or sent when SMTP had accepted).
+Unit: SMTP error classification without server text.
+
 ## Tests (019-1)
 Integration: schedule and undo window, freeze (edit, delete, second send), undo unfreezes and cancels the job, no undo
 after `sendAt` or once sending, undo range and body validation, recipients required, other users' drafts and outbox

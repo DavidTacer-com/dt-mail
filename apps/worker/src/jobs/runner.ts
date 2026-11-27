@@ -4,6 +4,7 @@ import { connectMailbox, ImapConnectError } from "../imap/connect.js";
 import { type MailboxDirectory, MailboxNotFoundError } from "../mailbox/account.js";
 import type { Log } from "../worker.js";
 import { DraftTooLargeError, runDraftJob } from "./drafts.js";
+import { finishFailedSend, nodemailerSubmit, NotDueError, runSendJob, SendInvalidError, SmtpAuthError, SmtpRejectedError, type SmtpSubmit } from "./send.js";
 import { claimNextJob, completeJob, deferJob, heartbeat, retryOrFail, type ClaimedJob } from "./queue.js";
 
 /** A paused or unavailable mailbox is looked at again after this; attempts are not counted meanwhile. */
@@ -14,16 +15,27 @@ const HEARTBEAT_MS = 60_000;
 // kinds and codes only — never addresses, subjects or server text (DEVELOPMENT-RULES §17).
 
 export const DRAFT_KINDS = ["draft.append", "draft.remove"] as const;
+export const SEND_KIND = "outbox.send";
+export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND] as const;
 
 export interface RunnerDeps {
   db: Kysely<Database>;
   directory: MailboxDirectory;
   log: Log;
+  /** SMTP submission (tests may replace it); default nodemailer. */
+  submit?: SmtpSubmit;
+}
+
+/** Retry or fail; a send that ends for good also ends its outbox row (never left `sending`, the draft frozen). */
+async function failOrRetry(db: Kysely<Database>, job: ClaimedJob, code: string, permanent = false): Promise<"retry" | "failed"> {
+  const outcome = await retryOrFail(db, job, code, permanent);
+  if (outcome === "failed" && job.kind === SEND_KIND) await finishFailedSend(db, job.payload.outboxId, code);
+  return outcome;
 }
 
 /** Runs one job; returns false when nothing was due. */
 export async function runNextJob(deps: RunnerDeps): Promise<boolean> {
-  const job = await claimNextJob(deps.db, DRAFT_KINDS);
+  const job = await claimNextJob(deps.db, JOB_KINDS);
   if (!job) return false;
   await runClaimed(deps, job);
   return true;
@@ -55,20 +67,37 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
       log({ msg: "mail job deferred", jobId: job.id, kind: job.kind, code });
       return;
     }
-    const outcome = await retryOrFail(db, job, code);
+    const outcome = await failOrRetry(db, job, code);
     log({ msg: "mail job not run", jobId: job.id, kind: job.kind, code, outcome });
     return;
   }
   const beat = setInterval(() => void heartbeat(db, job).catch(() => undefined), HEARTBEAT_MS);
   try {
-    const result = await runDraftJob(db, client, account, job);
+    const result = job.kind === SEND_KIND ? await runSendJob({ db, submit: deps.submit ?? nodemailerSubmit }, client, account, job) : await runDraftJob(db, client, account, job);
     await completeJob(db, job);
     log({ msg: "mail job done", jobId: job.id, kind: job.kind, result });
   } catch (error) {
-    // A message that cannot be built or is too large stays so on a retry.
-    const permanent = error instanceof MimeBuildError || error instanceof DraftTooLargeError;
-    const code = error instanceof MimeBuildError ? "invalid_message" : error instanceof DraftTooLargeError ? "message_too_large" : "imap_command";
-    const outcome = await retryOrFail(db, job, code, permanent);
+    if (error instanceof NotDueError) {
+      await deferJob(db, job, "not_due", error.delayMs);
+      return;
+    }
+    if (error instanceof SmtpAuthError) {
+      // Same rule as a refused IMAP password: pause the mailbox, wait for the next sign-in, no login per retry.
+      await db.updateTable("mailboxes").set({ status: "auth_failed", updated_at: sql`now()` }).where("id", "=", job.mailboxId).execute();
+      await deferJob(db, job, "smtp_auth", DEFER_MS);
+      log({ msg: "mail job deferred", jobId: job.id, kind: job.kind, code: "smtp_auth" });
+      return;
+    }
+    // A message that cannot be built, is too large, was refused by SMTP (5xx) or has no draft stays so on a retry.
+    const permanent = error instanceof MimeBuildError || error instanceof DraftTooLargeError || error instanceof SmtpRejectedError || error instanceof SendInvalidError;
+    const code =
+      error instanceof MimeBuildError ? "invalid_message"
+      : error instanceof DraftTooLargeError ? "message_too_large"
+      : error instanceof SmtpRejectedError ? "smtp_rejected"
+      : error instanceof SendInvalidError ? "draft_missing"
+      : job.kind === SEND_KIND ? "send_step"
+      : "imap_command";
+    const outcome = await failOrRetry(db, job, code, permanent);
     log({ msg: "mail job failed", jobId: job.id, kind: job.kind, code, outcome, errorClass: error instanceof Error ? error.name : "unknown" });
   } finally {
     clearInterval(beat);

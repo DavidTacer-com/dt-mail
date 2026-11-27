@@ -1,5 +1,6 @@
 # TASK-019 feedback
-Status: PART 1 BUILT — send requests, undo, freeze, rate limits (019-1). Part 2 (worker SMTP submit) follows.
+Status: BUILT — part 1 (send requests, undo, freeze, rate limits; PR #57, merged) and part 2 (worker: SMTP submit,
+Sent copy, `\Answered`; this PR).
 
 ## Models used (part — tier — subagent yes/no)
 - Spec, implementation, tests, docs — high — no (stream A lead).
@@ -56,3 +57,41 @@ None.
 
 ## NOT RUN
 - The worker side (019-2).
+
+---
+
+# Part 2 (019-2): the worker sends
+
+## What I implemented
+- `apps/worker/src/jobs/send.ts`: `runSendJob`, `nodemailerSubmit`, `classifySmtpError`, `finishFailedSend`.
+- `runner.ts`: kinds `draft.append`, `draft.remove`, `outbox.send`; send errors mapped; a terminal failure of a send
+  ends its outbox row. `queue.ts`: the lease recovery does the same for sends it fails.
+- `nodemailer` in the worker (fixed stack, ADR-003; already used by `@dt-mail/mail-servers` and `@dt-mail/mime`).
+- Docs: `sync-engine.md` §Mail jobs (Send), spec §Tests (019-2).
+
+## Deviations
+1. The Sent copy keeps the Bcc header (the user's own copy, as other clients do); only the wire message drops it. The
+   brief said "no X-DT-Draft-Id on the message you send (SMTP and the Sent copy)" — both have none.
+2. The SMTP-accepted-but-not-recorded window (a crash between the server's accept and the `smtp_accepted_at` write) can
+   still lead to a second submission on retry; SMTP has no idempotency key. Documented.
+3. The Sent copy is always appended (Dovecot submission does not save one). Servers that save their own copy (Gmail)
+   would get two — OAuth providers are post-MVP (ADR-005); a per-profile switch comes with them.
+
+## Deliberate breaks (019-2)
+| # | Break | Failing output |
+|---|---|---|
+| X1 | submitted again after an accepted submission | `× a retry after an accepted submission never submits again …`, `Tests 1 failed \| 6 passed (7)` |
+| X2 | Bcc header on the wire | `× submits once, files the Sent copy, …`, `Tests 1 failed \| 6 passed (7)` |
+| X3 | cancelled rows sent anyway | `× cancelled before the worker took it: nothing is sent`, `Tests 1 failed \| 6 passed (7)` |
+| X4 | Sent copy duplicated on a retry | `× a retry after an accepted submission …`, `Tests 1 failed \| 6 passed (7)` |
+| X5 | outbox left `sending` after a terminal failure | `× 5xx: failed at once, …`, `Tests 1 failed \| 6 passed (7)` |
+| X6 | lease recovery leaves the outbox `sending` | `× a send whose lease expired …`, `Tests 1 failed \| 6 passed (7)` |
+| X7 | draft id in the sent Message-ID | `× submits once, files the Sent copy, …`, `Tests 1 failed \| 6 passed (7)` |
+Found while writing the test: Mailpit adds its own `Bcc:` line for envelope recipients to the stored raw message; the
+test checks the bytes we submitted instead (captured at the submission).
+
+## Review round 1 (019-2)
+Filled in below.
+
+## Results 019-2
+Filled in below.
