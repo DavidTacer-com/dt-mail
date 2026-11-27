@@ -49,17 +49,18 @@ Status: DONE (Built; not scheduled in the running worker until stream A's `mailb
 None new to the repo. `imapflow@^2.12.2` (already used by `packages/test-mail`, ADR-003) added to `apps/worker`.
 
 ## How to verify (command — expected result)
-- `pnpm env:up && pnpm test:int` — 8 files, 51 tests pass (worker 10, db folders 11).
-- `pnpm test` — 12 files, 87 tests pass.
+- `pnpm env:up && pnpm test:int` — 8 files, 53 tests pass (worker 11, db folders 12).
+- `pnpm test` — 12 files, 100 tests pass.
 
 ## Test results (real outputs, counts)
+After review round 1 (before it: 87 unit, 51 integration, all green):
 ```
 pnpm lint            → eslint . --max-warnings=0 (no output, exit 0)
 pnpm typecheck       → 0 errors
-pnpm test            → Test Files 12 passed (12) · Tests 87 passed (87)
+pnpm test            → Test Files 12 passed (12) · Tests 100 passed (100)
 pnpm build           → ok (web: Done)
 pnpm api:check       → api:check: openapi.json and src/schema.ts are current
-pnpm test:int        → Test Files 8 passed (8) · Tests 51 passed (51)
+pnpm test:int        → Test Files 8 passed (8) · Tests 53 passed (53)
 ```
 Integration tests of this task (verbose reporter):
 ```
@@ -72,8 +73,9 @@ Integration tests of this task (verbose reporter):
 ✓ … saveFolders > moves a role from one folder to another without violating one-role-per-mailbox
 ✓ … saveFolders > parallel saves of one mailbox are serialised: no unique violation, each folder once
 ✓ … saveFolders > refuses a list without INBOX and keeps every stored folder
+✓ … saveFolders > a short LIST answer (only INBOX) deletes nothing; the full answer brings every folder back with its sync state
 ✓ … saveFolders > touches only the given mailbox
-✓ db folders.int.test.ts: 11 constraint tests (unique path, one role, 7 check rejections, tenant FK, bigint strings)
+✓ db folders.int.test.ts: 12 constraint tests (unique path, one role, 7 check rejections, tenant FK, bigint strings)
 ```
 Real Dovecot behaviour found by the first run: a parent folder created implicitly by `CREATE Projects/Alpha` is not
 subscribed (`Projects` → `subscribed = false`); the test expectation was corrected to the server's answer.
@@ -95,6 +97,14 @@ subscribed (`Projects` → `subscribed = false`); the test expectation was corre
    `× never gives a role to a folder that cannot be selected` (`Tests 1 failed | 32 passed (33)`) → restored →
    `Tests 33 passed (33)`.
 
+5. (review round 1) Absent folders purged at once instead of after the grace period →
+   `× follows a rename and a delete on the server …` and
+   `× a short LIST answer (only INBOX) deletes nothing …` (`Tests 2 failed | 9 passed (11)`) → restored →
+   `Tests 11 passed (11)`.
+6. (review round 1) Name-matched roles allowed at any depth →
+   `× gives a name-matched role only to a top-level folder; a server role may be nested`
+   (`Tests 1 failed | 45 passed (46)`) → restored → `Tests 46 passed (46)`.
+
 ## NOT RUN (item — reason)
 - Worker Docker image build locally — the CI `images` job builds it on the PR; Docker Hub pulls are rate-limited here
   (images for `env:up` came from `mirror.gcr.io` and were re-tagged).
@@ -112,6 +122,29 @@ export), `monorepo.md` (worker row), `docs/technical/README.md` (map row).
   renamed.
 - Name heuristics can pick a user folder named like a role on a server without SPECIAL-USE (ties broken
   alphabetically by imapflow). Accepted for now; a per-mailbox override can come with settings later.
+
+## Review round 1 (fresh-context subagent, high tier)
+Ran lint, typecheck, test (87), build, test:int (51), api:check: all green; probed Dovecot and imapflow with
+throwaway scripts. No blockers. Findings and what was done:
+1. should-fix — timeouts (`GREETING_TIMEOUT`, `CONNECT_TIMEOUT`, `NoConnection`) and TLS errors were classified as
+   `protocol`. **Fixed:** explicit network codes, new kind `tls`; unit cases for each. `auth` on a transient
+   `NO [UNAVAILABLE]` documented (the code tells it apart).
+2. should-fix — a short but valid LIST (only INBOX, backend hiccup) deleted every other folder row; from TASK-009 that
+   would cascade to cached mail. **Fixed:** soft delete. New column `missing_since` (in `0002`, not merged yet); a
+   missing folder loses its role and is purged only when still missing ≥ 10 min later; a returning folder keeps its row
+   and sync state. New integration test + deliberate break 5.
+3. nit — a `\Noselect` container can take imapflow's name pick, leaving the role empty. **Documented** as a known gap
+   (code comment, `sync-engine.md`).
+4. nit — name roles could go to nested user folders (`Clients/Archive`). **Fixed:** name-matched roles only at the top
+   level of the personal namespace (`INBOX.Sent` allowed with prefix `INBOX.`); server roles may be nested. Unit tests +
+   deliberate break 6.
+5. nit — shared/other namespace folders were stored. **Fixed:** entries under shared/other NAMESPACE prefixes are left
+   out; a duplicate path still rejects the list (safe failure) — documented.
+6. nit — `ImapConnectError.cause` carried the server response (can echo the user name). **Fixed:** no `cause`; test.
+7. nit — no command timeout (imapflow default 5 min). **Fixed:** `socketTimeout` 60 s.
+8. nit — `selectable` never asserted against the real server. **Fixed:** the first integration test asserts it
+   (`Projects` is `\NonExistent \Noselect` → false).
+9. nit — one path over 1000 characters would fail the whole mailbox's transaction. **Fixed:** such entries are skipped.
 
 ## Suggested commit message
 `feat: folder discovery and folders table (TASK-008)`

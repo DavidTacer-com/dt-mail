@@ -58,6 +58,7 @@ describe("folders", () => {
     ["an empty path", { path: "" }],
     ["a two-character delimiter", { delimiter: "//" }],
     ["uidvalidity 0", { uidvalidity: 0 }],
+    ["a role on a missing folder", { special_use: "sent" as const, special_use_source: "server" as const, missing_since: new Date() }],
   ])("rejects %s", async (_label, over) => {
     expect(await pgCode(ins(folder(over)))).toBe("23514");
   });

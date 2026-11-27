@@ -90,6 +90,30 @@ describe("mapFolderList", () => {
     ]);
   });
 
+  it("gives a name-matched role only to a top-level folder; a server role may be nested", () => {
+    const folders = mapFolderList([
+      inbox,
+      entry("Clients/Archive", { specialUse: "\\Archive", specialUseSource: "name" }),
+      entry("Mail/Trash", { flags: new Set(["\\Trash"]), specialUse: "\\Trash", specialUseSource: "extension" }),
+    ]);
+    expect(folders.find((f) => f.path === "Clients/Archive")!.specialUse).toBeNull();
+    expect(folders.find((f) => f.path === "Mail/Trash")!.specialUse).toBe("trash");
+  });
+
+  it("with personal prefix INBOX. a name-matched role goes to INBOX.Sent", () => {
+    const e = (path: string, x: Partial<ListResponse> = {}) => entry(path, { delimiter: ".", parentPath: path.split(".").slice(0, -1).join("."), name: path.split(".").pop()!, ...x });
+    const folders = mapFolderList(
+      [e("INBOX", { specialUse: "\\Inbox" }), e("INBOX.Sent", { specialUse: "\\Sent", specialUseSource: "name" })],
+      { personalPrefix: "INBOX." },
+    );
+    expect(folders.find((f) => f.path === "INBOX.Sent")!.specialUse).toBe("sent");
+  });
+
+  it("leaves out shared-namespace folders and over-long paths", () => {
+    const folders = mapFolderList([inbox, entry("shared/team"), entry("x".repeat(1001)), entry("Keep")], { foreignPrefixes: ["shared/", ""] });
+    expect(folders.map((f) => f.path)).toEqual(["INBOX", "Keep"]);
+  });
+
   it.each([
     ["no INBOX", [entry("Sent")]],
     ["an empty list", []],

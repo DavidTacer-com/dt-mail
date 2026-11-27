@@ -24,10 +24,12 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       uidnext bigint check (uidnext > 0),
       highestmodseq bigint check (highestmodseq >= 0),
       last_synced_at timestamptz,
+      missing_since timestamptz,
       created_at timestamptz not null default now(),
       updated_at timestamptz not null default now(),
       check ((special_use is null) = (special_use_source is null)),
       check (special_use is null or selectable),
+      check (special_use is null or missing_since is null),
       unique (mailbox_id, path),
       unique (tenant_id, id)
     )`.execute(db);
@@ -36,6 +38,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     db,
   );
   await sql`create index folders_tenant_mailbox on folders (tenant_id, mailbox_id)`.execute(db);
+  await sql`comment on column folders.missing_since is 'Not in the last LIST answer since then; purged when still missing after a grace period'`.execute(
+    db,
+  );
   await sql`comment on column folders.mailbox_id is 'FK to mailboxes (tenant_id, id) added by the migration that creates mailboxes'`.execute(
     db,
   );

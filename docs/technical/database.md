@@ -73,7 +73,7 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 ## Tables (`0002_folders`, TASK-008)
 | Table | Columns | Rules |
 |---|---|---|
-| `folders` | `id`, `tenant_id`, `mailbox_id`, `path`, `name`, `parent_path`, `delimiter`, `special_use`, `special_use_source`, `subscribed`, `selectable`, `uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`, `created_at`, `updated_at` | unique (`mailbox_id`, `path`); one folder per `special_use` per mailbox (partial unique index); `special_use` in inbox/drafts/sent/trash/junk/archive/all/flagged with `special_use_source` server/name, both or neither; no role when not `selectable`; `delimiter` one character or null; `uidvalidity` > 0; bigint columns come back as strings; unique (`tenant_id`, `id`) |
+| `folders` | `id`, `tenant_id`, `mailbox_id`, `path`, `name`, `parent_path`, `delimiter`, `special_use`, `special_use_source`, `subscribed`, `selectable`, `uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`, `missing_since`, `created_at`, `updated_at` | unique (`mailbox_id`, `path`); one folder per `special_use` per mailbox (partial unique index); `special_use` in inbox/drafts/sent/trash/junk/archive/all/flagged with `special_use_source` server/name, both or neither; no role when not `selectable` or `missing_since` set (missing folders are kept for a grace period, readers skip them); `delimiter` one character or null; `uidvalidity` > 0; bigint columns come back as strings; unique (`tenant_id`, `id`) |
 
 `folders.mailbox_id` has **no foreign key yet**: `mailboxes` is stream A's table (ADR-023). The migration that
 creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailboxes (tenant_id, id) on delete cascade`

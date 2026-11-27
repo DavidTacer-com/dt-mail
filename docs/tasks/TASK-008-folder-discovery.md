@@ -39,8 +39,9 @@ them. The envelope sync (TASK-009) starts from these rows.
   wins over a name match; a list without a selectable INBOX or with a duplicate path is rejected
   (`IncompleteFolderListError`), so nothing is applied.
 - `folders/store.ts`: `saveFolders(db, mailbox, folders)` in one transaction under a transaction advisory lock per
-  mailbox: insert new, update changed LIST columns, delete folders gone from the server; never touches the sync state
-  columns of a folder that still exists; clears moving roles first. Refuses a list without INBOX (second guard).
+  mailbox: insert new, update changed LIST columns; a folder gone from the server is marked `missing_since` and
+  purged only when still missing ≥ 10 min later (added in review round 1); never touches the sync state columns;
+  clears moving roles first. Refuses a list without INBOX (second guard).
 - `folders/sync.ts`: `syncFolders(deps, mailboxId)` = directory → connect → LIST → logout → save; one log line with
   counts and duration, or the error name/kind/code. No folder names, user names or passwords in logs.
 - Not wired into `startWorker` yet: there is no mailbox source in prod until stream A's tables exist; scheduling,

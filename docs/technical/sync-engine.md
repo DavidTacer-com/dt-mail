@@ -8,9 +8,9 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | Path | What |
 |---|---|
 | `src/mailbox/account.ts` | `MailboxAccount`, `MailboxDirectory` (`get(mailboxId)`), `StaticMailboxDirectory` (tests, local runs) |
-| `src/imap/connect.ts` | `connectMailbox(account)` (imapflow, logger off, 15 s timeouts), `ImapConnectError` (`auth` / `network` / `protocol` + code) |
+| `src/imap/connect.ts` | `connectMailbox(account)` (imapflow, logger off, 15 s connect/greeting and 60 s socket timeouts), `ImapConnectError` (`auth` / `network` / `tls` / `protocol` + code, no `cause`) |
 | `src/folders/discover.ts` | `listServerFolders(client)`, `mapFolderList(entries)`, `IncompleteFolderListError` |
-| `src/folders/store.ts` | `saveFolders(db, mailbox, folders)` → `{ added, updated, removed, unchanged }` |
+| `src/folders/store.ts` | `saveFolders(db, mailbox, folders, { now?, purgeAfterMs? })` → `{ added, updated, missing, removed, unchanged }` |
 | `src/folders/sync.ts` | `syncFolders(deps, mailboxId)`: directory → connect → LIST → logout → save, one log line |
 | `src/sync.test-util.ts` | Test-only: `freshUser(prefix)` (a new empty Dovecot user), `testAccount(user)` |
 
@@ -27,21 +27,34 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   path, then alphabetical).
 - Our rules on top (`mapFolderList`): INBOX is always `inbox` (source `name`, RFC 3501); a `\Noselect` or
   `\NonExistent` folder is stored with `selectable = false` and no role; a server role wins over a name match; INBOX is
-  always subscribed. A list without a selectable INBOX or with a duplicate path is rejected and nothing is applied.
+  always subscribed. A role matched by name only goes to a folder at the top level of the personal namespace (`Sent`,
+  or `INBOX.Sent` with prefix `INBOX.`), never to `Clients/Archive`. Folders of shared and other users' namespaces
+  (NAMESPACE) and paths or names over 1000 characters are left out. A list without a selectable INBOX or with a
+  duplicate path is rejected and nothing is applied.
+- Known gaps: on a server without SPECIAL-USE, a `\Noselect` container named like a role takes imapflow's pick and the
+  role stays empty; on a server whose shared folders are listed under the empty prefix they cannot be told apart.
 - `saveFolders` runs in one transaction under `pg_advisory_xact_lock(hashtextextended('folders:<mailbox id>', 0))`:
-  deletes rows of folders gone from the server, clears roles that move to another folder, inserts new folders,
-  updates changed LIST columns. Sync state (`uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`) of a folder
-  that still exists is never written here. It refuses a list without INBOX (second guard against wiping a mailbox's
-  folders after a bad LIST answer).
+  a folder missing from the answer is marked `missing_since` and loses its role; it is purged only when a later run
+  still misses it at least 10 minutes (`DEFAULT_PURGE_AFTER_MS`) after it was first missed. One short or broken LIST
+  answer therefore deletes nothing (and, from TASK-009, no cached messages); a folder that comes back keeps its row and
+  sync state. Then roles that move to another folder are cleared, new folders inserted, changed LIST columns updated.
+  Sync state (`uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`) is never written here. A list without INBOX
+  is refused. Readers must ignore rows with `missing_since` set.
 - A rename on the server is a delete + add (IMAP has no folder id); the envelope sync re-reads the new folder.
 - Read-only on the IMAP server.
+
+## Connection errors
+`ImapConnectError.kind`: `auth` (any NO to LOGIN — the code separates `AUTHENTICATIONFAILED` from a transient
+`UNAVAILABLE`), `network` (errno codes, `CONNECT_TIMEOUT`, `GREETING_TIMEOUT`, `NoConnection`), `tls` (certificate or
+handshake), `protocol` (anything else). TASK-012 bases retry and backoff on it. The error keeps no `cause`, because
+imapflow's error carries the server response, which can echo the user name.
 
 ## Logging
 JSON lines through the worker's `Log`. Only ids, counts, durations and error name/kind/code — never folder names,
 user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17; asserted by the integration tests).
 
 ```
-{"msg":"folders synced","mailboxId":"…","added":9,"updated":0,"removed":0,"unchanged":0,"ms":41}
+{"msg":"folders synced","mailboxId":"…","added":9,"updated":0,"missing":0,"removed":0,"unchanged":0,"ms":41}
 {"msg":"folder sync failed","mailboxId":"…","error":"ImapConnectError:auth:AUTHENTICATIONFAILED","ms":12}
 ```
 

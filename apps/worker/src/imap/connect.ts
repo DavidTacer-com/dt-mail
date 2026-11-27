@@ -2,16 +2,17 @@ import { ImapFlow } from "imapflow";
 import type { MailboxAccount } from "../mailbox/account.js";
 
 /** Why a connection failed, without any server text (it can echo the user name). */
-export type ImapFailureKind = "auth" | "network" | "protocol";
+export type ImapFailureKind = "auth" | "network" | "tls" | "protocol";
 
 export class ImapConnectError extends Error {
   constructor(
     readonly kind: ImapFailureKind,
     /** Node/imapflow error code (`ECONNREFUSED`, `AUTHENTICATIONFAILED`, ...) when one exists. */
     readonly code: string | undefined,
-    options?: { cause?: unknown },
   ) {
-    super(`IMAP connection failed (${kind}${code ? `, ${code}` : ""})`, options);
+    // No `cause`: imapflow errors carry the server response and the executed command, which can echo the user name
+    // (DEVELOPMENT-RULES §17). Only kind and code leave this module.
+    super(`IMAP connection failed (${kind}${code ? `, ${code}` : ""})`);
     this.name = "ImapConnectError";
   }
 }
@@ -19,6 +20,8 @@ export class ImapConnectError extends Error {
 export interface ConnectOptions {
   /** Connection and greeting timeout in ms (default 15 s). */
   timeoutMs?: number;
+  /** Inactivity timeout of an open connection in ms (default 60 s). */
+  socketTimeoutMs?: number;
 }
 
 /** Opens an authenticated IMAP session. imapflow's own logger stays off: it would log mail data. */
@@ -34,6 +37,8 @@ export async function connectMailbox(account: MailboxAccount, options: ConnectOp
     logger: false,
     connectionTimeout: timeout,
     greetingTimeout: timeout,
+    // A server that stops answering mid-command fails the run after this, not after imapflow's 5-minute default.
+    socketTimeout: options.socketTimeoutMs ?? 60_000,
   });
   // Without a handler an `error` event (socket reset after connect) would crash the worker; the failed command
   // still rejects, so the caller sees the error.
@@ -47,10 +52,19 @@ export async function connectMailbox(account: MailboxAccount, options: ConnectOp
   return client;
 }
 
+/** imapflow's own codes for an unreachable or silent server (besides Node errno codes such as ECONNREFUSED). */
+const NETWORK_CODES = new Set(["CONNECT_TIMEOUT", "GREETING_TIMEOUT", "NoConnection", "ETIMEOUT"]);
+
+/**
+ * `auth`: imapflow sets `authenticationFailed` on any NO to the login, so a transient `NO [UNAVAILABLE]` is also
+ * `auth`; the code (`UNAVAILABLE` vs `AUTHENTICATIONFAILED`) tells them apart. `tls`: certificate or TLS handshake
+ * failure (not retried blindly: wrong server or interception).
+ */
 export function classifyConnectError(error: unknown): ImapConnectError {
   const e = (error ?? {}) as { authenticationFailed?: boolean; code?: unknown; serverResponseCode?: unknown };
   const code = typeof e.code === "string" ? e.code : typeof e.serverResponseCode === "string" ? e.serverResponseCode : undefined;
-  if (e.authenticationFailed) return new ImapConnectError("auth", code ?? "AUTHENTICATIONFAILED", { cause: error });
-  if (code && /^E[A-Z]+$/.test(code)) return new ImapConnectError("network", code, { cause: error });
-  return new ImapConnectError("protocol", code, { cause: error });
+  if (e.authenticationFailed) return new ImapConnectError("auth", code ?? "AUTHENTICATIONFAILED");
+  if (code && (/^ERR_(TLS|SSL)_/.test(code) || /CERT/.test(code))) return new ImapConnectError("tls", code);
+  if (code && (/^E[A-Z]+$/.test(code) || NETWORK_CODES.has(code))) return new ImapConnectError("network", code);
+  return new ImapConnectError("protocol", code);
 }

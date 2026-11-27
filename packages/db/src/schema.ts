@@ -84,6 +84,8 @@ export interface FoldersTable {
   uidnext: ColumnType<string | null, string | number | null | undefined, string | number | null>;
   highestmodseq: ColumnType<string | null, string | number | null | undefined, string | number | null>;
   last_synced_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Set when a LIST answer no longer had the folder; the row is purged only if it is still missing later. */
+  missing_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   created_at: CreatedAt;
   updated_at: Timestamp;
 }
@@ -143,6 +145,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "uidnext",
     "highestmodseq",
     "last_synced_at",
+    "missing_since",
     "created_at",
     "updated_at",
   ],

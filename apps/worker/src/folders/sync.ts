@@ -4,7 +4,7 @@ import { connectMailbox, ImapConnectError } from "../imap/connect.js";
 import type { MailboxAccount, MailboxDirectory } from "../mailbox/account.js";
 import type { Log } from "../worker.js";
 import { listServerFolders } from "./discover.js";
-import { saveFolders, type FolderSyncResult } from "./store.js";
+import { saveFolders, type FolderSyncResult, type SaveOptions } from "./store.js";
 
 export interface FolderSyncDeps {
   db: Kysely<Database>;
@@ -18,7 +18,7 @@ export interface FolderSyncDeps {
  * Discovers the folders of one mailbox on its IMAP server and stores them. Read-only on the server.
  * Logs counts and error codes only: folder names can be personal (DEVELOPMENT-RULES §17).
  */
-export async function syncFolders(deps: FolderSyncDeps, mailboxId: string): Promise<FolderSyncResult> {
+export async function syncFolders(deps: FolderSyncDeps, mailboxId: string, options: SaveOptions = {}): Promise<FolderSyncResult> {
   const started = Date.now();
   try {
     const account = await deps.directory.get(mailboxId);
@@ -29,7 +29,7 @@ export async function syncFolders(deps: FolderSyncDeps, mailboxId: string): Prom
     } finally {
       await client.logout().catch(() => client.close());
     }
-    const result = await saveFolders(deps.db, account, folders);
+    const result = await saveFolders(deps.db, account, folders, options);
     deps.log({ msg: "folders synced", mailboxId, ...result, ms: Date.now() - started });
     return result;
   } catch (error) {
