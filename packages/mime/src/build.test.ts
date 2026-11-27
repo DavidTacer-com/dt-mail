@@ -1,0 +1,63 @@
+import { simpleParser } from "mailparser";
+import { describe, expect, it } from "vitest";
+import { buildMessage, draftMessageId, type MimeMessageInput } from "./build.js";
+
+const base: MimeMessageInput = {
+  from: { name: "Ana Novak", address: "ana@dt-mail.test" },
+  to: [{ name: "Bob Ž", address: "bob@dt-mail.test" }],
+  cc: [],
+  bcc: [{ name: null, address: "hidden@dt-mail.test" }],
+  subject: "Pozdrav čez",
+  html: "<p>Hi <b>there</b></p>",
+  text: "Hi there",
+  attachments: [{ filename: "poročilo.pdf", mime: "application/pdf", content: Buffer.from("%PDF-1.4 synthetic") }],
+  messageId: draftMessageId("0b9e7c1e-0000-4000-8000-000000000001", 3, "ana@dt-mail.test"),
+  inReplyTo: "orig@dt-mail.test",
+  references: ["root@dt-mail.test", "orig@dt-mail.test"],
+  date: new Date("2026-11-27T10:00:00Z"),
+  keepBcc: true,
+  headers: { "X-DT-Draft-Id": "0b9e7c1e-0000-4000-8000-000000000001" },
+};
+
+describe("buildMessage", () => {
+  it("round-trips through a parser: addresses, subject, bodies, attachment, threading headers", async () => {
+    const raw = await buildMessage(base);
+    const m = await simpleParser(raw);
+    expect(m.from?.text).toBe('"Ana Novak" <ana@dt-mail.test>');
+    expect(m.subject).toBe("Pozdrav čez");
+    expect(m.text?.trim()).toBe("Hi there");
+    expect(m.html).toContain("<b>there</b>");
+    expect(m.messageId).toBe("<dt-draft.0b9e7c1e-0000-4000-8000-000000000001.3@dt-mail.test>");
+    expect(m.inReplyTo).toBe("<orig@dt-mail.test>");
+    expect(m.references).toEqual(["<root@dt-mail.test>", "<orig@dt-mail.test>"]);
+    expect(m.headers.get("x-dt-draft-id")).toBe("0b9e7c1e-0000-4000-8000-000000000001");
+    expect(m.attachments.map((a) => [a.filename, a.contentType, a.content.toString()])).toEqual([["poročilo.pdf", "application/pdf", "%PDF-1.4 synthetic"]]);
+    expect(raw.toString("latin1")).toMatch(/\r\n/);
+  });
+
+  it("keeps Bcc for drafts only", async () => {
+    expect((await simpleParser(await buildMessage(base))).bcc).toBeDefined();
+    const send = await buildMessage({ ...base, keepBcc: false });
+    expect(send.toString("latin1")).not.toMatch(/^bcc:/im);
+    expect(send.toString("latin1")).not.toContain("hidden@dt-mail.test");
+  });
+
+  it("refuses line breaks and bad ids instead of building extra headers", async () => {
+    for (const bad of [
+      { ...base, subject: "a\r\nBcc: evil@x.test" },
+      { ...base, to: [{ name: "x\nBcc: evil@x.test", address: "a@b.test" }] },
+      { ...base, to: [{ name: null, address: "a@b.test\r\nX: y" }] },
+      { ...base, messageId: "no-at-sign" },
+      { ...base, inReplyTo: "a b@c" },
+      { ...base, headers: { "Bcc": "evil@x.test" } },
+      { ...base, headers: { "X-Ok": "v\r\nBcc: evil@x.test" } },
+    ]) {
+      await expect(buildMessage(bad)).rejects.toThrow(TypeError);
+    }
+  });
+
+  it("never reads files or URLs given as attachment content", async () => {
+    const raw = await buildMessage({ ...base, attachments: [{ filename: "x", mime: "text/plain", content: Buffer.from("/etc/passwd") }] });
+    expect(raw.toString()).not.toContain("root:");
+  });
+});

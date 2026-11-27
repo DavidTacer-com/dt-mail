@@ -1,0 +1,77 @@
+import { sql, type Database, type Kysely } from "@dt-mail/db";
+
+// The worker side of `mail_jobs` (TASK-018-2, sync-engine.md §Mail jobs): claim a due job (at most one running per
+// mailbox), then complete it, retry it with backoff or fail it for good. A job left running by a dead worker is
+// queued again after the lease.
+
+export const RUNNING_LEASE_MS = 10 * 60_000;
+export const MAX_ATTEMPTS = 5;
+/** 30 s, 1 min, 2 min, 4 min … */
+export const backoffMs = (attempts: number) => 30_000 * 2 ** Math.max(0, attempts - 1);
+
+export interface ClaimedJob {
+  id: string;
+  tenantId: string;
+  mailboxId: string;
+  kind: string;
+  payload: Record<string, unknown>;
+  attempts: number;
+}
+
+/**
+ * Claims the oldest due queued job of the given kinds whose mailbox has no running job. One claim at a time per
+ * database (a transaction-level advisory lock), so two workers never start jobs of the same mailbox together.
+ */
+export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[]): Promise<ClaimedJob | null> {
+  return db.transaction().execute(async (trx) => {
+    await sql`select pg_advisory_xact_lock(hashtextextended('mail_jobs:claim', 0))`.execute(trx);
+    // Abandoned by a dead worker: back to the queue (its attempt counted).
+    await trx
+      .updateTable("mail_jobs")
+      .set({ state: "queued", updated_at: sql`now()` })
+      .where("state", "=", "running")
+      .where("updated_at", "<", sql<Date>`now() - make_interval(secs => ${RUNNING_LEASE_MS / 1000})`)
+      .execute();
+    const next = await trx
+      .selectFrom("mail_jobs as j")
+      .select("j.id")
+      .where("j.state", "=", "queued")
+      .where("j.run_after", "<=", sql<Date>`now()`)
+      .where("j.kind", "in", [...kinds])
+      .where(({ not, exists, selectFrom }) =>
+        not(exists(selectFrom("mail_jobs as r").select("r.id").whereRef("r.mailbox_id", "=", "j.mailbox_id").where("r.state", "=", "running"))),
+      )
+      .orderBy("j.run_after")
+      .orderBy("j.created_at")
+      .limit(1)
+      .executeTakeFirst();
+    if (!next) return null;
+    const row = await trx
+      .updateTable("mail_jobs")
+      .set({ state: "running", attempts: sql<number>`attempts + 1`, updated_at: sql`now()` })
+      .where("id", "=", next.id)
+      .returning(["id", "tenant_id", "mailbox_id", "kind", "payload", "attempts"])
+      .executeTakeFirstOrThrow();
+    return { id: row.id, tenantId: row.tenant_id, mailboxId: row.mailbox_id, kind: row.kind, payload: row.payload, attempts: row.attempts };
+  });
+}
+
+export async function completeJob(db: Kysely<Database>, id: string): Promise<void> {
+  await db.updateTable("mail_jobs").set({ state: "done", last_error_code: null, updated_at: sql`now()` }).where("id", "=", id).execute();
+}
+
+/** Retries with backoff until MAX_ATTEMPTS, then `failed`. `code` is a short code, never server text. */
+export async function retryOrFail(db: Kysely<Database>, job: ClaimedJob, code: string, permanent = false): Promise<"retry" | "failed"> {
+  const failed = permanent || job.attempts >= MAX_ATTEMPTS;
+  await db
+    .updateTable("mail_jobs")
+    .set({
+      state: failed ? "failed" : "queued",
+      last_error_code: code.slice(0, 100),
+      run_after: failed ? sql`run_after` : sql<Date>`now() + make_interval(secs => ${backoffMs(job.attempts) / 1000})`,
+      updated_at: sql`now()`,
+    })
+    .where("id", "=", job.id)
+    .execute();
+  return failed ? "failed" : "retry";
+}
