@@ -42,10 +42,22 @@ Status: DONE (Built; not scheduled in the running worker until the queue of TASK
 - dev: `@types/mailparser`, `@types/sanitize-html` — types.
 
 ## How to verify (command — expected result)
-- `pnpm test` — 21 files, 185 tests pass.
-- `pnpm env:up && pnpm env:seed && pnpm test:int` — 17 files, 138 tests pass.
+- `pnpm test` — 21 files, 192 tests pass.
+- `pnpm env:up && pnpm env:seed && pnpm test:int` — 17 files, 139 tests pass.
 
 ## Test results (real outputs, counts)
+Final, after review round 1, on a reset stack (`pnpm env:reset && pnpm env:up && pnpm env:seed`):
+```
+pnpm db:migrate      → … up 0008_message_bodies: Success
+pnpm lint            → exit 0
+pnpm typecheck       → 0 errors
+pnpm test            → Test Files 21 passed (21) · Tests 192 passed (192)
+pnpm build           → ok
+pnpm api:check       → current
+pnpm test:int        → Test Files 17 passed (17) · Tests 139 passed (139) · Duration 60.68s
+```
+The corpus now has 19 messages (`{ fetched: 19, failed: 0, retried: 0, skippedFolders: 0 }`).
+Before the review (first commit):
 ```
 pnpm lint            → exit 0
 pnpm typecheck       → 0 errors
