@@ -47,6 +47,9 @@ importers:
       '@dt-mail/mail-servers':
         specifier: workspace:*
         version: link:../../packages/mail-servers
+      '@dt-mail/vault':
+        specifier: workspace:*
+        version: link:../../packages/vault
       '@nestjs/common':
         specifier: ^12.6.1
         version: 12.6.1(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.2)
@@ -65,6 +68,9 @@ importers:
       class-validator:
         specifier: ^0.15.1
         version: 0.15.1
+      imapflow:
+        specifier: ^2.12.2
+        version: 2.12.2
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
@@ -72,6 +78,9 @@ importers:
         specifier: ^7.8.2
         version: 7.8.2
     devDependencies:
+      '@dt-mail/test-mail':
+        specifier: workspace:*
+        version: link:../../packages/test-mail
       '@nestjs/testing':
         specifier: ^12.6.1
         version: 12.6.1(@nestjs/common@12.6.1(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.6.1)(@nestjs/platform-express@12.6.1)

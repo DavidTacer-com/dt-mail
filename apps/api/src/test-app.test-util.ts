@@ -3,6 +3,7 @@ import type { INestApplication, Type } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { AppModule } from "./app.module.js";
 import { PRINCIPAL_SOURCE, type Principal, type PrincipalSource } from "./auth/principal.js";
+import { MX_LOOKUP } from "./auth/sign-in.service.js";
 import { DB, DB_PING, type DbPing } from "./db/db.module.js";
 import { configureApp } from "./setup.js";
 
@@ -13,8 +14,10 @@ export interface TestAppOptions {
   controllers?: Type[];
   /** Real providers instead of fakes (integration tests). */
   realDb?: boolean;
-  /** Replaces the principal source (default: the real one, which authenticates nobody until TASK-007). */
+  /** Replaces the principal source (default: the real one, the session cookie). */
   principal?: PrincipalSource;
+  /** Further provider overrides (token → value). */
+  overrides?: [unknown, unknown][];
 }
 
 /** Test principal source: the caller named in `X-Test-Principal: <tenantId>/<userId>`. */
@@ -36,6 +39,9 @@ export async function createTestApp(options: TestAppOptions = {}): Promise<{ app
       .overrideProvider(DB_PING)
       .useValue(options.ping ?? (async () => {}));
   }
+  // Tests never use real DNS: no domain has MX records unless a test provides its own lookup.
+  builder = builder.overrideProvider(MX_LOOKUP).useValue(async () => []);
+  for (const [token, value] of options.overrides ?? []) builder = builder.overrideProvider(token as never).useValue(value);
   if (options.principal) builder = builder.overrideProvider(PRINCIPAL_SOURCE).useValue(options.principal);
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication({ logger: false });

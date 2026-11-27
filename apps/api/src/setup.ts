@@ -9,6 +9,12 @@ import { API_PREFIX } from "./prefix.js";
 /** Everything main.ts, tests and the OpenAPI CLI share, so they see the same app. */
 export function configureApp(app: INestApplication): OpenAPIObject {
   app.setGlobalPrefix(API_PREFIX);
+  // Client IP for rate limits from X-Forwarded-For, trusted only from loopback and private addresses (Caddy on the
+  // host reaches the container through the Docker bridge). DT_TRUST_PROXY overrides (Express "trust proxy" syntax).
+  (app.getHttpAdapter().getInstance() as { set(k: string, v: unknown): void }).set(
+    "trust proxy",
+    process.env.DT_TRUST_PROXY ?? "loopback, uniquelocal",
+  );
   app.use(requestIdMiddleware);
   app.useGlobalPipes(validationPipe());
   app.useGlobalFilters(new ErrorFilter());

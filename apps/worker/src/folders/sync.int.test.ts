@@ -1,5 +1,5 @@
 import { migrateToLatest, sql } from "@dt-mail/db";
-import { createTestDatabase, type TestDatabase } from "@dt-mail/db/test-util";
+import { createTestDatabase, createTestMailbox, type TestDatabase } from "@dt-mail/db/test-util";
 import { connectImap } from "@dt-mail/test-mail";
 import type { ImapFlow } from "imapflow";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -55,6 +55,7 @@ describe("folder discovery against Dovecot", () => {
       await c.mailboxUnsubscribe("Unsubscribed");
     });
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     const logs: Record<string, unknown>[] = [];
     const first = await syncFolders(deps([account], logs), account.mailboxId);
     expect(first).toEqual({ added: 9, updated: 0, missing: 0, removed: 0, unchanged: 0 });
@@ -85,6 +86,7 @@ describe("folder discovery against Dovecot", () => {
       await c.mailboxCreate("Doomed");
     });
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     await syncFolders(deps([account]), account.mailboxId);
     await t.db.updateTable("folders").set({ uidvalidity: 1234 }).where("mailbox_id", "=", account.mailboxId).where("path", "=", "INBOX").execute();
 
@@ -106,6 +108,7 @@ describe("folder discovery against Dovecot", () => {
   it("server without SPECIAL-USE: roles come from folder names (source name)", async () => {
     const user = freshUser("f008c");
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     // Dovecot always advertises SPECIAL-USE; hide it from imapflow so the name fallback runs on a real LIST answer.
     const withoutSpecialUse = async (a: MailboxAccount) => {
       const c = await connectMailbox(a);
@@ -127,6 +130,7 @@ describe("folder discovery against Dovecot", () => {
 
   it("two concurrent runs for one mailbox store each folder once", async () => {
     const account = testAccount(freshUser("f008d"));
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     const d = deps([account]);
     const results = await Promise.all([syncFolders(d, account.mailboxId), syncFolders(d, account.mailboxId)]);
     expect(results.map((r) => r.added).sort()).toEqual([0, 6]);
@@ -136,6 +140,7 @@ describe("folder discovery against Dovecot", () => {
   it("wrong password: auth error, nothing stored, no credentials in the log", async () => {
     const user = freshUser("f008e");
     const account = testAccount(user, { password: "Wrong-Marker-91c2" });
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     const logs: Record<string, unknown>[] = [];
     const error = await syncFolders(deps([account], logs), account.mailboxId).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ImapConnectError);
@@ -147,6 +152,7 @@ describe("folder discovery against Dovecot", () => {
 
   it("refused connection is a network error", async () => {
     const account = testAccount(freshUser("f008f"), { imap: { host: "127.0.0.1", port: 1, tls: "none" } });
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     await expect(syncFolders(deps([account]), account.mailboxId)).rejects.toMatchObject({ kind: "network", code: "ECONNREFUSED" });
   });
 });
@@ -160,6 +166,7 @@ describe("saveFolders", () => {
 
   it("moves a role from one folder to another without violating one-role-per-mailbox", async () => {
     const ref = testAccount("unused");
+    await createTestMailbox(t.db, { id: ref.mailboxId, tenantId: ref.tenantId });
     await saveFolders(t.db, ref, base);
     const moved = base.map((f) =>
       f.path === "Sent" ? { ...f, specialUse: null, specialUseSource: null } : f.path === "Sent Items" ? { ...f, specialUse: "sent" as const, specialUseSource: "server" as const } : f,
@@ -176,6 +183,7 @@ describe("saveFolders", () => {
     await Promise.all(Array.from({ length: 4 }, () => sql`select pg_sleep(0.05)`.execute(t.db)));
     for (let round = 0; round < 5; round++) {
       const ref = testAccount("unused");
+      await createTestMailbox(t.db, { id: ref.mailboxId, tenantId: ref.tenantId });
       const runs = await Promise.allSettled(Array.from({ length: 4 }, () => saveFolders(t.db, ref, base)));
       expect(runs.filter((r) => r.status === "rejected")).toEqual([]);
       expect(await rows(ref.mailboxId)).toHaveLength(3);
@@ -184,6 +192,7 @@ describe("saveFolders", () => {
 
   it("refuses a list without INBOX and keeps every stored folder", async () => {
     const ref = testAccount("unused");
+    await createTestMailbox(t.db, { id: ref.mailboxId, tenantId: ref.tenantId });
     await saveFolders(t.db, ref, base);
     await expect(saveFolders(t.db, ref, [])).rejects.toThrow(IncompleteFolderListError);
     await expect(saveFolders(t.db, ref, base.filter((f) => f.path !== "INBOX"))).rejects.toThrow(IncompleteFolderListError);
@@ -192,6 +201,7 @@ describe("saveFolders", () => {
 
   it("a short LIST answer (only INBOX) deletes nothing; the full answer brings every folder back with its sync state", async () => {
     const ref = testAccount("unused");
+    await createTestMailbox(t.db, { id: ref.mailboxId, tenantId: ref.tenantId });
     await saveFolders(t.db, ref, base);
     await t.db.updateTable("folders").set({ uidvalidity: 77 }).where("mailbox_id", "=", ref.mailboxId).execute();
     const short = base.filter((f) => f.path === "INBOX");
@@ -211,7 +221,9 @@ describe("saveFolders", () => {
 
   it("touches only the given mailbox", async () => {
     const a = testAccount("unused");
+    await createTestMailbox(t.db, { id: a.mailboxId, tenantId: a.tenantId });
     const b = testAccount("unused");
+    await createTestMailbox(t.db, { id: b.mailboxId, tenantId: b.tenantId });
     await saveFolders(t.db, a, base);
     await saveFolders(t.db, b, base);
     await saveFolders(t.db, a, base.filter((f) => f.path !== "Sent Items"), { purgeAfterMs: 0 });
