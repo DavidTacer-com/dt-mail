@@ -35,6 +35,7 @@ directions considered: `BRIEF.md`. Implemented by TASK-014 (tokens in `packages/
 | surface | `#FBF9F4` | `#1D1C18` | List and reading surfaces |
 | hover | `#F0EBDF` | `#24231E` | Hover, search field |
 | line | `#E2DCCE` | `#33302A` | Dividers, borders |
+| field | `#857E71` | `#77715F` | Input borders (≥ 3:1 against paper and surface, WCAG 1.4.11) |
 | ink | `#1E1C17` | `#ECE7DC` | Text, primary button, links (underlined), focus ring |
 | muted | `#5F5A4F` | `#ABA496` | Secondary text |
 | selected | `#ECE6D8` | `#2A2823` | Selected row (plus a 3 px ink bar), active nav item |

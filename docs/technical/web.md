@@ -1,28 +1,43 @@
 # Web app — `apps/web` (TASK-014)
 
-Status: **Built** (shell only; thread list TASK-015, thread view TASK-016, compose TASK-018). Design: `../design/DESIGN.md`.
+Status: **Built** (shell and sign-in on the live API, TASK-014/014b; thread list TASK-015, thread view TASK-016,
+compose TASK-018). Design: `../design/DESIGN.md`.
 
 ## Layout
 | Path | What |
 |---|---|
 | `app/layout.tsx` | Fonts (Fontsource CSS imports), token variables per theme as one `<style>`, the theme bootstrap script, `Providers` |
 | `app/page.tsx` | Redirects to `/mail/inbox` |
+| `app/sign-in/page.tsx` | Sign-in with the mailbox address and password (`SignIn.tsx`); `?next=` only accepts `/mail/<view>` |
 | `app/mail/[view]/page.tsx` | One prerendered page per view (`inbox`, `starred`, `sent`, `drafts`, `archive`, `junk`, `trash`); any other is 404 (`dynamicParams = false`) |
 | `app/_components/` | `MailShell` (panes, mobile top bar, drawer, compose button), `Sidebar` (nav, counts, mailboxes, sync state, preferences), `BrandMark` (DT mark + "mail" lockup), `Icon`, `Providers` |
-| `app/_lib/api/` | `types.ts` (agreed endpoint shapes), `fake.ts` (synthetic data), `createApi()` |
+| `app/_lib/api/` | `types.ts` (generated types, `ApiError`, `MailApi`), `live.ts`, `fake.ts`, `fixtures.ts`, `createApi()` |
+| `app/_lib/auth.ts` | `useRequireSession` (401 → `/sign-in?next=…`), `safeNext` |
 | `app/_lib/` | `ui-store.ts` (Zustand: theme, locale, drawer), `i18n.ts` (`useT`, `relativeTime`), `tenant-theme.ts`, `api-context.tsx` |
 | `e2e/` | Playwright specs; `playwright.config.ts` |
 
 Everything under `app/_*` is client code; Next.js server code holds no feature logic (ADR-013).
 
 ## API seam
-The shell reads `/me`, `/mailboxes` and `/views` through the `MailApi` interface. Those endpoints are being built by
-streams A/B (shapes in `app/_lib/api/types.ts`, agreed 2026-11-27), so `createApi()` returns the **fake** for now.
-Query `?fake=fail` makes every call fail, `?fake=slow` adds 1.5 s, `?fake=tenant` returns tenant colours, to
-exercise error, loading and white-label states. Load errors show in the list pane (all viewports) with a retry. When an
-endpoint lands: replace its type with the generated `components["schemas"][…]` type and implement the method with
-`createApiClient` from `@dt-mail/api-client`. Server state lives in TanStack Query (`["me"]`, `["views"]`,
-`["mailboxes"]`); `/sync` changes will invalidate these keys (TASK-017).
+The shell reads `/me`, `/mailboxes` and `/views` and calls `/auth/sign-in` and `/auth/sign-out` through the `MailApi`
+interface; types are the generated `components["schemas"]` (`@dt-mail/api-client`). `createLiveApi` uses the same
+origin as the page: in prod Caddy routes `/api/*`, in `next dev` set `DT_API_ORIGIN=http://localhost:3001` and
+`next.config.ts` rewrites `/api/v1/*` there. The session is the `__Host-dt_session` cookie; the CSRF token from
+sign-in or `/me` is sent as `X-CSRF-Token` on mutations. Errors become `ApiError(status, code)`; a 401 sends the
+visitor to `/sign-in?next=<path>` and is never retried. Server state lives in TanStack Query (`["me"]`, `["views"]`,
+`["mailboxes"]`); sign-in and sign-out clear the cache. `/sync` changes will invalidate these keys (TASK-017).
+- The shell renders nothing until the first `/me` answer (so a signed-out visitor never sees an empty shell); later
+  refetches never hide it again.
+- Sign-out fetches the CSRF token first when it is not known yet (after a reload); a 401 means already signed out.
+  Any other failure is shown ("Odjava ni uspela") and the user stays in the app: the UI never claims a sign-out the
+  server did not confirm.
+- `/sign-in` sends a signed-in visitor straight to `next`; sign-in errors branch on the error code (`unauthenticated`,
+  `rate_limited`, `unavailable`; a network failure reads as unreachable). The form is prerendered with `method="post"`,
+  `next` is read at submit time, and `safeNext` only accepts `/mail/<known view>`.
+- The `DT_API_ORIGIN` rewrite is applied only in the `next dev` phase, never baked into a build.
+
+A build with `NEXT_PUBLIC_DT_API=fake` uses `createFakeApi` (shared synthetic fixtures, any sign-in accepted) for UI
+work without a backend; there `?fake=fail|slow|tenant` exercise error, loading and white-label states.
 
 ## Theme
 - Tokens come from `@dt-mail/tokens`; `globals.css` maps them to Tailwind colours (`bg-paper`, `text-muted`, …),
@@ -48,7 +63,10 @@ the defaults.
 - Unit (Vitest, `pnpm test`): `app/**/*.test.ts` — fake API shapes, relative time, theme resolution, tenant CSS.
 - E2E (`pnpm build && pnpm test:e2e`): Playwright 1.63 (pinned to the browser preinstalled in cloud sessions),
   projects `desktop` (1440×900) and `mobile` (Pixel 7), against the **standalone** server on port 3100 (static
-  assets copied as in the `Dockerfile`), the same server that ships. Every test fails on a console or page error.
+  assets copied as in the `Dockerfile`), the same server that ships, with the **live** client. `/api/v1` is answered
+  in the browser by `e2e/mock-api.ts` (same fixtures as the fake), so no backend is needed. Every test fails on a
+  console or page error. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
+  header, an outside `next` ignored.
   Covers redirect, nav and counts, view switching, theme persistence, system theme, no theme flip during load,
   radio groups with arrow keys, tenant colours in both themes, language switch, error state with retry (both
   layouts), skip link moving focus to `#main`, 404, mobile drawer (Esc, focus return, navigation closes it, content

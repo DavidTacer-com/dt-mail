@@ -11,6 +11,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@dt-mail/api-client": "workspace:*",
     "@dt-mail/core": "workspace:*",
     "@dt-mail/i18n": "workspace:*",
     "@dt-mail/tokens": "workspace:*",

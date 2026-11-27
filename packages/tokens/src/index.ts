@@ -7,6 +7,7 @@ export const colorTokens = [
   "surface", // list and reading surfaces
   "hover",
   "line",
+  "field", // input borders: ≥ 3:1 against paper and surface (WCAG 1.4.11)
   "ink", // text, primary button, links, focus
   "muted", // secondary text
   "selected", // selected row, active nav item
@@ -27,6 +28,7 @@ export const tokens = {
       surface: "#FBF9F4",
       hover: "#F0EBDF",
       line: "#E2DCCE",
+      field: "#857E71",
       ink: "#1E1C17",
       muted: "#5F5A4F",
       selected: "#ECE6D8",
@@ -42,6 +44,7 @@ export const tokens = {
       surface: "#1D1C18",
       hover: "#24231E",
       line: "#33302A",
+      field: "#77715F",
       ink: "#ECE7DC",
       muted: "#ABA496",
       selected: "#2A2823",
