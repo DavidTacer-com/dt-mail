@@ -74,6 +74,11 @@
             "nullable": true,
             "type": "string"
           },
+          "downloadUrl": {
+            "description": "Signed download URL (1 h); null only when the signing key is not loaded",
+            "nullable": true,
+            "type": "string"
+          },
           "filename": {
             "nullable": true,
             "type": "string"
@@ -89,6 +94,11 @@
           "mime": {
             "type": "string"
           },
+          "previewUrl": {
+            "description": "Signed inline URL (1 h) for types the content endpoint shows inline (raster images, audio, video); else null",
+            "nullable": true,
+            "type": "string"
+          },
           "size": {
             "description": "Encoded size on the server, bytes",
             "type": "integer"
@@ -100,7 +110,9 @@
           "mime",
           "size",
           "inline",
-          "contentId"
+          "contentId",
+          "downloadUrl",
+          "previewUrl"
         ],
         "type": "object"
       },
@@ -886,7 +898,7 @@
             "type": "boolean"
           },
           "draftId": {
-            "description": "Editable draft (TASK-018); null until then",
+            "description": "The editable draft this IMAP copy belongs to (header X-DT-Draft-Id, linked only to an existing draft of the mailbox)",
             "format": "uuid",
             "nullable": true,
             "type": "string"

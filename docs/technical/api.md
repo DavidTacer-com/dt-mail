@@ -196,7 +196,10 @@ unknown id is 404 `not_found`, a malformed id 400.
   `participants` = senders in thread order, deduplicated, at most 4, `isSelf` against all the user's addresses;
   `folderIds` without missing folders; `draftCount` = messages with `\Draft`.
 - `MessageMeta.from` = first From address (null when none); `Addr.name` null when the header had no display name;
-  `draftId` null until TASK-018; attachments in part order, inline images included (`inline`, `contentId`).
+  `draftId` = `messages.draft_id` (TASK-031-3: set by the envelope sync from `X-DT-Draft-Id` for an existing draft of the
+  mailbox); attachments carry `downloadUrl` (`signAttachmentUrl(…, "attachment")`) and `previewUrl` (`…, "inline"`,
+  only for the types the content endpoint serves inline: `INLINE_SAFE` of `media/attachments.controller.ts`, else
+  null), both 1 h and null without the vault key; attachments in part order, inline images included (`inline`, `contentId`).
 - Body: `pending` sets `messages.body_requested_at` once (lazy fetch, picked up by the worker's body run) and returns
   nulls; the client asks again after the message's next change record. `failed` returns nulls. HTML is the stored
   sanitised HTML with `@dt-mail/core` `rewriteMailImages`: every `cid:` image gets `signAttachmentUrl(…, "inline")` (no

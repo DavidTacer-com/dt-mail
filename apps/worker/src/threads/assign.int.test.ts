@@ -300,7 +300,7 @@ describe("threading in the sync pipeline (Dovecot)", () => {
         // Identity keys sort in the reverse order of the arrival times: the batch upsert and threading then lock the
         // same rows in opposite orders, which deadlocks without a common lock.
         uid: i + 1, modseq: null, identityKey: `m:${String(400 - i).padStart(5, "0")}@t`, messageIdHdr: `${String(400 - i).padStart(5, "0")}@t`, inReplyTo: null,
-        references: [], subject: `Re: Load ${i % 7}`, from: [{ name: "", address: `p${i % 5}@dt-mail.test` }], to: [], cc: [], bcc: [], replyTo: [],
+        references: [], draftId: null, subject: `Re: Load ${i % 7}`, from: [{ name: "", address: `p${i % 5}@dt-mail.test` }], to: [], cc: [], bcc: [], replyTo: [],
         sentAt: null, receivedAt: new Date(base + i * 60_000), size: 1, hasAttachments: false,
         seen, flagged: false, answered: false, draft: false, keywords: [],
       }));

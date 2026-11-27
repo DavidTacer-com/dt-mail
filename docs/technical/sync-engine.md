@@ -64,11 +64,16 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   pass restarts (`resets` in the result).
 - **Batches**: `UID SEARCH 1:<floor-1>` (imapflow `strict`, so a truncated or garbled answer fails instead of
   silently skipping UIDs), newest first, 500 UIDs per batch (max 1000), `UID FETCH low:high` (envelope, flags,
-  BODYSTRUCTURE, INTERNALDATE, RFC822.SIZE, `References` header). Rows without an envelope (unsolicited FETCH flag
+  BODYSTRUCTURE, INTERNALDATE, RFC822.SIZE, `References` and `X-DT-Draft-Id` headers). Rows without an envelope (unsolicited FETCH flag
   updates from another client) are ignored; one row per UID. Each batch commits in one transaction together with the
   new floor (= lowest UID of the batch, the floor only ever goes down), under the shared mailbox lock and the folder
   lock, and only if the folder's UIDVALIDITY is still the one the batch was read with. The inbox is usable after its
   first batch. A SELECT answer without UIDVALIDITY or UIDNEXT fails the folder.
+- **Draft link** (TASK-031-3): the fetch also asks for `X-DT-Draft-Id`; exactly one valid UUID (any case) on a message
+  flagged `\Draft` sets `messages.draft_id`, and only when a `drafts` row with that id belongs to the same tenant and
+  mailbox (any sender can write the header; a sent copy still carrying it never becomes editable). The row always
+  exists first: TASK-018's `draft.append` job is enqueued in the transaction that writes it. A message without the
+  header keeps its link; deleting the draft clears it (FK); a changed link is recorded like a flag change.
 - **Hostile headers**: every string is cleaned (NUL removed, lone UTF-16 surrogates → U+FFFD), ids over 500 UTF-8
   bytes are not stored (a too long Message-ID becomes the key `m#<sha256>`), size is clamped to the integer column.
   If the database still refuses a batch with a data error (SQLSTATE class 22 or 54), the batch is stored message by

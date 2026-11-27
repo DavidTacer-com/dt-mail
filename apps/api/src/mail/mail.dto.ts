@@ -85,6 +85,10 @@ export class AttachmentMetaDto {
   @ApiProperty({ type: "integer", description: "Encoded size on the server, bytes" }) size!: number;
   @ApiProperty({ type: Boolean, description: "An inline image referenced from the HTML by Content-ID" }) inline!: boolean;
   @ApiProperty({ type: String, nullable: true }) contentId!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "Signed download URL (1 h); null only when the signing key is not loaded" })
+  downloadUrl!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "Signed inline URL (1 h) for types the content endpoint shows inline (raster images, audio, video); else null" })
+  previewUrl!: string | null;
 }
 
 export class MessageMetaDto {
@@ -101,7 +105,7 @@ export class MessageMetaDto {
   @ApiProperty({ type: Boolean }) flagged!: boolean;
   @ApiProperty({ type: Boolean }) answered!: boolean;
   @ApiProperty({ type: Boolean }) draft!: boolean;
-  @ApiProperty({ type: String, format: "uuid", nullable: true, description: "Editable draft (TASK-018); null until then" }) draftId!: string | null;
+  @ApiProperty({ type: String, format: "uuid", nullable: true, description: "The editable draft this IMAP copy belongs to (header X-DT-Draft-Id, linked only to an existing draft of the mailbox)" }) draftId!: string | null;
   @ApiProperty({ type: Boolean, description: "Sent from one of the caller's own addresses" }) isSelf!: boolean;
   @ApiProperty({ type: String, nullable: true }) snippet!: string | null;
   @ApiProperty({ type: String, enum: BODY_STATES }) bodyState!: (typeof BODY_STATES)[number];
