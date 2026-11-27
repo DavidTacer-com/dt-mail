@@ -69,14 +69,14 @@ example domains).
 ## 7. Assets
 | Asset | Status | Notes |
 |---|---|---|
-| DT logo | have (raster, 658×432) | Rebuilt as SVG from measured block geometry. **Request the original vector** to confirm. Green measured as `#8EF503`. |
+| DT logo | have (vector, `docs/design/logo/`, 2026-11-27) | Owner's SVGs on dark and on light; green `#92F90A`. The first raster-based reconstruction is replaced. |
 | "mail" derivation | built | Block-built lowercase "mail" in the same block language; the dot of the i is the green block. |
 | Fonts | have (open licence, OFL) | Literata, Source Sans 3, Onest, Figtree, Source Serif 4 via Fontsource npm packages (self-hosted). |
 
 ### Content needed from the Owner
 | Item | Exact request | Status |
 |---|---|---|
-| Logo vector | SVG/AI/PDF of the DT mark, so the app uses the exact original | requested |
+| Logo vector | SVG/AI/PDF of the DT mark, so the app uses the exact original | received 2026-11-27 |
 
 ## 8. Design directions considered
 | Direction | Idea | Why it fits | Risk |

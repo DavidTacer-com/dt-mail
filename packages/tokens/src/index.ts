@@ -36,7 +36,7 @@ export const tokens = {
       chipInk: "#4A463D",
       notice: "#F1ECDF",
       inverse: "#FBF9F4",
-      brand: "#8EF503",
+      brand: "#92F90A",
       danger: "#A3261B",
     },
     dark: {
@@ -52,7 +52,7 @@ export const tokens = {
       chipInk: "#CFC9BC",
       notice: "#24231E",
       inverse: "#161512",
-      brand: "#8EF503",
+      brand: "#92F90A",
       danger: "#F08A7E",
     },
   } satisfies Record<Theme, Record<ColorToken, string>>,
