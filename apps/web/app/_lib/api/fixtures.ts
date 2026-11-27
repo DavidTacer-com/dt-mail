@@ -1,5 +1,5 @@
 import { applyAction, inView, MOVES, type Location, type Page, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { Draft, DraftInput, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, Draft, DraftInput, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -103,6 +103,37 @@ export class ThreadStore {
       if (m) return m;
     }
     return null;
+  }
+  /** Undo snapshots (ADR-031): token → the earlier value of each field the action changed; single use. */
+  readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> }[]>();
+  private undoSeq = 0;
+  /** `POST /threads/actions` as the api answers it: the new state and an undo token when something changed. */
+  perform(threadIds: string[], action: ThreadAction, now = Date.now()): ActionResult {
+    const before = threadIds.map((id) => this.threads.find((t) => t.id === id)).filter((t): t is StoredThread => !!t).map((t) => ({ ...t }));
+    const items = this.act(threadIds, action);
+    const changed = before.flatMap((b) => {
+      const after = this.threads.find((t) => t.id === b.id)!;
+      const fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> = {};
+      if (after.location !== b.location) fields.location = b.location;
+      if (after.unreadCount !== b.unreadCount) fields.unreadCount = b.unreadCount;
+      if (after.flagged !== b.flagged) fields.flagged = b.flagged;
+      return Object.keys(fields).length ? [{ id: b.id, fields }] : [];
+    });
+    if (!changed.length) return { items, undo: null };
+    const token = `undo-${++this.undoSeq}`;
+    this.snapshots.set(token, changed);
+    return { items, undo: { token, expiresAt: new Date(now + 600_000).toISOString() } };
+  }
+  /** `action: "restore"`: puts back only the fields the token's action changed; unknown or used → not found. */
+  restore(token: string): ThreadSummary[] | "not_found" {
+    const snapshot = this.snapshots.get(token);
+    if (!snapshot) return "not_found";
+    this.snapshots.delete(token);
+    return snapshot.map(({ id, fields }) => {
+      const t = this.threads.find((x) => x.id === id)!;
+      Object.assign(t, fields);
+      return strip(t);
+    });
   }
   act(threadIds: string[], action: ThreadAction): ThreadSummary[] {
     const found = threadIds.map((id) => this.threads.find((t) => t.id === id));

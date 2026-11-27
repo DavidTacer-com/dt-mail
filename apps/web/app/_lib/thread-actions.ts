@@ -1,6 +1,6 @@
 "use client";
 import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { applyAction, changes, staysInView, undoAction, type Page, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
+import { ApiError, applyAction, staysInView, type Page, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
 import { useApi } from "./api-context";
 import { useT } from "./i18n";
 import { useToast } from "./toast";
@@ -45,7 +45,7 @@ export function unreadDelta(view: View, action: ThreadAction, threads: ThreadSum
 
 /**
  * Applies a thread action optimistically to the current view's lists and counts, then sends it. Threads that leave the
- * view disappear at once; the toast offers undo for the threads that changed (back to the view they came from). On
+ * view disappear at once; the toast offers undo by the server's token (exactly what the action changed). On
  * failure the lists and counts are refetched (not restored from a snapshot, which could undo a concurrent action).
  */
 export function useThreadAction(view: View) {
@@ -79,22 +79,17 @@ export function useThreadAction(view: View) {
         queryClient.setQueryData<ViewCount[]>(["views"], (counts) =>
           counts?.map((c) => (c.view === view ? { ...c, unreadCount: Math.max(0, c.unreadCount + delta) } : c)),
         );
-      return { changed: touched.filter((th) => changes(th, action)).map((th) => th.id) };
     },
     onError: (_e, { silent }) => {
       if (!silent) toast.show({ message: t("toast.failed"), error: true });
     },
-    onSuccess: (updated, { action, undoable, silent }, context) => {
-      const byId = new Map(updated.map((th) => [th.id, th]));
-      queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", view] }, (data) =>
-        data && { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.map((th) => byId.get(th.id) ?? th) })) },
-      );
-      const changed = context?.changed ?? [];
+    onSuccess: (result, { action, undoable, silent }) => {
+      replace(result.items);
       if (silent) return;
-      toast.show({
-        message: t(`done.${action}`),
-        ...(undoable && changed.length ? { undo: () => run(changed, undoAction(view, action), { undoable: false }) } : {}),
-      });
+      // Undo only by the server's token, which puts back exactly what this action changed (ADR-031). No token: the
+      // server changed nothing (e.g. already archived elsewhere), so an inverse action could only undo someone else's.
+      const token = result.undo?.token;
+      toast.show({ message: t(`done.${action}`), ...(undoable && token ? { undo: () => void restore(token) } : {}) });
     },
     onSettled: () => {
       // Other views (and this one, after an undo or a failure) catch up with the server.
@@ -103,6 +98,29 @@ export function useThreadAction(view: View) {
       void queryClient.invalidateQueries({ queryKey: ["thread"] });
     },
   });
+
+  /** Rows of the current view's lists replaced by the server's answer. */
+  function replace(items: ThreadSummary[]) {
+    const byId = new Map(items.map((th) => [th.id, th]));
+    queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", view] }, (data) =>
+      data && { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.map((th) => byId.get(th.id) ?? th) })) },
+    );
+  }
+
+  /** Undo by token; threads that come back into the view appear with the refetch that follows. */
+  async function restore(token: string) {
+    try {
+      replace(await api.restoreThreads(token));
+      toast.show({ message: t("toast.undone") });
+    } catch (error) {
+      // 404: the token was used (undone elsewhere) or is older than 10 minutes.
+      toast.show({ message: t(error instanceof ApiError && error.status === 404 ? "toast.undoExpired" : "toast.failed"), error: true });
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: ["views"] });
+      void queryClient.invalidateQueries({ queryKey: ["threads"] });
+      void queryClient.invalidateQueries({ queryKey: ["thread"] });
+    }
+  }
 
   function run(ids: string[], action: ThreadAction, { undoable = true, silent = false }: RunOptions = {}) {
     if (ids.length) mutation.mutate({ ids, action, undoable, silent });

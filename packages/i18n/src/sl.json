@@ -213,5 +213,7 @@
   "send.undoHint.one": "Razveljavite lahko še {count} sekundo.",
   "send.undoHint.two": "Razveljavite lahko še {count} sekundi.",
   "send.undoHint.few": "Razveljavite lahko še {count} sekunde.",
-  "send.undoHint.other": "Razveljavite lahko še {count} sekund."
+  "send.undoHint.other": "Razveljavite lahko še {count} sekund.",
+  "toast.undone": "Razveljavljeno.",
+  "toast.undoExpired": "Razveljavitev ni več mogoča."
 }

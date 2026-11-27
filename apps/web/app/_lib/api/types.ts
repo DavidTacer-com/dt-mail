@@ -24,6 +24,12 @@ export type DraftInput = Schemas["DraftInputDto"];
 export type Upload = Schemas["UploadDto"];
 export type SendResult = Schemas["SendResultDto"];
 export type Outbox = Schemas["OutboxDto"];
+export type Undo = Schemas["UndoDto"];
+/** A thread action's answer: the threads after it and the server's undo token (null when nothing changed). */
+export interface ActionResult {
+  items: ThreadSummary[];
+  undo: Undo | null;
+}
 
 /** A failed /api/v1 call: HTTP status and the error code (`unauthenticated`, `rate_limited`, …). */
 export class ApiError extends Error {
@@ -51,7 +57,9 @@ export interface MailApi {
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;
-  threadAction(threadIds: string[], action: ThreadAction): Promise<ThreadSummary[]>;
+  threadAction(threadIds: string[], action: ThreadAction): Promise<ActionResult>;
+  /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
+  restoreThreads(undoToken: string): Promise<ThreadSummary[]>;
   thread(id: string): Promise<ThreadDetail>;
   messageBody(id: string, images: "blocked" | "shown"): Promise<MessageBody>;
   identities(): Promise<Identity[]>;
