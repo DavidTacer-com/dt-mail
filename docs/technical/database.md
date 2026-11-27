@@ -1,7 +1,7 @@
 # Database — `packages/db` (TASK-004, ADR-020)
 
 Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46002728437: `dt-db: up 0001_baseline: Success`).
-`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005), `0007_mail_servers`: Built (TASK-006), `0008_accounts`: Built (TASK-007); not yet released.
+`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005), `0007_mail_servers`: Built (TASK-006), `0009_accounts`: Built (TASK-007); not yet released.
 
 ## Package layout (`@dt-mail/db`)
 | File | What |
@@ -90,7 +90,7 @@ Seed (Owner, 2026-11-27): `mail.datavallis.com` for the default tenant, id `0000
 (`DATAVALLIS_SERVER_ID`), IMAP `mail.datavallis.com:993` implicit TLS, SMTP `mail.datavallis.com:465` implicit TLS, one
 match `mx:mail.datavallis.com`, no domain list. Profiles hold no secret.
 
-## Tables of `0008_accounts` (TASK-007)
+## Tables of `0009_accounts` (TASK-007)
 | Table | Columns | Rules |
 |---|---|---|
 | `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at` | unique (`tenant_id`, `lower(address)`); status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
@@ -125,6 +125,13 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 | `messages` | `id`, `tenant_id`, `mailbox_id`, `identity_key`, `message_id_hdr`, `in_reply_to`, `references` (text[]), `subject`, `from_addrs`, `to_addrs`, `cc_addrs`, `bcc_addrs`, `reply_to_addrs` (jsonb arrays of `{name, address}`), `sent_at`, `received_at`, `size`, `has_attachments`, `seen`, `flagged`, `answered`, `draft`, `thread_id`, `created_at`, `updated_at` | unique (`mailbox_id`, `identity_key`) = de-duplication; flags derived from the locations; `thread_id` set by TASK-011; index (`mailbox_id`, `received_at` desc); unique (`tenant_id`, `id`) |
 | `message_locations` | `folder_id`, `uid`, `tenant_id`, `message_id`, `modseq`, `seen`, `flagged`, `answered`, `draft`, `keywords` (text[]), `created_at`, `updated_at` | primary key (`folder_id`, `uid`); UID 1…2³²−1; FK (`tenant_id`, `folder_id`) → folders and (`tenant_id`, `message_id`) → messages, both cascade (a location can never cross tenants) |
 | `folders` (added) | `initial_sync_floor`, `initial_synced_at` | progress of the initial newest-first pass (TASK-009) |
+
+## Tables (`0008_message_bodies`, TASK-010)
+| Table | Columns | Rules |
+|---|---|---|
+| `messages` (added) | `snippet`, `body_state`, `body_error`, `body_attempts` | `body_state` pending/fetched/failed (default pending); `body_error` a short kind (≤ 100); `body_attempts` ≥ 0; snippet ≤ 300; partial index (`mailbox_id`, `received_at` desc) where pending |
+| `message_bodies` | `message_id` (PK), `tenant_id`, `text_body`, `html_body` (sanitised, ADR-025), `remote_images`, `truncated`, `fetched_at` | FK (`tenant_id`, `message_id`) → messages, cascade |
+| `attachments` | `id`, `tenant_id`, `message_id`, `part_id`, `filename`, `mime`, `size` (encoded, bigint), `content_id`, `inline`, `storage_key` | unique (`message_id`, `part_id`); `part_id` like `2` or `1.2`; `storage_key` null = fetch from IMAP on demand; FK cascade |
 
 These tables hold mail data (subjects, addresses): they are the cache of ADR-002. Nothing from them goes into logs.
 `messages.mailbox_id` gets its FK to `mailboxes` together with `folders.mailbox_id`.

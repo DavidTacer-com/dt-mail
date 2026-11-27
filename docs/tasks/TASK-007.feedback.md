@@ -10,13 +10,13 @@ Status: PARTIAL — 007-1 (web sessions) built on `feat/TASK-007-sign-in`; 007-2
 - Filled in after the PR run.
 
 ### What I implemented
-Migration `0008_accounts`; `apps/api`: `tenant/tenant.ts` (tenant by Host, cached 60 s), `auth/` (tokens and cookie,
+Migration `0009_accounts`; `apps/api`: `tenant/tenant.ts` (tenant by Host, cached 60 s), `auth/` (tokens and cookie,
 CSRF derivation, rate limit, IMAP login, lazy vault, sign-in service, cookie principal source, controller with
 sign-in / sign-out / me), `trust proxy`; prod compose vault directory mount; `createTestMailbox` test helper and
 stream B's tests moved onto real mailbox rows; generated client updated.
 
 ### Files changed (path — why)
-- `packages/db/src/{migrations/0008_accounts.ts,migrations/index.ts,schema.ts,db.test-util.ts}` — tables, FKs, helper.
+- `packages/db/src/{migrations/0009_accounts.ts,migrations/index.ts,schema.ts,db.test-util.ts}` — tables, FKs, helper.
 - `packages/db/src/{folders,messages}.int.test.ts`, `apps/worker/src/{folders,envelopes}/sync.int.test.ts` — stream B's
   tests insert real mailboxes now (the new FKs reject random ids); one new FK test in `folders.int.test.ts`.
 - `apps/api/src/auth/*`, `tenant/tenant.ts`, `setup.ts`, `test-app.test-util.ts` (overrides, no real DNS in tests),
@@ -92,6 +92,11 @@ Restored → `Tests 15 passed (15)`.
 
 After the fixes (2026-11-27 ~15:42 UTC): lint clean, typecheck no errors, `pnpm test` `Tests 166 passed (166)`, build
 Done, `api:check` current, `pnpm test:int` `Tests 149 passed (149)`, `pnpm test:sh` passed.
+
+Merged `origin/dev` (stream B's TASK-010, `0008_message_bodies`): migration renamed `0008_accounts` → `0009_accounts`;
+B's new `bodies` tests moved onto real mailbox rows like the others; local stack reset. Then (2026-11-27 ~15:55 UTC):
+lint clean, typecheck no errors, `pnpm test` `Tests 195 passed (195)`, build Done, `api:check` current, `pnpm test:int`
+`Tests 159 passed (159)`.
 
 ### Owner actions
 Before (or right after) the release that contains this PR: the server block in `docs/technical/vault.md` §Production

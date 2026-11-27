@@ -18,7 +18,7 @@ vault mount) and **007-2** (native access + refresh tokens with rotation, device
 - TOTP: after the beta (separate task).
 
 ## Scope (007-1)
-### 1. Migration `0008_accounts` (expand-only)
+### 1. Migration `0009_accounts` (expand-only)
 `mailboxes` (unique per tenant by `lower(address)`, FKs to users, mail_servers, credentials), `devices`,
 `auth_attempts` (hashed keys); `sessions.device_id`, `sessions.max_expires_at`; FKs `users.primary_mailbox_id`,
 `folders.mailbox_id`, `messages.mailbox_id` → mailboxes (coordinator, for stream B).
