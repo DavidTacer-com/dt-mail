@@ -89,7 +89,8 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   (`docs/tasks/TASK-004-database-baseline.md`), PR #19.
 - 2026-11-27: TASK-004 built (`@dt-mail/db`, migration `0001_baseline`, `migrate` compose service). A local
   deliberate break showed a migration failing inside `up` leaves nothing serving, so the deploy hook now runs
-  `migrate` before `up` (ADR-021). Status: Built; proof in `docs/tasks/TASK-004.feedback.md`.
+  `migrate` before `up` (ADR-021). PR #20 merged (CI 2 min 53 s, green; one review round, 8 findings fixed).
+  Status: Built; proof in `docs/tasks/TASK-004.feedback.md`.
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
