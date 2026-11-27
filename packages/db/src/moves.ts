@@ -21,6 +21,8 @@ export interface MovedLocation {
   messageId: string;
   fromFolderId: string;
   toFolderId: string;
+  /** The placeholder UID the location has in the target now (identifies exactly this copy for an undo). */
+  uid: string;
 }
 
 /**
@@ -39,7 +41,7 @@ export async function applyLocalMoves(trx: Kysely<Database>, mailbox: MailboxRef
   if (local.length) {
     // Moved again before the write-back: the pending move gets the new target (a move back to the source is cancelled
     // by the worker without an IMAP command).
-    const rows = await sql<{ message_id: string; folder_id: string; to_folder_id: string }>`
+    const rows = await sql<{ message_id: string; folder_id: string; to_folder_id: string; uid: string }>`
       with v as (
         select unnest(${local.map((m) => m.folderId)}::uuid[]) as folder_id, unnest(${local.map((m) => m.uid)}::bigint[]) as uid,
                unnest(${local.map((m) => m.toFolderId)}::uuid[]) as to_folder_id
@@ -50,11 +52,11 @@ export async function applyLocalMoves(trx: Kysely<Database>, mailbox: MailboxRef
       )
       update message_locations l set folder_id = pm.to_folder_id, updated_at = now()
       from pm where l.folder_id = pm.folder_id and l.uid = pm.local_uid
-      returning l.message_id, pm.folder_id, pm.to_folder_id`.execute(trx);
-    for (const r of rows.rows) moved.push({ messageId: r.message_id, fromFolderId: r.folder_id, toFolderId: r.to_folder_id });
+      returning l.message_id, pm.folder_id, pm.to_folder_id, l.uid::text as uid`.execute(trx);
+    for (const r of rows.rows) moved.push({ messageId: r.message_id, fromFolderId: r.folder_id, toFolderId: r.to_folder_id, uid: r.uid });
   }
   if (real.length) {
-    const rows = await sql<{ message_id: string; folder_id: string; to_folder_id: string }>`
+    const rows = await sql<{ message_id: string; folder_id: string; to_folder_id: string; uid: string }>`
       with v as (
         select unnest(${real.map((m) => m.folderId)}::uuid[]) as folder_id, unnest(${real.map((m) => m.uid)}::bigint[]) as uid,
                unnest(${real.map((m) => m.toFolderId)}::uuid[]) as to_folder_id
@@ -68,12 +70,15 @@ export async function applyLocalMoves(trx: Kysely<Database>, mailbox: MailboxRef
       ), pm as (
         insert into pending_moves (tenant_id, mailbox_id, message_id, from_folder_id, from_uidvalidity, from_uid, to_folder_id, local_uid)
         select ${mailbox.tenantId}, ${mailbox.mailboxId}, message_id, folder_id, uidvalidity, uid, to_folder_id, local_uid from src
+        -- A source that already has a pending move: the location the sync read again in the folder a moved-on move
+        -- continues from (review round 1). It stays; the pending move carries the message.
+        on conflict (from_folder_id, from_uid) do nothing
         returning from_folder_id, from_uid, to_folder_id, local_uid
       )
       update message_locations l set folder_id = pm.to_folder_id, uid = pm.local_uid, updated_at = now()
       from pm where l.folder_id = pm.from_folder_id and l.uid = pm.from_uid
-      returning l.message_id, pm.from_folder_id as folder_id, pm.to_folder_id`.execute(trx);
-    for (const r of rows.rows) moved.push({ messageId: r.message_id, fromFolderId: r.folder_id, toFolderId: r.to_folder_id });
+      returning l.message_id, pm.from_folder_id as folder_id, pm.to_folder_id, pm.local_uid::text as uid`.execute(trx);
+    for (const r of rows.rows) moved.push({ messageId: r.message_id, fromFolderId: r.folder_id, toFolderId: r.to_folder_id, uid: r.uid });
   }
   if (moved.length) {
     // Folder membership changed (views); counts and flags did not.
@@ -93,16 +98,23 @@ export interface MoveRestore {
 /**
  * Puts the given pending moves back to their source, in the caller's transaction (thread lock taken here): the location
  * returns to (`from_folder_id`, `from_uid`) when the source folder still has that UIDVALIDITY and nothing occupies the
- * UID, else the placeholder is dropped (the sync reads the source again). A move whose COPY is done (`copied_uid`) has
- * both messages on the server: the source location is added back next to the copy. The rows are deleted. Derived
- * flags and threads follow; the caller records changes (`recordMailChanges`) and deletes messages left without a
- * location (`messageIds`).
+ * UID, else the placeholder is dropped (the sync reads the source again). A move whose COPY is done (`copied_uid`: the
+ * location is the real copy already) has both messages on the server: the source location is added back. Both folders
+ * do a full flag diff on their next pass: while the location was a placeholder, server changes to the source UID were
+ * not applied (review round 1). `expected` (id → `to_folder_id` as the caller read it) skips rows the user moved on
+ * meanwhile. The rows are deleted. Derived flags and threads follow; the caller records changes and deletes messages
+ * left without a location (`messageIds`).
  */
-export async function restorePendingMoves(trx: Kysely<Database>, mailbox: MailboxRef, moveIds: readonly string[]): Promise<MoveRestore> {
+export async function restorePendingMoves(
+  trx: Kysely<Database>,
+  mailbox: MailboxRef,
+  moveIds: readonly string[],
+  expected?: ReadonlyMap<string, string>,
+): Promise<MoveRestore> {
   const out: MoveRestore = { restored: 0, removed: 0, messageIds: [] };
   if (!moveIds.length) return out;
   await lockThreads(trx, mailbox.mailboxId);
-  const rows = await trx
+  const all = await trx
     .selectFrom("pending_moves as p")
     .innerJoin("folders as f", "f.id", "p.from_folder_id")
     .select(["p.id", "p.message_id", "p.from_folder_id", "p.from_uid", "p.from_uidvalidity", "p.to_folder_id", "p.local_uid", "p.copied_uid", "f.uidvalidity"])
@@ -110,15 +122,16 @@ export async function restorePendingMoves(trx: Kysely<Database>, mailbox: Mailbo
     .where("p.id", "in", [...moveIds])
     .forUpdate("p")
     .execute();
+  const rows = all.filter((r) => r.copied_uid !== null || !expected?.has(r.id) || expected.get(r.id) === r.to_folder_id);
   for (const r of rows) {
     const sourceOk = r.uidvalidity === r.from_uidvalidity;
     const free =
       sourceOk && !(await trx.selectFrom("message_locations").select("uid").where("folder_id", "=", r.from_folder_id).where("uid", "=", r.from_uid).executeTakeFirst());
     if (r.copied_uid !== null) {
       if (free) {
-        await sql`insert into message_locations (folder_id, uid, tenant_id, message_id, modseq, seen, flagged, answered, draft, keywords)
-          select ${r.from_folder_id}::uuid, ${r.from_uid}::bigint, tenant_id, message_id, null, seen, flagged, answered, draft, keywords
-          from message_locations where folder_id = ${r.to_folder_id}::uuid and uid = ${r.copied_uid}::bigint
+        await sql`insert into message_locations (folder_id, uid, tenant_id, message_id, seen, flagged, answered, draft)
+          select ${r.from_folder_id}::uuid, ${r.from_uid}::bigint, tenant_id, id, seen, flagged, answered, draft
+          from messages where id = ${r.message_id}::uuid
           on conflict do nothing`.execute(trx);
         out.restored++;
       }
@@ -131,7 +144,14 @@ export async function restorePendingMoves(trx: Kysely<Database>, mailbox: Mailbo
     }
     out.messageIds.push(r.message_id);
   }
-  if (rows.length) await trx.deleteFrom("pending_moves").where("id", "in", rows.map((r) => r.id)).execute();
+  if (rows.length) {
+    await trx.deleteFrom("pending_moves").where("id", "in", rows.map((r) => r.id)).execute();
+    await trx
+      .updateTable("folders")
+      .set({ full_diff_requested_at: sql<Date>`clock_timestamp()`, updated_at: sql<Date>`now()` })
+      .where("id", "in", [...new Set(rows.flatMap((r) => [r.from_folder_id, r.to_folder_id]))])
+      .execute();
+  }
   out.messageIds = [...new Set(out.messageIds)];
   await refreshDerivedFlags(trx, out.messageIds);
   await refreshThreads(trx, mailbox, await threadsOf(trx, mailbox, out.messageIds));

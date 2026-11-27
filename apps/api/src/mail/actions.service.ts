@@ -3,6 +3,7 @@ import {
   applyLocalFlagChanges,
   applyLocalMoves,
   enqueueMailJob,
+  isLocalUid,
   lockThreads,
   sql,
   type Database,
@@ -201,7 +202,7 @@ export class MailActions {
       const undo = await this.snapshot(
         trx,
         p,
-        moved.map((x): UndoMoveEntry => ({ kind: "move", messageId: x.messageId, fromFolderId: x.toFolderId, toFolderId: x.fromFolderId })),
+        moved.map((x): UndoMoveEntry => ({ kind: "move", messageId: x.messageId, fromFolderId: x.toFolderId, toFolderId: x.fromFolderId, uid: x.uid })),
       );
       return { threadIds, messageIds: [...new Set(moved.map((x) => x.messageId))], undo };
     });
@@ -306,7 +307,13 @@ export class MailActions {
     for (const m of mailboxes) {
       const list: LocalMove[] = [];
       for (const e of valid.filter((x) => mailboxOf.get(x.fromFolderId) === m)) {
-        for (const l of locations.filter((x) => x.message_id === e.messageId && x.folder_id === e.fromFolderId)) list.push({ folderId: l.folder_id, uid: String(l.uid), toFolderId: e.toFolderId });
+        // Exactly the copy the action moved (review round 1: not another copy that was already there): its placeholder,
+        // or, once the worker gave it its real UID, the newest location of the message in that folder (a moved message
+        // gets a UID above every older one).
+        const here = locations.filter((x) => x.message_id === e.messageId && x.folder_id === e.fromFolderId);
+        const exact = here.find((x) => String(x.uid) === e.uid);
+        const pick = exact ?? here.filter((x) => !isLocalUid(x.uid)).sort((a, b) => (BigInt(b.uid) > BigInt(a.uid) ? 1 : -1))[0];
+        if (pick) list.push({ folderId: pick.folder_id, uid: String(pick.uid), toFolderId: e.toFolderId });
       }
       const done = await applyLocalMoves(trx, { tenantId: p.tenantId, mailboxId: m }, list);
       if (done.length) await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: m, kind: WRITEBACK_MOVES, payload: {}, dedupeKey: `moves:${m}` });

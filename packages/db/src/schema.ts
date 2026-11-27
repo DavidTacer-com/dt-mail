@@ -360,6 +360,8 @@ export interface UndoMoveEntry {
   fromFolderId: string;
   /** Where it was before the action. */
   toFolderId: string;
+  /** The location's UID in `fromFolderId` right after the action (a placeholder); entries before review round 1 have none. */
+  uid?: string;
 }
 
 export interface UndoFlagEntry {

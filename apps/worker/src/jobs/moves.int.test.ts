@@ -274,4 +274,155 @@ describe("move write-back against Dovecot", () => {
     }
     expect(await t.db.selectFrom("pending_flag_ops").select("uid").where("mailbox_id", "=", account.mailboxId).execute()).toEqual([]);
   });
+
+  const due = (account: MailboxAccount) => t.db.updateTable("mail_jobs").set({ run_after: new Date() }).where("mailbox_id", "=", account.mailboxId).where("state", "=", "queued").execute();
+  const serverFlag = async (user: string, path: string) => {
+    const c = await connectImap(user);
+    try {
+      const lock = await c.getMailboxLock(path, { readOnly: true });
+      try {
+        const out: string[] = [];
+        for await (const m of c.fetch("1:*", { flags: true }, { uid: true })) out.push([...(m.flags ?? [])].filter((f) => f === "\\Seen" || f === "\\Flagged").sort().join(" "));
+        return out;
+      } finally {
+        lock.release();
+      }
+    } finally {
+      await c.logout();
+    }
+  };
+
+  it("review round 1: without MOVE, a revert after the COPY keeps the copy and gives back the source; no duplicate after syncs", async () => {
+    const { user, account, deps } = await setup("m013i", ["l"]);
+    await move(account, "l", "INBOX", "Archive");
+    await t.db.updateTable("mail_jobs").set({ attempts: MAX_ATTEMPTS - 1 }).where("mailbox_id", "=", account.mailboxId).execute();
+    await patched("messageDelete", async () => false, () => runNextJob({ ...deps, connect: without("MOVE") }));
+    expect((await jobState(account)).state).toBe("failed");
+    expect(await server(user)).toEqual({ l: "Archive INBOX" });
+    expect(await cache(account.mailboxId)).toEqual({ l: "Archive INBOX" });
+    expect(await pending(account)).toEqual([]);
+    await syncMailboxIncremental(deps, account.mailboxId);
+    await syncMailboxIncremental(deps, account.mailboxId);
+    expect(await cache(account.mailboxId)).toEqual({ l: "Archive INBOX" });
+  });
+
+  it("review round 1: without MOVE, undone while the COPY runs: the source goes, the copy comes back; nothing lost or doubled", async () => {
+    const { user, account, deps } = await setup("m013j", ["m", "n", "o"]);
+    await move(account, "n", "INBOX", "Archive");
+    await move(account, "o", "INBOX", "Archive");
+    await runNextJob(deps); // Archive holds two messages already: the copy's UID differs from the source's
+    await move(account, "m", "INBOX", "Archive");
+    const noMove = { ...deps, connect: without("MOVE") };
+    await patched(
+      "messageCopy",
+      async (orig, _self, args) => {
+        const res = await orig(...args);
+        await move(account, "m", "Archive", "INBOX"); // undo, during the command
+        return res;
+      },
+      () => runNextJob(noMove),
+    );
+    await due(account);
+    while (await runNextJob(noMove));
+    expect(await server(user)).toEqual({ m: "INBOX", n: "Archive", o: "Archive" });
+    expect(await cache(account.mailboxId)).toEqual({ m: "INBOX", n: "Archive", o: "Archive" });
+    expect(await pending(account)).toEqual([]);
+  });
+
+  it("review round 1: a move cancelled before the write-back re-reads the source (changes made on the server meanwhile)", async () => {
+    const { user, account, deps } = await setup("m013k", ["p", "q"]);
+    await syncMailboxIncremental(deps, account.mailboxId); // a HIGHESTMODSEQ is stored: later passes use QRESYNC
+    await move(account, "p", "INBOX", "Archive");
+    await move(account, "q", "INBOX", "Archive");
+    const c = await connectImap(user);
+    try {
+      const lock = await c.getMailboxLock("INBOX");
+      try {
+        await c.messageFlagsAdd({ header: { "message-id": "p@dt-mail.test" } }, ["\\Seen"]);
+        await c.messageDelete({ header: { "message-id": "q@dt-mail.test" } });
+      } finally {
+        lock.release();
+      }
+    } finally {
+      await c.logout();
+    }
+    await syncMailboxIncremental(deps, account.mailboxId);
+    await move(account, "p", "Archive", "INBOX");
+    await move(account, "q", "Archive", "INBOX");
+    await runNextJob(deps);
+    await syncMailboxIncremental(deps, account.mailboxId);
+    expect(await cache(account.mailboxId)).toEqual({ p: "INBOX" });
+    const seen = await t.db.selectFrom("message_locations").select("seen").where("folder_id", "=", await folderId(account, "INBOX")).execute();
+    expect(seen).toEqual([{ seen: true }]);
+  });
+
+  it("review round 1: a flag set on a placeholder still reaches the server when the move is refused for good", async () => {
+    const { user, account, deps } = await setup("m013l", ["r"]);
+    await move(account, "r", "INBOX", "Trash");
+    const loc = await t.db.selectFrom("message_locations").select(["folder_id", "uid"]).where("folder_id", "=", await folderId(account, "Trash")).executeTakeFirstOrThrow();
+    await t.db.transaction().execute(async (trx) => {
+      await applyLocalFlagChanges(trx, account.tenantId, [{ folderId: loc.folder_id, uid: String(loc.uid), flag: "\\Flagged", value: true }]);
+      await enqueueMailJob(trx, { tenantId: account.tenantId, mailboxId: account.mailboxId, kind: "writeback.flags", payload: {}, dedupeKey: `flags:${account.mailboxId}`, runAfter: new Date(Date.now() - 60_000) });
+    });
+    const bare = { ...deps, connect: without("MOVE", "UIDPLUS") };
+    expect(await runNextJob(bare)).toBe(true); // the flag job: skips the placeholder
+    expect(await runNextJob(bare)).toBe(true); // the move: refused for good, reverted, the flag job queued again
+    expect(await runNextJob(bare)).toBe(true);
+    expect(await serverFlag(user, "INBOX")).toEqual(["\\Flagged"]);
+    expect(await t.db.selectFrom("pending_flag_ops").select("uid").where("mailbox_id", "=", account.mailboxId).execute()).toEqual([]);
+  });
+
+  it("review round 1: a MOVE whose answer was lost is not repeated, keeps the message row and its pending flag", async () => {
+    const { user, account, deps } = await setup("m013m", ["s"]);
+    const before = (await t.db.selectFrom("messages").select("id").where("mailbox_id", "=", account.mailboxId).executeTakeFirstOrThrow()).id;
+    await move(account, "s", "INBOX", "Archive");
+    const loc = await t.db.selectFrom("message_locations").select(["folder_id", "uid"]).where("message_id", "=", before).executeTakeFirstOrThrow();
+    await t.db.transaction().execute((trx) => applyLocalFlagChanges(trx, account.tenantId, [{ folderId: loc.folder_id, uid: String(loc.uid), flag: "\\Flagged", value: true }]));
+    await patched(
+      "messageMove",
+      async (orig, _self, args) => {
+        await orig(...args);
+        throw new Error("answer lost");
+      },
+      () => runNextJob(deps),
+    );
+    expect(await server(user)).toEqual({ s: "Archive" });
+    await due(account);
+    while (await runNextJob(deps));
+    expect(await server(user)).toEqual({ s: "Archive" });
+    expect(await cache(account.mailboxId)).toEqual({ s: "Archive" });
+    expect((await t.db.selectFrom("messages").select("id").where("mailbox_id", "=", account.mailboxId).execute()).map((m) => m.id)).toEqual([before]);
+    expect(await serverFlag(user, "Archive")).toEqual(["\\Flagged"]);
+  });
+
+  it("review round 1: a COPY whose answer was lost is not repeated (one copy on the server)", async () => {
+    const { user, account, deps } = await setup("m013n", ["u"]);
+    await move(account, "u", "INBOX", "Archive");
+    const noMove = { ...deps, connect: without("MOVE") };
+    await patched(
+      "messageCopy",
+      async (orig, _self, args) => {
+        await orig(...args);
+        return false;
+      },
+      () => runNextJob(noMove),
+    );
+    expect(await server(user)).toEqual({ u: "Archive INBOX" });
+    await due(account);
+    while (await runNextJob(noMove));
+    expect(await server(user)).toEqual({ u: "Archive" });
+    expect(await cache(account.mailboxId)).toEqual({ u: "Archive" });
+  });
+
+  it("review round 1: a location the sync read again where a pending move starts is not moved twice (no unique violation)", async () => {
+    const { account } = await setup("m013o", ["v"]);
+    await move(account, "v", "INBOX", "Archive");
+    const row = await t.db.selectFrom("pending_moves").select(["from_folder_id", "from_uid", "message_id"]).where("mailbox_id", "=", account.mailboxId).executeTakeFirstOrThrow();
+    await t.db.insertInto("message_locations").values({ folder_id: row.from_folder_id, uid: row.from_uid, tenant_id: account.tenantId, message_id: row.message_id }).execute();
+    const junk = await folderId(account, "Junk");
+    const again = await t.db.transaction().execute((trx) => applyLocalMoves(trx, account, [{ folderId: row.from_folder_id, uid: String(row.from_uid), toFolderId: junk }]));
+    expect(again).toEqual([]);
+    expect(await pending(account)).toHaveLength(1);
+  });
 });
+

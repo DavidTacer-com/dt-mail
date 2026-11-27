@@ -274,6 +274,14 @@ describe("POST /api/v1/threads/actions — moves (TASK-013-2)", () => {
     expect(await view("inbox")).toContain(th.id);
   });
 
+  it("review round 1: undo of archive moves back only the copy it moved, not one that was already in Archive", async () => {
+    const th = await thread(mb, [{ at: 2.5, in: [f.INBOX!, f.Archive!] }]);
+    const res = await act({ threadIds: [th.id], action: "archive" });
+    expect(await where(th.messages[0]!)).toEqual(["Archive", "Archive*"]);
+    await act({ action: "restore", undoToken: (res.body.undo as { token: string }).token });
+    expect(await where(th.messages[0]!)).toEqual(["Archive", "INBOX*"]);
+  });
+
   it("trash takes everything but Drafts; untrash brings received mail to Inbox and the user's own to Sent", async () => {
     const th = await thread(mb, [{ at: 3, in: [f.INBOX!] }, { at: 4, in: [f.Sent!], from: self }, { at: 5, in: [f.Drafts!], from: self }, { at: 6, in: [f.Archive!] }]);
     await act({ threadIds: [th.id], action: "trash" });

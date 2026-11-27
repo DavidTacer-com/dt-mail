@@ -571,14 +571,17 @@ Decision:
   the server's UIDNEXT, so placeholders are invisible to it without new conditions; IMAP readers skip them.
 - A move of a placeholder changes the pending move's target; back to the source, the worker cancels it (no command)
   and the location gets its old UID. Undo of a move = a move back from where the action put the message.
-- Worker job `writeback.moves`: `UID MOVE` and the UID from COPYUID; without MOVE `UID COPY` → copied UID stored →
-  `\Deleted` + `UID EXPUNGE` (UIDPLUS required; without MOVE and UIDPLUS a move is refused for good). No COPYUID: the
-  placeholder goes and the sync reads the message as new mail of the target.
+- Worker job `writeback.moves`: `UID MOVE` and the UID from COPYUID; without MOVE `UID COPY` → the placeholder becomes
+  the copy → `\Deleted` + `UID EXPUNGE` (UIDPLUS required; without MOVE and UIDPLUS a move is refused for good). No
+  COPYUID: the placeholder goes and the sync reads the message as new mail of the target. A retry first finds messages
+  already in their target by Message-ID (a lost answer) and does not move or copy them again.
 - Revert (given up, or a source/target that cannot be used): the location returns to its source UID when that is
   still valid, else the placeholder goes; both folders do a full diff. Folder purges and resets restore moves first.
 - Which locations an action takes, by folder role: see `api.md` §Thread and message actions (Gmail-like: Sent and
   Drafts stay, except Sent for trash).
-Consequences: One table and one sequence; no change to the sync's queries. A message whose move had no COPYUID is
+Consequences: One table and one sequence; no change to the sync's queries. The retry search by Message-ID takes the
+newest target UID not stored locally: a copy of the same message someone else put there at the same time would be
+taken for ours (the source removal then leaves one copy, not two). Messages without a Message-ID are not searched. A message whose move had no COPYUID is
 deleted and re-created by the sync (new id) when it had no other location — rare, servers with UIDPLUS send COPYUID.
 Without COPYUID a move changed during the command is lost (the message stays in the first target). A message already
 in the target folder gets a second copy there on the server (as any IMAP client would). Attachments of a message whose

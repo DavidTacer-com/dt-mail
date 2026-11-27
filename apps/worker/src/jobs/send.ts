@@ -160,7 +160,8 @@ async function markAnswered(db: Kysely<Database>, client: ImapFlow, mailboxId: s
     .where("f.mailbox_id", "=", mailboxId)
     .where("f.missing_since", "is", null)
     .where("f.uidvalidity", "is not", null)
-    .where("l.uid", "<", String(LOCAL_UID_BASE)) // a move not on the server yet: the moved copy carries the flag later
+    // A move not on the server yet has no IMAP UID: that copy misses \Answered (rare; the move job runs within seconds).
+    .where("l.uid", "<", String(LOCAL_UID_BASE))
     .execute();
   for (const loc of locations) {
     let lock;

@@ -208,18 +208,26 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
 - Job `writeback.moves` (`jobs/moves.ts`, one per mailbox, dedupe `moves:<mailbox>`, under the mailbox lock): per
   source folder, per target, at most 1000 UIDs per command:
   - `UID MOVE`; the placeholder takes the UID from COPYUID (if that UID is already stored, the placeholder goes).
-  - Without MOVE, with UIDPLUS: `UID COPY`, then the copied UID is stored on the row **before** the source is touched,
-    then `\Deleted` + `UID EXPUNGE` of exactly those UIDs. A retry after a failed removal only removes: never a second
-    COPY. Neither MOVE nor UIDPLUS: permanent failure `move_unsupported` (a plain EXPUNGE would remove other messages
+  - Without MOVE, with UIDPLUS: `UID COPY`; then, **before** the source is touched, the placeholder becomes the copy
+    (its COPYUID UID) and the row keeps only the source removal (`copied_uid`); then `\Deleted` + `UID EXPUNGE` of
+    exactly those UIDs. A retry after a failed removal only removes: never a second COPY. A move the user changed during
+    the COPY (undo included) gets a new pending move from the copy to where the user wants it.
+  - A retry (attempt > 1) first looks for each message in its target by Message-ID: one found under a UID that is not
+    stored locally is a MOVE or COPY of the last run whose answer was lost; it is recorded as a copy (the source removal
+    is a no-op after a MOVE), so nothing is moved or copied twice and the message row (body, pending flags) stays. Neither MOVE nor UIDPLUS: permanent failure `move_unsupported` (a plain EXPUNGE would remove other messages
     marked `\Deleted`), reverted.
   - No COPYUID entry (or a target whose UIDVALIDITY is unknown or changed): the placeholder goes, the message comes back
     as new mail of the target on its next pass (a message left without locations is deleted and re-created then).
-  - Moved on by the user while the command ran: the row continues from the message's new place on the server.
+  - Moved on by the user while the command ran: the row continues from the message's new place on the server (and the
+    job is queued again). A location the sync reads again where such a row starts is left alone by later moves.
   - A source or target that is missing, not selectable or reset: the move goes back at once (both folders do a full
     diff). One failing source folder does not hold back the others; a dead connection ends the job.
 - Given up (last attempt, lease expiry at the last attempt, `move_unsupported`): `revertPendingMoves` puts every
   pending move of the mailbox back (`restorePendingMoves`: the original UID when the source still has that UIDVALIDITY
-  and the UID is free, else the placeholder goes) and requests a full diff of both folders.
+  and the UID is free, else the placeholder goes; after a COPY the copy stays and the source location is added back).
+  Every restore, a cancel included, requests a full diff of both folders: while the location was a placeholder,
+  CHANGEDSINCE and VANISHED for the source UID found no location. Pending flag changes left over are queued again
+  (`writeback.flags`) after every move run and every revert.
 - Folder purge or reset (`detachFolders`): pending moves from or to those folders go back first, so a purged target
   never takes the only local copy of a message that is still in its source on the server.
 

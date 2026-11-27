@@ -237,7 +237,8 @@ unknown id is 404 `not_found`, a malformed id 400.
   The target folder of a role is the mailbox's folder with that role; a mailbox in the request without it → 409
   `conflict` (`action` / `no_<role>_folder`) and nothing changes. `move` without `folderId` → 400 (`required`), an
   unknown or foreign folder → 400 (`unknown`), threads of another mailbox → 400 (`other_mailbox`). The undo of a move
-  moves each message back from the folder the action put it in (before the write-back this cancels the IMAP move).
+  moves back exactly the copy the action moved (its placeholder UID, or the newest location of the message in that
+folder once the worker gave it its real UID); before the write-back this cancels the IMAP move.
 - Ids: unique lower-case UUIDs; any foreign or unknown id → 404 for the whole request and nothing changes. Mutating, so
   CSRF (cookie) and `Idempotency-Key` apply as everywhere.
 - The change is local in one transaction (locations, derived flags, thread aggregates, change records) and the response
