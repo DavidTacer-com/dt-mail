@@ -4,7 +4,7 @@ One task = one branch = one PR (~800 changed lines max). Order follows the lifec
 scaffold → infra + deploy skeleton → features. Each task gets its own `TASK-XXX.md` spec
 before work starts; this file is the index.
 
-Specs written: TASK-001 (`TASK-001-monorepo-scaffold.md`, status: Built), TASK-002 (`TASK-002-local-environment.md`, status: Built), TASK-003 (`TASK-003-deploy-skeleton.md`, status: Live on prod 2026-11-27; open: rollback drill, restore drill on the server), TASK-004 (`TASK-004-database-baseline.md`, status: Planned).
+Specs written: TASK-001 (`TASK-001-monorepo-scaffold.md`, status: Built), TASK-002 (`TASK-002-local-environment.md`, status: Built), TASK-003 (`TASK-003-deploy-skeleton.md`, status: Live on prod 2026-11-27; open: rollback drill, restore drill on the server), TASK-004 (`TASK-004-database-baseline.md`, status: Built; open: hook reinstall by the Owner, first migration on prod).
 
 Status labels: Planned / Built / Live.
 

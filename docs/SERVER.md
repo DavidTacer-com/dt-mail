@@ -274,7 +274,18 @@ failed() {
   fail "$1; DEPLOYED_SHA still names the last good version. Roll back: run 'Deploy prod' with sha=${previous:-<previous>}"
 }
 
-# Migrations run here, before `up`, from TASK-004 on.
+# Pending migrations run before anything is replaced (TASK-004, ADR-020): `up` stops the old app containers before
+# it checks depends_on, so a migration failing inside `up` would leave nothing serving. Compose files from before
+# TASK-004 have no `migrate` service (rollback) and skip this step. `--no-deps`: postgres keeps running untouched.
+services=$(DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" config --services) \
+  || fail "compose.yml of $sha is invalid; running version unchanged"
+if printf '%s\n' "$services" | grep -qx migrate; then
+  DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" run --rm --no-deps -T migrate || {
+    echo "$sha" > "$DIR/FAILED_SHA"
+    fail "migrations of $sha failed; nothing was replaced, the running version keeps serving"
+  }
+fi
+
 DT_IMAGE_TAG=$sha docker compose -p "$PROJECT" -f "$DIR/compose.yml" up -d --wait --wait-timeout 300 --remove-orphans \
   || failed "compose up did not get healthy within 300 s"
 
@@ -442,6 +453,7 @@ Expected: Rendera's 02:30 line unchanged plus the new 03:15 line, `backup ok dtm
 | Rollback | GitHub → Actions → *Deploy prod* → Run workflow on `main` with the SHA from `PREVIOUS_SHA`. No rebuild. |
 | Status | `cd /opt/dt-mail && DT_IMAGE_TAG=$(cat DEPLOYED_SHA) docker compose -p dt-mail ps` |
 | Logs | `docker logs --tail 200 dt-mail-api-1` (also `-web-1`, `-worker-1`); logs carry no mail content |
+| Migrations (TASK-004) | The hook applies them with `run --rm --no-deps migrate` before `up`; that output (`dt-db: up <name>: Success`) is in the *Deploy prod* job log. `docker logs dt-mail-migrate-1` shows the second, inside `up`, which prints `dt-db: nothing to do`. Applied list: `docker exec dt-mail-postgres-1 psql -U dtmail -d dtmail -c 'select name, timestamp from kysely_migration order by name'` |
 | Backup now | `/opt/dt-mail/backup.sh` |
 | Restore (overwrites the dt-mail database) | `docker exec -i dt-mail-postgres-1 pg_restore -U dtmail -d dtmail --clean --if-exists --no-owner < /opt/dt-mail/backups/<file>.dump` — only with the Owner's "ok" |
 | Stop dt-mail only | `cd /opt/dt-mail && DT_IMAGE_TAG=$(cat DEPLOYED_SHA) docker compose -p dt-mail down` (never `-v`, never another project) |

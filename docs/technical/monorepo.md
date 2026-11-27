@@ -13,7 +13,7 @@ Status: **Built** (TASK-001, health endpoints TASK-003a). Nothing is deployed ye
 | `packages/i18n` | `@dt-mail/i18n` | `sl.json`, `en.json`, typed `t(locale, key)`; default locale `sl` |
 | `packages/tokens` | `@dt-mail/tokens` | Design tokens as data; `cssVariables(theme)` gives `--dt-color-*` |
 | `packages/api-client` | `@dt-mail/api-client` | Empty; generated from OpenAPI in TASK-004b |
-| `packages/db` | `@dt-mail/db` | Empty; migrations and query layer in TASK-004 |
+| `packages/db` | `@dt-mail/db` | Kysely + `pg`: schema types, migrations, `dt-db` CLI (`database.md`) |
 | `packages/test-mail` | `@dt-mail/test-mail` | Synthetic fixture mail, seed and list CLIs, integration tests (`local-environment.md`) |
 
 All packages are ESM (`"type": "module"`), TypeScript strict (`tsconfig.base.json`), Node 22 (`.nvmrc`),

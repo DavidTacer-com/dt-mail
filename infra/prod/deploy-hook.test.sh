@@ -27,7 +27,9 @@ case "$1" in
   cp) printf 'name: dt-mail\n' > "$3" ;;
   compose)
     [ -z "${STUB_UP_FAIL:-}" ] || case "$*" in *" up "*) exit 1 ;; esac
+    [ -z "${STUB_MIGRATE_FAIL:-}" ] || case "$*" in *" run "*) exit 1 ;; esac
     case "$*" in
+      *" config --services"*) printf 'web\napi\n'; [ -n "${STUB_NO_MIGRATE:-}" ] || printf 'migrate\n'; printf 'worker\n' ;;
       *" exec "*) printf '{"status":"ok","service":"worker","sha":"%s"}' "${STUB_WORKER_SHA:-$DT_IMAGE_TAG}" ;;
     esac ;;
   image)
@@ -92,6 +94,8 @@ docker logout ghcr.io
 docker create $R/dt-mail-api:$SHA
 docker cp cid123:/app/deploy/compose.yml $dir/compose.yml.new
 docker rm cid123
+docker compose -p dt-mail -f $dir/compose.yml config --services
+docker compose -p dt-mail -f $dir/compose.yml run --rm --no-deps -T migrate
 docker compose -p dt-mail -f $dir/compose.yml up -d --wait --wait-timeout 300 --remove-orphans
 docker compose -p dt-mail -f $dir/compose.yml exec -T worker wget -qO- http://127.0.0.1:3002/healthz
 docker image ls --filter reference=$R/dt-mail-* --format {{.Repository}}:{{.Tag}}
@@ -126,6 +130,17 @@ if [ "$rc" -ne 0 ] && [ "$(cat "$dir/DEPLOYED_SHA")" = "$OLD" ] && grep -q 'diff
 run upfail "$SHA" "$creds" STUB_UP_FAIL=1
 if [ "$rc" -ne 0 ] && [ "$(cat "$dir/DEPLOYED_SHA")" = "$OLD" ] && [ "$(cat "$dir/FAILED_SHA")" = "$SHA" ] && grep -q "sha=$OLD" "$dir/out"; then
   ok "up failure: FAILED_SHA written, DEPLOYED_SHA unchanged, rollback hint"; else bad "up failure (rc=$rc)"; cat "$dir/out"; fi
+
+# Migration fails: no `up`, FAILED_SHA written, DEPLOYED_SHA unchanged.
+run migratefail "$SHA" "$creds" STUB_MIGRATE_FAIL=1
+if [ "$rc" -ne 0 ] && ! grep -q ' up ' "$log" && [ "$(cat "$dir/DEPLOYED_SHA")" = "$OLD" ] && [ "$(cat "$dir/FAILED_SHA")" = "$SHA" ] \
+  && grep -q 'migrations of .* failed; nothing was replaced' "$dir/out"; then
+  ok "migration failure: no up, FAILED_SHA written, DEPLOYED_SHA unchanged"; else bad "migration failure (rc=$rc)"; cat "$dir/out"; fi
+
+# Rollback to a compose file without `migrate` (before TASK-004): no run step, up still runs.
+run nomigrate "$SHA" "$creds" STUB_NO_MIGRATE=1
+if [ "$rc" -eq 0 ] && ! grep -q ' run ' "$log" && grep -q ' up -d ' "$log"; then
+  ok "compose without migrate: run step skipped, deployed"; else bad "compose without migrate (rc=$rc)"; fi
 
 # Redeploy of the same SHA keeps PREVIOUS_SHA as it was.
 run same "$SHA" "$creds"

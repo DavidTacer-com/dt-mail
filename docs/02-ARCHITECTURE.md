@@ -34,7 +34,7 @@ makes the UI fast; it can be dropped and rebuilt per mailbox at any time.
 | `packages/core` | TypeScript, no DOM/Node APIs | Search-query parser, formatting, thread presentation rules, validation; reusable in React Native (ADR-013) |
 | `packages/api-client` | Generated from OpenAPI | Typed client for `/api/v1`, used by web now, desktop and mobile later |
 | `packages/i18n`, `packages/tokens` | JSON + TypeScript | Message catalogues and design tokens as platform-neutral data |
-| `packages/db` | SQL migrations + typed query layer | Schema, migrations (expand → migrate → contract) |
+| `packages/db` | Kysely + `pg` (ADR-020) | Schema types, migrations (expand → migrate → contract), `dt-db` CLI; run by the deploy hook before `up` (ADR-021) |
 | PostgreSQL | 16+ | Data, full-text search (`tsvector` + GIN, `unaccent`) |
 | Redis | 7+ | BullMQ queues, pub/sub for realtime, rate limits, short locks |
 | Object storage | S3-compatible (Hetzner) or local disk in dev | Attachment blobs and large bodies |
@@ -48,10 +48,10 @@ All tenant-owned rows carry `tenant_id`; every query is scoped by it (ADR-006).
 
 | Table | Key columns | Notes |
 |---|---|---|
-| `tenants` | id, name, slug, primary_domain, theme (jsonb), status | One default tenant "DT" in v1 |
+| `tenants` | id, name, slug, primary_domain, is_default, theme (jsonb), status | One default tenant (`slug` `dt`, "DT Mail") in v1, inserted by migration `0001_baseline` (TASK-004) |
 | `mail_servers` | id, tenant_id, name, imap_host/port/tls, smtp_host/port/tls, domains (text[]), match_mx (bool) | Preconfigured server profiles (ADR-012); first row: `mail.datavallis.com` |
-| `users` | id, tenant_id, primary_mailbox_id, totp_secret_enc, locale | App account, auto-created on first successful mailbox sign-in (ADR-012); no own password |
-| `sessions` | id, user_id, expires_at, user_agent | httpOnly cookie sessions |
+| `users` | id, tenant_id, primary_mailbox_id, totp_secret_enc, locale, status | App account, auto-created on first successful mailbox sign-in (ADR-012); no own password. Built in TASK-004 without `totp_secret_enc` (TASK-007) |
+| `sessions` | id, tenant_id, user_id, token_hash, user_agent, last_seen_at, expires_at, revoked_at | httpOnly cookie sessions; only the SHA-256 of the token is stored (TASK-004) |
 | `mailboxes` | id, tenant_id, user_id, address, display_name, imap_host/port/tls, smtp_host/port/tls, username, credential_id, signature_html, sync_state, last_error | One row per connected IMAP account |
 | `credentials` | id, ciphertext, nonce, wrapped_dek, key_version | Envelope-encrypted secrets (section 7) |
 | `folders` | id, mailbox_id, path, special_use, uidvalidity, uidnext, highestmodseq, last_synced_at | IMAP folders, shown as labels |
@@ -68,7 +68,7 @@ All tenant-owned rows carry `tenant_id`; every query is scoped by it (ADR-006).
 | `ai_plans` | tenant_id or user_id, monthly_token_quota, period_start, status | Managed plan; set by platform admin in v1 |
 | `ai_usage` | id, tenant_id, user_id, feature, provider, model, mode, input_tokens, output_tokens, at | Metering; no prompt or completion text |
 | `sender_prefs` | user_id, sender, always_show_images | Per-sender image trust |
-| `audit_log` | tenant_id, user_id, action, target, at | Security-relevant actions, no content |
+| `audit_log` | id, tenant_id, user_id, action, target, at | Security-relevant actions, no content; `target` is an entity reference |
 
 ## 4. Sync engine
 

@@ -295,3 +295,21 @@ Decision:
 Consequences: Two runtime dependencies. Schema and types are kept in step by a test, not by generation. A failed
 migration stops `up` before the app containers are replaced. Migrations must stay backward compatible with the
 previous release, because a rollback runs old code on the new schema.
+
+## ADR-021 — The deploy hook runs migrations before `up`
+Date: 2026-11-27 · Status: Accepted (agent, from a measured failure) · Supersedes: ADR-020 "The deploy hook stays
+unchanged"
+
+Context: ADR-020 relied on `depends_on: migrate: service_completed_successfully` inside `docker compose up` to keep
+the running version serving when a migration fails. The local prod-compose run of TASK-004 showed otherwise: `up`
+stopped and replaced api, web and worker first; with the failed `migrate` they stayed "Created" and nothing served.
+Decision:
+- `infra/prod/deploy-hook` runs `docker compose run --rm --no-deps -T migrate` after pulling and before `up`, when the compose
+  file of the deployed SHA has a `migrate` service. A failure writes `FAILED_SHA` and exits before anything is
+  replaced. Compose files without the service (rollback to a SHA before TASK-004) skip the step.
+- The `migrate` service and the `depends_on` conditions stay in `compose.yml` as a second guard: inside `up` the
+  second run prints `nothing to do`.
+- The Owner installs the new hook once (`docs/SERVER.md` §B.4.2 again). Until then the old hook still deploys
+  TASK-004 correctly when the migration succeeds; only a failing migration would cause an outage.
+Consequences: One Owner server step per hook change. Every deploy starts the api image one extra time (a few
+seconds).
