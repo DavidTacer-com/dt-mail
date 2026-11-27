@@ -449,12 +449,17 @@ in Inbox. Sparse views (Trash, Junk) scan the thread index until a page is full;
 table is the option if it is slow.
 
 ## ADR-028 — Message HTML in a sandboxed srcdoc iframe with allow-same-origin and a CSP
-Date: 2026-11-27 · Status: Accepted (agent; coordinator informed) · Refines: ADR-025
+Date: 2026-11-27 · Status: Accepted (agent; coordinator agreed 2026-11-27) · Refines: ADR-025 · Supersedes: docs/02-ARCHITECTURE.md §7.3 "no `allow-same-origin`"
 
 Context: TASK-016 renders the server-sanitised HTML (ADR-025) in the browser. The client is the second layer: it must
 hold even if the sanitiser lets something through. The frame must also grow to its content (no inner scrollbars), which
 the parent can only measure when the frame shares its origin.
-Decision:
+Decision: three layers, each enough to stop script on its own:
+1. Server: sanitise-html allow-list at fetch time (ADR-025).
+2. Sandbox: no `allow-scripts`, so nothing in the frame executes (including event handlers), even with
+   `allow-same-origin`.
+3. CSP inside the frame: nothing loads or connects except our own origin (images, fonts).
+Details:
 - The HTML goes into an iframe `srcdoc` with `sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"`:
   no `allow-scripts` (nothing in the frame runs, so same-origin access cannot be used from inside), no `allow-forms`, no
   top navigation. `allow-same-origin` lets the parent read the document height; popups let links open in a new tab.

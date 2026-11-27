@@ -181,7 +181,7 @@ Sync runs in the background, so mailbox passwords must be recoverable. Envelope 
 
 - Sanitise server-side at parse time (allow-list of tags, attributes and CSS), strip scripts,
   forms, event handlers.
-- Render inside a sandboxed `<iframe>` (no `allow-scripts`, no `allow-same-origin`) with a
+- Render inside a sandboxed `<iframe>` (no `allow-scripts`; `allow-same-origin` only to size the frame, ADR-028) with a
   strict CSP.
 - Remote images blocked by default; when allowed they load through an image proxy, so the
   sender never sees the user's IP address or user agent.
