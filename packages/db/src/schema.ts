@@ -188,6 +188,8 @@ export interface MessagesTable {
   body_attempts: Generated<number>;
   /** Set by the API when a client opened a message whose body is still pending (lazy fetch, TASK-031). */
   body_requested_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** The `drafts` row of this IMAP draft copy (header X-DT-Draft-Id, TASK-031-3); FK added with `drafts` (TASK-018). */
+  draft_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export type BodyState = "pending" | "fetched" | "failed";
@@ -482,6 +484,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "body_error",
     "body_attempts",
     "body_requested_at",
+    "draft_id",
   ],
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],

@@ -483,7 +483,7 @@ export interface components {
             draft: boolean;
             /**
              * Format: uuid
-             * @description Editable draft (TASK-018); null until then
+             * @description The editable draft this IMAP copy belongs to (header X-DT-Draft-Id, linked only to an existing draft of the mailbox)
              */
             draftId: string | null;
             flagged: boolean;

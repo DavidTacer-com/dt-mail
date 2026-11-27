@@ -337,6 +337,8 @@ describe("GET /api/v1/threads/:id", () => {
         { tenant_id: DEFAULT_TENANT_ID, message_id: T.conv!.messages[0]!, part_id: "2", filename: null, mime: "image/png", size: 20, inline: true, content_id: "logo@x" },
       ])
       .execute();
+    const draftId = randomUUID();
+    await t.t.db.updateTable("messages").set({ draft_id: draftId }).where("id", "=", T.conv!.messages[4]!).execute();
     const res = await get(alice, `/threads/${T.conv!.id}`);
     expect(res.status).toBe(200);
     expect(res.cache).toBe("no-store");
@@ -364,6 +366,8 @@ describe("GET /api/v1/threads/:id", () => {
     expect((first!.attachments as unknown[])[0]).toMatchObject({ mime: "image/png", size: 20, inline: true, contentId: "logo@x" });
     expect(second).toMatchObject({ isSelf: true, hasRemoteImages: false, attachments: [] });
     expect(third).toMatchObject({ seen: false, from: { name: null, address: "bea@example.test" } });
+    // draftId from messages.draft_id (TASK-031-3); null for the others.
+    expect(body.messages.map((m) => m.draftId)).toEqual([null, null, null, null, draftId]);
   });
 
   it("another user's thread, an unknown id and a malformed id", async () => {

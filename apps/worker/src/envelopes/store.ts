@@ -253,6 +253,7 @@ export async function storeEnvelopeBatch(
         .then((rows) => rows.forEach((r) => changed.add(r.message_id)));
 
       for (const id of await refreshDerivedFlags(trx, [...idByKey.values()])) changed.add(id);
+      for (const id of await linkDrafts(trx, mailbox, rows, idByKey)) changed.add(id);
     }
     // Messages already in a thread changed (flags, a new folder), so did their threads: refreshed here, so the thread
     // record describes the committed state (review round 1). New messages become visible with their thread, so threading
@@ -289,6 +290,26 @@ export async function storeEnvelopeBatch(
     await recordMailChanges(trx, mailbox, { messageUpserts: threaded.map((r) => r.id), threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted });
     return { messages: created, locations: rows.length, messageIds: [...idByKey.values()] };
   });
+}
+
+/**
+ * Sets `messages.draft_id` from the `X-DT-Draft-Id` header, only for a draft that exists for the same tenant and
+ * mailbox (a header can be forged by any sender). A message without the header keeps its link. Before `drafts`
+ * exists (stream A, TASK-018) nothing is linked. Returns the messages whose link changed.
+ */
+async function linkDrafts(trx: Kysely<Database>, mailbox: MailboxRef, rows: readonly EnvelopeRow[], idByKey: Map<string, string>): Promise<string[]> {
+  const pairs = [...new Map(rows.filter((r) => r.draftId).map((r) => [idByKey.get(r.identityKey)!, r.draftId!])).entries()];
+  if (!pairs.length) return [];
+  const table = await sql<{ ok: boolean }>`select to_regclass('drafts') is not null as ok`.execute(trx);
+  if (!table.rows[0]?.ok) return [];
+  const res = await sql<{ id: string }>`
+    update messages m set draft_id = v.d, updated_at = now()
+    from (select unnest(${pairs.map((p) => p[0])}::uuid[]) as id, unnest(${pairs.map((p) => p[1])}::uuid[]) as d) v
+    where m.id = v.id and m.tenant_id = ${mailbox.tenantId} and m.mailbox_id = ${mailbox.mailboxId}
+      and m.draft_id is distinct from v.d
+      and exists (select 1 from drafts x where x.id = v.d and x.tenant_id = m.tenant_id and x.mailbox_id = m.mailbox_id)
+    returning m.id`.execute(trx);
+  return res.rows.map((r) => r.id);
 }
 
 /**

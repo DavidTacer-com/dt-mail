@@ -165,6 +165,7 @@ export async function messageMetas(
       "m.draft",
       "m.snippet",
       "m.body_state",
+      "m.draft_id",
       "b.remote_images",
     ])
     .where("m.tenant_id", "=", p.tenantId)
@@ -209,7 +210,7 @@ export async function messageMetas(
       flagged: m.flagged,
       answered: m.answered,
       draft: m.draft,
-      draftId: null,
+      draftId: m.draft_id,
       isSelf: from ? scope.self.has(from.address.toLowerCase()) : false,
       snippet: m.snippet,
       bodyState: m.body_state,

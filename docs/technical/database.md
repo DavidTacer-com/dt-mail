@@ -151,6 +151,11 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 | `threads` | index `threads_mailbox_list (mailbox_id, last_message_at desc, id desc)` = keyset order of `GET /threads`; replaces `threads_mailbox_last` |
 | `messages` | `body_requested_at` (timestamptz, null): a client opened the message while its body was pending (lazy fetch); partial index (`mailbox_id`, `body_requested_at`) where pending and requested |
 
+## `0013_message_draft_id` (TASK-031-3)
+| Table | Change |
+|---|---|
+| `messages` | `draft_id` (uuid, null): the `drafts` row of an IMAP draft copy (header `X-DT-Draft-Id`); partial index where not null. FK `(tenant_id, draft_id) → drafts (tenant_id, id) on delete set null` is added by the migration that creates `drafts` (TASK-018) |
+
 These tables hold mail data (subjects, addresses): they are the cache of ADR-002. Nothing from them goes into logs.
 `messages.mailbox_id` gets its FK to `mailboxes` together with `folders.mailbox_id`.
 
