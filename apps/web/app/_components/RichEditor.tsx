@@ -26,13 +26,14 @@ export interface EditorChange {
   text: string;
 }
 
-function ToolButton({ icon, label, active, onClick }: { icon: IconName; label: string; active?: boolean; onClick: () => void }) {
+function ToolButton({ icon, label, active, expanded, onClick }: { icon: IconName; label: string; active?: boolean; expanded?: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
       title={label}
       aria-label={label}
-      aria-pressed={active}
+      aria-pressed={expanded === undefined ? active : undefined}
+      aria-expanded={expanded}
       onMouseDown={(e) => e.preventDefault()} // keep the selection in the editor
       onClick={onClick}
       className={`grid size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${active ? "bg-selected text-ink" : ""}`}
@@ -103,11 +104,20 @@ function LinkField({ editor, onDone }: { editor: Editor; onDone: () => void }) {
   );
 }
 
-export function RichEditor({ initialHtml, label, onChange, autofocus }: { initialHtml: string; label: string; onChange: (c: EditorChange) => void; autofocus: boolean }) {
+export function RichEditor({ initialHtml, label, onChange, onStart, autofocus }: {
+  initialHtml: string;
+  label: string;
+  onChange: (c: EditorChange) => void;
+  /** The HTML and text as the editor parsed the initial content (no update event is sent for it). */
+  onStart: (c: EditorChange) => void;
+  autofocus: boolean;
+}) {
   const { t } = useT();
   const [linking, setLinking] = useState(false);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onStartRef = useRef(onStart);
+  onStartRef.current = onStart;
   const editor = useEditor({
     extensions,
     content: initialHtml,
@@ -121,6 +131,7 @@ export function RichEditor({ initialHtml, label, onChange, autofocus }: { initia
         class: "dt-editor min-h-40 px-4 py-3 font-read text-[16.5px] leading-[1.6] outline-none",
       },
     },
+    onCreate: ({ editor: e }) => onStartRef.current({ html: e.getHTML(), text: e.getText({ blockSeparator: "\n\n" }) }),
     onUpdate: ({ editor: e }) => onChangeRef.current({ html: e.getHTML(), text: e.getText({ blockSeparator: "\n\n" }) }),
   });
   // Own focus instead of TipTap's `autofocus`/`focus()`: on Android those focus the DOM first (ProseMirror then applies
@@ -156,7 +167,7 @@ export function RichEditor({ initialHtml, label, onChange, autofocus }: { initia
         <ToolButton icon="bullets" label={t("compose.bullets")} active={state.bullets} onClick={() => run((c) => c.toggleBulletList())} />
         <ToolButton icon="numbers" label={t("compose.numbers")} active={state.numbers} onClick={() => run((c) => c.toggleOrderedList())} />
         <ToolButton icon="quote" label={t("compose.quote")} active={state.quote} onClick={() => run((c) => c.toggleBlockquote())} />
-        <ToolButton icon="link" label={t("compose.link")} active={state.link || linking} onClick={() => setLinking((v) => !v)} />
+        <ToolButton icon="link" label={t("compose.link")} active={state.link || linking} expanded={linking} onClick={() => setLinking((v) => !v)} />
         <ToolButton icon="unformat" label={t("compose.clear")} onClick={() => run((c) => c.unsetAllMarks().clearNodes())} />
       </div>
       {linking && <LinkField editor={editor} onDone={() => setLinking(false)} />}

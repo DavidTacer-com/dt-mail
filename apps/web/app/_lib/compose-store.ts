@@ -8,6 +8,10 @@ export interface ComposeWindow {
   draftId?: string;
   init?: ComposeInit;
   minimized: boolean;
+  /** Set by the window while it has changes the api has not stored (it must not be closed for space). */
+  unsaved?: boolean;
+  /** Focused when the window opened (its button): focus returns there when it closes. */
+  opener?: HTMLElement | null;
 }
 
 /** Docked windows side by side, like the Gmail model (PRODUCT-SPEC: several drafts open at once). */
@@ -15,32 +19,53 @@ export const MAX_WINDOWS = 3;
 
 interface ComposeState {
   windows: ComposeWindow[];
-  open(w: { draftId?: string; init?: ComposeInit }): void;
+  /** The window shown large and centred (desktop), if any. */
+  expanded: string | null;
+  /** false: all windows have unsaved changes, nothing was opened (the caller says so). */
+  open(w: { draftId?: string; init?: ComposeInit; opener?: HTMLElement | null }): boolean;
   close(key: string): void;
   setMinimized(key: string, minimized: boolean): void;
+  setExpanded(key: string | null): void;
+  setUnsaved(key: string, unsaved: boolean): void;
   /** A new window's draft got its id from the api: reopening that draft focuses this window. */
   setDraftId(key: string, draftId: string): void;
 }
 
 let seq = 0;
 
-export const useCompose = create<ComposeState>((set) => ({
+export const useCompose = create<ComposeState>((set, get) => ({
   windows: [],
-  open({ draftId, init }) {
-    set(({ windows }) => {
-      const existing = draftId ? windows.find((w) => w.draftId === draftId) : undefined;
-      if (existing) return { windows: windows.map((w) => (w === existing ? { ...w, minimized: false } : w)) };
-      const next: ComposeWindow = { key: `c${++seq}`, minimized: false, ...(draftId ? { draftId } : {}), ...(init ? { init } : {}) };
-      // Beyond the limit the oldest window gives way; it saved as you typed, so nothing is lost (it stays in Drafts).
-      const kept = windows.length >= MAX_WINDOWS ? windows.slice(windows.length - MAX_WINDOWS + 1) : windows;
-      return { windows: [...kept, next] };
-    });
+  expanded: null,
+  open({ draftId, init, opener }) {
+    const { windows } = get();
+    const existing = draftId ? windows.find((w) => w.draftId === draftId) : undefined;
+    if (existing) {
+      // Already open: bring it to the front (newest place, shown on a phone), open and focused by the window.
+      set({ windows: [...windows.filter((w) => w !== existing), { ...existing, minimized: false }] });
+      return true;
+    }
+    let kept = windows;
+    if (windows.length >= MAX_WINDOWS) {
+      // The oldest window without unsaved changes gives way (its draft is stored); one that cannot save never does.
+      const victim = windows.find((w) => !w.unsaved);
+      if (!victim) return false;
+      kept = windows.filter((w) => w !== victim);
+    }
+    const next: ComposeWindow = { key: `c${++seq}`, minimized: false, opener: opener ?? null, ...(draftId ? { draftId } : {}), ...(init ? { init } : {}) };
+    set({ windows: [...kept, next] });
+    return true;
   },
   close(key) {
-    set(({ windows }) => ({ windows: windows.filter((w) => w.key !== key) }));
+    set(({ windows, expanded }) => ({ windows: windows.filter((w) => w.key !== key), expanded: expanded === key ? null : expanded }));
   },
   setMinimized(key, minimized) {
     set(({ windows }) => ({ windows: windows.map((w) => (w.key === key ? { ...w, minimized } : w)) }));
+  },
+  setExpanded(expanded) {
+    set({ expanded });
+  },
+  setUnsaved(key, unsaved) {
+    set(({ windows }) => ({ windows: windows.map((w) => (w.key === key && !!w.unsaved !== unsaved ? { ...w, unsaved } : w)) }));
   },
   setDraftId(key, draftId) {
     set(({ windows }) => ({ windows: windows.map((w) => (w.key === key ? { ...w, draftId } : w)) }));

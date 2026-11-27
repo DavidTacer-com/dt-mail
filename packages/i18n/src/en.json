@@ -164,5 +164,8 @@
   "compose.replyAll": "Reply all",
   "compose.forward": "Forward",
   "compose.editDraft": "Continue editing",
-  "compose.draftLabel": "Draft"
+  "compose.draftLabel": "Draft",
+  "compose.tooMany": "too many attachments (50 at most)",
+  "compose.tooManyWindows": "The open drafts are not saved yet. Close or discard one and try again.",
+  "compose.conflictFailed": "The newer version could not be loaded. Try again."
 }

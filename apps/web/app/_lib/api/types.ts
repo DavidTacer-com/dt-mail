@@ -52,9 +52,10 @@ export interface MailApi {
   messageBody(id: string, images: "blocked" | "shown"): Promise<MessageBody>;
   identities(): Promise<Identity[]>;
   draft(id: string): Promise<Draft>;
-  createDraft(input: DraftInput): Promise<Draft>;
+  /** `idempotencyKey`: resend a request whose outcome is unknown with the same key and body (the api replays it). */
+  createDraft(input: DraftInput, idempotencyKey?: string): Promise<Draft>;
   /** 409 `conflict` when `version` is not the stored one (saved elsewhere meanwhile). */
-  updateDraft(id: string, input: DraftInput & { version: number }): Promise<Draft>;
+  updateDraft(id: string, input: DraftInput & { version: number }, idempotencyKey?: string): Promise<Draft>;
   deleteDraft(id: string): Promise<void>;
   upload(file: File): Promise<Upload>;
 }

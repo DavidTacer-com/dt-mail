@@ -5,10 +5,10 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { views, type Mailbox, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
-import { useCompose } from "../_lib/compose-store";
 import { relativeTime, useT } from "../_lib/i18n";
 import { Lockup } from "./BrandMark";
 import { Icon } from "./Icon";
+import { useOpenCompose } from "./Composer";
 import { Preferences } from "./Preferences";
 
 /** Views whose number is a total, not an unread count. */
@@ -68,7 +68,7 @@ function Account() {
 export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mailboxId?: string | undefined; onNavigate?: () => void }) {
   const { t } = useT();
   const api = useApi();
-  const openCompose = useCompose((s) => s.open);
+  const openCompose = useOpenCompose();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
   const mailboxes = useQuery({ queryKey: ["mailboxes"], queryFn: () => api.mailboxes() });
   const countOf = (v: View) => counts.data?.find((c) => c.view === v);

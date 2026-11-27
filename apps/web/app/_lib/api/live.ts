@@ -25,11 +25,11 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
    * Mutations: CSRF token, an Idempotency-Key (a retried request is replayed, not applied twice), and the error format.
    * Plain fetch, so thread actions (not yet in the generated client) and multipart uploads share one path.
    */
-  async function send<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+  async function send<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, key: string = crypto.randomUUID()): Promise<T> {
     const headers: Record<string, string> = { accept: "application/json" };
     if (!csrfToken) await api.me(); // the token is only known after /me (e.g. after a reload)
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
-    headers["Idempotency-Key"] = crypto.randomUUID();
+    headers["Idempotency-Key"] = key;
     const init: RequestInit = { method, headers, credentials: "same-origin" };
     if (body instanceof FormData) init.body = body; // the browser sets the multipart boundary
     else if (body !== undefined) {
@@ -100,8 +100,8 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     async draft(id) {
       return unwrap(client.GET("/api/v1/drafts/{id}", { params: { path: { id } } }));
     },
-    createDraft: (input) => send<Draft>("POST", "/api/v1/drafts", input),
-    updateDraft: (id, input) => send<Draft>("PUT", `/api/v1/drafts/${encodeURIComponent(id)}`, input),
+    createDraft: (input, key) => send<Draft>("POST", "/api/v1/drafts", input, key),
+    updateDraft: (id, input, key) => send<Draft>("PUT", `/api/v1/drafts/${encodeURIComponent(id)}`, input, key),
     deleteDraft: (id) => send<void>("DELETE", `/api/v1/drafts/${encodeURIComponent(id)}`),
     upload(file) {
       const form = new FormData();

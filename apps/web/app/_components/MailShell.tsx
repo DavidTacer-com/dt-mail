@@ -7,11 +7,10 @@ import type { View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { useRequireSession } from "../_lib/auth";
-import { useCompose } from "../_lib/compose-store";
 import { useUi } from "../_lib/ui-store";
 import { DtMark } from "./BrandMark";
 import { Icon } from "./Icon";
-import { ComposeDock } from "./Composer";
+import { ComposeDock, useComposerCoversPage, useOpenCompose } from "./Composer";
 import { Sidebar } from "./Sidebar";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
@@ -125,7 +124,9 @@ function ReadingPane({ view, openId, onClose }: { view: View; openId: string | u
 export function MailShell({ view }: { view: View }) {
   const { t } = useT();
   const { drawerOpen, setDrawerOpen } = useUi();
-  const openCompose = useCompose((s) => s.open);
+  const openCompose = useOpenCompose();
+  // A full-screen (phone) or expanded composer is modal: the page behind it cannot be reached.
+  const covered = useComposerCoversPage();
   const params = useSearchParams();
   const mailboxId = params.get("mailbox") ?? undefined;
   const openId = params.get("thread") ?? undefined;
@@ -141,7 +142,7 @@ export function MailShell({ view }: { view: View }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-ink focus:px-4 focus:py-2 focus:text-inverse">
         {t("shell.skip")}
       </a>
-      <div inert={drawerOpen} className="grid h-dvh grid-rows-[auto_1fr] md:grid-cols-[248px_1fr] md:grid-rows-1">
+      <div inert={drawerOpen || covered} className="grid h-dvh grid-rows-[auto_1fr] md:grid-cols-[248px_1fr] md:grid-rows-1">
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-surface px-4 py-3 md:hidden">
           <button type="button" aria-label={t("shell.menu")} onClick={() => setDrawerOpen(true)} className="-m-2 p-2">
             <Icon name="menu" />
@@ -162,7 +163,7 @@ export function MailShell({ view }: { view: View }) {
       <Toaster />
       <button
         type="button"
-        inert={drawerOpen}
+        inert={drawerOpen || covered}
         onClick={() => openCompose({})}
         className="fixed right-4 bottom-5 z-10 flex items-center gap-2.5 rounded-control bg-ink px-5 py-4 font-bold text-inverse shadow-lg md:hidden"
       >

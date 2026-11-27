@@ -27,6 +27,8 @@ export interface MockOptions {
   draftsFail?: number;
   /** Uploads answer 500. */
   uploadsFail?: boolean;
+  /** The next draft write is applied but its response is lost (502), as behind a failing proxy. */
+  loseNextDraftResponse?: boolean;
 }
 
 export interface MockState {
@@ -46,10 +48,11 @@ export interface MockState {
   actions: { threadIds: string[]; action: ThreadAction; csrf: string | null }[];
   drafts: DraftStore;
   /** Every draft write: method, id (PUT/DELETE), body, CSRF header. */
-  draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null }[];
+  draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null; key: string | null }[];
   /** Multipart uploads: filename, size, CSRF header. */
   uploads: { filename: string; size: number; csrf: string | null }[];
   draftsFail: number | null;
+  loseNextDraftResponse: boolean;
 }
 
 const error = (route: Route, status: number, code: string) =>
@@ -61,7 +64,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], actions: [], imageLoads: [],
     drafts: new DraftStore(Date.now, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null,
+    loseNextDraftResponse: options.loseNextDraftResponse ?? false,
   };
+  // Idempotency as the api (api.md §Idempotency): the same key replays the stored response.
+  const replies = new Map<string, { status: number; json?: unknown }>();
   const password = options.password ?? "pravilno-geslo";
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request();
@@ -154,16 +160,24 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         return d === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: d });
       }
       const body = method === "DELETE" ? null : (req.postDataJSON() as DraftInput & { version?: number });
-      state.draftWrites.push({ method, id, body, csrf: req.headers()["x-csrf-token"] ?? null });
+      const key = req.headers()["idempotency-key"] ?? null;
+      state.draftWrites.push({ method, id, body, csrf: req.headers()["x-csrf-token"] ?? null, key });
       if (method === "DELETE" && id) return state.drafts.remove(id) ? route.fulfill({ status: 204 }) : error(route, 404, "not_found");
       if (state.draftsFail) return error(route, state.draftsFail, state.draftsFail === 400 ? "validation_failed" : "internal");
-      if (method === "POST" && !id) return route.fulfill({ status: 201, json: state.drafts.create(body!) });
+      const seen = key ? replies.get(key) : undefined;
+      if (seen) return seen.json ? route.fulfill({ status: seen.status, json: seen.json }) : error(route, seen.status, seen.status === 409 ? "conflict" : "not_found");
+      let reply: { status: number; json?: unknown } = { status: 404 };
+      if (method === "POST" && !id) reply = { status: 201, json: state.drafts.create(body!) };
       if (method === "PUT" && id) {
         const r = state.drafts.update(id, body as DraftInput & { version: number });
-        if (r === "not_found") return error(route, 404, "not_found");
-        if (r === "conflict") return error(route, 409, "conflict");
-        return route.fulfill({ json: r });
+        reply = r === "not_found" ? { status: 404 } : r === "conflict" ? { status: 409 } : { status: 200, json: r };
       }
+      if (key) replies.set(key, reply);
+      if (state.loseNextDraftResponse) {
+        state.loseNextDraftResponse = false;
+        return error(route, 502, "unavailable");
+      }
+      return reply.json ? route.fulfill({ status: reply.status, json: reply.json }) : error(route, reply.status, reply.status === 409 ? "conflict" : "not_found");
     }
     if (path === "/api/v1/uploads" && req.method() === "POST") {
       const raw = req.postDataBuffer() ?? Buffer.alloc(0);

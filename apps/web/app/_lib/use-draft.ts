@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ApiError, type Draft } from "./api";
+import { ApiError, type Draft, type DraftInput } from "./api";
 import { useApi } from "./api-context";
 import { draftInput, isEmpty, type ComposeFields } from "./compose";
 
@@ -11,10 +11,22 @@ export type SaveStatus = "idle" | "saving" | "saved" | "error" | "invalid" | "co
 export const AUTOSAVE_MS = 1500;
 const RETRY_MS = 5000;
 
+/** One write whose outcome is not known yet: resent unchanged, with its key, until the api answers. */
+interface Pending {
+  id: string | null;
+  version: number;
+  input: DraftInput;
+  key: string;
+}
+
 /**
  * Autosave of one draft (ADR-002: the api stores it and queues the IMAP upload). One request at a time, the latest
- * fields win; `version` follows every response, and a 409 means it was saved elsewhere meanwhile (`conflict`).
- * Nothing is saved for an untouched new message.
+ * fields win; `version` follows every response.
+ * - Network or 5xx: the same request (same body, same Idempotency-Key) is retried every 5 s, so a create whose
+ *   response was lost is replayed by the api instead of making a second draft, and an update cannot conflict with itself.
+ * - 409: saved elsewhere meanwhile (`conflict`); nothing is saved until the user chose whose version to keep.
+ * - 404 on update: deleted elsewhere; the text is kept by creating the draft again.
+ * - 400: `invalid` until the next change. An untouched new message (or one typed and cleared again) is never stored.
  */
 export function useDraftSave(initialId: string | null, initialVersion: number, onCreated: (id: string) => void) {
   const api = useApi();
@@ -24,11 +36,14 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
   const id = useRef(initialId);
   const version = useRef(initialVersion);
   const fields = useRef<ComposeFields | null>(null);
+  /** Text the window started with (signature, quote): a new message with only that is still empty. */
+  const baseline = useRef("");
   const dirty = useRef(false);
+  const pending = useRef<Pending | null>(null);
   const inflight = useRef<Promise<void> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const stopped = useRef(false);
-  /** After a 409 nothing is saved until the user chose whose version to keep. */
+  const unmounted = useRef(false);
   const conflicted = useRef(false);
   const onCreatedRef = useRef(onCreated);
   onCreatedRef.current = onCreated;
@@ -37,39 +52,57 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
     clearTimeout(timer.current);
     if (inflight.current) {
       await inflight.current;
-      if (dirty.current) return flush();
+      // A failed request waits for its retry timer; only newer edits go out right away.
+      if (dirty.current && !pending.current) return flush();
       return;
     }
-    const f = fields.current;
-    if (!dirty.current || !f || stopped.current || conflicted.current) return;
-    if (!id.current && isEmpty(f)) return;
-    dirty.current = false;
-    setStatus("saving");
-    const input = draftInput(f);
-    const created = !id.current;
-    inflight.current = (id.current ? api.updateDraft(id.current, { ...input, version: version.current }) : api.createDraft(input))
+    if (stopped.current || conflicted.current) return;
+    let req = pending.current;
+    if (!req) {
+      const f = fields.current;
+      if (!dirty.current || !f) return;
+      dirty.current = false;
+      if (!id.current && isEmpty(f, baseline.current)) {
+        setStatus("idle");
+        return;
+      }
+      req = { id: id.current, version: version.current, input: draftInput(f), key: crypto.randomUUID() };
+      pending.current = req;
+    }
+    const sent = req;
+    setStatus((s) => (s === "error" ? s : "saving")); // a retry keeps the error on screen until it succeeds
+    inflight.current = (sent.id ? api.updateDraft(sent.id, { ...sent.input, version: sent.version }, sent.key) : api.createDraft(sent.input, sent.key))
       .then((d: Draft) => {
+        pending.current = null;
         id.current = d.id;
         version.current = d.version;
         setSavedAt(new Date());
         setStatus(dirty.current ? "saving" : "saved");
-        if (created) {
+        // Edits made while a retried request was out had no timer of their own (see change).
+        if (dirty.current && !unmounted.current) timer.current = setTimeout(() => void flush(), AUTOSAVE_MS);
+        if (!sent.id) {
           onCreatedRef.current(d.id);
           void queryClient.invalidateQueries({ queryKey: ["views"] });
         }
         queryClient.setQueryData(["draft", d.id], d);
       })
       .catch((error: unknown) => {
-        dirty.current = true; // keep the change; it is saved with the next attempt
-        if (error instanceof ApiError && error.status === 409) {
+        const status = error instanceof ApiError ? error.status : 0;
+        if (status === 0 || status >= 500 || status === 429) {
+          setStatus("error"); // keep `pending`: the same request goes again
+          if (!unmounted.current) timer.current = setTimeout(() => void flush(), RETRY_MS);
+          return;
+        }
+        pending.current = null;
+        dirty.current = true; // the fields are not stored; they go with the next attempt
+        if (status === 409) {
           conflicted.current = true;
           setStatus("conflict");
-        }
-        else if (error instanceof ApiError && error.status === 400) setStatus("invalid");
-        else {
-          setStatus("error");
-          timer.current = setTimeout(() => void flush(), RETRY_MS);
-        }
+        } else if (status === 404 && sent.id) {
+          id.current = null;
+          version.current = 0;
+          if (!unmounted.current) timer.current = setTimeout(() => void flush(), 0);
+        } else setStatus("invalid");
       })
       .finally(() => {
         inflight.current = null;
@@ -83,12 +116,19 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
     (next: ComposeFields) => {
       fields.current = next;
       dirty.current = true;
-      setStatus((s) => (s === "conflict" ? s : "saving"));
+      setStatus((s) => (s === "conflict" || s === "error" ? s : "saving"));
+      if (pending.current) return; // a failed request is retried first; the newer fields follow it
       clearTimeout(timer.current);
       timer.current = setTimeout(() => void flush(), AUTOSAVE_MS);
     },
     [flush],
   );
+
+  /** The editor's text for content it started with (no edit happened yet). */
+  const start = useCallback((next: ComposeFields) => {
+    fields.current = next;
+    baseline.current = next.text;
+  }, []);
 
   /** The 409 case: keep my version (on top of the stored one) or take the stored one. */
   const resolveConflict = useCallback(
@@ -103,36 +143,61 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
         return stored;
       }
       dirty.current = true;
-      setStatus("saving");
       await flush();
       return null;
     },
     [api, flush],
   );
 
-  /** Discard: stop saving and delete the stored draft (if one was created). */
+  /** Discard: stop saving and delete the stored draft (if one was created; already gone counts as done). */
   const discard = useCallback(async () => {
     stopped.current = true;
     clearTimeout(timer.current);
-    if (inflight.current) await inflight.current.catch(() => undefined);
+    if (inflight.current) await inflight.current;
+    try {
+      if (id.current) await api.deleteDraft(id.current);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) {
+        stopped.current = false; // still open and still saving
+        if (dirty.current || pending.current) timer.current = setTimeout(() => void flush(), AUTOSAVE_MS);
+        throw error;
+      }
+    }
     if (id.current) {
-      await api.deleteDraft(id.current);
       queryClient.removeQueries({ queryKey: ["draft", id.current] });
       void queryClient.invalidateQueries({ queryKey: ["views"] });
       void queryClient.invalidateQueries({ queryKey: ["threads"] });
     }
-  }, [api, queryClient]);
+  }, [api, flush, queryClient]);
 
-  // A window that goes away (closed, or replaced beyond the window limit) still saves what was typed.
-  useEffect(() => () => void flush(), [flush]);
+  // A window that goes away still saves what was typed (one attempt; the store keeps unsaved windows open).
+  useEffect(
+    () => () => {
+      unmounted.current = true;
+      void flush();
+    },
+    [flush],
+  );
 
+  const unsaved = status === "saving" || status === "error" || status === "invalid" || status === "conflict";
   // Leaving the page with an unsaved change asks first.
   useEffect(() => {
-    if (status !== "saving" && status !== "error" && status !== "invalid" && status !== "conflict") return;
+    if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [status]);
+  }, [unsaved]);
 
-  return { status, savedAt, change, flush, discard, resolveConflict, draftId: () => id.current, hasChanges: () => dirty.current };
+  return {
+    status,
+    savedAt,
+    unsaved,
+    change,
+    start,
+    flush,
+    discard,
+    resolveConflict,
+    draftId: () => id.current,
+    hasChanges: () => dirty.current || pending.current !== null,
+  };
 }

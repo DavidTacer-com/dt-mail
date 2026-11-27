@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Draft, Identity, Upload } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
-import { fieldsFromDraft, MAX_ATTACHMENT_BYTES, type ComposeFields, type ComposeInit } from "../_lib/compose";
+import { fieldsFromDraft, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, type ComposeFields, type ComposeInit } from "../_lib/compose";
 import { useCompose, type ComposeWindow } from "../_lib/compose-store";
 import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
@@ -11,13 +11,13 @@ import { useDraftSave, type SaveStatus } from "../_lib/use-draft";
 import { Icon } from "./Icon";
 import { RecipientField } from "./RecipientField";
 import { RichEditor } from "./RichEditor";
-import { fileSize } from "./MessageCard";
+import { fileSize } from "../_lib/format";
 
 interface Pending {
   key: string;
   name: string;
   size: number;
-  error?: "too_large" | "failed";
+  error?: "too_large" | "too_many" | "failed";
 }
 
 function initialFields(init: ComposeInit | undefined, identities: Identity[]): ComposeFields {
@@ -47,23 +47,30 @@ function StatusLine({ status, savedAt }: { status: SaveStatus; savedAt: Date | n
         {t(status === "error" ? "compose.saveError" : "compose.saveInvalid")}
       </p>
     );
-  const text = status === "saving" ? t("compose.saving") : status === "saved" && time ? t("compose.saved", { time }) : "";
-  return <p className="text-sm text-muted">{text}</p>;
+  const saved = status === "saved" && time ? t("compose.saved", { time }) : "";
+  // Only "saved" is announced (politely); "saving" would speak on every pause in typing.
+  return (
+    <p className="text-sm text-muted">
+      <span aria-hidden>{status === "saving" ? t("compose.saving") : saved}</span>
+      <span role="status" className="sr-only">{saved}</span>
+    </p>
+  );
 }
 
 type Layout = "docked" | "expanded";
 
-function Form({ win, draft, identities, layout, mobileVisible, onLayout }: {
+function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }: {
   win: ComposeWindow;
   draft: Draft | null;
   identities: Identity[];
   layout: Layout;
   mobileVisible: boolean;
+  phone: boolean;
   onLayout: (l: Layout) => void;
 }) {
   const { t, locale } = useT();
   const api = useApi();
-  const { close, setMinimized, setDraftId } = useCompose();
+  const { close, setMinimized, setDraftId, setUnsaved } = useCompose();
   const toast = useToast((s) => s.show);
   const titleId = useId();
   const [fields, setFields] = useState<ComposeFields>(() => (draft ? fieldsFromDraft(draft) : initialFields(win.init, identities)));
@@ -72,9 +79,32 @@ function Form({ win, draft, identities, layout, mobileVisible, onLayout }: {
   const [pending, setPending] = useState<Pending[]>([]);
   const [editorKey, setEditorKey] = useState(0);
   const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const uploads = useRef(new Set<Promise<unknown>>());
   const save = useDraftSave(draft?.id ?? null, draft?.version ?? 0, (id) => setDraftId(win.key, id));
   const fileInput = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
+
+  // The store keeps a window with unsaved changes open when more windows are opened (B4 in review round 1).
+  useEffect(() => setUnsaved(win.key, save.unsaved), [save.unsaved, setUnsaved, win.key]);
+
+  // Focus goes back to whatever opened the window (Novo sporočilo, Odgovori, …) when it closes.
+  const opener = win.opener;
+  useEffect(() => {
+    const node = root.current;
+    return () => {
+      // After the commit that removed the window (and the page's inert), so the opener can take focus again.
+      if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body || node?.contains(document.activeElement))) opener.focus();
+    };
+  }, [opener]);
+
+  /** The editor's own HTML and text for the content it started with: stored without counting as an edit. */
+  const started = ({ html, text }: { html: string; text: string }) => {
+    const next = { ...ref.current, html, text };
+    ref.current = next;
+    setFields(next);
+    save.start(next);
+  };
 
   const update = (patch: Partial<ComposeFields>) => {
     const next = { ...ref.current, ...patch };
@@ -83,29 +113,45 @@ function Form({ win, draft, identities, layout, mobileVisible, onLayout }: {
     save.change(next);
   };
 
+  // Uploads still running count toward the api's limits (25 MB together, 50 files).
+  const reserved = useRef({ bytes: 0, files: 0 });
   const attach = async (files: FileList | null) => {
-    for (const file of Array.from(files ?? [])) {
-      const key = `${file.name}-${file.size}-${Math.random()}`;
-      const used = ref.current.attachments.reduce((n, a) => n + a.size, 0);
-      if (file.size + used > MAX_ATTACHMENT_BYTES) {
-        setPending((p) => [...p, { key, name: file.name, size: file.size, error: "too_large" }]);
-        continue;
+    const run = (async () => {
+      for (const file of Array.from(files ?? [])) {
+        const key = `${file.name}-${file.size}-${Math.random()}`;
+        const used = ref.current.attachments.reduce((n, a) => n + a.size, 0) + reserved.current.bytes;
+        const count = ref.current.attachments.length + reserved.current.files;
+        const error = file.size + used > MAX_ATTACHMENT_BYTES ? "too_large" : count >= MAX_ATTACHMENTS ? "too_many" : undefined;
+        if (error) {
+          setPending((p) => [...p, { key, name: file.name, size: file.size, error }]);
+          continue;
+        }
+        setPending((p) => [...p, { key, name: file.name, size: file.size }]);
+        reserved.current = { bytes: reserved.current.bytes + file.size, files: reserved.current.files + 1 };
+        try {
+          const upload: Upload = await api.upload(file);
+          setPending((p) => p.filter((x) => x.key !== key));
+          update({ attachments: [...ref.current.attachments, upload] });
+        } catch {
+          setPending((p) => p.map((x) => (x.key === key ? { ...x, error: "failed" } : x)));
+        } finally {
+          reserved.current = { bytes: reserved.current.bytes - file.size, files: reserved.current.files - 1 };
+        }
       }
-      setPending((p) => [...p, { key, name: file.name, size: file.size }]);
-      try {
-        const upload: Upload = await api.upload(file);
-        setPending((p) => p.filter((x) => x.key !== key));
-        update({ attachments: [...ref.current.attachments, upload] });
-      } catch {
-        setPending((p) => p.map((x) => (x.key === key ? { ...x, error: "failed" } : x)));
-      }
-    }
+    })();
+    uploads.current.add(run);
     if (fileInput.current) fileInput.current.value = "";
+    await run;
+    uploads.current.delete(run);
   };
 
   const finish = async () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     setClosing(true);
+    await Promise.allSettled([...uploads.current]); // a file still uploading belongs to the draft being closed
     await save.flush();
+    closingRef.current = false;
     setClosing(false);
     if (save.hasChanges()) return; // not saved: the status line says why; the window stays open
     close(win.key);
@@ -123,7 +169,13 @@ function Form({ win, draft, identities, layout, mobileVisible, onLayout }: {
   };
 
   const conflict = async (keep: "mine" | "theirs") => {
-    const stored = await save.resolveConflict(keep).catch(() => null);
+    let stored: Draft | null;
+    try {
+      stored = await save.resolveConflict(keep);
+    } catch {
+      toast({ message: t("compose.conflictFailed"), error: true });
+      return;
+    }
     if (stored) {
       const next = fieldsFromDraft(stored);
       ref.current = next;
@@ -158,7 +210,7 @@ function Form({ win, draft, identities, layout, mobileVisible, onLayout }: {
     <div
       ref={root}
       role="dialog"
-      aria-modal={layout === "expanded"}
+      aria-modal={layout === "expanded" || phone}
       aria-labelledby={titleId}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -172,7 +224,7 @@ function Form({ win, draft, identities, layout, mobileVisible, onLayout }: {
         <h2 id={titleId} className="min-w-0 flex-1 truncate font-semibold">
           {title}
         </h2>
-        <button type="button" aria-label={win.minimized ? t("compose.restore") : t("compose.minimize")} title={win.minimized ? t("compose.restore") : t("compose.minimize")} onClick={() => setMinimized(win.key, !win.minimized)} className="hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink md:grid">
+        <button type="button" aria-label={win.minimized ? t("compose.restore") : t("compose.minimize")} title={win.minimized ? t("compose.restore") : t("compose.minimize")} onClick={() => setMinimized(win.key, !win.minimized)} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${layout === "docked" ? "md:grid" : ""}`}>
           <Icon name="minimize" size={18} />
         </button>
         <button type="button" aria-label={layout === "expanded" ? t("compose.dock") : t("compose.expand")} title={layout === "expanded" ? t("compose.dock") : t("compose.expand")} onClick={() => onLayout(layout === "expanded" ? "docked" : "expanded")} className="hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink md:grid">
@@ -233,7 +285,7 @@ function Form({ win, draft, identities, layout, mobileVisible, onLayout }: {
                 className="w-full bg-transparent py-2 font-semibold outline-none placeholder:font-normal placeholder:text-muted"
               />
             </label>
-            <RichEditor key={editorKey} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onChange={({ html, text }) => update({ html, text })} />
+            <RichEditor key={editorKey} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })} />
             {(fields.attachments.length > 0 || pending.length > 0) && (
               <ul aria-label={t("read.attachments")} className="flex flex-wrap gap-2 border-t border-line px-4 py-3">
                 {fields.attachments.map((a) => (
@@ -250,7 +302,7 @@ function Form({ win, draft, identities, layout, mobileVisible, onLayout }: {
                   <li key={p.key} className={`flex max-w-full items-center gap-2 rounded-control border py-1.5 pr-1 pl-3 text-sm ${p.error ? "border-danger text-danger" : "border-line text-muted"}`}>
                     <span className="max-w-[24ch] truncate">{p.name}</span>
                     <span role={p.error ? "alert" : "status"}>
-                      {p.error === "too_large" ? t("compose.tooLarge") : p.error === "failed" ? t("compose.uploadFailed") : t("compose.uploading")}
+                      {p.error === "too_large" ? t("compose.tooLarge") : p.error === "too_many" ? t("compose.tooMany") : p.error === "failed" ? t("compose.uploadFailed") : t("compose.uploading")}
                     </span>
                     {p.error && (
                       <button type="button" aria-label={t("compose.dismissUpload", { name: p.name })} onClick={() => setPending((x) => x.filter((y) => y !== p))} className="grid size-7 place-items-center rounded-control hover:bg-hover">
@@ -291,7 +343,7 @@ function Form({ win, draft, identities, layout, mobileVisible, onLayout }: {
 }
 
 /** One window: waits for the sender identities (and the stored draft when one is reopened), then shows the form. */
-export function Composer({ win, layout, mobileVisible, onLayout }: { win: ComposeWindow; layout: Layout; mobileVisible: boolean; onLayout: (l: Layout) => void }) {
+export function Composer({ win, layout, mobileVisible, phone, onLayout }: { win: ComposeWindow; layout: Layout; mobileVisible: boolean; phone: boolean; onLayout: (l: Layout) => void }) {
   const { t } = useT();
   const api = useApi();
   const close = useCompose((s) => s.close);
@@ -301,7 +353,7 @@ export function Composer({ win, layout, mobileVisible, onLayout }: { win: Compos
   const draft = useQuery({ queryKey: ["draft", openedFrom], queryFn: () => api.draft(openedFrom!), enabled: !!openedFrom, staleTime: Infinity, gcTime: 0 });
   const failed = identities.isError || draft.isError;
   if (identities.data && (!openedFrom || draft.data))
-    return <Form win={win} draft={draft.data ?? null} identities={identities.data} layout={layout} mobileVisible={mobileVisible} onLayout={onLayout} />;
+    return <Form win={win} draft={draft.data ?? null} identities={identities.data} layout={layout} mobileVisible={mobileVisible} phone={phone} onLayout={onLayout} />;
   return (
     <div role="dialog" aria-label={t("compose.new")} className={`${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} flex-col gap-3 bg-surface p-5 md:relative md:inset-auto md:flex md:w-[min(560px,calc(100vw-2rem))] md:rounded-t-[8px] md:border md:border-line md:shadow-lg`}>
       {failed ? (
@@ -323,10 +375,43 @@ export function Composer({ win, layout, mobileVisible, onLayout }: { win: Compos
   );
 }
 
+const PHONE = "(max-width: 767px)";
+
+/** True below 768 px, where the newest composer takes the screen (and the page behind becomes inert). */
+export function usePhone(): boolean {
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(PHONE);
+    const on = () => setPhone(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return phone;
+}
+
+/** Whether the page behind the composer must be inert: a full-screen window on a phone or the expanded window. */
+export function useComposerCoversPage(): boolean {
+  const phone = usePhone();
+  const { windows, expanded } = useCompose();
+  return windows.length > 0 && (phone || windows.some((w) => w.key === expanded));
+}
+
+/** Opens a composer; says so when every open window still has unsaved changes and none can give way. */
+export function useOpenCompose() {
+  const { t } = useT();
+  const open = useCompose((s) => s.open);
+  const toast = useToast((s) => s.show);
+  return (w: { draftId?: string; init?: ComposeInit }) => {
+    const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    if (!open({ ...w, opener })) toast({ message: t("compose.tooManyWindows"), error: true });
+  };
+}
+
 /** Bottom-right dock (≥ 768 px), newest on the right; below 768 px the newest window takes the screen. */
 export function ComposeDock() {
-  const windows = useCompose((s) => s.windows);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const { windows, expanded, setExpanded } = useCompose();
+  const phone = usePhone();
   if (!windows.length) return null;
   const expandedOpen = windows.some((w) => w.key === expanded);
   return (
@@ -339,6 +424,7 @@ export function ComposeDock() {
             win={w}
             layout={w.key === expanded ? "expanded" : "docked"}
             mobileVisible={i === 0}
+            phone={phone}
             onLayout={(l) => setExpanded(l === "expanded" ? w.key : null)}
           />
         ))}

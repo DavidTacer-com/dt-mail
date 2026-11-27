@@ -164,5 +164,8 @@
   "compose.replyAll": "Odgovori vsem",
   "compose.forward": "Posreduj",
   "compose.editDraft": "Nadaljuj z urejanjem",
-  "compose.draftLabel": "Osnutek"
+  "compose.draftLabel": "Osnutek",
+  "compose.tooMany": "preveč prilog (največ 50)",
+  "compose.tooManyWindows": "Odprti osnutki se še niso shranili. Zaprite ali zavrzite enega in poskusite znova.",
+  "compose.conflictFailed": "Novejše različice ni bilo mogoče naložiti. Poskusite znova."
 }

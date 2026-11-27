@@ -4,7 +4,8 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import type { AttachmentMeta, Mailbox, MessageMeta } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { replyInit, type ReplyKind } from "../_lib/compose";
-import { useCompose } from "../_lib/compose-store";
+import { fileSize } from "../_lib/format";
+import { useOpenCompose } from "./Composer";
 import { useT } from "../_lib/i18n";
 import { Icon } from "./Icon";
 import { MailFrame } from "./MailFrame";
@@ -20,16 +21,6 @@ function initials(name: string): string {
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
 }
 
-export function fileSize(bytes: number, locale: string): string {
-  const units = ["B", "KB", "MB", "GB"];
-  let n = bytes;
-  let i = 0;
-  while (n >= 1000 && i < units.length - 1) {
-    n /= 1000;
-    i++;
-  }
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: n < 10 && i > 0 ? 1 : 0 }).format(n)} ${units[i]}`;
-}
 
 function Attachments({ items }: { items: AttachmentMeta[] }) {
   const { t, locale } = useT();
@@ -134,8 +125,10 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
   const { t, locale } = useT();
   const api = useApi();
   const queryClient = useQueryClient();
-  const open = useCompose((s) => s.open);
+  const open = useOpenCompose();
   const [busy, setBusy] = useState(false);
+  const own = (queryClient.getQueryData<Mailbox[]>(["mailboxes"]) ?? []).map((m) => m.address.toLowerCase());
+  const others = [...meta.to, ...meta.cc].filter((a) => !own.includes(a.address.toLowerCase()) && a.address.toLowerCase() !== meta.from?.address.toLowerCase());
   const start = async (kind: ReplyKind) => {
     setBusy(true);
     // Usually cached (the card shows it); a body that cannot be read leaves the quote empty, not the reply.
@@ -143,7 +136,6 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
       .fetchQuery({ queryKey: ["body", meta.id, "blocked"], queryFn: () => api.messageBody(meta.id, "blocked") })
       .catch(() => null);
     setBusy(false);
-    const own = (queryClient.getQueryData<Mailbox[]>(["mailboxes"]) ?? []).map((m) => m.address);
     const name = meta.from?.name ?? meta.from?.address ?? t("read.noSender");
     const header = t("compose.quoteHeader", { name, date: fullDate(meta.sentAt ?? meta.receivedAt, locale) });
     open({ init: replyInit(kind, meta, thread, own, { header, body: body?.state === "fetched" ? body : null }) });
@@ -155,7 +147,7 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
         <Icon name="reply" size={18} />
         {t("compose.reply")}
       </button>
-      {meta.to.length + meta.cc.length > 1 && (
+      {others.length > 0 && !meta.isSelf && (
         <button type="button" disabled={busy} onClick={() => void start("replyAll")} className={button}>
           <Icon name="replyAll" size={18} />
           {t("compose.replyAll")}
@@ -175,7 +167,7 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
  */
 export function MessageCard({ meta, open, thread }: { meta: MessageMeta; open: boolean; thread?: { subject: string | null; mailboxId: string } }) {
   const { t, locale } = useT();
-  const openCompose = useCompose((s) => s.open);
+  const openCompose = useOpenCompose();
   const nameId = useId();
   const who = (a: { name: string | null; address: string }) => a.name ?? a.address;
   const sender = meta.isSelf ? t("read.me") : meta.from ? who(meta.from) : t("read.noSender");

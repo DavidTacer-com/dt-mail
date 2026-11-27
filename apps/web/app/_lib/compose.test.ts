@@ -1,12 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { MessageMeta } from "./api";
-import { draftInput, forwardSubject, isAddress, isEmpty, parseRecipients, replyInit, replySubject, safeLink, textToHtml, type ComposeFields } from "./compose";
+import { addRecipients, draftInput, forwardSubject, isAddress, isEmpty, parseRecipients, replyInit, replySubject, safeLink, textToHtml, type ComposeFields } from "./compose";
 
 describe("addresses", () => {
   it("accepts what the api accepts", () => {
     for (const ok of ["ana@primer.si", "a.b+c@sub.primer.si", "o'brien@primer.si", "žan@primer.si", "info@čokolada.si"]) expect(isAddress(ok), ok).toBe(true);
     for (const bad of ["ana", "ana@primer", "ana @primer.si", 'a"b@primer.si', "a,b@primer.si", "a:b@primer.si", "a<b@primer.si", "ana@@primer.si", "a\r\n@primer.si", "a..b@primer.si", "ana@primer.s"])
       expect(isAddress(bad), bad).toBe(false);
+  });
+
+  it("applies the isEmail rules the api adds to the pattern (review round 1)", () => {
+    for (const bad of [".ana@primer.si", "ana.@primer.si", "ana@.primer.si", "ana@-primer.si", "ana@primer-.si", "ana@pri_mer.si", "ana@primer.c_m", "ana@primer.si1", "ana@primer.s1", `${"a".repeat(65)}@primer.si`, `ana@${"b".repeat(64)}.si`])
+      expect(isAddress(bad), bad).toBe(false);
+    for (const ok of ["ana@pri-mer.si", `${"a".repeat(64)}@primer.si`, "ana@xn--okolada-z2a.si"]) expect(isAddress(ok), ok).toBe(true);
+  });
+
+  it("caps names and marks recipients beyond the api's 100", () => {
+    expect(parseRecipients(`${"N".repeat(300)} <ana@primer.si>`)[0]!.name).toHaveLength(200);
+    const many = addRecipients([], Array.from({ length: 101 }, (_, i) => ({ name: null, address: `a${i}@primer.si`, valid: true })));
+    expect(many.filter((r) => r.valid)).toHaveLength(100);
+    expect(many.at(-1)!.valid).toBe(false);
   });
 
   it("parses typed and pasted lists, names with commas in quotes", () => {
@@ -74,6 +87,7 @@ describe("draft body", () => {
   it("an untouched message is empty", () => {
     expect(isEmpty({ ...fields, to: [] })).toBe(true);
     expect(isEmpty({ ...fields, to: [], text: "  x" })).toBe(false);
+    expect(isEmpty({ ...fields, to: [], text: "Eva Zgled" }, "Eva Zgled")).toBe(true); // only the signature
   });
   it("text becomes escaped paragraphs", () => {
     expect(textToHtml("a & b\r\nc")).toBe("<p>a &amp; b<br>c</p>");
@@ -88,5 +102,7 @@ describe("safeLink", () => {
     expect(safeLink("javascript:alert(1)")).toBeNull();
     expect(safeLink("data:text/html,x")).toBeNull();
     expect(safeLink(" ")).toBeNull();
+    expect(safeLink("/pot")).toBeNull();
+    expect(safeLink("mailto:napaka")).toBeNull();
   });
 });

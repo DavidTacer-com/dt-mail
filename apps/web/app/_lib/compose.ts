@@ -43,9 +43,24 @@ export interface ComposeFields {
 // eslint-disable-next-line no-control-regex -- control characters are exactly what the rule refuses
 const ADDRESS = /^[^\s\u0000-\u001f\u007f-\u009f"(),:;<>@[\\\]\u2028\u2029]+@[^\s\u0000-\u001f\u007f-\u009f"(),:;<>@[\\\]\u2028\u2029]+\.[^\s\u0000-\u001f\u007f-\u009f"(),:;<>@.[\\\]\u2028\u2029]{2,}$/u;
 
+/** Domain labels as validator's isFQDN checks them: letters and digits, inner hyphens, ≤ 63; the TLD letters only. */
+const LABEL = /^[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?$/u;
+const TLD = /^(?:\p{L}{2,63}|xn--[a-z0-9-]{2,59})$/iu;
+
+/** The pattern plus the isEmail rules the api also applies (dots, lengths, labels), so a typo is caught here. */
 export function isAddress(value: string): boolean {
-  return value.length <= 254 && ADDRESS.test(value) && !value.includes("..");
+  if (value.length > 254 || !ADDRESS.test(value) || value.includes("..")) return false;
+  const at = value.lastIndexOf("@");
+  const local = value.slice(0, at);
+  const labels = value.slice(at + 1).split(".");
+  if (local.length > 64 || local.startsWith(".") || local.endsWith(".")) return false;
+  return labels.every((l) => LABEL.test(l)) && TLD.test(labels.at(-1)!);
 }
+
+/** The api's per-list and per-draft limits (api.md §Drafts). */
+export const MAX_RECIPIENTS = 100;
+export const MAX_ATTACHMENTS = 50;
+export const MAX_NAME = 200;
 
 /** One typed entry: `ana@primer.si`, `Ana Novak <ana@primer.si>` or `"Novak, Ana" <ana@primer.si>`. */
 export function parseRecipient(raw: string): Recipient | null {
@@ -53,7 +68,7 @@ export function parseRecipient(raw: string): Recipient | null {
   if (!value) return null;
   const angled = /^(.*?)<([^<>]*)>$/.exec(value);
   if (angled) {
-    const name = angled[1]!.trim().replace(/^"(.*)"$/, "$1").replace(/[\r\n]+/g, " ").trim() || null;
+    const name = angled[1]!.trim().replace(/^"(.*)"$/, "$1").replace(/[\r\n]+/g, " ").trim().slice(0, MAX_NAME) || null;
     const address = angled[2]!.trim();
     return { name, address, valid: isAddress(address) };
   }
@@ -80,10 +95,10 @@ export function parseRecipients(text: string): Recipient[] {
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
-/** Adds without duplicates (addresses compare case-insensitively). */
+/** Adds without duplicates (addresses compare case-insensitively); entries beyond the api's limit are marked invalid. */
 export function addRecipients(list: Recipient[], more: Recipient[]): Recipient[] {
   const out = [...list];
-  for (const r of more) if (!out.some((x) => same(x.address, r.address))) out.push(r);
+  for (const r of more) if (!out.some((x) => same(x.address, r.address))) out.push(out.length >= MAX_RECIPIENTS ? { ...r, valid: false } : r);
   return out;
 }
 
@@ -156,9 +171,9 @@ export function fieldsFromDraft(d: Draft): ComposeFields {
   };
 }
 
-/** True when there is nothing worth keeping (an untouched new message is not saved). */
-export function isEmpty(f: ComposeFields): boolean {
-  return !f.to.length && !f.cc.length && !f.bcc.length && !f.subject.trim() && !f.text.trim() && !f.attachments.length;
+/** True when there is nothing worth keeping; `baseline` is the text the window started with (signature, quote). */
+export function isEmpty(f: ComposeFields, baseline = ""): boolean {
+  return !f.to.length && !f.cc.length && !f.bcc.length && !f.subject.trim() && f.text.trim() === baseline.trim() && !f.attachments.length;
 }
 
 /** The api body: only valid recipients (invalid ones stay in the field, marked). */
@@ -186,7 +201,9 @@ export function safeLink(input: string): string | null {
   const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
   try {
     const url = new URL(withScheme);
-    return ["http:", "https:", "mailto:"].includes(url.protocol) ? url.href : null;
+    if (url.protocol === "mailto:") return isAddress(decodeURIComponent(url.pathname)) ? url.href : null;
+    // Web links need a real host ("/path" would otherwise become https://path/).
+    return (url.protocol === "http:" || url.protocol === "https:") && url.hostname.includes(".") ? url.href : null;
   } catch {
     return null;
   }
