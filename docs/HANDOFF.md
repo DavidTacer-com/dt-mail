@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-27 12:10 CET
+# Handoff — state as of 2026-11-27 (TASK-004 spec)
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -85,23 +85,28 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   GitHub environment `prod` and branch `main`; first *Deploy prod* run 45994191598 green (2 m 39 s), smoke OK at
   `https://dtmail.davidtacer.com`. Nightly backup at 03:15 live. TASK-003: Live on prod.
 
+- 2026-11-27: Owner approved Kysely + pg for the database layer (ADR-020). TASK-004 spec written
+  (`docs/tasks/TASK-004-database-baseline.md`).
+
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
 2. Confirm product name ("DT Mail"). Production domain: `dtmail.davidtacer.com` (Owner, 2026-11-25).
 3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
-4. Done 2026-11-27: server install (B.4.1–B.4.7), GitHub environment `prod`, branch `main`, first deploy.
+4. Before the release with TASK-004: run `docker compose version` on the server and paste the output (the `migrate`
+   one-shot service relies on `up --wait` handling a completed service, ADR-020).
+5. Done 2026-11-27: server install (B.4.1–B.4.7), GitHub environment `prod`, branch `main`, first deploy.
 
 ## Parked ideas
 Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAuth mailboxes,
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-TASK-004 (database baseline; adds the migrate step to the deploy hook before `up`). Write its spec first.
+TASK-004 (database baseline), spec `docs/tasks/TASK-004-database-baseline.md`. Migrations run as compose service
+`migrate` (ADR-020); the deploy hook stays unchanged.
 After the next release: rollback drill (dispatch *Deploy prod* with `PREVIOUS_SHA`) and a restore drill on the
 server — the two open acceptance items of TASK-003.
-TASK-004 (database baseline) can run in parallel.
-Latest TASK number: 029 (spec files: TASK-001, TASK-002, TASK-003). Latest ADR: ADR-019.
+Latest TASK number: 029 (spec files: TASK-001 to TASK-004). Latest ADR: ADR-020.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.
