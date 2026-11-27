@@ -44,6 +44,9 @@ importers:
       '@dt-mail/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@dt-mail/mail-html':
+        specifier: workspace:*
+        version: link:../../packages/mail-html
       '@dt-mail/mail-servers':
         specifier: workspace:*
         version: link:../../packages/mail-servers
@@ -148,15 +151,15 @@ importers:
       '@dt-mail/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@dt-mail/mail-html':
+        specifier: workspace:*
+        version: link:../../packages/mail-html
       imapflow:
         specifier: ^2.12.2
         version: 2.12.2
       mailparser:
         specifier: ^3.15.0
         version: 3.15.0
-      sanitize-html:
-        specifier: ^2.18.2
-        version: 2.18.2
     devDependencies:
       '@dt-mail/test-mail':
         specifier: workspace:*
@@ -164,9 +167,6 @@ importers:
       '@types/mailparser':
         specifier: ^3.9.0
         version: 3.9.0
-      '@types/sanitize-html':
-        specifier: ^2.16.2
-        version: 2.16.2
 
   packages/api-client:
     dependencies:
@@ -194,6 +194,16 @@ importers:
         version: 8.23.1
 
   packages/i18n: {}
+
+  packages/mail-html:
+    dependencies:
+      sanitize-html:
+        specifier: ^2.18.2
+        version: 2.18.2
+    devDependencies:
+      '@types/sanitize-html':
+        specifier: ^2.16.2
+        version: 2.16.2
 
   packages/mail-servers:
     dependencies:

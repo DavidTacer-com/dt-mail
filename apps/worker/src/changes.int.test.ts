@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { migrateToLatest, sql } from "@dt-mail/db";
 import { createTestDatabase, createTestMailbox, type TestDatabase } from "@dt-mail/db/test-util";
 import { buildFixtureMailbox, connectImap, FIXTURE_USERS } from "@dt-mail/test-mail";
@@ -221,5 +222,70 @@ describe("change records of the sync engine", () => {
     await saveFolders(t.db, account, keep, { now: new Date(now.getTime() + 11 * 60_000) });
     rows = await changesOf(userId, mid);
     expect(idsOf(rows, "label", "delete")).toEqual(new Set([sent.id]));
+  });
+
+  it("X-DT-Draft-Id links a message to an existing draft of the same mailbox only (TASK-031-3)", async () => {
+    const user = freshUser("c031f");
+    const [own, foreign, unknown, notDraft] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    const raw = (id: string, draft: string) =>
+      `From: me@dt-mail.test\r\nSubject: Draft ${id}\r\nMessage-ID: <${id}@dt-mail.test>\r\nX-DT-Draft-Id: ${draft}\r\n\r\nBody\r\n`;
+    const c = await connectImap(user);
+    try {
+      await c.append("INBOX", raw("own", own.toUpperCase()), ["\\Draft"]);
+      await c.append("INBOX", raw("foreign", foreign), ["\\Draft"]);
+      await c.append("INBOX", raw("unknown", unknown), ["\\Draft"]);
+      // A sent copy that still carries the header: never linked (no \Draft flag).
+      await c.append("INBOX", raw("sent", notDraft), ["\\Seen"]);
+    } finally {
+      await c.logout();
+    }
+    const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
+    const userId = (await t.db.selectFrom("mailboxes").select("user_id").where("id", "=", account.mailboxId).executeTakeFirstOrThrow()).user_id;
+    await syncFolders(deps(account), account.mailboxId);
+    await syncEnvelopes(deps(account), account.mailboxId);
+    const links = async () =>
+      Object.fromEntries(
+        (await t.db.selectFrom("messages").select(["message_id_hdr", "draft_id"]).where("mailbox_id", "=", account.mailboxId).execute()).map((r) => [r.message_id_hdr, r.draft_id]),
+      );
+    // No draft rows yet: nothing is linked.
+    const none = { "own@dt-mail.test": null, "foreign@dt-mail.test": null, "unknown@dt-mail.test": null, "sent@dt-mail.test": null };
+    expect(await links()).toEqual(none);
+
+    const other = await createTestMailbox(t.db);
+    const ownerOf = async (mb: string) => (await t.db.selectFrom("mailboxes").select("user_id").where("id", "=", mb).executeTakeFirstOrThrow()).user_id;
+    await t.db
+      .insertInto("drafts")
+      .values([
+        { id: own, tenant_id: account.tenantId, user_id: userId, mailbox_id: account.mailboxId },
+        { id: notDraft, tenant_id: account.tenantId, user_id: userId, mailbox_id: account.mailboxId },
+        { id: foreign, tenant_id: account.tenantId, user_id: await ownerOf(other), mailbox_id: other },
+      ])
+      .execute();
+    const inbox = await t.db.selectFrom("folders").select(["id", "uidvalidity"]).where("mailbox_id", "=", account.mailboxId).where("special_use", "=", "inbox").executeTakeFirstOrThrow();
+    const c2 = await connectImap(user);
+    const rows = [];
+    try {
+      const lock = await c2.getMailboxLock("INBOX", { readOnly: true });
+      try {
+        for await (const m of c2.fetch("1:*", ENVELOPE_QUERY, { uid: true })) rows.push(envelopeRow(m));
+      } finally {
+        lock.release();
+      }
+    } finally {
+      await c2.logout();
+    }
+    const before = await lastSeq(userId);
+    await storeEnvelopeBatch(t.db, account, { id: inbox.id, uidvalidity: inbox.uidvalidity! }, rows, 1);
+    expect(await links()).toEqual({ ...none, "own@dt-mail.test": own });
+    const ownId = (await t.db.selectFrom("messages").select("id").where("mailbox_id", "=", account.mailboxId).where("message_id_hdr", "=", "own@dt-mail.test").executeTakeFirstOrThrow()).id;
+    expect(idsOf(await changesOf(userId, before), "message", "upsert")).toEqual(new Set([ownId]));
+    // Stored again: the link is unchanged, nothing recorded.
+    const again = await lastSeq(userId);
+    await storeEnvelopeBatch(t.db, account, { id: inbox.id, uidvalidity: inbox.uidvalidity! }, rows, 1);
+    expect(await changesOf(userId, again)).toEqual([]);
+    // Deleting the draft clears only the link (FK on delete set null (draft_id)).
+    await t.db.deleteFrom("drafts").where("id", "=", own).execute();
+    expect(await links()).toEqual(none);
   });
 });

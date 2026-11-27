@@ -188,6 +188,8 @@ export interface MessagesTable {
   body_attempts: Generated<number>;
   /** Set by the API when a client opened a message whose body is still pending (lazy fetch, TASK-031). */
   body_requested_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** The `drafts` row of this IMAP draft copy (header X-DT-Draft-Id, TASK-031-3); FK added with `drafts` (TASK-018). */
+  draft_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export type BodyState = "pending" | "fetched" | "failed";
@@ -350,6 +352,62 @@ export interface AuthAttemptsTable {
   at: CreatedAt;
 }
 
+/** A recipient of a draft. */
+export interface MailAddressInput {
+  name: string | null;
+  address: string;
+}
+
+export interface UploadsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  filename: string;
+  mime: string;
+  size: number;
+  content: Buffer;
+  created_at: CreatedAt;
+}
+
+export interface DraftsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  mailbox_id: string;
+  version: Generated<number>;
+  reply_to_message_id: string | null;
+  forward_of_message_id: string | null;
+  to_addrs: ColumnType<MailAddressInput[], string | undefined, string>;
+  cc_addrs: ColumnType<MailAddressInput[], string | undefined, string>;
+  bcc_addrs: ColumnType<MailAddressInput[], string | undefined, string>;
+  subject: Generated<string>;
+  /** Sanitised before it is stored (ADR-025). */
+  html: Generated<string>;
+  text: Generated<string>;
+  attachment_ids: ColumnType<string[], string[] | undefined, string[]>;
+  deleted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+export type MailJobState = "queued" | "running" | "done" | "failed";
+
+/** IMAP write-backs run by the worker; inserted in the transaction of the data change (TASK-018). */
+export interface MailJobsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  mailbox_id: string;
+  kind: string;
+  payload: ColumnType<Record<string, unknown>, string | undefined, string>;
+  dedupe_key: string | null;
+  state: Generated<MailJobState>;
+  attempts: Generated<number>;
+  run_after: ColumnType<Date, Date | string | undefined, Date | string>;
+  last_error_code: string | null;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
 export interface Database {
   tenants: TenantsTable;
   users: UsersTable;
@@ -370,6 +428,9 @@ export interface Database {
   mailboxes: MailboxesTable;
   devices: DevicesTable;
   auth_attempts: AuthAttemptsTable;
+  uploads: UploadsTable;
+  drafts: DraftsTable;
+  mail_jobs: MailJobsTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -379,6 +440,7 @@ export type User = Selectable<UsersTable>;
 export type NewUser = Insertable<UsersTable>;
 export type UserUpdate = Updateable<UsersTable>;
 export type Session = Selectable<SessionsTable>;
+export type Draft = Selectable<DraftsTable>;
 export type NewSession = Insertable<SessionsTable>;
 export type AuditEntry = Selectable<AuditLogTable>;
 export type NewAuditEntry = Insertable<AuditLogTable>;
@@ -482,6 +544,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "body_error",
     "body_attempts",
     "body_requested_at",
+    "draft_id",
   ],
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
@@ -558,6 +621,27 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],
+  uploads: ["id", "tenant_id", "user_id", "filename", "mime", "size", "content", "created_at"],
+  drafts: [
+    "id",
+    "tenant_id",
+    "user_id",
+    "mailbox_id",
+    "version",
+    "reply_to_message_id",
+    "forward_of_message_id",
+    "to_addrs",
+    "cc_addrs",
+    "bcc_addrs",
+    "subject",
+    "html",
+    "text",
+    "attachment_ids",
+    "deleted_at",
+    "created_at",
+    "updated_at",
+  ],
+  mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
 };
 
 /** Fixed id of the `mail.datavallis.com` profile inserted by `0007_mail_servers`. */
