@@ -76,10 +76,11 @@ export async function pgCode(promise: Promise<unknown>): Promise<string> {
  */
 export async function createTestMailbox(
   db: Kysely<Database>,
-  options: { id?: string; tenantId?: string; address?: string } = {},
+  options: { id?: string; tenantId?: string; address?: string; userId?: string } = {},
 ): Promise<string> {
   const tenantId = options.tenantId ?? DEFAULT_TENANT_ID;
-  const user = await db.insertInto("users").values({ tenant_id: tenantId }).returning("id").executeTakeFirstOrThrow();
+  // `userId`: a further mailbox of an existing user (unified views).
+  const user = options.userId ? { id: options.userId } : await db.insertInto("users").values({ tenant_id: tenantId }).returning("id").executeTakeFirstOrThrow();
   let server = await db.selectFrom("mail_servers").select("id").where("tenant_id", "=", tenantId).orderBy("created_at").executeTakeFirst();
   server ??= await db
     .insertInto("mail_servers")

@@ -1,6 +1,23 @@
 {
   "components": {
     "schemas": {
+      "AddrDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name; null when the header had none",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "address"
+        ],
+        "type": "object"
+      },
       "ApiErrorBodyDto": {
         "properties": {
           "code": {
@@ -48,6 +65,42 @@
         },
         "required": [
           "error"
+        ],
+        "type": "object"
+      },
+      "AttachmentMetaDto": {
+        "properties": {
+          "contentId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "filename": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "inline": {
+            "description": "An inline image referenced from the HTML by Content-ID",
+            "type": "boolean"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "size": {
+            "description": "Encoded size on the server, bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "mime",
+          "size",
+          "inline",
+          "contentId"
         ],
         "type": "object"
       },
@@ -511,6 +564,164 @@
         ],
         "type": "object"
       },
+      "MessageBodyDto": {
+        "properties": {
+          "html": {
+            "description": "Sanitised HTML; render it in a sandboxed iframe. Blocked remote images keep their URL in data-dt-src",
+            "nullable": true,
+            "type": "string"
+          },
+          "remoteImages": {
+            "description": "Remote images in the HTML (blocked unless images=shown)",
+            "type": "integer"
+          },
+          "state": {
+            "description": "pending: the fetch is requested; ask again on the message's next change record",
+            "enum": [
+              "pending",
+              "fetched",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "nullable": true,
+            "type": "string"
+          },
+          "truncated": {
+            "description": "A text part was longer than the stored limit",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state",
+          "text",
+          "html",
+          "remoteImages",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "MessageMetaDto": {
+        "properties": {
+          "answered": {
+            "type": "boolean"
+          },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/AttachmentMetaDto"
+            },
+            "type": "array"
+          },
+          "bcc": {
+            "items": {
+              "$ref": "#/components/schemas/AddrDto"
+            },
+            "type": "array"
+          },
+          "bodyState": {
+            "enum": [
+              "pending",
+              "fetched",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "cc": {
+            "items": {
+              "$ref": "#/components/schemas/AddrDto"
+            },
+            "type": "array"
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "draftId": {
+            "description": "Editable draft (TASK-018); null until then",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "flagged": {
+            "type": "boolean"
+          },
+          "from": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AddrDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "hasRemoteImages": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "isSelf": {
+            "description": "Sent from one of the caller's own addresses",
+            "type": "boolean"
+          },
+          "receivedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "replyTo": {
+            "items": {
+              "$ref": "#/components/schemas/AddrDto"
+            },
+            "type": "array"
+          },
+          "seen": {
+            "type": "boolean"
+          },
+          "sentAt": {
+            "description": "Date header",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "snippet": {
+            "nullable": true,
+            "type": "string"
+          },
+          "threadId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "to": {
+            "items": {
+              "$ref": "#/components/schemas/AddrDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "threadId",
+          "from",
+          "to",
+          "cc",
+          "bcc",
+          "replyTo",
+          "sentAt",
+          "receivedAt",
+          "seen",
+          "flagged",
+          "answered",
+          "draft",
+          "draftId",
+          "isSelf",
+          "snippet",
+          "bodyState",
+          "hasRemoteImages",
+          "attachments"
+        ],
+        "type": "object"
+      },
       "NativeSignInDto": {
         "properties": {
           "deviceName": {
@@ -590,6 +801,28 @@
           "mailboxId",
           "deviceId",
           "created"
+        ],
+        "type": "object"
+      },
+      "ParticipantDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "isSelf": {
+            "description": "One of the caller's own mailbox addresses",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Display name; null when the header had none",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "address",
+          "isSelf"
         ],
         "type": "object"
       },
@@ -697,6 +930,112 @@
         "required": [
           "logoUrl",
           "tokens"
+        ],
+        "type": "object"
+      },
+      "ThreadDetailDto": {
+        "properties": {
+          "folderIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mailboxId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "messages": {
+            "description": "Oldest first",
+            "items": {
+              "$ref": "#/components/schemas/MessageMetaDto"
+            },
+            "type": "array"
+          },
+          "subject": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mailboxId",
+          "subject",
+          "folderIds",
+          "messages"
+        ],
+        "type": "object"
+      },
+      "ThreadSummaryDto": {
+        "properties": {
+          "draftCount": {
+            "type": "integer"
+          },
+          "flagged": {
+            "type": "boolean"
+          },
+          "folderIds": {
+            "description": "Folders holding at least one of the thread's messages",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "hasAttachments": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastMessageAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "mailboxId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "messageCount": {
+            "type": "integer"
+          },
+          "participants": {
+            "description": "Senders in thread order (first message first), deduplicated, at most 4",
+            "items": {
+              "$ref": "#/components/schemas/ParticipantDto"
+            },
+            "type": "array"
+          },
+          "snippet": {
+            "nullable": true,
+            "type": "string"
+          },
+          "subject": {
+            "description": "Subject of the thread's first message",
+            "nullable": true,
+            "type": "string"
+          },
+          "unreadCount": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "mailboxId",
+          "subject",
+          "snippet",
+          "lastMessageAt",
+          "messageCount",
+          "unreadCount",
+          "draftCount",
+          "flagged",
+          "hasAttachments",
+          "participants",
+          "folderIds"
         ],
         "type": "object"
       },
@@ -1756,6 +2095,99 @@
         ]
       }
     },
+    "/api/v1/messages/{id}/body": {
+      "get": {
+        "operationId": "MessagesController_body",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "shown: remote images load through the image proxy",
+            "in": "query",
+            "name": "images",
+            "required": false,
+            "schema": {
+              "default": "blocked",
+              "enum": [
+                "blocked",
+                "shown"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageBodyDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "messages"
+        ]
+      }
+    },
     "/api/v1/sync": {
       "get": {
         "operationId": "SyncController_get",
@@ -1834,6 +2266,241 @@
         ],
         "tags": [
           "sync"
+        ]
+      }
+    },
+    "/api/v1/threads": {
+      "get": {
+        "operationId": "ThreadsController_list",
+        "parameters": [
+          {
+            "description": "`folder` needs `folderId`",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "inbox",
+              "enum": [
+                "inbox",
+                "starred",
+                "drafts",
+                "sent",
+                "archive",
+                "trash",
+                "junk",
+                "folder"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "One of the caller's mailboxes; omitted = all of them (unified)",
+            "in": "query",
+            "name": "mailboxId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required for view=folder, not allowed otherwise",
+            "in": "query",
+            "name": "folderId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: only threads with unread mail; false: only fully read threads",
+            "in": "query",
+            "name": "unread",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque; nextCursor of the previous page",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/ThreadSummaryDto"
+                      },
+                      "type": "array"
+                    },
+                    "nextCursor": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/api/v1/threads/{id}": {
+      "get": {
+        "operationId": "ThreadsController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadDetailDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "threads"
         ]
       }
     },

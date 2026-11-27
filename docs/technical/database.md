@@ -1,7 +1,7 @@
 # Database — `packages/db` (TASK-004, ADR-020)
 
 Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46002728437: `dt-db: up 0001_baseline: Success`).
-`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005), `0007_mail_servers`: Built (TASK-006), `0009_accounts`: Built (TASK-007), `0010_session_kinds`: Built (TASK-007-2); not yet released.
+`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005), `0007_mail_servers`: Built (TASK-006), `0009_accounts`: Built (TASK-007), `0010_session_kinds`: Built (TASK-007-2), `0012_thread_list`: Built (TASK-031); not yet released.
 
 ## Package layout (`@dt-mail/db`)
 | File | What |
@@ -142,6 +142,12 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 | `threads` | `id`, `tenant_id`, `mailbox_id`, `subject_norm`, `first_message_at`, `last_message_at`, `message_count`, `unread_count`, `has_attachments`, `flagged`, `participants` (jsonb, senders latest first ≤ 10), `snippet`, `created_at`, `updated_at` | `subject_norm` ≤ 500 bytes; FK (`tenant_id`, `mailbox_id`) → mailboxes, cascade; `unread_count` ≤ `message_count`; index (`mailbox_id`, `last_message_at` desc) for the list; partial index on (`mailbox_id`, `subject_norm`, `last_message_at`) for the subject fallback; unique (`tenant_id`, `id`) |
 | `thread_refs` | `mailbox_id`, `ref_id`, `tenant_id`, `thread_id` | PK (`mailbox_id`, `ref_id`): every Message-ID a thread has seen; FK to threads, cascade |
 | `messages` (added) | FK `messages_thread_fk` (`tenant_id`, `thread_id`) → threads, on delete set null (`thread_id`) | indexes on `thread_id` and on unthreaded messages per mailbox |
+
+## `0012_thread_list` (TASK-031)
+| Table | Change |
+|---|---|
+| `threads` | index `threads_mailbox_list (mailbox_id, last_message_at desc, id desc)` = keyset order of `GET /threads`; replaces `threads_mailbox_last` |
+| `messages` | `body_requested_at` (timestamptz, null): a client opened the message while its body was pending (lazy fetch); partial index (`mailbox_id`, `body_requested_at`) where pending and requested |
 
 These tables hold mail data (subjects, addresses): they are the cache of ADR-002. Nothing from them goes into logs.
 `messages.mailbox_id` gets its FK to `mailboxes` together with `folders.mailbox_id`.

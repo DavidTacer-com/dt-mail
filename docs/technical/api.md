@@ -179,6 +179,41 @@ the query values; the proxy guards SSRF (private, loopback and link-local addres
 rebinding) and sends `Referrer-Policy: no-referrer`. Tokens are bearer credentials in URLs: no log line may contain
 `/api/v1/img/…` or `t=` (the api logs route templates only).
 
+## Threads and messages (TASK-031, ADR-027)
+Read endpoints over the sync engine's cache (`apps/api/src/mail`). All need a principal, answer `Cache-Control:
+no-store`, and scope every query by the caller's tenant and mailboxes (`mailboxes.user_id`); another user's or an
+unknown id is 404 `not_found`, a malformed id 400.
+
+| Endpoint | What |
+|---|---|
+| `GET /api/v1/threads?view=&mailboxId=&folderId=&unread=&limit=&cursor=` | `{ items: ThreadSummary[], nextCursor }`, `lastMessageAt` desc, `id` desc; `view` default `inbox`; `folderId` only and always with `view=folder` (400 `required` / `not_allowed`); foreign `mailboxId`/`folderId` or a missing folder → 404; `unread=true\|false` |
+| `GET /api/v1/threads/:id` | `{ id, mailboxId, subject, folderIds, messages: MessageMeta[] }` oldest first |
+| `GET /api/v1/messages/:id/body?images=blocked\|shown` | `{ state, text, html, remoteImages, truncated }` |
+
+- Views (ADR-027): a thread is in a view when one of its messages is in the view's folder (role folder of each
+  mailbox, or `folderId`); starred = flagged outside Trash/Junk; drafts = in Drafts or draft-flagged outside
+  Trash/Junk. The summary is the whole thread: `subject` of the first message, `snippet` of the latest one that has one,
+  `participants` = senders in thread order, deduplicated, at most 4, `isSelf` against all the user's addresses;
+  `folderIds` without missing folders; `draftCount` = messages with `\Draft`.
+- `MessageMeta.from` = first From address (null when none); `Addr.name` null when the header had no display name;
+  `draftId` null until TASK-018; attachments in part order, inline images included (`inline`, `contentId`).
+- Body: `pending` sets `messages.body_requested_at` once (lazy fetch, picked up by the worker's body run) and returns
+  nulls; the client asks again after the message's next change record. `failed` returns nulls. HTML is the stored
+  sanitised HTML with `@dt-mail/core` `rewriteMailImages`: every `cid:` image gets `signAttachmentUrl(…, "inline")` (no
+  such part, or no vault key → `src` removed); with `images=shown` every remote image (`data-dt-src`) gets
+  `signImageUrl` — a URL the signer refuses (not http/https, over 2048 characters) or `CapabilityUnavailableError`
+  leaves that image blocked. `remoteImages` is the stored count either way. Signed URLs are bearer tokens: never log
+  responses. `cid:` matches inline image parts only (`attachments.inline`), Content-IDs compared case-insensitively,
+  the first part wins.
+- Isolation: every subquery of a thread also requires the message (and folder) to be in the thread's own mailbox — the
+  schema does not tie `messages.thread_id` to a thread of the same mailbox, so a corrupt row cannot leak another user's
+  mail (tested with a stray message in another user's and in the caller's other mailbox).
+- Unified lists run one keyset query per mailbox (each walks `threads_mailbox_list` in order) and merge them; a single
+  `mailbox_id in (…)` query sorted every thread of the user on each page (review round 1, EXPLAIN on 2 × 30k threads).
+- Known limits: the cursor carries milliseconds; it relies on `last_message_at` being written from JS dates (all
+  writers do). A requested body whose message has no location in a listed, selectable folder stays `pending` (the body
+  run cannot reach it); `body_requested_at` is not cleared after the fetch.
+
 ## Image proxy and attachment content (TASK-030c)
 Both are `@Public()`: the capability token is the permission (`apps/api/src/media/`). Every token failure (bad
 signature, expired, other kind, a tenant other than the request host's, a user no longer active, a message or
