@@ -4,18 +4,37 @@ import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
 import { Icon } from "./Icon";
 
+/** Whole seconds left until `until` (never below 0). */
+function useSecondsLeft(until: number | undefined): number | null {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (until === undefined) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [until]);
+  return until === undefined ? null : Math.max(0, Math.ceil((until - now) / 1000));
+}
+
 /**
  * The single toast, bottom left of the content area (never over the sidebar), above the compose button on phones.
- * It stays while hovered or focused (WCAG 2.2.1) and "z" runs its undo from anywhere outside a text field.
+ * It stays while hovered or focused (WCAG 2.2.1) and "z" runs its undo from anywhere outside a text field. A toast
+ * with a deadline (`until`, the undo window of a send) shows a countdown and ends at the deadline.
  */
 export function Toaster() {
   const { t } = useT();
   const { toast, dismiss } = useToast();
   const [paused, setPaused] = useState(false);
+  const left = useSecondsLeft(toast?.until);
 
   useEffect(() => {
-    if (!toast || paused) return;
-    const timer = setTimeout(() => dismiss(toast.id), toast.undo ? 8000 : 5000);
+    if (!toast || toast.sticky) return;
+    if (toast.until !== undefined) {
+      const timer = setTimeout(() => dismiss(toast.id), Math.max(0, toast.until - Date.now()));
+      return () => clearTimeout(timer);
+    }
+    if (paused) return;
+    const timer = setTimeout(() => dismiss(toast.id), toast.undo || toast.action ? 8000 : 5000);
     return () => clearTimeout(timer);
   }, [toast, paused, dismiss]);
 
@@ -47,16 +66,35 @@ export function Toaster() {
             <button
               type="button"
               aria-keyshortcuts="z"
+              aria-label={toast.undoLabel}
               onClick={() => {
                 toast.undo?.();
                 dismiss(toast.id);
               }}
-              className="min-h-10 rounded-control px-3 font-bold underline underline-offset-4"
+              className="min-h-10 rounded-control px-3 font-bold whitespace-nowrap underline underline-offset-4"
             >
               {t("toast.undo")}
+              {/* The countdown is visual only: a live region would read it out every second. */}
+              {left !== null && (
+                <span aria-hidden className="ml-1.5 inline-block min-w-[2ch] font-normal tabular-nums no-underline">
+                  {left}
+                </span>
+              )}
             </button>
           )}
-          <button type="button" aria-label={t("toast.close")} onClick={() => dismiss(toast.id)} className="grid size-10 place-items-center">
+          {toast.action && (
+            <button
+              type="button"
+              onClick={() => {
+                toast.action?.run();
+                dismiss(toast.id);
+              }}
+              className="min-h-10 rounded-control px-3 font-bold whitespace-nowrap underline underline-offset-4"
+            >
+              {toast.action.label}
+            </button>
+          )}
+          <button type="button" aria-label={t("toast.close")} onClick={() => dismiss(toast.id)} className="grid size-10 shrink-0 place-items-center">
             <Icon name="close" size={18} />
           </button>
         </div>

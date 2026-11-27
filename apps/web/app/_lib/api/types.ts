@@ -22,6 +22,8 @@ export type Identity = Schemas["IdentityDto"];
 export type Draft = Schemas["DraftDto"];
 export type DraftInput = Schemas["DraftInputDto"];
 export type Upload = Schemas["UploadDto"];
+export type SendResult = Schemas["SendResultDto"];
+export type Outbox = Schemas["OutboxDto"];
 
 /** A failed /api/v1 call: HTTP status and the error code (`unauthenticated`, `rate_limited`, …). */
 export class ApiError extends Error {
@@ -30,6 +32,8 @@ export class ApiError extends Error {
     readonly code: string,
     /** `details` of a 400 (`[{ field, issue }]`), for field-level messages. */
     readonly details: { field: string; issue: string }[] = [],
+    /** Seconds from a 429's `Retry-After` header (send limits), when the api gave one. */
+    readonly retryAfter: number | null = null,
   ) {
     super(`api ${status} ${code}`);
     this.name = "ApiError";
@@ -58,4 +62,18 @@ export interface MailApi {
   updateDraft(id: string, input: DraftInput & { version: number }, idempotencyKey?: string): Promise<Draft>;
   deleteDraft(id: string): Promise<void>;
   upload(file: File): Promise<Upload>;
+  /**
+   * Schedules the draft's send after `undoSeconds` (TASK-019); the draft is frozen until then. 409 `conflict` with
+   * issue `sending`/`sent`, 400 `to: required`, 429 `rate_limited` with `retryAfter`.
+   */
+  sendDraft(id: string, undoSeconds: number, idempotencyKey?: string): Promise<SendResult>;
+  outbox(id: string): Promise<Outbox>;
+  /** Undo a scheduled send; 409 `conflict` with issue `expired`, `sending`, `sent`, `failed` or `cancelled`. */
+  cancelSend(id: string): Promise<void>;
+}
+
+/** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */
+export function conflictIssue(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  return error.details.find((d) => d.field === "id")?.issue ?? null;
 }

@@ -1,11 +1,12 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ApiError, type Draft, type DraftInput } from "./api";
+import { ApiError, conflictIssue, type Draft, type DraftInput } from "./api";
 import { useApi } from "./api-context";
 import { draftInput, isEmpty, type ComposeFields } from "./compose";
 
-export type SaveStatus = "idle" | "saving" | "saved" | "error" | "invalid" | "conflict";
+/** `locked`: the draft is being sent (or was sent) elsewhere: the api refuses edits, nothing more is saved. */
+export type SaveStatus = "idle" | "saving" | "saved" | "error" | "invalid" | "conflict" | "locked";
 
 /** Typing pauses this long before a save; the api merges IMAP uploads within 10 s anyway (api.md §Drafts). */
 export const AUTOSAVE_MS = 1500;
@@ -25,6 +26,7 @@ interface Pending {
  * - Network or 5xx: the same request (same body, same Idempotency-Key) is retried every 5 s, so a create whose
  *   response was lost is replayed by the api instead of making a second draft, and an update cannot conflict with itself.
  * - 409: saved elsewhere meanwhile (`conflict`); nothing is saved until the user chose whose version to keep.
+ *   409 with issue `sending`/`sent`: a send froze the draft (`locked`); nothing more is saved.
  * - 404 on update: deleted elsewhere; the text is kept by creating the draft again.
  * - 400: `invalid` until the next change. An untouched new message (or one typed and cleared again) is never stored.
  */
@@ -45,6 +47,7 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
   const stopped = useRef(false);
   const unmounted = useRef(false);
   const conflicted = useRef(false);
+  const locked = useRef(false);
   const onCreatedRef = useRef(onCreated);
   onCreatedRef.current = onCreated;
 
@@ -95,7 +98,12 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
         }
         pending.current = null;
         dirty.current = true; // the fields are not stored; they go with the next attempt
-        if (status === 409) {
+        const issue = conflictIssue(error);
+        if (issue === "sending" || issue === "sent") {
+          conflicted.current = true;
+          locked.current = true;
+          setStatus("locked");
+        } else if (status === 409) {
           conflicted.current = true;
           setStatus("conflict");
         } else if (status === 404 && sent.id) {
@@ -116,7 +124,7 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
     (next: ComposeFields) => {
       fields.current = next;
       dirty.current = true;
-      setStatus((s) => (s === "conflict" || s === "error" ? s : "saving"));
+      setStatus((s) => (s === "conflict" || s === "error" || s === "locked" ? s : "saving"));
       if (pending.current) return; // a failed request is retried first; the newer fields follow it
       clearTimeout(timer.current);
       timer.current = setTimeout(() => void flush(), AUTOSAVE_MS);
@@ -188,8 +196,23 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
     return () => window.removeEventListener("beforeunload", warn);
   }, [unsaved]);
 
+  /** Sending: no autosave may change the draft once the send request is out (the api would refuse it anyway). */
+  const stop = useCallback(() => {
+    stopped.current = true;
+    clearTimeout(timer.current);
+  }, []);
+  /** The send was refused: saving goes on (a change made meanwhile is saved after the usual pause). */
+  const resume = useCallback(() => {
+    stopped.current = false;
+    if (dirty.current && !unmounted.current) timer.current = setTimeout(() => void flush(), AUTOSAVE_MS);
+  }, [flush]);
+
   return {
     status,
+    stop,
+    resume,
+    version: () => version.current,
+    locked: () => locked.current,
     savedAt,
     unsaved,
     change,

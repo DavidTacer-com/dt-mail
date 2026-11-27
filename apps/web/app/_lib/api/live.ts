@@ -1,6 +1,6 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
 import type { ThreadSummary } from "./threads";
-import { ApiError, type Draft, type MailApi, type Upload } from "./types";
+import { ApiError, type Draft, type MailApi, type SendResult, type Upload } from "./types";
 
 /**
  * MailApi over the generated client. Same origin as the web app (Caddy routes /api/* in prod; `next dev` rewrites
@@ -18,8 +18,8 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
   }
   const csrf = () => ({ headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {} });
 
-  const fail = (status: number, body: unknown) =>
-    new ApiError(status, isApiError(body) ? body.error.code : "internal", isApiError(body) ? (body.error.details ?? []) : []);
+  const fail = (status: number, body: unknown, retryAfter: string | null = null) =>
+    new ApiError(status, isApiError(body) ? body.error.code : "internal", isApiError(body) ? (body.error.details ?? []) : [], parseRetryAfter(retryAfter));
 
   /**
    * Mutations: CSRF token, an Idempotency-Key (a retried request is replayed, not applied twice), and the error format.
@@ -38,7 +38,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     }
     const response = await fetchImpl(new Request(`${origin}${path}`, init));
     const json: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
-    if (!response.ok) throw fail(response.status, json);
+    if (!response.ok) throw fail(response.status, json, response.headers.get("retry-after"));
     if (response.status === 204) return undefined as T;
     if (json === undefined || json === null || typeof json !== "object") throw new ApiError(response.status, "internal");
     return json as T;
@@ -108,6 +108,19 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       form.append("file", file, file.name);
       return send<Upload>("POST", "/api/v1/uploads", form);
     },
+    sendDraft: (id, undoSeconds, key) => send<SendResult>("POST", `/api/v1/drafts/${encodeURIComponent(id)}/send`, { undoSeconds }, key),
+    async outbox(id) {
+      return unwrap(client.GET("/api/v1/outbox/{id}", { params: { path: { id } } }));
+    },
+    cancelSend: (id) => send<void>("DELETE", `/api/v1/outbox/${encodeURIComponent(id)}`),
   };
   return api;
+}
+
+/** `Retry-After` in seconds (the api sends delta-seconds); an HTTP date is converted; anything else is unknown. */
+export function parseRetryAfter(value: string | null, now = Date.now()): number | null {
+  if (!value) return null;
+  if (/^\d+$/.test(value.trim())) return Number(value.trim());
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : Math.max(0, Math.ceil((at - now) / 1000));
 }

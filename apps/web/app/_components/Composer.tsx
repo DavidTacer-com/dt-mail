@@ -8,6 +8,7 @@ import { useCompose, type ComposeWindow } from "../_lib/compose-store";
 import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
 import { useDraftSave, type SaveStatus } from "../_lib/use-draft";
+import { sendErrorOf, useSendDraft, waitUnit, type SendError } from "../_lib/send";
 import { Icon } from "./Icon";
 import { RecipientField } from "./RecipientField";
 import { RichEditor } from "./RichEditor";
@@ -41,10 +42,10 @@ function initialFields(init: ComposeInit | undefined, identities: Identity[]): C
 function StatusLine({ status, savedAt }: { status: SaveStatus; savedAt: Date | null }) {
   const { t, locale } = useT();
   const time = savedAt ? new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(savedAt) : "";
-  if (status === "error" || status === "invalid")
+  if (status === "error" || status === "invalid" || status === "locked")
     return (
       <p role="alert" className="text-sm text-danger">
-        {t(status === "error" ? "compose.saveError" : "compose.saveInvalid")}
+        {t(status === "error" ? "compose.saveError" : status === "locked" ? "compose.locked" : "compose.saveInvalid")}
       </p>
     );
   const saved = status === "saved" && time ? t("compose.saved", { time }) : "";
@@ -53,6 +54,24 @@ function StatusLine({ status, savedAt }: { status: SaveStatus; savedAt: Date | n
     <p className="text-sm text-muted">
       <span aria-hidden>{status === "saving" ? t("compose.saving") : saved}</span>
       <span role="status" className="sr-only">{saved}</span>
+    </p>
+  );
+}
+
+/** Why "Pošlji" did not send, in place of the save status (an alert, so it is read out at once). */
+function SendErrorLine({ error }: { error: SendError }) {
+  const { t, tn } = useT();
+  let text: string;
+  if (error.kind === "rateLimited") {
+    if (error.retryAfter === null) text = t("send.error.rateLimitedLater");
+    else {
+      const w = waitUnit(error.retryAfter);
+      text = t("send.error.rateLimited", { wait: tn(w.unit === "minutes" ? "send.wait.minutes" : "send.wait.hours", w.count) });
+    }
+  } else text = t(`send.error.${error.kind}`);
+  return (
+    <p role="alert" className="text-sm text-danger">
+      {text}
     </p>
   );
 }
@@ -82,6 +101,11 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   const closingRef = useRef(false);
   const uploads = useRef(new Set<Promise<unknown>>());
   const save = useDraftSave(draft?.id ?? null, draft?.version ?? 0, (id) => setDraftId(win.key, id));
+  const sendDraft = useSendDraft();
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<SendError | null>(null);
+  /** One Idempotency-Key per draft version: a retry after a lost answer is replayed by the api, not sent twice. */
+  const sendKey = useRef<{ draftId: string; version: number; key: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
 
@@ -107,6 +131,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   };
 
   const update = (patch: Partial<ComposeFields>) => {
+    setSendError(null);
     const next = { ...ref.current, ...patch };
     ref.current = next;
     setFields(next);
@@ -153,9 +178,48 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
     await save.flush();
     closingRef.current = false;
     setClosing(false);
-    if (save.hasChanges()) return; // not saved: the status line says why; the window stays open
+    if (save.hasChanges() && !save.locked()) return; // not saved: the status line says why; the window stays open
     close(win.key);
     if (save.draftId()) toast({ message: t("compose.closedSaved") });
+  };
+
+  /**
+   * Pošlji: finish uploads, store the latest fields, then ask the api to send after the undo window (TASK-018b).
+   * The window closes once the send is scheduled; the countdown toast offers the undo. Refused: the window stays
+   * open with the reason and autosave goes on.
+   */
+  const send = async () => {
+    if (closingRef.current) return;
+    const all = [...ref.current.to, ...ref.current.cc, ...ref.current.bcc];
+    if (all.some((r) => !r.valid)) return setSendError({ kind: "invalid" });
+    if (!all.length) return setSendError({ kind: "required" });
+    closingRef.current = true;
+    setSending(true);
+    setSendError(null);
+    try {
+      await Promise.allSettled([...uploads.current]);
+      await save.flush();
+      const draftId = save.draftId();
+      if (save.locked()) return setSendError({ kind: "sending" });
+      if (!draftId || save.hasChanges()) return setSendError({ kind: "save" });
+      const version = save.version();
+      const prev = sendKey.current;
+      const key = prev && prev.draftId === draftId && prev.version === version ? prev.key : crypto.randomUUID();
+      sendKey.current = { draftId, version, key };
+      save.stop();
+      try {
+        await sendDraft(draftId, { key, ...(win.inline ? { inline: win.inline } : {}) });
+      } catch (error) {
+        const reason = sendErrorOf(error);
+        // Already being sent or sent (another tab): nothing here may change it any more.
+        if (reason.kind !== "sending" && reason.kind !== "sent") save.resume();
+        return setSendError(reason);
+      }
+      close(win.key);
+    } finally {
+      closingRef.current = false;
+      setSending(false);
+    }
   };
 
   const discard = async () => {
@@ -222,6 +286,9 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
         if (e.key === "Escape") {
           e.preventDefault();
           void finish();
+        } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          void send();
         }
       }}
       className={
@@ -305,20 +372,19 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
           <footer className="flex flex-wrap items-center gap-2 px-4 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:pb-[max(1rem,env(safe-area-inset-bottom))]">
             <button
               type="button"
-              onClick={() => {
-                void save.flush();
-                toast({ message: t("compose.sendLater") });
-              }}
-              className="flex items-center gap-2 rounded-control bg-ink px-5 py-2.5 font-semibold text-inverse hover:opacity-90"
+              aria-disabled={sending}
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              onClick={() => void send()}
+              className="flex items-center gap-2 rounded-control bg-ink px-5 py-2.5 font-semibold text-inverse hover:opacity-90 aria-disabled:cursor-default aria-disabled:opacity-60"
             >
-              {t("compose.send")}
+              {sending ? t("send.inProgress") : t("compose.send")}
             </button>
             <input ref={fileInput} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} />
             <button type="button" aria-label={t("compose.attach")} title={t("compose.attach")} onClick={() => fileInput.current?.click()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
               <Icon name="clip" />
             </button>
             <div className="min-w-0 flex-1 px-1">
-              <StatusLine status={save.status} savedAt={save.savedAt} />
+              {sendError ? <SendErrorLine error={sendError} /> : <StatusLine status={save.status} savedAt={save.savedAt} />}
             </div>
             <button type="button" aria-label={t("compose.discard")} title={t("compose.discard")} onClick={() => void discard()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-danger">
               <Icon name="trash" />

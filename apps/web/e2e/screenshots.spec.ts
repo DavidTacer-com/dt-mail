@@ -62,4 +62,32 @@ for (const scheme of ["light", "dark"] as const) {
       await page.screenshot({ path: `../../docs/tasks/TASK-018/desktop-${scheme}-new.png` });
     }
   });
+
+  test(`send ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.clock.install();
+    const api = await mockApi(page, { sendRateLimited: 1750 });
+    const dir = `../../docs/tasks/TASK-018b/${info.project.name}-${scheme}`;
+    await page.goto("/mail/inbox");
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    await page.getByRole("button", { name: /^(Novo sporočilo|Novo)$/ }).filter({ visible: true }).first().click();
+    const c = page.getByRole("dialog").last();
+    await c.getByRole("textbox", { name: "Za", exact: true }).fill("ana@primer.si,");
+    await c.getByRole("textbox", { name: "Zadeva" }).fill("Termin za ogled prostorov");
+    await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
+    await page.keyboard.type("Pozdravljeni, ali vam ustreza četrtek ob desetih?");
+    await c.getByRole("button", { name: "Pošlji" }).click();
+    await c.getByRole("alert").waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `${dir}-rate-limited.png` });
+    api.sendLimited = null;
+    api.drafts.sendOutcome = { state: "failed", errorCode: "smtp_rejected" };
+    await c.getByRole("button", { name: "Pošlji" }).click();
+    await page.getByRole("button", { name: "Razveljavi pošiljanje" }).waitFor();
+    await page.screenshot({ path: `${dir}-undo.png` });
+    api.skew += 12_000;
+    await page.clock.fastForward(12_000);
+    await page.getByRole("button", { name: "Odpri osnutek" }).waitFor();
+    await page.screenshot({ path: `${dir}-failed.png` });
+  });
 }
