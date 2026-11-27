@@ -1,5 +1,5 @@
 # TASK-004b feedback
-Status: PARTIAL — 004b-1 built and proven locally (this PR); 004b-2 (§5–§7) not started.
+Status: PARTIAL — 004b-1 merged to dev (PR #26, Built); 004b-2 (§5–§7) not started.
 
 ## Part 004b-1 — database in the api, OpenAPI, client, validation, errors
 
@@ -8,7 +8,9 @@ Status: PARTIAL — 004b-1 built and proven locally (this PR); 004b-2 (§5–§7
 - Final review — high — fresh-context subagent before merge; result in "Review round 1".
 
 ### Pipeline (CI duration, deploy duration, runs triggered)
-- Before: PR CI 2 min 53 s (TASK-004). After: recorded from this PR's run. `verify` gains `pnpm api:check`.
+- Before: PR CI 2 min 53 s (TASK-004). PR #26: run 1 (9911f7a) `integration` failed (SSR conditions, fixed);
+  final run (f317e75): `verify` 1 min 13 s (now with `api:check`), `integration` 49 s, `images` 2 min 10 s, total
+  3 min 25 s. Three runs; merged as 36adf9f.
 
 ### What I implemented
 - `DbModule` (global `DB`, `DB_PING`), api compose env (`PG*`, same values as `migrate`), local `dev` script defaults.
