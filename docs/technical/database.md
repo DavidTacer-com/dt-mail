@@ -165,7 +165,8 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 | Table | Columns | Rules |
 |---|---|---|
 | `pending_flag_ops` | `folder_id`, `uid`, `flag` (`\Seen`/`\Flagged`), `tenant_id`, `mailbox_id`, `message_id`, `value`, `previous`, `seq`, `created_at` | PK (`folder_id`, `uid`, `flag`); FK → `message_locations` (cascade) and mailboxes (cascade); `previous` = the server's value before the first pending change; `created_at` moves with every new value (the worker deletes only unchanged rows) |
-| `undo_snapshots` | `id`, `tenant_id`, `user_id`, `entries` (jsonb `[{ folderId, uid, flag, value }]`), `created_at`, `expires_at` (+10 min), `used_at` | FK → users (cascade); ids and flags only |
+| `undo_snapshots` | `id`, `tenant_id`, `user_id`, `entries` (jsonb `[{ folderId, uidvalidity, uid, flag, value }]`), `created_at`, `expires_at` (+10 min), `used_at` | FK → users (cascade); ids and flags only; `restore` skips entries whose folder is not the caller's or has another UIDVALIDITY now |
+| `folders` + `full_diff_requested_at` | timestamptz, null | set by a write-back revert; the next incremental pass does a full flag diff and clears it only if unchanged since it read it |
 
 Shared mail-state helpers (`src/mail-state.ts`, moved from the worker): `lockThreads`, `refreshDerivedFlags`,
 `refreshThreads`, `threadsOf`, `recordMailChanges`, `applyLocalFlagChanges` (sync-engine.md §Write-back).

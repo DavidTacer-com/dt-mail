@@ -80,7 +80,7 @@ export class MailActions {
         ? await trx
             .selectFrom("message_locations as l")
             .innerJoin("folders as f", "f.id", "l.folder_id")
-            .select(["l.folder_id", "l.uid"])
+            .select(["l.folder_id", "l.uid", "f.mailbox_id", "f.uidvalidity"])
             .where("l.tenant_id", "=", p.tenantId)
             .where("l.message_id", "in", targets.map((t) => t.messageId))
             .where("f.missing_since", "is", null)
@@ -88,18 +88,27 @@ export class MailActions {
         : [];
       const changes: FlagChange[] = locations.map((l) => ({ folderId: l.folder_id, uid: String(l.uid), flag, value }));
       const result = await applyLocalFlagChanges(trx, p.tenantId, changes);
-      const undo = await this.finish(trx, p, result.applied);
+      await this.enqueue(trx, p, result.applied.map((a) => a.mailboxId));
+      const uidvalidity = new Map(locations.map((l) => [l.folder_id, l.uidvalidity ?? ""]));
+      const undo = await this.snapshot(trx, p, result.applied.map((a) => ({ folderId: a.folderId, uidvalidity: uidvalidity.get(a.folderId)!, uid: a.uid, flag: a.flag, value: a.previous })));
       return { threadIds, messageIds: targets.map((t) => t.messageId), undo };
     });
   }
 
-  /** Write-back jobs per mailbox (debounced: one queued job per mailbox carries all its pending flags) and the snapshot. */
-  private async finish(trx: Kysely<Database>, p: Principal, applied: { folderId: string; uid: string; flag: WritableFlag; previous: boolean; mailboxId: string }[], snapshot = true) {
-    for (const mailboxId of [...new Set(applied.map((a) => a.mailboxId))].sort()) {
+  /**
+   * Write-back jobs per mailbox that changed (debounced: one queued job per mailbox carries all its pending flags).
+   * After the local change, under its thread locks: no worker path holds a `mail_jobs` row or the claim lock while it
+   * waits for a thread lock (the lease-expiry revert runs after the claim transaction; review round 1), so this order
+   * cannot deadlock, and a job exists for every pending row this transaction commits.
+   */
+  private async enqueue(trx: Kysely<Database>, p: Principal, mailboxIds: string[]) {
+    for (const mailboxId of [...new Set(mailboxIds)].sort()) {
       await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId, kind: WRITEBACK_FLAGS, payload: {}, dedupeKey: `flags:${mailboxId}` });
     }
-    if (!snapshot || !applied.length) return null;
-    const entries: UndoEntry[] = applied.map((a) => ({ folderId: a.folderId, uid: a.uid, flag: a.flag, value: a.previous }));
+  }
+
+  private async snapshot(trx: Kysely<Database>, p: Principal, entries: UndoEntry[]) {
+    if (!entries.length) return null;
     const row = await trx
       .insertInto("undo_snapshots")
       .values({ tenant_id: p.tenantId, user_id: p.userId, entries: JSON.stringify(entries) })
@@ -124,14 +133,23 @@ export class MailActions {
       if (!snap) throw notFound("Undo");
       await trx.updateTable("undo_snapshots").set({ used_at: sql<Date>`now()` }).where("id", "=", snap.id).execute();
       const scope = await scopeOf(trx, p);
-      const own = snap.entries.length && scope.mailboxIds.length
-        ? new Set(
-            (await trx.selectFrom("folders").select("id").where("tenant_id", "=", p.tenantId).where("mailbox_id", "in", scope.mailboxIds).where("id", "in", [...new Set(snap.entries.map((e) => e.folderId))]).execute()).map((f) => f.id),
-          )
-        : new Set<string>();
-      const changes = snap.entries.filter((e) => own.has(e.folderId));
+      // Own folders only, and only while the folder still has the snapshot's UIDVALIDITY (after a reset the UID names
+      // another message).
+      const folders = snap.entries.length && scope.mailboxIds.length
+        ? await trx
+            .selectFrom("folders")
+            .select(["id", "mailbox_id", "uidvalidity"])
+            .where("tenant_id", "=", p.tenantId)
+            .where("mailbox_id", "in", scope.mailboxIds)
+            .where("id", "in", [...new Set(snap.entries.map((e) => e.folderId))])
+            .execute()
+        : [];
+      const own = new Map(folders.map((f) => [f.id, f]));
+      const changes: FlagChange[] = snap.entries
+        .filter((e) => own.get(e.folderId)?.uidvalidity === e.uidvalidity)
+        .map((e) => ({ folderId: e.folderId, uid: e.uid, flag: e.flag, value: e.value }));
       const result = await applyLocalFlagChanges(trx, p.tenantId, changes);
-      await this.finish(trx, p, result.applied, false);
+      await this.enqueue(trx, p, result.applied.map((a) => a.mailboxId));
       const threads = result.messageIds.length
         ? (await trx.selectFrom("messages").select("thread_id").distinct().where("id", "in", result.messageIds).where("thread_id", "is not", null).execute()).map((r) => r.thread_id!)
         : [];

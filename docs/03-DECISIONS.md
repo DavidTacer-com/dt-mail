@@ -511,10 +511,16 @@ Decision:
   removes a pending row only if it did not change meanwhile. While a row exists, the sync (incremental flag updates and
   envelope upserts) keeps the local value of that flag.
 - Revert: when the job is given up (last attempt, lease expired at the last attempt), every pending change of the
-  mailbox goes back to its previous value and the folders do one full flag diff on their next pass.
+  mailbox goes back to its previous value and the folders do one full flag diff on their next pass
+  (`folders.full_diff_requested_at`, cleared only by a pass that read that request). Changes in a folder that cannot
+  be written (missing, not selectable, another UIDVALIDITY) are reverted the same way at once, for that folder only.
+- A job that would be queued again while a queued twin (same dedupe key) exists ends `done` / `superseded`.
 - Undo: the response carries `undo: { token, expiresAt }` — an `undo_snapshots` row (10 minutes, single use, the
-  caller's only) with the previous value of every flag the action changed; `restore` applies it as a new local change.
+  caller's only) with the previous value and the folder's UIDVALIDITY of every flag the action changed; `restore`
+  applies it as a new local change, skipping folders that are not the caller's or were reset.
 - Gmail rules for threads: mark unread and star act on the latest message, mark read and unstar on all.
 Consequences: Two small tables. The user is not yet notified when a write-back is reverted (the change records update
 the UI; a message is a follow-up). Changes made while a job is running stay pending for the next job; a revert also
-undoes changes queued after the failed job's last attempt started (rare; the user sees the server's state).
+undoes changes queued after the failed job's last attempt started (rare; the user sees the server's state). A twin job
+starts with fresh attempts, so a server that keeps refusing is retried for as long as the user keeps acting (accepted:
+each run is one STORE per flag and value and folder).

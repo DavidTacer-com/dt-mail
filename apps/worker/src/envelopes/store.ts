@@ -454,7 +454,7 @@ export async function advanceFolder(
   db: Kysely<Database>,
   folder: { id: string; uidvalidity: string },
   snap: { uidnext: string; highestmodseq: string | null },
-  options: { exactModseq?: boolean } = {},
+  options: { exactModseq?: boolean; clearFullDiff?: string | null } = {},
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
     await lockFolder(trx, folder.id);
@@ -470,6 +470,10 @@ export async function advanceFolder(
             : options.exactModseq
               ? snap.highestmodseq
               : sql<string>`greatest(coalesce(highestmodseq, 0), ${snap.highestmodseq}::bigint)`,
+        // Only the request this pass read before its full diff; a newer one (a revert while the pass ran) stays.
+        ...(options.clearFullDiff
+          ? { full_diff_requested_at: sql<Date | null>`case when full_diff_requested_at::text = ${options.clearFullDiff} then null else full_diff_requested_at end` }
+          : {}),
         last_synced_at: sql<Date>`now()`,
         updated_at: sql<Date>`now()`,
       })

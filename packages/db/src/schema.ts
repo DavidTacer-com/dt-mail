@@ -136,6 +136,8 @@ export interface FoldersTable {
   initial_sync_floor: ColumnType<string | null, string | number | null | undefined, string | number | null>;
   /** Set when the initial pass has reached the oldest message; incremental sync takes over (TASK-012). */
   initial_synced_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** A full flag diff is due on the next incremental pass (a reverted write-back; TASK-013-1). */
+  full_diff_requested_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   created_at: CreatedAt;
   updated_at: Timestamp;
 }
@@ -333,6 +335,8 @@ export interface PendingFlagOpsTable {
 
 export interface UndoEntry {
   folderId: string;
+  /** The folder's UIDVALIDITY when the snapshot was taken: after a reset the UID means another message. */
+  uidvalidity: string;
   uid: string;
   flag: "\\Seen" | "\\Flagged";
   value: boolean;
@@ -579,6 +583,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
     "initial_sync_floor",
     "initial_synced_at",
+    "full_diff_requested_at",
   ],
   messages: [
     "id",

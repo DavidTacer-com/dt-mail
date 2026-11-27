@@ -184,6 +184,31 @@ describe("POST /api/v1/threads/actions (flags)", () => {
     expect((await post(alice, "/threads/actions", { action: "restore", undoToken: token })).status).toBe(404);
     expect(await flagsOf(th.messages[0]!)).toEqual(["S-"]);
   });
+
+  it("undo skips a folder whose UIDVALIDITY changed and entries of folders that are not the caller's", async () => {
+    const work = await folder(aliceMb, "Work", null);
+    const th = await thread(aliceMb, [{ at: 10, in: [work] }]);
+    const res = await post(alice, "/threads/actions", { threadIds: [th.id], action: "markRead" });
+    const token = (res.body.undo as { token: string }).token;
+    const entries = (await t.t.db.selectFrom("undo_snapshots").select("entries").where("id", "=", token).executeTakeFirstOrThrow()).entries;
+    expect(entries.map((e) => e.uidvalidity)).toEqual(["1"]);
+    // The folder was reset: the same UID now names another message, which the undo must not touch.
+    await t.t.db.updateTable("folders").set({ uidvalidity: 2 }).where("id", "=", work).execute();
+    const back = await post(alice, "/threads/actions", { action: "restore", undoToken: token });
+    expect(back.status).toBe(200);
+    expect(await flagsOf(th.messages[0]!)).toEqual(["S-"]);
+
+    // A snapshot naming another user's location (cannot come from the API; defence in depth) changes nothing there.
+    const theirs = await thread(bobMb, [{ at: 10, in: [bobInbox], seen: true }]);
+    const loc = await t.t.db.selectFrom("message_locations").select(["folder_id", "uid"]).where("message_id", "=", theirs.messages[0]!).executeTakeFirstOrThrow();
+    const forged = await t.t.db
+      .insertInto("undo_snapshots")
+      .values({ tenant_id: DEFAULT_TENANT_ID, user_id: alice.userId, entries: JSON.stringify([{ folderId: loc.folder_id, uidvalidity: "1", uid: String(loc.uid), flag: "\\Seen", value: false }]) })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    expect((await post(alice, "/threads/actions", { action: "restore", undoToken: forged.id })).status).toBe(200);
+    expect(await flagsOf(theirs.messages[0]!)).toEqual(["S-"]);
+  });
 });
 
 describe("POST /api/v1/messages/actions", () => {

@@ -30,7 +30,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       id uuid primary key default gen_random_uuid(),
       tenant_id uuid not null,
       user_id uuid not null,
-      -- [{ folderId, uid, flag, value }]: the state to restore. Ids and flags only, no mail content.
+      -- [{ folderId, uidvalidity, uid, flag, value }]: the state to restore. Ids and flags only, no mail content.
       entries jsonb not null check (jsonb_typeof(entries) = 'array'),
       created_at timestamptz not null default now(),
       expires_at timestamptz not null default now() + interval '10 minutes',
@@ -38,9 +38,15 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       foreign key (tenant_id, user_id) references users (tenant_id, id) on delete cascade
     )`.execute(db);
   await sql`create index undo_snapshots_expires on undo_snapshots (expires_at)`.execute(db);
+
+  // Set when the cache may differ from the server in ways CHANGEDSINCE cannot see (a write-back given up and reverted):
+  // the next pass does a full flag diff. Cleared only by a pass that read it before doing that diff, so a request made
+  // while a pass runs is not lost (TASK-013-1 review round 1).
+  await sql`alter table folders add column full_diff_requested_at timestamptz`.execute(db);
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
+  await sql`alter table folders drop column full_diff_requested_at`.execute(db);
   await sql`drop table undo_snapshots`.execute(db);
   await sql`drop table pending_flag_ops`.execute(db);
 }

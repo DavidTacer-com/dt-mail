@@ -177,16 +177,24 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
   change records) and records each changed flag in `pending_flag_ops` (wanted value + the server's previous one), then
   queues one `writeback.flags` mail job per mailbox (debounced).
 - The job (`jobs/writeback.ts`, under the mailbox lock like every mail job of an owned mailbox) reads all pending flags
-  of the mailbox, opens each folder read-write and sends `UID STORE +FLAGS` / `-FLAGS` per flag and value. A row is
-  removed only when it is unchanged since it was read (`created_at` compared as exact text), so a click during the
-  STORE stays pending for the next job. A folder that is missing, not selectable or has another UIDVALIDITY drops its
-  rows (the sync resets or purges it). A NO answer (`false`) is a failure: retried with backoff.
+  of the mailbox, opens each folder read-write and sends `UID STORE +FLAGS` / `-FLAGS` per flag and value, at most
+  `STORE_CHUNK` (1000) UIDs per command. A row is removed only when it is unchanged since it was read (`created_at`
+  compared as exact text), so a click during the STORE stays pending for the next job. A folder that is missing, not
+  selectable or has another UIDVALIDITY cannot be written: its changes are reverted (below) for that folder only. A NO
+  answer (`false`) is a failure of that folder: the other folders are still written, then the job fails and is retried
+  with backoff (a dead connection ends it at once).
 - While a row exists the sync keeps the local value of that flag: `applyFlagChanges` overrides the server's value,
   `storeEnvelopeBatch`'s upsert keeps the stored one. Our own STORE raises the message's modseq, so the next CONDSTORE
   pass reads its full flags again.
-- Given up (last attempt, or the lease expiring at the last attempt): `revertPendingFlags` sets every pending change of
-  the mailbox back to `previous` (threads and change records follow), deletes the rows and forgets the folders'
-  HIGHESTMODSEQ, so their next pass is a full diff.
+- Given up (last attempt, or the lease expiring at the last attempt): `revertPendingFlags` takes the thread lock, reads
+  the pending rows, sets them back to `previous` (threads and change records follow), deletes exactly those rows and
+  sets `folders.full_diff_requested_at`. The next incremental pass of such a folder does a full flag diff (CHANGEDSINCE
+  cannot see a local revert) and clears the request only if it is still the one the pass read, so a revert during a
+  pass is not lost. The lease-expiry revert runs after the claim transaction, never under the claim lock.
+- Debounce and retries: a job that would go back to `queued` (retry, defer, lease expiry) while a queued twin with the
+  same dedupe key exists ends `done` with code `superseded`: the twin carries all pending rows. (Before, the unique
+  index refused the update and the leftover running job broke every later claim.) A twin starts with fresh attempts, so
+  a STORE that keeps failing is retried as long as the user keeps acting; each run still writes every pending row.
 
 ## Bodies (TASK-010, ADR-011, ADR-025)
 - **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the
