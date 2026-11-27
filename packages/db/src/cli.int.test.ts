@@ -47,7 +47,7 @@ describe("dt-db CLI", () => {
     const latest = run(["latest"], t.env);
     expect(latest).toEqual({
       code: 0,
-      out: "dt-db: up 0001_baseline: Success\ndt-db: up 0002_idempotency_keys: Success\ndt-db: up 0003_changes: Success\n",
+      out: "dt-db: up 0001_baseline: Success\ndt-db: up 0002_idempotency_keys: Success\ndt-db: up 0003_changes: Success\ndt-db: up 0004_credentials: Success\n",
     });
     expect(run(["status"], t.env).out).toMatch(/^dt-db: 0001_baseline: applied \d{4}-/);
     const down = run(["down"], { ...t.env, NODE_ENV: "production" });

@@ -93,6 +93,26 @@ export interface ChangesTable {
   at: CreatedAt;
 }
 
+export type CredentialPurpose = "mailbox_password" | "ai_api_key";
+
+export interface CredentialsTable {
+  /** Chosen by the vault before sealing: the id is part of the sealed value's context. */
+  id: string;
+  tenant_id: string;
+  /** Owner of a user's secret (deleted with the user); null for tenant-level secrets. */
+  user_id: string | null;
+  purpose: CredentialPurpose;
+  /** Master key version that wraps `wrapped_dek`. */
+  key_version: number;
+  /** nonce ‖ encrypted data key ‖ tag (60 bytes). */
+  wrapped_dek: Buffer;
+  nonce: Buffer;
+  /** Encrypted secret ‖ tag. */
+  ciphertext: Buffer;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
 export interface Database {
   tenants: TenantsTable;
   users: UsersTable;
@@ -100,6 +120,7 @@ export interface Database {
   audit_log: AuditLogTable;
   idempotency_keys: IdempotencyKeysTable;
   changes: ChangesTable;
+  credentials: CredentialsTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -146,6 +167,18 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "expires_at",
   ],
   changes: ["seq", "tenant_id", "user_id", "entity", "entity_id", "op", "at"],
+  credentials: [
+    "id",
+    "tenant_id",
+    "user_id",
+    "purpose",
+    "key_version",
+    "wrapped_dek",
+    "nonce",
+    "ciphertext",
+    "created_at",
+    "updated_at",
+  ],
 };
 
 /** Fixed id of the default tenant inserted by `0001_baseline`. */

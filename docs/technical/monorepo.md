@@ -14,6 +14,7 @@ Status: **Built** (TASK-001, health endpoints TASK-003a). Nothing is deployed ye
 | `packages/tokens` | `@dt-mail/tokens` | Design tokens as data; `cssVariables(theme)` gives `--dt-color-*` |
 | `packages/api-client` | `@dt-mail/api-client` | Typed `/api/v1` client: committed `openapi.json` + generated `src/schema.ts`, `createApiClient` on openapi-fetch (`api.md`) |
 | `packages/db` | `@dt-mail/db` | Kysely + `pg`: schema types, migrations, `dt-db` CLI (`database.md`) |
+| `packages/vault` | `@dt-mail/vault` | Envelope encryption of stored secrets, `credentials` store, rotation, `dt-vault` CLI (`vault.md`) |
 | `packages/test-mail` | `@dt-mail/test-mail` | Synthetic fixture mail, seed and list CLIs, integration tests (`local-environment.md`) |
 
 All packages are ESM (`"type": "module"`), TypeScript strict (`tsconfig.base.json`), Node 22 (`.nvmrc`),

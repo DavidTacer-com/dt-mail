@@ -12,6 +12,7 @@ Every PR that changes a path below updates the doc next to it in the same PR.
 | `Dockerfile`, `.dockerignore`, `infra/prod/**`, `infra/deploy/**`, health endpoints, `.github/workflows/deploy-*.yml` | `deployment.md` | Live on prod (TASK-003) |
 | `apps/api/src/**` conventions, `packages/api-client/**` | `api.md` | Built |
 | `packages/db/**` (schema, migrations, CLI) | `database.md` | Live on prod (TASK-004) |
+| `packages/vault/**`, `infra/local/vault/**` (vault, key file, rotation runbook) | `vault.md` | Built |
 | Server facts, ports, install blocks (generated from `infra/prod/*`), change log | `../SERVER.md` | Live |
 
 Status labels: **Live** (in use on an environment) · **Built** (in the repo) · **Planned** (spec/ADR only).

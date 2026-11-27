@@ -19,7 +19,7 @@ afterEach(async () => {
 describe("migrations on a clean database", () => {
   it("latest creates exactly the expected schema and the default tenant", async () => {
     expect(await migrateToLatest(t.db)).toEqual(
-      ["0001_baseline", "0002_idempotency_keys", "0003_changes"].map((name) => ({ name, direction: "Up", status: "Success" })),
+      ["0001_baseline", "0002_idempotency_keys", "0003_changes", "0004_credentials"].map((name) => ({ name, direction: "Up", status: "Success" })),
     );
     expect(await columnsOf(t.db)).toEqual({ ...expectedColumns, ...KYSELY_TABLES });
     const tenants = await t.db.selectFrom("tenants").selectAll().execute();
@@ -37,11 +37,11 @@ describe("migrations on a clean database", () => {
   it("down removes every application table; latest again rebuilds the same schema", async () => {
     await migrateToLatest(t.db);
     const first = await columnsOf(t.db);
-    for (const name of ["0003_changes", "0002_idempotency_keys", "0001_baseline"]) {
+    for (const name of ["0004_credentials", "0003_changes", "0002_idempotency_keys", "0001_baseline"]) {
       expect(await migrateDown(t.db)).toEqual([{ name, direction: "Down", status: "Success" }]);
     }
     expect(await columnsOf(t.db)).toEqual(KYSELY_TABLES);
-    expect((await migrationStatus(t.db)).map((m) => m.executedAt)).toEqual([null, null, null]);
+    expect((await migrationStatus(t.db)).map((m) => m.executedAt)).toEqual([null, null, null, null]);
     await migrateToLatest(t.db);
     expect(await columnsOf(t.db)).toEqual(first);
   });
@@ -69,7 +69,7 @@ describe("migrations on a clean database", () => {
     await migrateToLatest(t.db, { "0001_baseline": migrations["0001_baseline"]!, "0098_other": { async up() {} } });
     const pending = { ...migrations, "0097_never_applied": { async up() {} } };
     await expect(migrateToLatest(t.db, pending)).rejects.toThrow(
-      /unknown to this code \(0098_other\) and pending ones \(0002_idempotency_keys, 0003_changes, 0097_never_applied\)/,
+      /unknown to this code \(0098_other\) and pending ones \(0002_idempotency_keys, 0003_changes, 0004_credentials, 0097_never_applied\)/,
     );
   });
 
