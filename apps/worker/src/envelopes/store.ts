@@ -442,17 +442,29 @@ export async function removeLocations(
 
 /**
  * Moves a folder's sync state forward after a complete incremental pass: UIDNEXT and HIGHESTMODSEQ as the server
- * reported them when the pass opened the folder (changes after that are seen next time). Never backwards; nothing when
- * UIDVALIDITY moved.
+ * reported them when the pass opened the folder (changes after that are seen next time). Never backwards (except
+ * `exactModseq`); nothing when UIDVALIDITY moved.
  */
-export async function advanceFolder(db: Kysely<Database>, folder: { id: string; uidvalidity: string }, snap: { uidnext: string; highestmodseq: string | null }): Promise<void> {
+export async function advanceFolder(
+  db: Kysely<Database>,
+  folder: { id: string; uidvalidity: string },
+  snap: { uidnext: string; highestmodseq: string | null },
+  options: { exactModseq?: boolean } = {},
+): Promise<void> {
   await db.transaction().execute(async (trx) => {
     await lockFolder(trx, folder.id);
     await trx
       .updateTable("folders")
       .set({
         uidnext: sql<string>`greatest(coalesce(uidnext, 0), ${snap.uidnext}::bigint)`,
-        highestmodseq: snap.highestmodseq === null ? null : sql<string>`greatest(coalesce(highestmodseq, 0), ${snap.highestmodseq}::bigint)`,
+        // exactModseq: the server's HIGHESTMODSEQ went backwards (index rebuild) and this pass did a full diff; keeping
+        // the higher stored value would hide every change until the server catches up (review round 1).
+        highestmodseq:
+          snap.highestmodseq === null
+            ? null
+            : options.exactModseq
+              ? snap.highestmodseq
+              : sql<string>`greatest(coalesce(highestmodseq, 0), ${snap.highestmodseq}::bigint)`,
         last_synced_at: sql<Date>`now()`,
         updated_at: sql<Date>`now()`,
       })

@@ -22,6 +22,8 @@ export interface ConnectOptions {
   timeoutMs?: number;
   /** Inactivity timeout of an open connection in ms (default 60 s). */
   socketTimeoutMs?: number;
+  /** ENABLE QRESYNC when offered (default true); false models a server without it (tests). */
+  qresync?: boolean;
 }
 
 /** Opens an authenticated IMAP session. imapflow's own logger stays off: it would log mail data. */
@@ -41,7 +43,7 @@ export async function connectMailbox(account: MailboxAccount, options: ConnectOp
     socketTimeout: options.socketTimeoutMs ?? 60_000,
     // QRESYNC (RFC 7162) when the server offers it: a folder opened with its last HIGHESTMODSEQ reports the UIDs
     // expunged since then (VANISHED), so the incremental sync needs no full UID list (TASK-012).
-    qresync: true,
+    qresync: options.qresync ?? true,
   });
   // Without a handler an `error` event (socket reset after connect) would crash the worker; the failed command
   // still rejects, so the caller sees the error.

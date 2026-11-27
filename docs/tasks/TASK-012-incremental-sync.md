@@ -16,17 +16,13 @@ deletes, moves) appears within seconds; a worker that dies hands its mailboxes t
 ## Scope
 
 ### 1. Incremental folder pass (`apps/worker/src/envelopes/incremental.ts`, TASK-012-1)
-- `syncFolderIncremental(db, client, mailbox, folder)` for a folder whose initial pass is complete, opened read-only:
-  - UIDVALIDITY moved → `beginFolderPass` reset (locations dropped, initial pass again).
-  - New mail: UIDs from the stored UIDNEXT up to the UIDNEXT of this SELECT, in batches through `storeEnvelopeBatch`,
-    threaded after each batch.
-  - Flags of known messages: CONDSTORE `UID FETCH … (FLAGS) (CHANGEDSINCE <stored>)`; without CONDSTORE a full FLAGS
-    diff in windows of 5000 UIDs; only changed locations are written (`applyFlagChanges`).
-  - Expunges of known messages: QRESYNC `VANISHED (EARLIER)` from the SELECT with the stored HIGHESTMODSEQ; without it
-    a strict `UID SEARCH` diff (a failed or truncated answer fails the folder, never deletes) (`removeLocations`).
-  - `advanceFolder` stores the SELECT's UIDNEXT / HIGHESTMODSEQ only after every step committed (never backwards).
-- `syncMailboxIncremental(deps, mailboxId)`: all complete folders, Inbox first; one folder's failure does not stop the
-  others. `connectMailbox` enables QRESYNC when offered.
+- `syncMailboxIncremental(deps, mailboxId)` over folders whose initial pass is complete, Inbox first, read-only, in two
+  phases: A (`storeNewMail`) for every folder — UIDVALIDITY moved → `beginFolderPass` reset; new mail from the stored
+  UIDNEXT up to the SELECT's, batched through `storeEnvelopeBatch`, threaded; then B (`applyServerChanges`) for every
+  folder — flags (CONDSTORE `CHANGEDSINCE`, else a full FLAGS diff in windows of 5000; `applyFlagChanges`), expunges
+  (QRESYNC `VANISHED` when the SELECT really used QRESYNC, else a strict `UID SEARCH` diff; `removeLocations`), then
+  `advanceFolder` to phase A's state. A HIGHESTMODSEQ that went backwards → full diff, store the server's value.
+  `connectMailbox` enables QRESYNC when offered.
 - Change records through the existing writers.
 
 ### 2. Running the engine (TASK-012-2)

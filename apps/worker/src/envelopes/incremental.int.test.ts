@@ -31,8 +31,9 @@ function deps(account: MailboxAccount, mode: Mode = "qresync", logs: Record<stri
     directory: new StaticMailboxDirectory([account]),
     log: (e: Record<string, unknown>) => logs.push(e),
     // A server without QRESYNC / CONDSTORE: hide the capability from our code (Dovecot always offers both).
+    // Without QRESYNC nothing ENABLEs it either (the server then sends EXPUNGE, not VANISHED).
     connect: async (a: MailboxAccount) => {
-      const c = await connectMailbox(a);
+      const c = await connectMailbox(a, { qresync: mode === "qresync" });
       for (const cap of HIDE[mode]) c.capabilities.delete(cap);
       return c;
     },
@@ -98,26 +99,32 @@ const messageCount = async (mailboxId: string) => Number((await sql<{ n: string 
 
 describe.each(["qresync", "condstore", "full"] as const)("incremental sync (%s)", (mode) => {
   it("new mail, flag changes, keywords and expunges made by another client reach the cache; a second pass changes nothing", async () => {
-    const { user, account } = await setup(`i012${mode[0]}`, ["a", "b", "c", "d"], mode);
+    const { user, account } = await setup(`i012${mode[0]}`, ["a", "b", "c", "d", "g"], mode);
+    // A flag set before the initial pass, removed later.
+    await withServer(user, "INBOX", (c) => c.messageFlagsAdd({ header: { "message-id": "<g@dt-mail.test>" } }, ["\\Flagged", "$Label1"]));
+    await syncMailboxIncremental(deps(account, mode), account.mailboxId);
     await withServer(user, "INBOX", async (c) => {
       await c.messageFlagsAdd({ header: { "message-id": "<a@dt-mail.test>" } }, ["\\Seen", "\\Flagged"]);
       await c.messageFlagsAdd({ header: { "message-id": "<b@dt-mail.test>" } }, ["$Forwarded"]);
-      await c.messageDelete({ header: { "message-id": "<c@dt-mail.test>" } });
+      // Two adjacent UIDs at once (a VANISHED range under QRESYNC).
+      await c.messageDelete({ or: [{ header: { "message-id": "<c@dt-mail.test>" } }, { header: { "message-id": "<d@dt-mail.test>" } }] });
       await c.append("INBOX", raw("e"), ["\\Seen"]);
       await c.append("INBOX", raw("f"));
+      await c.messageFlagsRemove({ header: { "message-id": "<g@dt-mail.test>" } }, ["\\Flagged", "$Label1"]);
     });
     const logs: Record<string, unknown>[] = [];
     const res = await syncMailboxIncremental(deps(account, mode, logs), account.mailboxId);
-    expect(res).toMatchObject({ failedFolders: 0, resets: 0, newMessages: 2, expunged: 1 });
+    expect(res).toMatchObject({ failedFolders: 0, resets: 0, newMessages: 2, expunged: 2 });
     // Every folder took this mode's path (INBOX and Archive).
     expect(res.modes[mode]).toBe(res.folders);
-    expect(res.flagChanges).toBeGreaterThanOrEqual(2);
+    expect(res.flagChanges).toBeGreaterThanOrEqual(3);
     expect(await cacheState(account.mailboxId, "INBOX")).toEqual(await serverState(user, "INBOX"));
     expect(await messageCount(account.mailboxId)).toBe(5);
     // Threads follow: the new messages have one, the expunged one's thread is gone.
     const unthreaded = await sql<{ n: string }>`select count(*) as n from messages where mailbox_id = ${account.mailboxId} and thread_id is null`.execute(t.db);
     expect(unthreaded.rows[0]!.n).toBe("0");
     expect(Number((await sql<{ n: string }>`select count(*) as n from threads where mailbox_id = ${account.mailboxId}`.execute(t.db)).rows[0]!.n)).toBe(5);
+    expect((await t.db.selectFrom("messages").select("flagged").where("mailbox_id", "=", account.mailboxId).where("message_id_hdr", "=", "g@dt-mail.test").executeTakeFirstOrThrow()).flagged).toBe(false);
     // Logs carry ids and counts only.
     expect(JSON.stringify(logs)).not.toMatch(/dt-mail\.test|Body/);
 
@@ -136,13 +143,57 @@ describe.each(["qresync", "condstore", "full"] as const)("incremental sync (%s)"
     expect(Object.keys(await cacheState(account.mailboxId, "INBOX"))).toEqual(["y@dt-mail.test"]);
     expect(Object.keys(await cacheState(account.mailboxId, "Archive"))).toEqual(["x@dt-mail.test"]);
     const after = await t.db.selectFrom("messages").select(["id", "message_id_hdr"]).where("mailbox_id", "=", account.mailboxId).execute();
-    // Archive is processed after INBOX here, so x is deleted with its last location and stored again: never two rows.
+    // New mail of every folder is stored before any expunge: x gets its Archive location first and keeps its row.
     expect(after.map((r) => r.message_id_hdr).sort()).toEqual(["x@dt-mail.test", "y@dt-mail.test"]);
-    expect(after.find((r) => r.message_id_hdr === "y@dt-mail.test")!.id).toBe(before.find((r) => r.message_id_hdr === "y@dt-mail.test")!.id);
+    for (const id of ["x@dt-mail.test", "y@dt-mail.test"]) expect(after.find((r) => r.message_id_hdr === id)!.id).toBe(before.find((r) => r.message_id_hdr === id)!.id);
   });
 });
 
 describe("incremental sync: safety", () => {
+  it("QRESYNC: mail stored by a crashed pass and then expunged is removed (VANISHED above the stored UIDNEXT)", async () => {
+    const { user, account } = await setup("v012", ["v1"]);
+    await withServer(user, "INBOX", async (c) => {
+      for (const id of ["v2", "v3"]) await c.append("INBOX", raw(id));
+    });
+    // Crash after phase A stored the new mail, before phase B advanced the folder.
+    const crashing = {
+      ...deps(account),
+      connect: async (a: MailboxAccount) => {
+        const c = await connectMailbox(a);
+        let opens = 0;
+        const lock = c.getMailboxLock.bind(c);
+        c.getMailboxLock = ((path: string, opts: never) => {
+          if (path === "INBOX" && ++opens > 1) throw Object.assign(new Error("connection lost"), { code: "NoConnection" });
+          return lock(path, opts);
+        }) as typeof c.getMailboxLock;
+        return c;
+      },
+    };
+    await syncMailboxIncremental(crashing, account.mailboxId).catch(() => undefined);
+    expect(await messageCount(account.mailboxId)).toBe(3);
+    await withServer(user, "INBOX", (c) => c.messageDelete({ header: { "message-id": "<v2@dt-mail.test>" } }));
+    const res = await syncMailboxIncremental(deps(account), account.mailboxId);
+    expect(res.modes.qresync).toBe(res.folders);
+    await syncMailboxIncremental(deps(account), account.mailboxId);
+    expect(await cacheState(account.mailboxId, "INBOX")).toEqual(await serverState(user, "INBOX"));
+  });
+
+  it("a HIGHESTMODSEQ below the stored one (index rebuild): the pass does a full diff and stores the server's value", async () => {
+    const { user, account } = await setup("h012", ["h1", "h2"]);
+    await syncMailboxIncremental(deps(account), account.mailboxId);
+    const inbox = () => t.db.selectFrom("folders").select(["id", "highestmodseq"]).where("mailbox_id", "=", account.mailboxId).where("special_use", "=", "inbox").executeTakeFirstOrThrow();
+    const real = (await inbox()).highestmodseq!;
+    await t.db.updateTable("folders").set({ highestmodseq: String(BigInt(real) + 1000n) }).where("id", "=", (await inbox()).id).execute();
+    await withServer(user, "INBOX", async (c) => {
+      await c.messageFlagsAdd({ header: { "message-id": "<h1@dt-mail.test>" } }, ["\\Seen"]);
+      await c.messageDelete({ header: { "message-id": "<h2@dt-mail.test>" } });
+    });
+    const res = await syncMailboxIncremental(deps(account), account.mailboxId);
+    expect(res.modes.full).toBeGreaterThanOrEqual(1);
+    expect(await cacheState(account.mailboxId, "INBOX")).toEqual(await serverState(user, "INBOX"));
+    expect(BigInt((await inbox()).highestmodseq!)).toBeLessThan(BigInt(real) + 1000n);
+  });
+
   it("a UIDVALIDITY change resets the folder and the initial pass rebuilds it without duplicates", async () => {
     const { user, account } = await setup("u012", ["p", "q", "r"]);
     // Recreate INBOX's contents under a new UIDVALIDITY is not possible for INBOX on Dovecot; simulate the server change
