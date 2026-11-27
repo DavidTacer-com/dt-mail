@@ -50,7 +50,14 @@ None.
 - `pnpm env:up && pnpm env:seed && pnpm test:int` — green; the endpoint tests are `apps/api/src/mail/mail.int.test.ts`.
 
 ## Test results (real outputs, counts)
-Final, after review round 1 (part-1 tree, Docker stack from `pnpm env:up && pnpm env:seed`):
+After merging `origin/dev` (TASK-030 account endpoints, TASK-014 web shell; ADR renumbered 026 → 027):
+```
+pnpm lint / typecheck / build → exit 0
+pnpm test            → Test Files 29 passed (29) · Tests 247 passed (247)
+pnpm api:check       → current
+pnpm test:int        → Test Files 23 passed (23) · Tests 216 passed (216) · Start at 17:21:25 · Duration 116.57s
+```
+After review round 1, before that merge (part-1 tree, Docker stack from `pnpm env:up && pnpm env:seed`):
 ```
 pnpm lint            → exit 0
 pnpm typecheck       → exit 0
@@ -93,7 +100,7 @@ Run with `/tmp/claude-0/brk.sh` (replace one code fragment, run the test file, r
 
 ## Open questions / risks
 - The image proxy and attachment content endpoints that consume the signed URLs are stream A's (TASK-030).
-- Migration and ADR numbers (0012, ADR-027) are re-checked against `origin/dev` right before the merge request.
+- Migration 0012 and ADR-027 were free on `origin/dev` at 2cbf0da (ADR-026 was taken by TASK-014).
 
 ## Review round 1 (fresh-context subagent, high tier)
 Ran typecheck, lint, the rewriter and sanitiser unit tests, the endpoint integration tests, and a probe with 60k
