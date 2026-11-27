@@ -10,8 +10,9 @@ directions considered: `BRIEF.md`. Implemented by TASK-014 (tokens in `packages/
 
 ## Brand decision
 - New identity around the Owner's existing **DT logo**, which stays unchanged (Owner, 2026-11-27).
-- Kept exactly: DT block mark geometry and its green `#8EF503` (measured from the supplied raster; the original vector
-  is still requested). On light surfaces the mark is drawn in ink blocks (Owner approved with the screenshots).
+- Kept exactly: DT block mark geometry and its green `#92F90A` from the Owner's vector (`docs/design/logo/`, received
+  2026-11-27; it replaced the first reconstruction from a raster, which had measured `#8EF503` and a taller third row).
+  On light surfaces the mark is drawn in ink blocks, as in the Owner's own `on-light` version.
 - Added: "mail" built from the same blocks, the i's dot is the green block.
 
 ## Design direction
@@ -42,7 +43,7 @@ directions considered: `BRIEF.md`. Implemented by TASK-014 (tokens in `packages/
 | chip / chipInk | `#ECE6D8` / `#4A463D` | `#2A2823` / `#CFC9BC` | Label chips |
 | notice | `#F1ECDF` | `#24231E` | Banners (image blocking) |
 | inverse | `#FBF9F4` | `#161512` | Text on ink |
-| brand | `#8EF503` | `#8EF503` | **Only** the unread block and the logo |
+| brand | `#92F90A` | `#92F90A` | **Only** the unread block and the logo |
 | danger | `#A3261B` | `#F08A7E` | Errors |
 
 Contrast (tested in `packages/tokens/src/index.test.ts`, all ≥ 4.5:1): ink on paper 14.8 / 14.8 (dark), muted on
@@ -91,11 +92,10 @@ closes, focus returns), radio groups for preferences, `lang` follows the locale.
 - Don't: lime surfaces or lime buttons; colour-only states; card grids; pill-shaped everything; Inter/DM Sans defaults.
 
 ## Logo
-`apps/web/app/_components/BrandMark.tsx`. UI sizes use a pixel grid (blocks 7×5 px, row 3 7 px tall, 1 px seams) at
-whole-number scales with `shape-rendering: crispEdges`; large sizes should use the Owner's original vector once
-supplied.
+`apps/web/app/_components/BrandMark.tsx`. UI sizes use the original grid snapped to pixels (blocks 6×5 px, 1 px seams, 23 px
+tall) at whole-number scales with `shape-rendering: crispEdges`. The Owner's vectors are in `docs/design/logo/`.
 
 ## Evidence and assumptions
 - Observed: two independent design-review rounds on the style tiles (BRIEF.md §10); Playwright screenshots in
   `docs/tasks/TASK-014/`.
-- Unknown: the original logo vector; tenant brand palettes (only `brand` is applied in dark mode, BRIEF/ADR-026).
+- Unknown: tenant brand palettes (only `brand` is applied in dark mode, BRIEF/ADR-026).
