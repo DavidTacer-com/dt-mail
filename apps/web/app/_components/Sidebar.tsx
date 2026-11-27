@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { views, type Mailbox, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
+import { useCompose } from "../_lib/compose-store";
 import { relativeTime, useT } from "../_lib/i18n";
 import { Lockup } from "./BrandMark";
 import { Icon } from "./Icon";
@@ -67,6 +68,7 @@ function Account() {
 export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mailboxId?: string | undefined; onNavigate?: () => void }) {
   const { t } = useT();
   const api = useApi();
+  const openCompose = useCompose((s) => s.open);
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
   const mailboxes = useQuery({ queryKey: ["mailboxes"], queryFn: () => api.mailboxes() });
   const countOf = (v: View) => counts.data?.find((c) => c.view === v);
@@ -78,6 +80,10 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
       </div>
       <button
         type="button"
+        onClick={() => {
+          openCompose({});
+          onNavigate?.();
+        }}
         className="flex items-center gap-2.5 rounded-control bg-ink px-4 py-3 font-semibold text-inverse hover:opacity-90"
       >
         <Icon name="compose" />

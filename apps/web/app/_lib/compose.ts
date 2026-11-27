@@ -1,0 +1,196 @@
+import type { Draft, DraftInput, MessageBody, MessageMeta, Upload } from "./api";
+
+/** Pure composer logic (TASK-018): recipients, reply/forward set-up, the draft body sent to the api. */
+
+export interface Recipient {
+  name: string | null;
+  address: string;
+  /** false: kept in the field for the user to fix, never sent to the api (it would reject the draft). */
+  valid: boolean;
+}
+
+export type ReplyKind = "reply" | "replyAll" | "forward";
+
+/** What a new composer window starts with. */
+export interface ComposeInit {
+  mailboxId?: string;
+  to?: Recipient[];
+  cc?: Recipient[];
+  subject?: string;
+  html?: string;
+  replyToMessageId?: string;
+  forwardOfMessageId?: string;
+}
+
+export interface ComposeFields {
+  mailboxId: string;
+  to: Recipient[];
+  cc: Recipient[];
+  bcc: Recipient[];
+  subject: string;
+  html: string;
+  text: string;
+  attachments: Upload[];
+  replyToMessageId: string | null;
+  forwardOfMessageId: string | null;
+}
+
+/**
+ * The api's address rule (api.md §Drafts; same pattern as `PLAIN_ADDRESS` in apps/api/src/drafts/drafts.dto.ts, which
+ * also runs validator's isEmail): `local@domain.tld`, Unicode allowed, no spaces, controls, quotes, commas, colons,
+ * angle brackets, semicolons, backslashes or brackets, a dot in the domain.
+ */
+// eslint-disable-next-line no-control-regex -- control characters are exactly what the rule refuses
+const ADDRESS = /^[^\s\u0000-\u001f\u007f-\u009f"(),:;<>@[\\\]\u2028\u2029]+@[^\s\u0000-\u001f\u007f-\u009f"(),:;<>@[\\\]\u2028\u2029]+\.[^\s\u0000-\u001f\u007f-\u009f"(),:;<>@.[\\\]\u2028\u2029]{2,}$/u;
+
+export function isAddress(value: string): boolean {
+  return value.length <= 254 && ADDRESS.test(value) && !value.includes("..");
+}
+
+/** One typed entry: `ana@primer.si`, `Ana Novak <ana@primer.si>` or `"Novak, Ana" <ana@primer.si>`. */
+export function parseRecipient(raw: string): Recipient | null {
+  const value = raw.trim();
+  if (!value) return null;
+  const angled = /^(.*?)<([^<>]*)>$/.exec(value);
+  if (angled) {
+    const name = angled[1]!.trim().replace(/^"(.*)"$/, "$1").replace(/[\r\n]+/g, " ").trim() || null;
+    const address = angled[2]!.trim();
+    return { name, address, valid: isAddress(address) };
+  }
+  return { name: null, address: value, valid: isAddress(value) };
+}
+
+/** Pasted or typed text with several entries; commas inside quotes belong to the name. */
+export function parseRecipients(text: string): Recipient[] {
+  const out: Recipient[] = [];
+  let current = "";
+  let quoted = false;
+  for (const ch of text) {
+    if (ch === '"') quoted = !quoted;
+    if (!quoted && (ch === "," || ch === ";" || ch === "\n")) {
+      const r = parseRecipient(current);
+      if (r) out.push(r);
+      current = "";
+    } else current += ch;
+  }
+  const last = parseRecipient(current);
+  if (last) out.push(last);
+  return out;
+}
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Adds without duplicates (addresses compare case-insensitively). */
+export function addRecipients(list: Recipient[], more: Recipient[]): Recipient[] {
+  const out = [...list];
+  for (const r of more) if (!out.some((x) => same(x.address, r.address))) out.push(r);
+  return out;
+}
+
+const PREFIX = /^\s*((re|odg|aw|sv|fw|fwd|wg|posr)\s*(\[\d+\])?\s*:\s*)+/i;
+
+export function replySubject(subject: string | null): string {
+  const s = (subject ?? "").trim();
+  return /^\s*(re|odg|aw|sv)\s*:/i.test(s) ? s : `Re: ${s.replace(PREFIX, "")}`.trim();
+}
+
+export function forwardSubject(subject: string | null): string {
+  return `Fwd: ${(subject ?? "").trim().replace(PREFIX, "")}`.trim();
+}
+
+export function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+/** A plain-text body as paragraphs with line breaks, for the editor. */
+export function textToHtml(text: string): string {
+  return text
+    .replace(/\r\n/g, "\n")
+    .split(/\n\s*\n+/)
+    .filter((p) => p.trim())
+    .map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+}
+
+const toRecipient = (a: { name: string | null; address: string }): Recipient => ({ name: a.name, address: a.address, valid: isAddress(a.address) });
+
+/**
+ * Recipients, subject and quoted body for reply, reply all or forward of `meta`. `own` are the user's addresses:
+ * they are never added as recipients of a reply all; replying to one's own message goes to its recipients.
+ */
+export function replyInit(
+  kind: ReplyKind,
+  meta: MessageMeta,
+  thread: { subject: string | null; mailboxId: string },
+  own: string[],
+  quote: { header: string; body: MessageBody | null },
+): ComposeInit {
+  const mine = (a: { address: string }) => own.some((o) => same(o, a.address));
+  const original = quote.body?.html ?? (quote.body?.text ? textToHtml(quote.body.text) : "");
+  const quoted = `<p></p><p>${escapeHtml(quote.header)}</p><blockquote>${original}</blockquote>`;
+  if (kind === "forward")
+    return { mailboxId: thread.mailboxId, subject: forwardSubject(thread.subject), html: quoted, forwardOfMessageId: meta.id };
+
+  const base = meta.isSelf ? meta.to : meta.replyTo.length ? meta.replyTo : meta.from ? [meta.from] : [];
+  const to = addRecipients([], base.map(toRecipient));
+  let cc: Recipient[] = [];
+  if (kind === "replyAll") {
+    const others = [...(meta.isSelf ? [] : meta.to), ...meta.cc].filter((a) => !mine(a) && !to.some((r) => same(r.address, a.address)));
+    cc = addRecipients([], others.map(toRecipient));
+  }
+  return { mailboxId: thread.mailboxId, to, cc, subject: replySubject(thread.subject), html: quoted, replyToMessageId: meta.id };
+}
+
+export function fieldsFromDraft(d: Draft): ComposeFields {
+  return {
+    mailboxId: d.mailboxId,
+    to: d.to.map(toRecipient),
+    cc: d.cc.map(toRecipient),
+    bcc: d.bcc.map(toRecipient),
+    subject: d.subject,
+    html: d.html,
+    text: d.text,
+    attachments: d.attachments,
+    replyToMessageId: d.replyToMessageId,
+    forwardOfMessageId: d.forwardOfMessageId,
+  };
+}
+
+/** True when there is nothing worth keeping (an untouched new message is not saved). */
+export function isEmpty(f: ComposeFields): boolean {
+  return !f.to.length && !f.cc.length && !f.bcc.length && !f.subject.trim() && !f.text.trim() && !f.attachments.length;
+}
+
+/** The api body: only valid recipients (invalid ones stay in the field, marked). */
+export function draftInput(f: ComposeFields): DraftInput {
+  const addr = (list: Recipient[]) => list.filter((r) => r.valid).map((r) => ({ name: r.name, address: r.address }));
+  return {
+    mailboxId: f.mailboxId,
+    replyToMessageId: f.replyToMessageId,
+    forwardOfMessageId: f.forwardOfMessageId,
+    to: addr(f.to),
+    cc: addr(f.cc),
+    bcc: addr(f.bcc),
+    subject: f.subject,
+    html: f.html,
+    text: f.text,
+    attachmentIds: f.attachments.map((a) => a.id),
+  };
+}
+
+/** Links typed into the link field: web and mail links only (no javascript:, data:, file:). */
+export function safeLink(input: string): string | null {
+  const value = input.trim();
+  if (!value) return null;
+  if (isAddress(value)) return `mailto:${value}`;
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : `https://${value}`;
+  try {
+    const url = new URL(withScheme);
+    return ["http:", "https:", "mailto:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The api's attachment cap (api.md §Drafts): 25 MB per file and together. */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;

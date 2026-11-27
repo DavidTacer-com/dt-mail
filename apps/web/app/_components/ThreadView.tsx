@@ -69,6 +69,7 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
     );
 
   const d = thread.data;
+  const replyTo = [...d.messages].reverse().find((m) => !m.draft)?.id;
   const flagged = d.messages.some((m) => m.flagged);
   const move = quickMove(view);
   const run = (a: ThreadAction) => {
@@ -96,7 +97,12 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
         </h2>
         <p className="mt-1.5 mb-2 text-sm text-muted">{tn("read.messages", d.messages.length)}</p>
         {d.messages.map((m) => (
-          <MessageCard key={m.id} meta={m} open={openAtStart.current?.has(m.id) ?? false} />
+          <MessageCard
+            key={m.id}
+            meta={m}
+            open={(openAtStart.current?.has(m.id) ?? false) || m.id === replyTo}
+            {...(m.id === replyTo ? { thread: { subject: d.subject, mailboxId: d.mailboxId } } : {})}
+          />
         ))}
       </div>
     </div>

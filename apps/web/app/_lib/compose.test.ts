@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+import type { MessageMeta } from "./api";
+import { draftInput, forwardSubject, isAddress, isEmpty, parseRecipients, replyInit, replySubject, safeLink, textToHtml, type ComposeFields } from "./compose";
+
+describe("addresses", () => {
+  it("accepts what the api accepts", () => {
+    for (const ok of ["ana@primer.si", "a.b+c@sub.primer.si", "o'brien@primer.si", "žan@primer.si", "info@čokolada.si"]) expect(isAddress(ok), ok).toBe(true);
+    for (const bad of ["ana", "ana@primer", "ana @primer.si", 'a"b@primer.si', "a,b@primer.si", "a:b@primer.si", "a<b@primer.si", "ana@@primer.si", "a\r\n@primer.si", "a..b@primer.si", "ana@primer.s"])
+      expect(isAddress(bad), bad).toBe(false);
+  });
+
+  it("parses typed and pasted lists, names with commas in quotes", () => {
+    expect(parseRecipients('Ana Novak <ana@primer.si>, "Kos, Eva" <eva@primer.si>; marko@primer.si\nnapaka')).toEqual([
+      { name: "Ana Novak", address: "ana@primer.si", valid: true },
+      { name: "Kos, Eva", address: "eva@primer.si", valid: true },
+      { name: null, address: "marko@primer.si", valid: true },
+      { name: null, address: "napaka", valid: false },
+    ]);
+    expect(parseRecipients(" , ;")).toEqual([]);
+  });
+});
+
+describe("subjects", () => {
+  it("prefixes once, also over other clients' prefixes", () => {
+    expect(replySubject("Termin")).toBe("Re: Termin");
+    expect(replySubject("Re: Termin")).toBe("Re: Termin");
+    expect(replySubject("Fwd: Termin")).toBe("Re: Termin");
+    expect(replySubject(null)).toBe("Re:");
+    expect(forwardSubject("Re: AW: Termin")).toBe("Fwd: Termin");
+  });
+});
+
+const meta = (over: Partial<MessageMeta>): MessageMeta => ({
+  id: "m1", threadId: "t1", from: { name: "Ana", address: "ana@primer.si" }, to: [{ name: "Jaz", address: "jaz@zgled.si" }], cc: [], bcc: [], replyTo: [],
+  sentAt: null, receivedAt: "2026-11-27T10:00:00Z", seen: true, flagged: false, answered: false, draft: false, draftId: null, isSelf: false,
+  snippet: null, bodyState: "fetched", hasRemoteImages: false, attachments: [], ...over,
+});
+const quote = { header: "Ana je napisala:", body: { state: "fetched" as const, html: null, text: "Prva <vrstica>\nDruga\n\nNov odstavek", remoteImages: 0, truncated: false } };
+const thread = { subject: "Termin", mailboxId: "mb1" };
+
+describe("replyInit", () => {
+  it("replies to Reply-To, else From; to one's own message goes to its recipients", () => {
+    expect(replyInit("reply", meta({}), thread, ["jaz@zgled.si"], quote).to).toEqual([{ name: "Ana", address: "ana@primer.si", valid: true }]);
+    expect(replyInit("reply", meta({ replyTo: [{ name: null, address: "pisarna@primer.si" }] }), thread, [], quote).to?.[0]?.address).toBe("pisarna@primer.si");
+    expect(replyInit("reply", meta({ isSelf: true }), thread, ["jaz@zgled.si"], quote).to?.[0]?.address).toBe("jaz@zgled.si");
+  });
+
+  it("reply all leaves out own addresses and duplicates", () => {
+    const m = meta({ to: [{ name: null, address: "JAZ@zgled.si" }, { name: null, address: "bor@primer.si" }], cc: [{ name: null, address: "ana@primer.si" }, { name: null, address: "cvet@primer.si" }] });
+    const init = replyInit("replyAll", m, thread, ["jaz@zgled.si"], quote);
+    expect(init.to?.map((r) => r.address)).toEqual(["ana@primer.si"]);
+    expect(init.cc?.map((r) => r.address)).toEqual(["bor@primer.si", "cvet@primer.si"]);
+    expect(init.replyToMessageId).toBe("m1");
+  });
+
+  it("quotes the text body escaped, keeps the thread's mailbox; forward has no recipients", () => {
+    const init = replyInit("forward", meta({}), thread, [], quote);
+    expect(init).toMatchObject({ mailboxId: "mb1", subject: "Fwd: Termin", forwardOfMessageId: "m1" });
+    expect(init.to).toBeUndefined();
+    expect(init.html).toBe("<p></p><p>Ana je napisala:</p><blockquote><p>Prva &lt;vrstica&gt;<br>Druga</p><p>Nov odstavek</p></blockquote>");
+  });
+});
+
+describe("draft body", () => {
+  const fields: ComposeFields = {
+    mailboxId: "mb1", to: [{ name: "Ana", address: "ana@primer.si", valid: true }, { name: null, address: "napaka", valid: false }], cc: [], bcc: [],
+    subject: "", html: "<p></p>", text: "", attachments: [], replyToMessageId: null, forwardOfMessageId: null,
+  };
+  it("sends only valid recipients and attachment ids", () => {
+    const input = draftInput({ ...fields, attachments: [{ id: "u1", filename: "a.pdf", mime: "application/pdf", size: 1 }] });
+    expect(input.to).toEqual([{ name: "Ana", address: "ana@primer.si" }]);
+    expect(input.attachmentIds).toEqual(["u1"]);
+  });
+  it("an untouched message is empty", () => {
+    expect(isEmpty({ ...fields, to: [] })).toBe(true);
+    expect(isEmpty({ ...fields, to: [], text: "  x" })).toBe(false);
+  });
+  it("text becomes escaped paragraphs", () => {
+    expect(textToHtml("a & b\r\nc")).toBe("<p>a &amp; b<br>c</p>");
+  });
+});
+
+describe("safeLink", () => {
+  it("allows web and mail links only", () => {
+    expect(safeLink("primer.si/a")).toBe("https://primer.si/a");
+    expect(safeLink("ana@primer.si")).toBe("mailto:ana@primer.si");
+    expect(safeLink("http://primer.si")).toBe("http://primer.si/");
+    expect(safeLink("javascript:alert(1)")).toBeNull();
+    expect(safeLink("data:text/html,x")).toBeNull();
+    expect(safeLink(" ")).toBeNull();
+  });
+});

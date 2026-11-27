@@ -79,3 +79,27 @@ body {
   height: 2px;
   background: var(--dt-color-inverse);
 }
+
+/* Composer body (RichEditor): paragraph rhythm of the reading view, quotes as a left rule, underlined links. */
+.dt-editor > * + * {
+  margin-top: 0.7em;
+}
+.dt-editor ul,
+.dt-editor ol {
+  padding-left: 1.5em;
+}
+.dt-editor ul {
+  list-style: disc;
+}
+.dt-editor ol {
+  list-style: decimal;
+}
+.dt-editor blockquote {
+  border-left: 2px solid var(--dt-color-line);
+  padding-left: 0.9em;
+  color: var(--dt-color-muted);
+}
+.dt-editor a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

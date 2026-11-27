@@ -477,3 +477,22 @@ Details:
   submits or navigates; removing the CSP or adding `allow-scripts` makes it fail.
 Consequences: Our web fonts are not available inside the frame (HTML mail without its own fonts shows Georgia). A future
 need for scripts in mail (none planned) would require a separate origin instead.
+
+## ADR-029 — Composer body editor: TipTap (ProseMirror)
+Date: 2026-11-27 · Status: Accepted (Owner approved the dependency 2026-11-27) · Relates: ADR-025, ADR-013
+
+Context: TASK-018's composer needs rich text (bold, italic, underline, lists, quotes, links) that survives paste from
+Word and the web, Slovenian input, undo and keyboard use, and produces clean HTML for the draft. The browser's own
+`contenteditable` + `execCommand` is deprecated and differs between browsers.
+Decision: TipTap 3 (`@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/core`, MIT, exact versions ≥ 2
+weeks old) in `apps/web` only. Schema limited to mail formatting: paragraphs, hard breaks, bold, italic, underline,
+bullet and ordered lists, blockquote, links (http, https, mailto; `isAllowedUri` via `safeLink`, no click-through while
+editing). No headings, code, rules, images or tables; no paid TipTap extensions or cloud. The HTML it produces is
+only a proposal: the api sanitises it again before storing (ADR-025).
+Details: TipTap's `autofocus` and `focus()` command are not used: on Android they focus the DOM before dispatching a
+transaction built earlier, which fails ("Applying a mismatched transaction"); the editor focuses with a selection
+command followed by `view.focus()`.
+Consequences: About 100 kB more JavaScript, loaded with the mail shell. Quoted HTML mail loses what the schema does not
+know (tables, images, colours) when replying or forwarding; a richer quote (kept as HTML outside the editor) can follow
+with TASK-019. Native clients need their own editor producing the same subset.
+

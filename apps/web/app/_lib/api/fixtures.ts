@@ -1,5 +1,5 @@
 import { applyAction, inView, MOVES, type Location, type Page, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { Mailbox, MessageBody, MessageMeta, Me, ThreadDetail, ViewCount } from "./types";
+import type { Draft, DraftInput, Identity, Mailbox, MessageBody, MessageMeta, Me, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -133,7 +133,8 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
   const from = t.participants[0]!;
   const messages: MessageMeta[] = Array.from({ length: t.messageCount }, (_, k) => {
     const last = k === t.messageCount - 1;
-    const self = !last && k % 2 === 1;
+    const draft = last && t.draftCount > 0;
+    const self = draft || (!last && k % 2 === 1);
     const at = new Date(Date.parse(t.lastMessageAt) - (t.messageCount - 1 - k) * 86_400_000).toISOString();
     return {
       id: `10000000-0000-4000-8000-${t.id.slice(-8)}${String(k).padStart(4, "0")}`,
@@ -148,10 +149,10 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
       seen: !(t.unreadCount > 0 && k >= t.messageCount - t.unreadCount),
       flagged: last && t.flagged,
       answered: false,
-      draft: false,
-      draftId: null,
+      draft,
+      draftId: draft ? FIXTURE_DRAFT_ID : null,
       isSelf: self,
-      snippet: last ? t.snippet : self ? "Hvala, se slišimo." : "Pošiljam še nekaj podrobnosti.",
+      snippet: draft ? "Hvala za zapisnik. Dodala bi še …" : last ? t.snippet : self ? "Hvala, se slišimo." : "Pošiljam še nekaj podrobnosti.",
       bodyState: "fetched",
       hasRemoteImages: last && t.id.endsWith("1000"),
       attachments: last && t.hasAttachments
@@ -187,4 +188,79 @@ export function fixtureBody(meta: MessageMeta, images: "blocked" | "shown", orig
     remoteImages: 1,
     truncated: false,
   };
+}
+
+/** The draft behind the fixture thread with `draftCount: 1` (a reply in progress). */
+export const FIXTURE_DRAFT_ID = "40000000-0000-4000-8000-000000000001";
+
+export function fixtureIdentities(now: number): Identity[] {
+  return fixtureMailboxes(now).map((m, i) => ({
+    mailboxId: m.id,
+    address: m.address,
+    displayName: m.displayName,
+    isDefault: i === 0,
+    signatureHtml: i === 0 ? "<p>Eva Zgled<br>Zgled studio</p>" : null,
+  }));
+}
+
+/** In-memory drafts and uploads with the api's version rule (PUT with another version → conflict). */
+export class DraftStore {
+  readonly drafts = new Map<string, Draft>();
+  readonly uploads = new Map<string, Upload>();
+  private seq = 0;
+  constructor(private readonly now: () => number, mailboxId: string) {
+    const at = new Date(now() - 3_600_000).toISOString();
+    this.drafts.set(FIXTURE_DRAFT_ID, {
+      id: FIXTURE_DRAFT_ID, mailboxId, version: 3, replyToMessageId: null, forwardOfMessageId: null,
+      to: [{ name: "Eva Kos", address: "eva.kos@zgled-studio.si" }], cc: [], bcc: [],
+      subject: "Re: Zapisnik sestanka", html: "<p>Hvala za zapisnik. Dodala bi še …</p>", text: "Hvala za zapisnik. Dodala bi še …",
+      attachmentIds: [], attachments: [], createdAt: at, updatedAt: at,
+    });
+  }
+  private fill(base: Pick<Draft, "id" | "version" | "createdAt">, input: DraftInput): Draft {
+    const attachments = input.attachmentIds.map((id) => {
+      const u = this.uploads.get(id);
+      if (!u) throw new Error("unknown_upload");
+      return u;
+    });
+    return {
+      ...base,
+      mailboxId: input.mailboxId,
+      replyToMessageId: input.replyToMessageId ?? null,
+      forwardOfMessageId: input.forwardOfMessageId ?? null,
+      to: input.to.map((a) => ({ name: a.name ?? null, address: a.address })),
+      cc: input.cc.map((a) => ({ name: a.name ?? null, address: a.address })),
+      bcc: input.bcc.map((a) => ({ name: a.name ?? null, address: a.address })),
+      subject: input.subject, html: input.html, text: input.text,
+      attachmentIds: [...input.attachmentIds], attachments,
+      updatedAt: new Date(this.now()).toISOString(),
+    };
+  }
+  get(id: string): Draft | "not_found" {
+    return this.drafts.get(id) ?? "not_found";
+  }
+  create(input: DraftInput): Draft {
+    const id = `40000000-0000-4000-8000-${String(100 + ++this.seq).padStart(12, "0")}`;
+    const draft = this.fill({ id, version: 1, createdAt: new Date(this.now()).toISOString() }, input);
+    this.drafts.set(id, draft);
+    return draft;
+  }
+  update(id: string, input: DraftInput & { version: number }): Draft | "not_found" | "conflict" {
+    const current = this.drafts.get(id);
+    if (!current) return "not_found";
+    if (current.version !== input.version) return "conflict";
+    const { version, ...rest } = input;
+    const draft = this.fill({ id, version: version + 1, createdAt: current.createdAt }, rest);
+    this.drafts.set(id, draft);
+    return draft;
+  }
+  remove(id: string): boolean {
+    return this.drafts.delete(id);
+  }
+  upload(filename: string, mime: string, size: number): Upload {
+    const id = `50000000-0000-4000-8000-${String(++this.seq).padStart(12, "0")}`;
+    const upload = { id, filename, mime: mime || "application/octet-stream", size };
+    this.uploads.set(id, upload);
+    return upload;
+  }
 }

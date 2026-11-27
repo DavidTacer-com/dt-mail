@@ -1,0 +1,166 @@
+"use client";
+import { useEffect, useId, useRef, useState } from "react";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
+import { safeLink } from "../_lib/compose";
+import { useT } from "../_lib/i18n";
+import { Icon, type IconName } from "./Icon";
+
+/**
+ * The message body (TipTap, Owner-approved 2026-11-27). Mail formatting only: bold, italic, underline, lists, quote,
+ * links; no headings, code or rules. The api sanitises the HTML again before it is stored (ADR-025).
+ */
+const extensions = [
+  StarterKit.configure({
+    heading: false,
+    code: false,
+    codeBlock: false,
+    horizontalRule: false,
+    strike: false,
+    link: { openOnClick: false, autolink: true, defaultProtocol: "https", protocols: ["mailto"], isAllowedUri: (url) => safeLink(url) !== null },
+  }),
+];
+
+export interface EditorChange {
+  html: string;
+  text: string;
+}
+
+function ToolButton({ icon, label, active, onClick }: { icon: IconName; label: string; active?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      onMouseDown={(e) => e.preventDefault()} // keep the selection in the editor
+      onClick={onClick}
+      className={`grid size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${active ? "bg-selected text-ink" : ""}`}
+    >
+      <Icon name={icon} size={18} />
+    </button>
+  );
+}
+
+function LinkField({ editor, onDone }: { editor: Editor; onDone: () => void }) {
+  const { t } = useT();
+  const id = useId();
+  const [value, setValue] = useState<string>(() => (editor.getAttributes("link").href as string | undefined) ?? "");
+  const [invalid, setInvalid] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => input.current?.focus(), []);
+  const apply = () => {
+    if (!value.trim()) {
+      editor.chain().extendMarkRange("link").unsetLink().run();
+      editor.view.focus();
+      return onDone();
+    }
+    const href = safeLink(value);
+    if (!href) return setInvalid(true);
+    const chain = editor.chain().extendMarkRange("link");
+    if (editor.state.selection.empty && !editor.isActive("link")) chain.insertContent({ type: "text", text: value.trim(), marks: [{ type: "link", attrs: { href } }] }).run();
+    else chain.setLink({ href }).run();
+    editor.view.focus();
+    onDone();
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+      <label htmlFor={id} className="text-sm text-muted">
+        {t("compose.linkLabel")}
+      </label>
+      <input
+        ref={input}
+        id={id}
+        value={value}
+        aria-invalid={invalid}
+        aria-describedby={invalid ? `${id}-err` : undefined}
+        onChange={(e) => {
+          setValue(e.target.value);
+          setInvalid(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            apply();
+          } else if (e.key === "Escape") {
+            e.stopPropagation();
+            editor.view.focus();
+            onDone();
+          }
+        }}
+        placeholder="https://"
+        className="min-w-0 flex-1 rounded-control border border-field bg-surface px-2.5 py-1.5"
+      />
+      <button type="button" onClick={apply} className="rounded-control px-2.5 py-1.5 font-semibold underline underline-offset-4">
+        {t("compose.linkApply")}
+      </button>
+      {invalid && (
+        <p id={`${id}-err`} role="alert" className="basis-full text-sm text-danger">
+          {t("compose.linkInvalid")}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function RichEditor({ initialHtml, label, onChange, autofocus }: { initialHtml: string; label: string; onChange: (c: EditorChange) => void; autofocus: boolean }) {
+  const { t } = useT();
+  const [linking, setLinking] = useState(false);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const editor = useEditor({
+    extensions,
+    content: initialHtml,
+    immediatelyRender: false, // static prerender: the editor mounts in the browser only
+    shouldRerenderOnTransaction: true, // the toolbar shows the formatting at the cursor
+    editorProps: {
+      attributes: {
+        "aria-label": label,
+        "aria-multiline": "true",
+        role: "textbox",
+        class: "dt-editor min-h-40 px-4 py-3 font-read text-[16.5px] leading-[1.6] outline-none",
+      },
+    },
+    onUpdate: ({ editor: e }) => onChangeRef.current({ html: e.getHTML(), text: e.getText({ blockSeparator: "\n\n" }) }),
+  });
+  // Own focus instead of TipTap's `autofocus`/`focus()`: on Android those focus the DOM first (ProseMirror then applies
+  // its own selection transaction) and dispatch a transaction built before it ("Applying a mismatched transaction").
+  const focusAtStart = useRef(autofocus);
+  useEffect(() => {
+    if (!editor || !focusAtStart.current) return;
+    focusAtStart.current = false;
+    const frame = requestAnimationFrame(() => {
+      if (editor.isDestroyed) return;
+      editor.commands.setTextSelection(1);
+      editor.view.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editor]);
+  if (!editor) return <div className="min-h-40" />;
+  const state = {
+    bold: editor.isActive("bold"), italic: editor.isActive("italic"), underline: editor.isActive("underline"), bullets: editor.isActive("bulletList"),
+    numbers: editor.isActive("orderedList"), quote: editor.isActive("blockquote"), link: editor.isActive("link"),
+  };
+  // Commands first, then DOM focus (see above: no `focus()` command); the selection is kept while the editor is blurred.
+  const run = (fn: (c: ReturnType<Editor["chain"]>) => ReturnType<Editor["chain"]>) => {
+    fn(editor.chain()).run();
+    editor.view.focus();
+  };
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div role="toolbar" aria-label={t("compose.format")} className="flex flex-wrap items-center gap-0.5 border-b border-line px-2 py-1">
+        <ToolButton icon="bold" label={t("compose.bold")} active={state.bold} onClick={() => run((c) => c.toggleBold())} />
+        <ToolButton icon="italic" label={t("compose.italic")} active={state.italic} onClick={() => run((c) => c.toggleItalic())} />
+        <ToolButton icon="underline" label={t("compose.underline")} active={state.underline} onClick={() => run((c) => c.toggleUnderline())} />
+        <span aria-hidden className="mx-1 h-5 w-px bg-line" />
+        <ToolButton icon="bullets" label={t("compose.bullets")} active={state.bullets} onClick={() => run((c) => c.toggleBulletList())} />
+        <ToolButton icon="numbers" label={t("compose.numbers")} active={state.numbers} onClick={() => run((c) => c.toggleOrderedList())} />
+        <ToolButton icon="quote" label={t("compose.quote")} active={state.quote} onClick={() => run((c) => c.toggleBlockquote())} />
+        <ToolButton icon="link" label={t("compose.link")} active={state.link || linking} onClick={() => setLinking((v) => !v)} />
+        <ToolButton icon="unformat" label={t("compose.clear")} onClick={() => run((c) => c.unsetAllMarks().clearNodes())} />
+      </div>
+      {linking && <LinkField editor={editor} onDone={() => setLinking(false)} />}
+      <EditorContent editor={editor} className="min-h-0 flex-1 overflow-y-auto" />
+    </div>
+  );
+}

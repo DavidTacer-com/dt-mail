@@ -1,5 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { fixtureBody, fixtureMailboxes, fixtureMe, fixtureViews, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
+import { DraftStore, fixtureBody, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
+import type { DraftInput } from "../app/_lib/api/types";
 import type { ThreadAction } from "../app/_lib/api/threads";
 
 export interface MockOptions {
@@ -22,6 +23,10 @@ export interface MockOptions {
   failNextPages?: boolean;
   /** Replace the body of every HTML message (security tests: what if the sanitiser let this through?). */
   htmlOverride?: string;
+  /** Draft saves (POST/PUT) answer this status (e.g. 500, 400) while true; flip `state.draftsFail` to recover. */
+  draftsFail?: number;
+  /** Uploads answer 500. */
+  uploadsFail?: boolean;
 }
 
 export interface MockState {
@@ -39,6 +44,12 @@ export interface MockState {
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
   actions: { threadIds: string[]; action: ThreadAction; csrf: string | null }[];
+  drafts: DraftStore;
+  /** Every draft write: method, id (PUT/DELETE), body, CSRF header. */
+  draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null }[];
+  /** Multipart uploads: filename, size, CSRF header. */
+  uploads: { filename: string; size: number; csrf: string | null }[];
+  draftsFail: number | null;
 }
 
 const error = (route: Route, status: number, code: string) =>
@@ -49,6 +60,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], actions: [], imageLoads: [],
+    drafts: new DraftStore(Date.now, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null,
   };
   const password = options.password ?? "pravilno-geslo";
   await page.route("**/api/v1/**", async (route) => {
@@ -131,6 +143,38 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       } catch {
         return error(route, 404, "not_found");
       }
+    }
+    if (path === "/api/v1/identities") return route.fulfill({ json: { items: fixtureIdentities(Date.now()) } });
+    const draftMatch = path.match(/^\/api\/v1\/drafts(?:\/([0-9a-f-]{36}))?$/);
+    if (draftMatch) {
+      const id = draftMatch[1] ?? null;
+      const method = req.method();
+      if (method === "GET" && id) {
+        const d = state.drafts.get(id);
+        return d === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: d });
+      }
+      const body = method === "DELETE" ? null : (req.postDataJSON() as DraftInput & { version?: number });
+      state.draftWrites.push({ method, id, body, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (method === "DELETE" && id) return state.drafts.remove(id) ? route.fulfill({ status: 204 }) : error(route, 404, "not_found");
+      if (state.draftsFail) return error(route, state.draftsFail, state.draftsFail === 400 ? "validation_failed" : "internal");
+      if (method === "POST" && !id) return route.fulfill({ status: 201, json: state.drafts.create(body!) });
+      if (method === "PUT" && id) {
+        const r = state.drafts.update(id, body as DraftInput & { version: number });
+        if (r === "not_found") return error(route, 404, "not_found");
+        if (r === "conflict") return error(route, 409, "conflict");
+        return route.fulfill({ json: r });
+      }
+    }
+    if (path === "/api/v1/uploads" && req.method() === "POST") {
+      const raw = req.postDataBuffer() ?? Buffer.alloc(0);
+      const name = /filename="([^"]*)"/.exec(raw.toString("latin1"))?.[1] ?? "file";
+      const filename = Buffer.from(name, "latin1").toString("utf8");
+      const start = raw.indexOf("\r\n\r\n") + 4;
+      const end = raw.lastIndexOf("\r\n--");
+      const size = Math.max(0, end - start);
+      state.uploads.push({ filename, size, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (options.uploadsFail) return error(route, 500, "internal");
+      return route.fulfill({ status: 201, json: state.drafts.upload(filename, "application/pdf", size) });
     }
     return error(route, 404, "not_found");
   });

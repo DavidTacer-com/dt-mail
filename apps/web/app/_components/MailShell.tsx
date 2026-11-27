@@ -7,9 +7,11 @@ import type { View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { useRequireSession } from "../_lib/auth";
+import { useCompose } from "../_lib/compose-store";
 import { useUi } from "../_lib/ui-store";
 import { DtMark } from "./BrandMark";
 import { Icon } from "./Icon";
+import { ComposeDock } from "./Composer";
 import { Sidebar } from "./Sidebar";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
@@ -123,6 +125,7 @@ function ReadingPane({ view, openId, onClose }: { view: View; openId: string | u
 export function MailShell({ view }: { view: View }) {
   const { t } = useT();
   const { drawerOpen, setDrawerOpen } = useUi();
+  const openCompose = useCompose((s) => s.open);
   const params = useSearchParams();
   const mailboxId = params.get("mailbox") ?? undefined;
   const openId = params.get("thread") ?? undefined;
@@ -155,10 +158,12 @@ export function MailShell({ view }: { view: View }) {
         </main>
       </div>
       <Drawer view={view} mailboxId={mailboxId} />
+      <ComposeDock />
       <Toaster />
       <button
         type="button"
         inert={drawerOpen}
+        onClick={() => openCompose({})}
         className="fixed right-4 bottom-5 z-10 flex items-center gap-2.5 rounded-control bg-ink px-5 py-4 font-bold text-inverse shadow-lg md:hidden"
       >
         <Icon name="compose" />
