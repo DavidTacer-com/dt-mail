@@ -11,17 +11,18 @@ folders change.
 
 ## Scope
 
-### 1. Migration `0009_threads` (`packages/db`)
+### 1. Migration `0010_threads` (`packages/db`)
 - `threads`: `id`, `tenant_id`, `mailbox_id`, `subject_norm`, `first_message_at`, `last_message_at`, `message_count`,
   `unread_count`, `has_attachments`, `flagged`, `participants` (jsonb), `snippet`, timestamps; list and subject indexes.
 - `thread_refs` (`mailbox_id`, `ref_id`) → `thread_id`: every Message-ID a thread has seen.
 - `messages.thread_id` FK → threads (set null); indexes on `thread_id` and unthreaded messages.
-- No FK on `threads.mailbox_id` yet (stream A adds it with `mailboxes`, like `folders` and `messages`).
+- FK `threads (tenant_id, mailbox_id)` → `mailboxes` (cascade); `subject_norm` ≤ 500 UTF-8 bytes.
 
 ### 2. Worker (`apps/worker/src/threads`)
 - `normalizeSubject`: reply/forward prefixes of common languages incl. Slovenian `Odg:`, counters (`Re[2]:`), list tags.
-- `threadMessages(db, mailbox, { touched })`: ids → `thread_refs` (merge when several threads match); else subject +
-  30-day window + shared address; else new thread; records ids; recomputes aggregates of touched threads; deletes
+- `threadMessages(db, mailbox, { touched, selfAddresses })`: ids → `thread_refs` (merge when several threads match);
+  else, for reply-prefixed subjects only, subject + 30-day window + shared address other than the owner's (review
+  round 1); else new thread; records ids; recomputes aggregates of touched threads; deletes
   empty threads; 500 messages per transaction; per-mailbox thread lock.
 - `refreshThreads`, `threadsOf`, `lockThreads` for the other writers.
 - Wiring: envelope sync threads after every batch; body storage refreshes the thread snippet; `detachFolders`

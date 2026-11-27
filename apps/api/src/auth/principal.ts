@@ -1,10 +1,12 @@
 import { createParamDecorator, type ExecutionContext, SetMetadata } from "@nestjs/common";
 import type { HttpRequest } from "../common/http.js";
 
-/** The authenticated caller. TASK-007 resolves it from a session cookie or an access token. */
+/** The authenticated caller, resolved from a session cookie (TASK-007) or later an access token (TASK-007-2). */
 export interface Principal {
   tenantId: string;
   userId: string;
+  /** The session the request used (sign-out revokes it). */
+  sessionId?: string;
 }
 
 /** Resolves the principal of a request, or null when it carries no valid credentials. */
@@ -13,7 +15,7 @@ export type PrincipalSource = (req: HttpRequest) => Promise<Principal | null>;
 /** Injection token of the principal source. Tests replace it with a fixture source. */
 export const PRINCIPAL_SOURCE = Symbol("PRINCIPAL_SOURCE");
 
-/** Until TASK-007 nothing can authenticate: every protected request is answered 401. */
+/** Authenticates nobody (tests that need every protected request to be 401). */
 export const noPrincipal: PrincipalSource = () => Promise.resolve(null);
 
 const KEY = Symbol("principal");

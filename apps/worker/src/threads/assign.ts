@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Database, type Kysely, type MailAddress } from "@dt-mail/db";
 import type { MailboxRef } from "../folders/store.js";
-import { normalizeSubject } from "./subject.js";
+import { isReplySubject, normalizeSubject } from "./subject.js";
 
 /** Subject fallback window around a thread's last message (architecture §4.5). */
 export const SUBJECT_WINDOW_DAYS = 30;
@@ -37,8 +37,10 @@ interface Unthreaded {
  * Gives every message of the mailbox without a thread its thread (architecture §4.5, RFC 5256-style):
  * 1. any of its Message-ID, In-Reply-To or References already known to a thread (`thread_refs`) → that thread; if they
  *    point at several threads, those are merged into the oldest (a reply that arrived before its parent, then the link);
- * 2. otherwise the same normalised subject, a thread whose messages lie within 30 days, and a shared address (a sender
- *    of the thread among the message's From/To/Cc) → that thread;
+ * 2. otherwise, only for a subject with a reply/forward prefix (`Re:`, `Fwd:`, …: a reply whose client dropped the
+ *    headers), the same normalised subject, a thread whose messages lie within 30 days of it, and a shared address
+ *    other than the mailbox owner's (a sender of the thread among the message's From/To/Cc) → that thread. Plain
+ *    repeated subjects (newsletters, alerts, "Invoice") never join by subject alone;
  * 3. otherwise a new thread.
  * All its ids are recorded for later arrivals. Threads never span mailboxes. Then the aggregates of every touched
  * thread (and of the threads of `touched` messages, e.g. after flag changes) are recomputed.
@@ -48,8 +50,13 @@ interface Unthreaded {
 export async function threadMessages(
   db: Kysely<Database>,
   mailbox: MailboxRef,
-  options: { touched?: readonly string[] } = {},
+  options: {
+    touched?: readonly string[];
+    /** The mailbox owner's address(es), left out of the subject fallback's address match. */
+    selfAddresses?: readonly string[];
+  } = {},
 ): Promise<ThreadingResult> {
+  const self = new Set((options.selfAddresses ?? []).map((a) => a.toLowerCase()));
   const result: ThreadingResult = { threaded: 0, merged: 0 };
   let touched = [...(options.touched ?? [])];
   for (;;) {
@@ -65,12 +72,12 @@ export async function threadMessages(
         .orderBy("id")
         .limit(CHUNK)
         .execute();
-      const changed = new Set<string>(batch.length ? await threadChunk(trx, mailbox, batch, result) : []);
+      const changed = new Set<string>(batch.length ? await threadChunk(trx, mailbox, batch, result, self) : []);
       if (touched.length) {
-        for (const id of await threadsOf(trx, touched)) changed.add(id);
+        for (const id of await threadsOf(trx, mailbox, touched)) changed.add(id);
         touched = [];
       }
-      await refreshThreads(trx, [...changed]);
+      await refreshThreads(trx, mailbox, [...changed]);
       return batch.length < CHUNK;
     });
     if (done) return result;
@@ -81,6 +88,8 @@ interface ThreadState {
   /** Order of creation: existing threads by created_at, new ones after them. */
   order: number;
   isNew: boolean;
+  /** subject_norm was '' in the database (filled once the thread gets a subject). */
+  emptyInDb: boolean;
   subject: string;
   first: number;
   last: number;
@@ -90,11 +99,17 @@ interface ThreadState {
 const idsOf = (m: Unthreaded) => [...new Set([m.message_id_hdr, m.in_reply_to, ...m.references].filter((x): x is string => Boolean(x)))];
 
 /** Resolves and writes one chunk; returns the ids of the threads it touched. */
-async function threadChunk(trx: Kysely<Database>, mailbox: MailboxRef, batch: Unthreaded[], result: ThreadingResult): Promise<string[]> {
+async function threadChunk(
+  trx: Kysely<Database>,
+  mailbox: MailboxRef,
+  batch: Unthreaded[],
+  result: ThreadingResult,
+  self: ReadonlySet<string>,
+): Promise<string[]> {
   const day = 86_400_000;
   const window = SUBJECT_WINDOW_DAYS * day;
   const allIds = [...new Set(batch.flatMap(idsOf))];
-  const subjects = [...new Set(batch.map((m) => normalizeSubject(m.subject)).filter(Boolean))];
+  const subjects = [...new Set(batch.filter((m) => isReplySubject(m.subject)).map((m) => normalizeSubject(m.subject)).filter(Boolean))];
   const times = batch.map((m) => m.received_at.getTime());
   const minT = Math.min(...times) - window;
   const maxT = Math.max(...times) + window;
@@ -106,6 +121,7 @@ async function threadChunk(trx: Kysely<Database>, mailbox: MailboxRef, batch: Un
       .selectFrom("thread_refs")
       .select(["ref_id", "thread_id"])
       .where("mailbox_id", "=", mailbox.mailboxId)
+      .where("tenant_id", "=", mailbox.tenantId)
       .where("ref_id", "in", allIds.slice(i, i + 5000))
       .execute();
     for (const r of rows) refMap.set(r.ref_id, r.thread_id);
@@ -116,6 +132,7 @@ async function threadChunk(trx: Kysely<Database>, mailbox: MailboxRef, batch: Un
     ? await trx
         .selectFrom("threads")
         .select("id")
+        .where("tenant_id", "=", mailbox.tenantId)
         .where("mailbox_id", "=", mailbox.mailboxId)
         .where("subject_norm", "in", subjects)
         .where("last_message_at", ">=", new Date(minT))
@@ -127,7 +144,9 @@ async function threadChunk(trx: Kysely<Database>, mailbox: MailboxRef, batch: Un
     const rows = await trx
       .selectFrom("threads")
       .select(["id", "subject_norm", "first_message_at", "last_message_at", "created_at"])
-      .where("id", "in", [...known])
+      .where("tenant_id", "=", mailbox.tenantId)
+      .where("mailbox_id", "=", mailbox.mailboxId)
+      .where(sql<boolean>`id = any(${[...known]}::uuid[])`)
       .orderBy("created_at")
       .orderBy("id")
       .execute();
@@ -135,6 +154,7 @@ async function threadChunk(trx: Kysely<Database>, mailbox: MailboxRef, batch: Un
       state.set(r.id, {
         order: i,
         isNew: false,
+        emptyInDb: r.subject_norm === "",
         subject: r.subject_norm,
         first: r.first_message_at?.getTime() ?? Infinity,
         last: r.last_message_at?.getTime() ?? -Infinity,
@@ -144,7 +164,7 @@ async function threadChunk(trx: Kysely<Database>, mailbox: MailboxRef, batch: Un
     const senders = await sql<{ thread_id: string; address: string }>`
       select distinct m.thread_id, lower(e.addr->>'address') as address
       from messages m, jsonb_array_elements(m.from_addrs) as e(addr)
-      where m.thread_id = any(${[...known]}::uuid[])`.execute(trx);
+      where m.mailbox_id = ${mailbox.mailboxId} and m.thread_id = any(${[...known]}::uuid[])`.execute(trx);
     for (const r of senders.rows) state.get(r.thread_id)?.senders.add(r.address);
   }
 
@@ -162,12 +182,12 @@ async function threadChunk(trx: Kysely<Database>, mailbox: MailboxRef, batch: Un
     const subject = normalizeSubject(m.subject);
     const at = m.received_at.getTime();
     let found = [...new Set(ids.map((r) => refMap.get(r)).filter((x): x is string => Boolean(x)).map(resolve))];
-    if (!found.length && subject) {
-      const addresses = new Set([...m.from_addrs, ...m.to_addrs, ...m.cc_addrs].map((a) => a.address));
+    if (!found.length && subject && isReplySubject(m.subject)) {
+      const addresses = new Set([...m.from_addrs, ...m.to_addrs, ...m.cc_addrs].map((a) => a.address).filter((a) => !self.has(a)));
       let best: string | null = null;
       for (const [id, s] of state) {
         if (alias.has(id) || s.subject !== subject || s.last < at - window || s.first > at + window) continue;
-        if (![...s.senders].some((a) => addresses.has(a))) continue;
+        if (![...s.senders].some((a) => !self.has(a) && addresses.has(a))) continue;
         if (!best || s.last > state.get(best)!.last) best = id;
       }
       if (best) found = [best];
@@ -175,7 +195,7 @@ async function threadChunk(trx: Kysely<Database>, mailbox: MailboxRef, batch: Un
     let target: string;
     if (!found.length) {
       target = randomUUID();
-      state.set(target, { order: order++, isNew: true, subject, first: at, last: at, senders: new Set() });
+      state.set(target, { order: order++, isNew: true, emptyInDb: false, subject, first: at, last: at, senders: new Set() });
     } else {
       found.sort((a, b) => state.get(a)!.order - state.get(b)!.order);
       target = found[0]!;
@@ -225,15 +245,19 @@ async function threadChunk(trx: Kysely<Database>, mailbox: MailboxRef, batch: Un
     await trx.updateTable("thread_refs").set({ thread_id: into }).where("thread_id", "=", other).execute();
   }
   if (mergedExisting.length) await trx.deleteFrom("threads").where("id", "in", mergedExisting).execute();
-  const fillSubject = live.filter(([, s]) => !s.isNew && s.subject).map(([id, s]) => ({ id, s: s.subject }));
-  for (const f of fillSubject) {
-    await trx.updateTable("threads").set({ subject_norm: f.s }).where("id", "=", f.id).where("subject_norm", "=", "").execute();
+  // Only threads stored without a subject that got one now (one statement, not one per loaded thread).
+  const fill = live.filter(([, s]) => s.emptyInDb && s.subject);
+  if (fill.length) {
+    await sql`
+      update threads t set subject_norm = v.s
+      from (select unnest(${fill.map(([id]) => id)}::uuid[]) as id, unnest(${fill.map(([, s]) => s.subject)}::text[]) as s) v
+      where t.id = v.id and t.mailbox_id = ${mailbox.mailboxId} and t.subject_norm = ''`.execute(trx);
   }
   const pairs = [...assignment].map(([message, thread]) => [message, resolve(thread)] as const);
   await sql`
     update messages m set thread_id = v.thread_id::uuid
     from (select unnest(${pairs.map((p) => p[0])}::uuid[]) as id, unnest(${pairs.map((p) => p[1])}::uuid[]) as thread_id) v
-    where m.id = v.id`.execute(trx);
+    where m.id = v.id and m.mailbox_id = ${mailbox.mailboxId}`.execute(trx);
   const chunkIds = new Set(allIds);
   const refs = [...refMap].filter(([ref]) => chunkIds.has(ref)).map(([ref, thread]) => [ref, resolve(thread)] as const);
   for (let i = 0; i < refs.length; i += 5000) {
@@ -251,7 +275,7 @@ async function threadChunk(trx: Kysely<Database>, mailbox: MailboxRef, batch: Un
  * Recomputes the list columns of the given threads from their messages and deletes threads left without messages.
  * Call with the thread lock held (`lockThreads`).
  */
-export async function refreshThreads(trx: Kysely<Database>, threadIds: readonly string[]): Promise<void> {
+export async function refreshThreads(trx: Kysely<Database>, mailbox: MailboxRef, threadIds: readonly string[]): Promise<void> {
   if (!threadIds.length) return;
   const ids = [...new Set(threadIds)];
   await sql`
@@ -279,14 +303,25 @@ export async function refreshThreads(trx: Kysely<Database>, threadIds: readonly 
              min(received_at) as f, max(received_at) as l, bool_or(has_attachments) as att, bool_or(flagged) as fl
       from messages where thread_id = any(${ids}::uuid[]) group by thread_id
     ) agg
-    where t.id = agg.thread_id`.execute(trx);
-  await sql`delete from threads t where t.id = any(${ids}::uuid[])
+    where t.id = agg.thread_id and t.mailbox_id = ${mailbox.mailboxId}`.execute(trx);
+  await sql`delete from threads t where t.id = any(${ids}::uuid[]) and t.mailbox_id = ${mailbox.mailboxId}
     and not exists (select 1 from messages m where m.thread_id = t.id)`.execute(trx);
 }
 
-/** Threads of the given messages (for callers that change messages and then refresh). */
-export async function threadsOf(trx: Kysely<Database>, messageIds: readonly string[]): Promise<string[]> {
+/** Threads of the given messages (for callers that change messages and then refresh). One array parameter. */
+export async function threadsOf(trx: Kysely<Database>, mailbox: MailboxRef, messageIds: readonly string[]): Promise<string[]> {
   if (!messageIds.length) return [];
-  const rows = await trx.selectFrom("messages").select("thread_id").distinct().where("id", "in", [...messageIds]).where("thread_id", "is not", null).execute();
-  return rows.map((r) => r.thread_id!);
+  const rows = await sql<{ thread_id: string }>`
+    select distinct thread_id from messages
+    where mailbox_id = ${mailbox.mailboxId} and id = any(${[...messageIds]}::uuid[]) and thread_id is not null`.execute(trx);
+  return rows.rows.map((r) => r.thread_id);
+}
+
+/** Threads with a message in one of the given folders (before those folders' locations are removed). */
+export async function threadsOfFolders(trx: Kysely<Database>, mailbox: MailboxRef, folderIds: readonly string[]): Promise<string[]> {
+  if (!folderIds.length) return [];
+  const rows = await sql<{ thread_id: string }>`
+    select distinct m.thread_id from message_locations l join messages m on m.id = l.message_id
+    where m.mailbox_id = ${mailbox.mailboxId} and l.folder_id = any(${[...folderIds]}::uuid[]) and m.thread_id is not null`.execute(trx);
+  return rows.rows.map((r) => r.thread_id);
 }

@@ -58,7 +58,7 @@ export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messa
         )
         .execute();
     }
-    await refreshThreads(trx, await threadsOf(trx, [messageId]));
+    await refreshThreads(trx, mailbox, await threadsOf(trx, mailbox, [messageId]));
     return true;
   });
 }

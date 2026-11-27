@@ -1,19 +1,19 @@
-import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTestDatabase, pgCode, type TestDatabase } from "./db.test-util.js";
+import { createTestDatabase, createTestMailbox, pgCode, type TestDatabase } from "./db.test-util.js";
 import { migrateToLatest } from "./migrate.js";
 import { DEFAULT_TENANT_ID } from "./schema.js";
 
 let t: TestDatabase;
+let mailbox_id: string;
 beforeAll(async () => {
   t = await createTestDatabase();
   await migrateToLatest(t.db);
+  mailbox_id = await createTestMailbox(t.db);
 });
 afterAll(async () => {
   await t.drop();
 });
 
-const mailbox_id = randomUUID();
 const newThread = (over: Record<string, unknown> = {}) =>
   t.db.insertInto("threads").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id, ...over }).returning("id").executeTakeFirstOrThrow();
 
@@ -35,7 +35,8 @@ describe("threads", () => {
   });
   it("a message cannot point at a thread of another tenant; one ref per mailbox", async () => {
     const other = (await t.db.insertInto("tenants").values({ name: "O", slug: "o-thr" }).returning("id").executeTakeFirstOrThrow()).id;
-    const { id } = await newThread({ tenant_id: other });
+    const otherMailbox = await createTestMailbox(t.db, { tenantId: other });
+    const { id } = await newThread({ tenant_id: other, mailbox_id: otherMailbox });
     expect(
       await pgCode(t.db.insertInto("messages").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id, identity_key: "m:y@h", received_at: new Date(), size: 1, thread_id: id }).execute()),
     ).toBe("23503");

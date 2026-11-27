@@ -1,7 +1,7 @@
 # Database — `packages/db` (TASK-004, ADR-020)
 
 Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46002728437: `dt-db: up 0001_baseline: Success`).
-`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005), `0007_mail_servers`: Built (TASK-006); not yet released.
+`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005), `0007_mail_servers`: Built (TASK-006), `0009_accounts`: Built (TASK-007); not yet released.
 
 ## Package layout (`@dt-mail/db`)
 | File | What |
@@ -90,6 +90,19 @@ Seed (Owner, 2026-11-27): `mail.datavallis.com` for the default tenant, id `0000
 (`DATAVALLIS_SERVER_ID`), IMAP `mail.datavallis.com:993` implicit TLS, SMTP `mail.datavallis.com:465` implicit TLS, one
 match `mx:mail.datavallis.com`, no domain list. Profiles hold no secret.
 
+## Tables of `0009_accounts` (TASK-007)
+| Table | Columns | Rules |
+|---|---|---|
+| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at` | unique (`tenant_id`, `lower(address)`); status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
+| `devices` | `id`, `tenant_id`, `user_id`, `name`, `platform`, `created_at`, `last_seen_at`, `revoked_at` | platform `web`/`ios`/`android`/`macos`/`windows`/`linux`/`other`; FK to users, cascade |
+| `auth_attempts` | `id`, `tenant_id`, `scope` (`address`/`ip`), `key_hash`, `at` | failed sign-ins; `key_hash` = SHA-256, never the address or IP |
+
+Also: `sessions` gets `device_id` (FK to devices, cascade) and `max_expires_at`; foreign keys
+`users (tenant_id, primary_mailbox_id)` → mailboxes (set null), `folders` and `messages (tenant_id, mailbox_id)` →
+mailboxes (cascade). Test helper `createTestMailbox(db, { id?, tenantId?, address? })` in `@dt-mail/db/test-util`
+creates a mailbox with its user, a placeholder credential and (outside the default tenant) a profile, for tests of
+mailbox-scoped tables.
+
 Helpers: `recordChange(db, change)` appends a change and returns its `seq` (a string: pg returns bigint as text). Call
 it inside the transaction of the data change; given a plain `Kysely` it opens one. It first takes
 `pg_advisory_xact_lock(0x0dc4, hashtext(user_id))`, so one user's changes commit in `seq` order and a sync client
@@ -120,14 +133,12 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 | `message_bodies` | `message_id` (PK), `tenant_id`, `text_body`, `html_body` (sanitised, ADR-025), `remote_images`, `truncated`, `fetched_at` | FK (`tenant_id`, `message_id`) → messages, cascade |
 | `attachments` | `id`, `tenant_id`, `message_id`, `part_id`, `filename`, `mime`, `size` (encoded, bigint), `content_id`, `inline`, `storage_key` | unique (`message_id`, `part_id`); `part_id` like `2` or `1.2`; `storage_key` null = fetch from IMAP on demand; FK cascade |
 
-## Tables (`0009_threads`, TASK-011)
+## Tables (`0010_threads`, TASK-011)
 | Table | Columns | Rules |
 |---|---|---|
-| `threads` | `id`, `tenant_id`, `mailbox_id`, `subject_norm`, `first_message_at`, `last_message_at`, `message_count`, `unread_count`, `has_attachments`, `flagged`, `participants` (jsonb, senders latest first ≤ 10), `snippet`, `created_at`, `updated_at` | `unread_count` ≤ `message_count`; index (`mailbox_id`, `last_message_at` desc) for the list; partial index on (`mailbox_id`, `subject_norm`, `last_message_at`) for the subject fallback; unique (`tenant_id`, `id`) |
+| `threads` | `id`, `tenant_id`, `mailbox_id`, `subject_norm`, `first_message_at`, `last_message_at`, `message_count`, `unread_count`, `has_attachments`, `flagged`, `participants` (jsonb, senders latest first ≤ 10), `snippet`, `created_at`, `updated_at` | `subject_norm` ≤ 500 bytes; FK (`tenant_id`, `mailbox_id`) → mailboxes, cascade; `unread_count` ≤ `message_count`; index (`mailbox_id`, `last_message_at` desc) for the list; partial index on (`mailbox_id`, `subject_norm`, `last_message_at`) for the subject fallback; unique (`tenant_id`, `id`) |
 | `thread_refs` | `mailbox_id`, `ref_id`, `tenant_id`, `thread_id` | PK (`mailbox_id`, `ref_id`): every Message-ID a thread has seen; FK to threads, cascade |
 | `messages` (added) | FK `messages_thread_fk` (`tenant_id`, `thread_id`) → threads, on delete set null (`thread_id`) | indexes on `thread_id` and on unthreaded messages per mailbox |
-
-`threads.mailbox_id` gets its FK to `mailboxes` together with `folders` and `messages` (stream A).
 
 These tables hold mail data (subjects, addresses): they are the cache of ADR-002. Nothing from them goes into logs.
 `messages.mailbox_id` gets its FK to `mailboxes` together with `folders.mailbox_id`.

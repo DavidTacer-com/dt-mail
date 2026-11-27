@@ -113,6 +113,14 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   `Idempotency-Key` with 120 s lease, `changes` + `GET /api/v1/sync`, default-deny `AuthGuard` with `@Public()`;
   migrations 0002, 0003; `idempotency_keys.response_body` is `json`, not `jsonb`, to keep key order on replay).
   Every write to `changes` goes through `recordChange` (per-user advisory lock).
+- 2026-11-27 (streams): merged to dev — #31 TASK-008 folders (0004), #33 TASK-005 vault `@dt-mail/vault` (0005, ADR-024),
+  #34 TASK-009 envelopes (0006), #35 TASK-006 server profiles `@dt-mail/mail-servers` (0007), #36 TASK-010 bodies
+  (0008, ADR-025: new dependency `sanitize-html`, Owner-approved; bodies stay in Postgres for the beta, object storage
+  decided with attachment caching), #37 TASK-007-1 web sign-in (0009: mailboxes, devices, auth_attempts; FKs
+  folders/messages → mailboxes; mailbox-scoped test rows via `createTestMailbox`). Next free: migration 0010, ADR-026.
+- Endpoint ownership adjusted (coordinator, within ADR-023): stream B builds the thread/message read and action
+  endpoints over its tables (TASK-031); stream A builds account endpoints, image proxy and attachment content
+  (TASK-030). Web endpoint shapes: stream C's request, routed 2026-11-27.
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
@@ -121,6 +129,11 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
 4. Done 2026-11-27: new deploy hook installed (B.4.2, checksums equal, Compose v5.1.4); release PR #23 merged.
 5. Done 2026-11-27: server install (B.4.1–B.4.7), GitHub environment `prod`, branch `main`, first deploy.
+
+6. Before or right after the release that contains TASK-007-1: run the vault key block in `docs/technical/vault.md`
+   §Production on the server (key generated there, never printed), then the separate off-server copy step (password
+   manager). Until then prod sign-in answers 503. The agent puts this into the release PR.
+7. Stream C waits for the design confirmation (direction "A · Papir") in its own session.
 
 ## Parked ideas
 Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAuth mailboxes,

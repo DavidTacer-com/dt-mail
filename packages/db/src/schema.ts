@@ -25,7 +25,7 @@ export interface TenantsTable {
 export interface UsersTable {
   id: Generated<string>;
   tenant_id: string;
-  /** FK to `mailboxes` arrives in TASK-007. */
+  /** The mailbox used for sign-in (ADR-012); FK (tenant_id, primary_mailbox_id) → mailboxes, set null on delete. */
   primary_mailbox_id: string | null;
   locale: Generated<Locale>;
   status: Generated<UserStatus>;
@@ -44,6 +44,10 @@ export interface SessionsTable {
   last_seen_at: Timestamp;
   expires_at: ColumnType<Date, Date | string, Date | string>;
   revoked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Device the session belongs to (TASK-007); null only for rows from before it. */
+  device_id: string | null;
+  /** Absolute end of a sliding session; `expires_at` moves on use but never past this. */
+  max_expires_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface AuditLogTable {
@@ -300,6 +304,44 @@ export interface MailServerMatchesTable {
   mail_server_id: string;
 }
 
+export type MailboxStatus = "active" | "auth_failed";
+export type DevicePlatform = "web" | "ios" | "android" | "macos" | "windows" | "linux" | "other";
+
+export interface MailboxesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  /** Canonical address; personal data, never logged. */
+  address: string;
+  mail_server_id: string;
+  username: string;
+  credential_id: string;
+  display_name: string | null;
+  status: Generated<MailboxStatus>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+export interface DevicesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  name: string;
+  platform: DevicePlatform;
+  created_at: CreatedAt;
+  last_seen_at: Timestamp;
+  revoked_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+}
+
+export interface AuthAttemptsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  scope: "address" | "ip";
+  /** SHA-256 of the normalized address or the client IP (never stored themselves). */
+  key_hash: Buffer;
+  at: CreatedAt;
+}
+
 export interface Database {
   tenants: TenantsTable;
   users: UsersTable;
@@ -317,6 +359,9 @@ export interface Database {
   thread_refs: ThreadRefsTable;
   mail_servers: MailServersTable;
   mail_server_matches: MailServerMatchesTable;
+  mailboxes: MailboxesTable;
+  devices: DevicesTable;
+  auth_attempts: AuthAttemptsTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -357,6 +402,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "last_seen_at",
     "expires_at",
     "revoked_at",
+    "device_id",
+    "max_expires_at",
   ],
   audit_log: ["id", "tenant_id", "user_id", "action", "target", "at"],
   idempotency_keys: [
@@ -485,6 +532,21 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
   ],
   mail_server_matches: ["tenant_id", "kind", "value", "mail_server_id"],
+  mailboxes: [
+    "id",
+    "tenant_id",
+    "user_id",
+    "address",
+    "mail_server_id",
+    "username",
+    "credential_id",
+    "display_name",
+    "status",
+    "created_at",
+    "updated_at",
+  ],
+  devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
+  auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],
 };
 
 /** Fixed id of the `mail.datavallis.com` profile inserted by `0007_mail_servers`. */

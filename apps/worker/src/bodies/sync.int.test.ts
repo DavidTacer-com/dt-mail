@@ -1,5 +1,5 @@
 import { migrateToLatest } from "@dt-mail/db";
-import { createTestDatabase, type TestDatabase } from "@dt-mail/db/test-util";
+import { createTestDatabase, createTestMailbox, type TestDatabase } from "@dt-mail/db/test-util";
 import { buildFixtureMailbox, connectImap, FIXTURE_USERS } from "@dt-mail/test-mail";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { syncEnvelopes } from "../envelopes/sync.js";
@@ -50,6 +50,7 @@ describe("body sync against Dovecot", () => {
       await c.logout();
     }
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     const logs: Record<string, unknown>[] = [];
     await syncFolders(deps(account), account.mailboxId);
     await syncEnvelopes(deps(account), account.mailboxId);
@@ -98,6 +99,7 @@ describe("body sync against Dovecot", () => {
       await c.logout();
     }
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     await syncFolders(deps(account), account.mailboxId);
     await syncEnvelopes(deps(account), account.mailboxId);
     expect(await syncBodies(deps(account), account.mailboxId)).toMatchObject({ fetched: 8, failed: 0 });
@@ -123,6 +125,7 @@ describe("body sync against Dovecot", () => {
       await c.logout();
     }
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     await syncFolders(deps(account), account.mailboxId);
     await syncEnvelopes(deps(account), account.mailboxId);
     // Delete one message on the server after the envelope sync (another client).
@@ -163,6 +166,7 @@ describe("body sync against Dovecot", () => {
       await c.logout();
     }
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     await syncFolders(deps(account), account.mailboxId);
     await syncEnvelopes(deps(account), account.mailboxId);
     const uidOf = async (subject: string) =>

@@ -1,5 +1,5 @@
 import { migrateToLatest, sql } from "@dt-mail/db";
-import { createTestDatabase, type TestDatabase } from "@dt-mail/db/test-util";
+import { createTestDatabase, createTestMailbox, type TestDatabase } from "@dt-mail/db/test-util";
 import { buildFixtureMailbox, bulkImportInbox, connectImap, FIXTURE_USERS } from "@dt-mail/test-mail";
 import type { ImapFlow } from "imapflow";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -59,6 +59,7 @@ describe("initial envelope sync against Dovecot", () => {
     const user = freshUser("e009a");
     await seedFixtures(user);
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     const logs: Record<string, unknown>[] = [];
     const result = await syncAll(account, {}, logs);
     expect(result).toMatchObject({ messages: 8, locations: 8, resets: 0 });
@@ -106,6 +107,7 @@ describe("initial envelope sync against Dovecot", () => {
       await c.append("INBOX", "From: a@dt-mail.test\r\nSubject: No id\r\nDate: Mon, 2 Nov 2026 10:00:00 +0000\r\n\r\nx\r\n", ["\\Seen"]);
     });
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     expect(await syncAll(account)).toMatchObject({ messages: 2, locations: 3 });
     const msgs = await t.db.selectFrom("messages").select(["identity_key", "seen", "flagged"]).where("mailbox_id", "=", account.mailboxId).orderBy("identity_key").execute();
     expect(msgs).toEqual([
@@ -128,6 +130,7 @@ describe("initial envelope sync against Dovecot", () => {
         })),
       );
       const account = testAccount(user);
+      await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
       await syncFolders(deps(account), account.mailboxId);
 
       // Run 1 "crashes" after its third committed batch.
@@ -163,6 +166,7 @@ describe("initial envelope sync against Dovecot", () => {
     const user = freshUser("e009g");
     await seedFixtures(user);
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     await syncFolders(deps(account), account.mailboxId);
     const inbox = await t.db.selectFrom("folders").select("id").where("mailbox_id", "=", account.mailboxId).where("path", "=", "INBOX").executeTakeFirstOrThrow();
     const rows = await withServer(user, async (c) => {
@@ -190,6 +194,7 @@ describe("initial envelope sync against Dovecot", () => {
     const user = freshUser("e009d");
     await seedFixtures(user);
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     await syncFolders(deps(account), account.mailboxId);
     // Two runs at once on the same mailbox, small batches to interleave them.
     const runs = await Promise.allSettled([
@@ -204,6 +209,7 @@ describe("initial envelope sync against Dovecot", () => {
     const user = freshUser("e009e");
     await seedFixtures(user);
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     await syncAll(account);
     // Pretend the server renumbered INBOX: our stored UIDVALIDITY no longer matches.
     await t.db.updateTable("folders").set({ uidvalidity: 1 }).where("mailbox_id", "=", account.mailboxId).where("path", "=", "INBOX").execute();
@@ -231,6 +237,7 @@ describe("initial envelope sync against Dovecot", () => {
       for (const raw of poison) await c.append("INBOX", raw, []);
     });
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     const result = await syncAll(account);
     expect(result).toMatchObject({ messages: 5, locations: 5, skipped: 0, failedFolders: 0 });
     const subjects = await t.db.selectFrom("messages").select("subject").where("mailbox_id", "=", account.mailboxId).orderBy("subject").execute();
@@ -241,6 +248,7 @@ describe("initial envelope sync against Dovecot", () => {
     const user = freshUser("e009i");
     await withServer(user, (c) => c.append("Archive", "From: a@dt-mail.test\r\nSubject: Shared\r\nMessage-ID: <shared@dt-mail.test>\r\n\r\nx\r\n", []));
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     await syncAll(account);
     const folderId = async (path: string) =>
       (await t.db.selectFrom("folders").select("id").where("mailbox_id", "=", account.mailboxId).where("path", "=", path).executeTakeFirstOrThrow()).id;
@@ -277,6 +285,7 @@ describe("initial envelope sync against Dovecot", () => {
       await c.append("Sent", raw("d"), ["\\Seen"]);
     });
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     await syncAll(account);
     const flags = () => t.db.selectFrom("messages").select(["subject", "seen", "draft"]).where("mailbox_id", "=", account.mailboxId).orderBy("subject").execute();
     expect(await flags()).toEqual([
@@ -293,6 +302,7 @@ describe("initial envelope sync against Dovecot", () => {
     const user = freshUser("e009f");
     await seedFixtures(user);
     const account = testAccount(user);
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
     await syncAll(account);
     await withServer(user, (c) => c.mailboxDelete("Projects/Alpha"));
     await syncFolders(deps(account), account.mailboxId);
