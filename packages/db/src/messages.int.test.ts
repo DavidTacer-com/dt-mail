@@ -57,13 +57,16 @@ describe("messages", () => {
 });
 
 describe("message_locations", () => {
-  it("(folder, uid) is unique; UIDs are 32-bit and positive", async () => {
+  it("(folder, uid) is unique; UIDs are positive; 2^32 and above are move placeholders (TASK-013-2)", async () => {
     const folder = await newFolder();
     const msg = await newMessage();
     await location(folder, msg, 4294967295);
     expect(await pgCode(location(folder, msg, 4294967295))).toBe("23505");
     expect(await pgCode(location(folder, msg, 0))).toBe("23514");
-    expect(await pgCode(location(folder, msg, "4294967296"))).toBe("23514");
+    expect(await pgCode(location(folder, msg, -1))).toBe("23514");
+    // A placeholder of a move not yet on the server (ADR-032); the pending move's source UID stays 32-bit.
+    await location(folder, msg, "4294967296");
+    expect(await pgCode(location(folder, msg, "4294967296"))).toBe("23505");
   });
   it("goes with its folder and with its message", async () => {
     const folder = await newFolder();
