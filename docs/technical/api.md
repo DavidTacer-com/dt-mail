@@ -103,17 +103,20 @@ an edited cursor moves only within the caller's own rows (tested with another us
 
 ## Idempotency
 Global interceptor on POST, PUT, PATCH, DELETE of **authenticated** routes; the document declares the optional
-`Idempotency-Key` header and the 409/422 responses on each of them.
+`Idempotency-Key` header and the 400/409/422 responses on each of them (not on public operations).
 - Key: 1–255 printable ASCII (0x20–0x7E), else 400 `validation_failed` (`field: "Idempotency-Key"`).
-- Scope: tenant + `user:<id>`. Request hash: SHA-256 over method, route template (`/api/v1/x/:id`) and the body as
-  canonical JSON (keys sorted). Path parameters are part of the template only, so put the target id in the body, or
-  use a new key per target.
+- Scope: tenant + `user:<id>` (lower-cased). Request hash: SHA-256 over method, route template (`/api/v1/x/:id`,
+  also stored in `route`), the concrete path with its query, and the body as canonical JSON (keys sorted). The same key
+  on another target or query is a reuse (422), never a replay of the other target's response.
 - First request: row `in_progress`, handler runs; status < 500 → row `completed` with status and body (stored as
   `json`, so the replay has the same key order); thrown error (also a 4xx such as validation) or 5xx → row deleted, a
   retry runs again.
 - Repeat: same hash + completed → stored status and body, header `Idempotent-Replayed: true`, handler not run; same
   hash + in progress → 409 `idempotency_in_progress`; other hash → 422 `idempotency_key_reuse`; expired (24 h) → row
-  replaced, handler runs.
+  replaced, handler runs. An `in_progress` row older than 120 s (`IN_PROGRESS_LEASE_SECONDS`) is abandoned (process
+  died) and claimed again; if storing the outcome fails, the row is deleted. Handlers that run longer than the lease
+  can run twice on a retry.
+- Not stored: headers set at runtime and streamed bodies (`StreamableFile`); mutating handlers return plain JSON.
 - Public routes (no principal) ignore the header: a shared anonymous scope would let one caller replay another's
   response (a sign-in response holds a session).
 - Rows: `idempotency_keys` (`database.md`). Cleanup `deleteExpiredIdempotencyKeys` is scheduled by TASK-024 (open).

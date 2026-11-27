@@ -7,10 +7,13 @@ describe("idempotency helpers", () => {
     expect(canonicalJson({ b: 1, a: { d: [1, { y: 2, x: 1 }], c: null } })).toBe('{"a":{"c":null,"d":[1,{"x":1,"y":2}]},"b":1}');
     expect(canonicalJson({ a: 1, b: undefined })).toBe(canonicalJson({ a: 1 }));
     expect(canonicalJson(undefined)).toBe("null");
-    expect(requestHash("POST", "/r", { a: 1, b: 2 }).equals(requestHash("POST", "/r", { b: 2, a: 1 }))).toBe(true);
-    expect(requestHash("POST", "/r", { a: 1 }).equals(requestHash("PUT", "/r", { a: 1 }))).toBe(false);
-    expect(requestHash("POST", "/r", { a: 1 }).equals(requestHash("POST", "/s", { a: 1 }))).toBe(false);
-    expect(requestHash("POST", "/r", { a: 1 }).equals(requestHash("POST", "/r", { a: "1" }))).toBe(false);
+    expect(requestHash("POST", "/r", "/r", { a: 1, b: 2 }).equals(requestHash("POST", "/r", "/r", { b: 2, a: 1 }))).toBe(true);
+    expect(requestHash("POST", "/r", "/r", { a: 1 }).equals(requestHash("PUT", "/r", "/r", { a: 1 }))).toBe(false);
+    expect(requestHash("POST", "/r", "/r", { a: 1 }).equals(requestHash("POST", "/s", "/s", { a: 1 }))).toBe(false);
+    expect(requestHash("POST", "/r", "/r", { a: 1 }).equals(requestHash("POST", "/r", "/r", { a: "1" }))).toBe(false);
+    // Same template, other target or query: another request.
+    expect(requestHash("POST", "/t/:id", "/t/a", {}).equals(requestHash("POST", "/t/:id", "/t/b", {}))).toBe(false);
+    expect(requestHash("POST", "/t", "/t?x=1", {}).equals(requestHash("POST", "/t", "/t?x=2", {}))).toBe(false);
   });
 
   it("accepts keys of 1 and 255 printable ASCII characters only", () => {

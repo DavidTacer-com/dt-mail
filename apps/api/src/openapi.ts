@@ -16,15 +16,16 @@ export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
 const MUTATING = ["post", "put", "patch", "delete"] as const;
 
 /**
- * Every mutating operation accepts `Idempotency-Key` (ADR-013): the global interceptor applies it, so the document
- * declares the header and its two error responses on every POST, PUT, PATCH and DELETE.
+ * Every authenticated mutating operation accepts `Idempotency-Key` (ADR-013): the global interceptor applies it, so
+ * the document declares the header and its error responses (400, 409, 422) on every such POST, PUT, PATCH and DELETE.
  */
 export function withIdempotencyHeader(document: OpenAPIObject): OpenAPIObject {
   const errorRef = { $ref: "#/components/schemas/ApiErrorDto" };
   for (const item of Object.values(document.paths)) {
     for (const method of MUTATING) {
       const op = item[method];
-      if (!op) continue;
+      // Public operations (no security) ignore the header: no principal to scope the key to.
+      if (!op || !op.security?.length) continue;
       op.parameters = [
         ...(op.parameters ?? []),
         {
@@ -35,6 +36,7 @@ export function withIdempotencyHeader(document: OpenAPIObject): OpenAPIObject {
           schema: { type: "string", minLength: 1, maxLength: 255 },
         },
       ];
+      op.responses["400"] ??= { description: "validation_failed", content: { "application/json": { schema: errorRef } } };
       op.responses["409"] ??= { description: "idempotency_in_progress", content: { "application/json": { schema: errorRef } } };
       op.responses["422"] ??= { description: "idempotency_key_reuse", content: { "application/json": { schema: errorRef } } };
     }

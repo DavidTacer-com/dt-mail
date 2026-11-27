@@ -110,7 +110,7 @@ describe("GET /api/v1/sync", () => {
       expect(res.status, qs).toBe(400);
       expect(res.body.error).toMatchObject({ code: "validation_failed", details: [{ field: "limit" }] });
     }
-    for (const cursor of ["garbage!", encodeCursor({ seq: 1 }), encodeCursor({ id: "1" }), Buffer.from('{"v":2,"seq":"1"}').toString("base64url")]) {
+    for (const cursor of ["garbage!", encodeCursor({ seq: 1 }), encodeCursor({ id: "1" }), encodeCursor({ seq: "9999999999999999999" }), Buffer.from('{"v":2,"seq":"1"}').toString("base64url")]) {
       const res = await sync(alice, `?cursor=${encodeURIComponent(cursor)}`);
       expect(res.status, cursor).toBe(400);
       expect(res.body.error).toMatchObject({ code: "validation_failed", details: [{ field: "cursor", issue: "invalid" }] });

@@ -270,7 +270,7 @@
               "default": 200,
               "maximum": 500,
               "minimum": 1,
-              "type": "number"
+              "type": "integer"
             }
           }
         ],

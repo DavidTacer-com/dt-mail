@@ -2,6 +2,7 @@ import { Body, Controller, Post } from "@nestjs/common";
 import { ApiCreatedResponse, ApiProperty } from "@nestjs/swagger";
 import { describe, expect, it } from "vitest";
 import { ApiAuth } from "./auth/auth.guard.js";
+import { Public } from "./auth/principal.js";
 import { ApiErrors } from "./common/errors.js";
 import { createTestApp } from "./test-app.test-util.js";
 
@@ -17,6 +18,17 @@ const PUBLIC_OPERATIONS = ["get /api/v1/health"];
 
 class ProbeDto {
   @ApiProperty({ type: String }) name!: string;
+}
+
+@Public()
+@Controller("test-public-mutation")
+class PublicMutationProbeController {
+  @Post()
+  @ApiCreatedResponse({ type: ProbeDto })
+  @ApiErrors()
+  create(@Body() body: ProbeDto) {
+    return body;
+  }
 }
 
 @ApiAuth()
@@ -54,13 +66,17 @@ describe("OpenAPI document", () => {
     }
   });
 
-  it("declares Idempotency-Key and its errors on every mutating operation", async () => {
-    const { app, url } = await createTestApp({ controllers: [MutationProbeController] });
+  it("declares Idempotency-Key and its errors on every authenticated mutating operation", async () => {
+    const { app, url } = await createTestApp({ controllers: [MutationProbeController, PublicMutationProbeController] });
     try {
       const doc = (await (await fetch(`${url}/api/v1/openapi.json`)).json()) as Doc;
       const op = doc.paths["/api/v1/test-mutation"]!.post!;
       expect(op.parameters).toContainEqual(expect.objectContaining({ name: "Idempotency-Key", in: "header" }));
-      expect(Object.keys(op.responses)).toEqual(expect.arrayContaining(["201", "409", "422"]));
+      expect(Object.keys(op.responses)).toEqual(expect.arrayContaining(["201", "400", "409", "422"]));
+      // Public operations ignore the header, so the document does not promise it.
+      const open = doc.paths["/api/v1/test-public-mutation"]!.post!;
+      expect(open.parameters?.map((p) => p.name) ?? []).not.toContain("Idempotency-Key");
+      expect(Object.keys(open.responses)).not.toContain("422");
       expect(doc.paths["/api/v1/sync"]!.get!.parameters?.map((p) => p.name)).not.toContain("Idempotency-Key");
     } finally {
       await app.close();

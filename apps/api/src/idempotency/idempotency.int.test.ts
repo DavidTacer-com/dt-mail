@@ -6,10 +6,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ApiAuth } from "../auth/auth.guard.js";
 import { Public, type Principal } from "../auth/principal.js";
 import { ApiErrors } from "../common/errors.js";
+import { IN_PROGRESS_LEASE_SECONDS } from "./idempotency.interceptor.js";
 import { createIntApp, type IntApp } from "../int.test-util.js";
 import { asPrincipal } from "../test-app.test-util.js";
 
-const calls = { create: 0, flaky: 0, slow: 0, open: 0 };
+const calls = { create: 0, flaky: 0, slow: 0, open: 0, unavailable: 0 };
 let gate: { entered: Promise<void>; enter: () => void; release: () => void; released: Promise<void> };
 const newGate = () => {
   let enter!: () => void;
@@ -54,6 +55,15 @@ class IdemProbeController {
     return { call: calls.slow };
   }
 
+  @Post("unavailable")
+  @HttpCode(503)
+  @ApiCreatedResponse({ type: ProbeBody })
+  @ApiErrors()
+  unavailable() {
+    calls.unavailable += 1;
+    return { call: calls.unavailable };
+  }
+
   @Post("by-id/:id")
   @ApiCreatedResponse({ type: ProbeBody })
   @ApiErrors()
@@ -86,7 +96,7 @@ afterAll(async () => {
   await t.close();
 });
 beforeEach(() => {
-  Object.assign(calls, { create: 0, flaky: 0, slow: 0, open: 0 });
+  Object.assign(calls, { create: 0, flaky: 0, slow: 0, open: 0, unavailable: 0 });
 });
 
 let keyN = 0;
@@ -124,15 +134,37 @@ describe("Idempotency-Key", () => {
     expect(calls.create).toBe(1);
   });
 
-  it("the same key on another route template is a reuse (422); concrete path values belong to the body hash", async () => {
+  it("the same key on another route, another target or another query is a reuse (422)", async () => {
     const key = freshKey();
     await post("test-idem/create", { key });
     expect((await post("test-idem/flaky", { key })).status).toBe(422);
     const other = freshKey();
     expect((await post("test-idem/by-id/a", { key: other })).status).toBe(201);
-    // Same template, other concrete path: same hash (route template + body), so it replays the first response.
-    const replay = await post("test-idem/by-id/b", { key: other });
-    expect(replay).toMatchObject({ status: 201, replayed: "true", text: '{"id":"a"}' });
+    expect((await post("test-idem/by-id/b", { key: other })).status).toBe(422);
+    expect((await post("test-idem/by-id/a?x=1", { key: other })).status).toBe(422);
+    expect(await post("test-idem/by-id/a", { key: other })).toMatchObject({ status: 201, replayed: "true", text: '{"id":"a"}' });
+  });
+
+  it("a handler that returns a 5xx stores nothing: the retry runs again", async () => {
+    const key = freshKey();
+    expect((await post("test-idem/unavailable", { key })).status).toBe(503);
+    expect((await post("test-idem/unavailable", { key })).replayed).toBeNull();
+    expect(calls.unavailable).toBe(2);
+    expect(await t.t.db.selectFrom("idempotency_keys").where("key", "=", key).select("key").execute()).toEqual([]);
+  });
+
+  it("an in_progress row older than the lease is abandoned: the retry runs", async () => {
+    const key = freshKey();
+    await post("test-idem/create", { key });
+    await sql`update idempotency_keys set state = 'in_progress', response_status = null, response_body = null,
+      created_at = now() - make_interval(secs => ${IN_PROGRESS_LEASE_SECONDS + 1}) where key = ${key}`.execute(t.t.db);
+    expect(await post("test-idem/create", { key })).toMatchObject({ status: 201, replayed: null });
+    // Within the lease it is still in progress.
+    const fresh = freshKey();
+    await post("test-idem/create", { key: fresh });
+    await sql`update idempotency_keys set state = 'in_progress', response_status = null, response_body = null where key = ${fresh}`.execute(t.t.db);
+    expect((await post("test-idem/create", { key: fresh })).status).toBe(409);
+    expect(calls.create).toBe(3);
   });
 
   it("two concurrent requests with one key: one runs, the other gets 409 idempotency_in_progress", async () => {

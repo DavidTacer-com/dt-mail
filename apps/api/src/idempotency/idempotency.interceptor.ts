@@ -27,9 +27,13 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
-export function requestHash(method: string, route: string, body: unknown): Buffer {
-  return createHash("sha256").update(`${method}\n${route}\n${canonicalJson(body)}`).digest();
+/** Over method, route template, concrete path with query, and canonical body: another target is another request. */
+export function requestHash(method: string, route: string, url: string, body: unknown): Buffer {
+  return createHash("sha256").update(`${method}\n${route}\n${url}\n${canonicalJson(body)}`).digest();
 }
+
+/** An `in_progress` row older than this is abandoned (its process died) and is claimed again. */
+export const IN_PROGRESS_LEASE_SECONDS = 120;
 
 /** The header value when it is a valid key; throws validation_failed otherwise. */
 export function parseIdempotencyKey(header: string | string[]): string {
@@ -40,7 +44,8 @@ export function parseIdempotencyKey(header: string | string[]): string {
 /**
  * Runs a mutating handler at most once per (tenant, principal, key). Applies only on routes with an authenticated
  * principal: on public routes the header is ignored, because a shared "anonymous" scope would let one caller replay
- * another caller's stored response (for sign-in that would be a session).
+ * another caller's stored response (for sign-in that would be a session). Streamed bodies (StreamableFile) and
+ * headers set at runtime are not stored; mutating handlers return plain JSON.
  */
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
@@ -55,8 +60,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const key = parseIdempotencyKey(header);
     const method = req.method as IdempotencyMethod;
     const route = req.route?.path ?? "unmatched";
-    const scope = { tenant_id: principal.tenantId, principal: `user:${principal.userId}`, key };
-    const hash = requestHash(method, route, req.body);
+    const scope = { tenant_id: principal.tenantId, principal: `user:${principal.userId.toLowerCase()}`, key };
+    const url = (req as { originalUrl?: string }).originalUrl ?? req.url ?? "";
+    const hash = requestHash(method, route, url, req.body);
     return from(this.run(scope, method, route, hash, next, http.getResponse<HttpResponse>()));
   }
 
@@ -85,11 +91,21 @@ export class IdempotencyInterceptor implements NestInterceptor {
         .executeTakeFirst();
       if (inserted) break;
       const row = await where
-        .select(["request_hash", "state", "response_status", "response_body", sql<boolean>`expires_at <= now()`.as("expired")])
+        .select([
+          "request_hash",
+          "state",
+          "response_status",
+          "response_body",
+          sql<boolean>`expires_at <= now()`.as("expired"),
+          sql<boolean>`state = 'in_progress' and created_at <= now() - make_interval(secs => ${IN_PROGRESS_LEASE_SECONDS})`.as("abandoned"),
+        ])
         .executeTakeFirst();
       if (!row) continue;
-      if (row.expired) {
-        await this.deleteRow(scope, sql`expires_at <= now()`);
+      if (row.expired || row.abandoned) {
+        await this.deleteRow(
+          scope,
+          sql`(expires_at <= now() or (state = 'in_progress' and created_at <= now() - make_interval(secs => ${IN_PROGRESS_LEASE_SECONDS})))`,
+        );
         continue;
       }
       if (!row.request_hash.equals(hash)) {
@@ -115,15 +131,21 @@ export class IdempotencyInterceptor implements NestInterceptor {
       await this.deleteRow(scope);
       return body;
     }
-    // Stored as the JSON text the client receives, so a replay is byte-identical in content.
-    const stored = body === undefined ? null : JSON.stringify(body);
-    await this.db
-      .updateTable("idempotency_keys")
-      .set({ state: "completed", response_status: status, response_body: stored })
-      .where("tenant_id", "=", scope.tenant_id)
-      .where("principal", "=", scope.principal)
-      .where("key", "=", scope.key)
-      .execute();
+    try {
+      // Stored as the JSON text the client receives, so a replay is byte-identical in content.
+      const stored = body === undefined ? null : JSON.stringify(body);
+      await this.db
+        .updateTable("idempotency_keys")
+        .set({ state: "completed", response_status: status, response_body: stored })
+        .where("tenant_id", "=", scope.tenant_id)
+        .where("principal", "=", scope.principal)
+        .where("key", "=", scope.key)
+        .execute();
+    } catch (error) {
+      // Never leave the key blocked as in_progress; the lease covers the case where this delete fails too.
+      await this.deleteRow(scope).catch(() => undefined);
+      throw error;
+    }
     return body;
   }
 

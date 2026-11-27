@@ -79,7 +79,8 @@ Helpers: `recordChange(db, change)` appends a change and returns its `seq` (a st
 it inside the transaction of the data change; given a plain `Kysely` it opens one. It first takes
 `pg_advisory_xact_lock(0x0dc4, hashtext(user_id))`, so one user's changes commit in `seq` order and a sync client
 never skips a lower `seq` that committed late (tested: a second writer waits for the first transaction). Keep those
-transactions short. `deleteExpiredIdempotencyKeys(db)` removes rows past `expires_at`; scheduling it is TASK-024
+transactions short; record several users in ascending user id order (no deadlock); never insert into
+`changes` directly. `deleteExpiredIdempotencyKeys(db)` removes rows past `expires_at`; scheduling it is TASK-024
 (open). Test helpers for other packages: `@dt-mail/db/test-util` (source condition only, never built).
 
 Escape trap: inside the `sql` template a backslash escape such as `\.` is lost (the template string is "cooked").

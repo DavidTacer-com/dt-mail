@@ -10,10 +10,12 @@ export type CursorField = (value: unknown) => boolean;
 export type CursorShape = Readonly<Record<string, CursorField>>;
 export type CursorPosition<S extends CursorShape> = { [K in keyof S]: string | number };
 
+const INT8_MAX = 9223372036854775807n;
+
 /** Field checks for cursor shapes. */
 export const cursorField = {
-  /** A non-negative bigint as a decimal string (pg returns bigint as string). */
-  bigint: ((v) => typeof v === "string" && /^(0|[1-9][0-9]{0,18})$/.test(v)) as CursorField,
+  /** A non-negative int8 as a decimal string (pg returns bigint as string); larger values would fail in SQL (500). */
+  bigint: ((v) => typeof v === "string" && /^(0|[1-9][0-9]{0,18})$/.test(v) && BigInt(v) <= INT8_MAX) as CursorField,
   uuid: ((v) => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v)) as CursorField,
   /** ISO 8601 timestamp as produced by `Date.toISOString()`. */
   timestamp: ((v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v) && !Number.isNaN(Date.parse(v))) as CursorField,

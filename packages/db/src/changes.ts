@@ -18,7 +18,9 @@ const CHANGES_LOCK_CLASS = 0x0dc4;
  *
  * Takes a per-user transaction advisory lock first, so a user's changes commit in `seq` order: without it two
  * concurrent writers could commit seq 8 before seq 7, and a client that already read 8 would never see 7.
- * The lock is held until the surrounding transaction ends, so keep those transactions short.
+ * The lock is held until the surrounding transaction ends, so keep those transactions short. A transaction that
+ * records changes for several users must call it in ascending user id order (no deadlock). Every write to `changes`
+ * goes through this function; a raw insert would skip the lock.
  */
 export async function recordChange(db: Kysely<Database>, change: ChangeInput): Promise<string> {
   if (!db.isTransaction) return db.transaction().execute((trx) => recordChange(trx, change));

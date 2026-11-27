@@ -14,7 +14,7 @@ export class SyncQueryDto {
   @MaxLength(CURSOR_MAX_LENGTH)
   cursor?: string;
 
-  @ApiPropertyOptional({ type: Number, minimum: 1, maximum: SYNC_LIMIT_MAX, default: SYNC_LIMIT_DEFAULT })
+  @ApiPropertyOptional({ type: "integer", minimum: 1, maximum: SYNC_LIMIT_MAX, default: SYNC_LIMIT_DEFAULT })
   @IsOptional()
   @Type(() => Number)
   @IsInt()

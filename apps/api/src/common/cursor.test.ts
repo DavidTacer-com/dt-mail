@@ -46,6 +46,8 @@ describe("cursor codec", () => {
     rejects(b64({ v: 1, seq: "-1" }));
     rejects(b64({ v: 1, seq: "01" }));
     rejects(b64({ v: 1, seq: "1".repeat(20) }));
+    rejects(b64({ v: 1, seq: "9223372036854775808" })); // int8 max + 1 (would be a 500 in SQL)
+    expect(decodeCursor(b64({ v: 1, seq: "9223372036854775807" }), SHAPE)).toEqual({ seq: "9223372036854775807" });
     rejects(b64({ v: 1, toString: "1" }), { toString: cursorField.bigint, seq: cursorField.bigint });
     rejects(b64({ v: 1, at: "2026-13-45T10:00:00.000Z" }), { at: cursorField.timestamp });
     rejects(b64({ v: 1, id: "not-a-uuid" }), { id: cursorField.uuid });
