@@ -4,7 +4,7 @@ One task = one branch = one PR (~800 changed lines max). Order follows the lifec
 scaffold → infra + deploy skeleton → features. Each task gets its own `TASK-XXX.md` spec
 before work starts; this file is the index.
 
-Specs written: TASK-001 (`TASK-001-monorepo-scaffold.md`, status: Built), TASK-002 (`TASK-002-local-environment.md`, status: Built), TASK-003 (`TASK-003-deploy-skeleton.md`, status: Live on prod 2026-11-27; open: rollback drill, restore drill on the server), TASK-004 (`TASK-004-database-baseline.md`, status: Live on prod 2026-11-27), TASK-004b (`TASK-004b-api-foundation.md`, two PRs: 004b-1 Live on prod 2026-11-27, 004b-2 Built (PR #30)). Stream PRs (spec in the PR, status Built on dev): TASK-005 (#33), TASK-006 (#35), TASK-007-1 web sign-in (#37), TASK-008 (#31), TASK-009 (#34), TASK-010 (#36).
+Specs written: TASK-001 (`TASK-001-monorepo-scaffold.md`, status: Built), TASK-002 (`TASK-002-local-environment.md`, status: Built), TASK-003 (`TASK-003-deploy-skeleton.md`, status: Live on prod 2026-11-27; open: rollback drill, restore drill on the server), TASK-004 (`TASK-004-database-baseline.md`, status: Live on prod 2026-11-27), TASK-004b (`TASK-004b-api-foundation.md`, two PRs: 004b-1 Live on prod 2026-11-27, 004b-2 Built (PR #30)). Stream PRs (spec in the PR, status Built on dev): TASK-005 (#33), TASK-006 (#35), TASK-007-1 web sign-in (#37), TASK-008 (#31), TASK-009 (#34), TASK-010 (#36), TASK-007-2 (#40), TASK-011 (#42), TASK-014 (#39), TASK-014b (#44), TASK-015 (#49), TASK-018-1 drafts API (#48), TASK-030 (#41 030a, #43, #45 030c), TASK-031 (#46, #47, #50).
 
 Status labels: Planned / Built / Live.
 

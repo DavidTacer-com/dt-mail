@@ -121,6 +121,20 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 - Endpoint ownership adjusted (coordinator, within ADR-023): stream B builds the thread/message read and action
   endpoints over its tables (TASK-030a); stream A builds account endpoints, image proxy and attachment content
   (TASK-030). Web endpoint shapes: stream C's request, routed 2026-11-27.
+- 2026-11-27 (streams, cont.): merged — #39 TASK-014 design system + shell (ADR-026, direction "A · Papir" chosen by
+  the Owner; deps Fontsource Literata/Source Sans 3, TanStack Query, Zustand, Playwright; CI job `e2e`), #40 TASK-007-2
+  native tokens + devices (0010), #41 TASK-030a capability URL signer, #42 TASK-011 threading (0011), #43 TASK-030
+  part b (/me theme, /mailboxes, /folders, /views, /identities), #44 TASK-014b live shell + sign-in screen, #45
+  TASK-030c image proxy (SSRF guard) + attachment content, #46 TASK-031-1 thread/message read endpoints (0012,
+  ADR-027), #47 TASK-031-2 change records from sync, #48 TASK-018-1 drafts/uploads API + `mail_jobs` outbox (0013),
+  #49 TASK-015 thread list, #50 TASK-031-3 messages.draft_id + signed attachment URLs (0014).
+  Next free: migration 0015, ADR-028.
+- Sessions now: stream A2 `session_01VKnrU5MkSNGz8mepTfH54Y` (018-2 → 019), stream B2
+  `session_01VKnrU6bb9wAKSdetyD6nAZ` (012 → 013), stream C `session_01VKnrU66YA9ACzHa1sd4EfW` (016 → 018 UI). The first
+  stream A and B sessions finished and were replaced (context size). Agreed contracts: drafts APPEND via `mail_jobs`
+  (A2 owns table + draft consumers, B2 reuses it for write-back); undo = server snapshot + `restore` action with an
+  opaque 10-min token (TASK-013); message HTML iframe with `allow-same-origin` but no scripts (C writes the ADR,
+  superseding architecture §7.3).
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
@@ -133,7 +147,7 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 6. Before or right after the release that contains TASK-007-1: run the vault key block in `docs/technical/vault.md`
    §Production on the server (key generated there, never printed), then the separate off-server copy step (password
    manager). Until then prod sign-in answers 503. The agent puts this into the release PR.
-7. Stream C waits for the design confirmation (direction "A · Papir") in its own session.
+7. Send the original DT logo as a vector (SVG/AI/PDF) to stream C; the app uses a reconstruction from the raster.
 
 ## Parked ideas
 Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAuth mailboxes,
