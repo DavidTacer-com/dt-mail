@@ -131,6 +131,10 @@ value. Mode per folder in `modes`: `qresync` / `condstore` / `full` (tests model
 connecting without `ENABLE QRESYNC` and hiding the capabilities). Measured locally, no-op pass over a 10 000-message
 INBOX: 90 ms with QRESYNC, 457 ms in full-diff mode (single-phase version; phase B adds one SELECT per folder). Not yet
 scheduled (TASK-012-2).
+Removal of many locations (folder purge, UIDVALIDITY reset, `removeLocations`) deletes orphans only among the affected
+messages, in statements of 5000 (`ORPHAN_CHUNK`): each deleted message fires five foreign-key checks, and one
+70 000-row delete took 4.3 s idle and passed the 10 s statement timeout under load. The threads to refresh come from the
+same read as the affected messages (no second join). The 70 000-message purge test runs with a 3 s statement budget.
 
 ## Bodies (TASK-010, ADR-011, ADR-025)
 - **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the

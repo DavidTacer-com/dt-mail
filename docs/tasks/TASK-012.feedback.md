@@ -35,7 +35,14 @@ None.
 - `pnpm env:up && pnpm env:seed && pnpm test:int` — green; `apps/worker/src/envelopes/incremental.int.test.ts`.
 
 ## Test results (real outputs, counts)
-Final, after review round 1 and merging `origin/dev` (8c95887):
+Final, after the purge fix and merging `origin/dev` (TASK-018-2, TASK-016):
+```
+pnpm lint / typecheck / build → exit 0
+pnpm test            → Test Files 41 passed (41) · Tests 355 passed (355)
+pnpm api:check       → current
+pnpm test:int        → Test Files 29 passed (29) · Tests 261 passed (261) · Start at 18:58:28 · Duration 149.27s
+```
+After review round 1 and merging `origin/dev` (8c95887):
 ```
 pnpm lint / typecheck / build → exit 0
 pnpm test            → Test Files 38 passed (38) · Tests 347 passed (347)
@@ -84,6 +91,23 @@ all `Tests 9 passed (9)` before the review, `Tests 11 passed (11)` after.
 
 ## Open questions / risks
 - Full-diff mode on very large folders on every poll: TASK-012-2 should poll such folders less often.
+
+## Follow-up: the 70 000-message purge timeout (coordinator, from stream A2)
+After merging `origin/dev` (TASK-018-2, TASK-016) the full `pnpm test:int` failed once:
+```
+× purging a folder of 70 000 messages works … 39249ms
+error: canceling statement due to statement timeout   ❯ threadsOfFolders apps/worker/src/threads/assign.ts:350
+Test Files 1 failed | 28 passed (29) · Tests 1 failed | 260 passed (261)
+```
+Run alone on the old code it then failed again (`37947ms`). Probe (EXPLAIN ANALYZE, temporary test, removed): the
+threads join took 99 ms on fresh statistics, but the orphan delete of 70 000 messages took **4.3 s idle** —
+`Trigger for constraint message_locations… time=896 calls=70000`, bodies 764, attachments 831, the two draft links
+813 and 783. Fix: `detachFolders` takes the threads from its first read (no second join) and deletes orphans only among
+the affected messages, in chunks of 5000. The test now runs the purge under `set local statement_timeout = '3s'`:
+```
+✓ purging a folder of 70 000 messages works … 13164ms   (setup inserts included)
+break: ORPHAN_CHUNK = 1 000 000 → × purging a folder of 70 000 messages works … (statement timeout) → restored → Tests 12 passed (12)
+```
 
 ## Review round 1 (fresh-context subagent, high tier, with Dovecot probes)
 1. **blocker** — in QRESYNC mode, mail stored by a pass that crashed before advancing and then expunged stayed in the

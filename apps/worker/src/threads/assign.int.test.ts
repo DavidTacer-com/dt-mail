@@ -337,7 +337,12 @@ describe("threading in the sync pipeline (Dovecot)", () => {
         select id, row_number() over (order by id) as n from threads where mailbox_id = ${mailboxId}) t,
         (select id, row_number() over (order by id) as k from messages where mailbox_id = ${mailboxId}) x
       where m.id = x.id and t.n = (x.k - 1) / 1000 + 1`.execute(t.db);
-    await t.db.transaction().execute((trx) => detachFolders(trx, mb, [folder.id], "folders"));
+    // Every statement must stay short (prod api/worker pools use 10 s; under load one 70 000-row delete passed it):
+    // a 3 s budget per statement, where the unchunked orphan delete alone took 4.3 s idle (TASK-012-1).
+    await t.db.transaction().execute(async (trx) => {
+      await sql`set local statement_timeout = '3s'`.execute(trx);
+      await detachFolders(trx, mb, [folder.id], "folders");
+    });
     const left = await sql<{ m: string; th: string }>`select (select count(*) from messages where mailbox_id = ${mailboxId}) as m,
       (select count(*) from threads where mailbox_id = ${mailboxId}) as th`.execute(t.db);
     expect(left.rows[0]).toEqual({ m: "0", th: "0" });
