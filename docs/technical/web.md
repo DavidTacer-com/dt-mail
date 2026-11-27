@@ -26,6 +26,15 @@ origin as the page: in prod Caddy routes `/api/*`, in `next dev` set `DT_API_ORI
 sign-in or `/me` is sent as `X-CSRF-Token` on mutations. Errors become `ApiError(status, code)`; a 401 sends the
 visitor to `/sign-in?next=<path>` and is never retried. Server state lives in TanStack Query (`["me"]`, `["views"]`,
 `["mailboxes"]`); sign-in and sign-out clear the cache. `/sync` changes will invalidate these keys (TASK-017).
+- The shell renders nothing until the first `/me` answer (so a signed-out visitor never sees an empty shell); later
+  refetches never hide it again.
+- Sign-out fetches the CSRF token first when it is not known yet (after a reload); a 401 means already signed out.
+  Any other failure is shown ("Odjava ni uspela") and the user stays in the app: the UI never claims a sign-out the
+  server did not confirm.
+- `/sign-in` sends a signed-in visitor straight to `next`; sign-in errors branch on the error code (`unauthenticated`,
+  `rate_limited`, `unavailable`; a network failure reads as unreachable). The form is prerendered with `method="post"`,
+  `next` is read at submit time, and `safeNext` only accepts `/mail/<known view>`.
+- The `DT_API_ORIGIN` rewrite is applied only in the `next dev` phase, never baked into a build.
 
 A build with `NEXT_PUBLIC_DT_API=fake` uses `createFakeApi` (shared synthetic fixtures, any sign-in accepted) for UI
 work without a backend; there `?fake=fail|slow|tenant` exercise error, loading and white-label states.

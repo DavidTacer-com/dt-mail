@@ -1,16 +1,17 @@
 "use client";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { isUnauthenticated } from "./api";
+import { isUnauthenticated, isView } from "./api";
 import { useApi } from "./api-context";
 
 /** Only app paths are accepted as the return target after sign-in (no open redirect). */
 export function safeNext(next: string | null): string {
-  return next && /^\/mail\/[a-z]+$/.test(next) ? next : "/mail/inbox";
+  const view = next?.match(/^\/mail\/([a-z]+)$/)?.[1];
+  return view && isView(view) ? `/mail/${view}` : "/mail/inbox";
 }
 
-/** Sends a signed-out visitor to /sign-in; returns true while that is happening or not yet known. */
+/** Sends a signed-out visitor to /sign-in. True while the session is unknown or the redirect is pending: render nothing. */
 export function useRequireSession(): boolean {
   const api = useApi();
   const router = useRouter();
@@ -20,5 +21,9 @@ export function useRequireSession(): boolean {
   useEffect(() => {
     if (signedOut) router.replace(`/sign-in?next=${encodeURIComponent(path)}`);
   }, [signedOut, router, path]);
-  return signedOut;
+  // Only the first answer is waited for: a later refetch of an errored /me resets it to pending (TanStack Query v5),
+  // and hiding the shell again would unmount and remount it in a loop.
+  const answered = useRef(false);
+  if (!me.isPending) answered.current = true;
+  return signedOut || !answered.current;
 }

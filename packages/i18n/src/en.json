@@ -45,5 +45,8 @@
   "auth.error.invalid": "Wrong email or password.",
   "auth.error.rate": "Too many attempts. Try again in a few minutes.",
   "auth.error.unavailable": "The mail server is not reachable right now. Try again later.",
-  "auth.error.other": "Sign-in failed. Try again."
+  "auth.error.other": "Sign-in failed. Try again.",
+  "auth.showPassword": "Show",
+  "auth.hidePassword": "Hide",
+  "shell.signOutFailed": "Sign-out failed. Try again."
 }

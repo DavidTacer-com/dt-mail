@@ -40,10 +40,13 @@
   "auth.intro": "Prijavite se z e-naslovom in geslom svojega poštnega predala. DT Mail nima posebnega gesla.",
   "auth.email": "E-naslov",
   "auth.password": "Geslo",
-  "auth.submit": "Prijava",
+  "auth.submit": "Prijavi se",
   "auth.submitting": "Prijavljanje …",
   "auth.error.invalid": "Napačen e-naslov ali geslo.",
   "auth.error.rate": "Preveč poskusov. Poskusite znova čez nekaj minut.",
   "auth.error.unavailable": "Poštni strežnik trenutno ni dosegljiv. Poskusite znova kasneje.",
-  "auth.error.other": "Prijava ni uspela. Poskusite znova."
+  "auth.error.other": "Prijava ni uspela. Poskusite znova.",
+  "auth.showPassword": "Pokaži",
+  "auth.hidePassword": "Skrij",
+  "shell.signOutFailed": "Odjava ni uspela. Poskusite znova."
 }

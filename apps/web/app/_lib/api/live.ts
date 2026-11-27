@@ -17,7 +17,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
   }
   const csrf = () => ({ headers: csrfToken ? { "X-CSRF-Token": csrfToken } : {} });
 
-  return {
+  const api: MailApi = {
     async me() {
       const me = await unwrap(client.GET("/api/v1/me"));
       csrfToken = me.csrfToken;
@@ -35,8 +35,22 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       return result;
     },
     async signOut() {
-      await unwrap(client.POST("/api/v1/auth/sign-out", csrf()));
+      if (!csrfToken) {
+        // After a reload the token is only known once /me answered; a 401 there means already signed out.
+        try {
+          await api.me();
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 401) return;
+          throw error;
+        }
+      }
+      try {
+        await unwrap(client.POST("/api/v1/auth/sign-out", csrf()));
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 401)) throw error;
+      }
       csrfToken = null;
     },
   };
+  return api;
 }

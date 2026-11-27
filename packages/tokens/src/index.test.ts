@@ -30,6 +30,11 @@ describe("tokens", () => {
     for (const [fg, bg] of pairs) expect(contrast(fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
   });
 
+  it.each(["light", "dark"] as const)("%s: input borders meet 3:1 (WCAG 1.4.11)", (theme) => {
+    const c = tokens.color[theme];
+    for (const bg of [c.paper, c.surface]) expect(contrast(c.field, bg), `${c.field} on ${bg}`).toBeGreaterThanOrEqual(3);
+  });
+
   it("emits kebab-case CSS variables", () => {
     const vars = cssVariables("dark");
     expect(vars["--dt-color-chip-ink"]).toBe("#CFC9BC");
