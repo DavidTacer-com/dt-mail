@@ -126,7 +126,8 @@ Migrations must stay backward compatible with the previous release (`database.md
 
 `smoke.sh <base-url> <expected-sha> [api-base-url]` polls (default 90 s, every 3 s; `SMOKE_TIMEOUT`,
 `SMOKE_INTERVAL`) until web `/healthz` and API `/api/v1/health` answer 200, `"status":"ok"` and the expected SHA,
-then requires `GET /` = 200. On timeout it prints the URL that failed and its last response and exits 1; wrong
+then requires `GET /` to end on 200 after at most 3 redirects on the same origin (`/` redirects to `/mail/inbox` since
+TASK-014b; found in the release check before the beta release, where the old strict 200 check failed with 307). On timeout it prints the URL that failed and its last response and exits 1; wrong
 usage exits 2. POSIX `sh` + `curl` + `grep` only. In prod the API base URL is the same as the web one (Caddy routes
 `/api/*`); locally pass the API port as the third argument.
 
