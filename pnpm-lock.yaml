@@ -44,6 +44,9 @@ importers:
       '@dt-mail/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@dt-mail/mail-servers':
+        specifier: workspace:*
+        version: link:../../packages/mail-servers
       '@nestjs/common':
         specifier: ^12.6.1
         version: 12.6.1(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.2)
@@ -152,6 +155,25 @@ importers:
         version: 8.23.1
 
   packages/i18n: {}
+
+  packages/mail-servers:
+    dependencies:
+      '@dt-mail/db':
+        specifier: workspace:*
+        version: link:../db
+      imapflow:
+        specifier: ^2.12.2
+        version: 2.12.2
+      nodemailer:
+        specifier: ^10.6.1
+        version: 10.6.1
+    devDependencies:
+      '@dt-mail/test-mail':
+        specifier: workspace:*
+        version: link:../test-mail
+      '@types/nodemailer':
+        specifier: ^8.0.2
+        version: 8.0.2
 
   packages/test-mail:
     dependencies:

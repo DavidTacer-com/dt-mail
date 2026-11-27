@@ -14,6 +14,7 @@ Every PR that changes a path below updates the doc next to it in the same PR.
 | `packages/db/**` (schema, migrations, CLI) | `database.md` | Live on prod (TASK-004); `folders`, `messages`, `message_locations` Built (TASK-008/009) |
 | `apps/worker/src/**` except health (sync engine) | `sync-engine.md` | Built (TASK-008, TASK-009) |
 | `packages/vault/**`, `infra/local/vault/**` (vault, key file, rotation runbook) | `vault.md` | Built |
+| `packages/mail-servers/**` (profiles, matching, probe) | `mail-servers.md` | Built |
 | Server facts, ports, install blocks (generated from `infra/prod/*`), change log | `../SERVER.md` | Live |
 
 Status labels: **Live** (in use on an environment) · **Built** (in the repo) · **Planned** (spec/ADR only).
