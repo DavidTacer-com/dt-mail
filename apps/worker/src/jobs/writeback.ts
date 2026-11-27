@@ -109,7 +109,7 @@ export async function revertPendingFlags(db: Kysely<Database>, tenantId: string,
     if (folderIds) q = q.where("folder_id", "in", folderIds);
     const ops = await q.forUpdate().execute();
     if (!ops.length) return 0;
-    const res = await applyLocalFlagChanges(
+    await applyLocalFlagChanges(
       trx,
       tenantId,
       ops.map((o) => ({ folderId: o.folder_id, uid: String(o.uid), flag: o.flag, value: o.previous })),
