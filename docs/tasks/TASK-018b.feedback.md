@@ -99,7 +99,12 @@ Design review round 2 (new reviewer): FAIL on responsive 6, no Critical/High. Ch
 (it drew in the paper colour); only failures stack on a phone (the undo toast is one row); "čez 30 minut" joined with
 a no-break space and the refusal gets its own row above "Pošlji" on a phone; the undo duration is read out once
 (`hint`, "Razveljavite lahko še 9 sekund.") and the fixed window recorded as ADR-032; a circle alert icon instead of
-the Junk triangle. Round 3: see the PR conversation / below.
+the Junk triangle.
+
+Design review round 3 (new reviewer): **PASS** (all scores 8; round 2 changes 1–5 done). Three Low notes left as they
+are: the mobile refusal text sits 4 px right of "Pošlji"; the mobile failure's action row is right-aligned; the desktop
+failure toast (max 560 px) crosses the list/reading divider (a floating layer, accepted). Follow-up: the undo-delay
+user setting (ADR-032).
 
 ## Results after review fixes and the merge of `dev` (TASK-013-1)
 `pnpm lint` clean; `pnpm typecheck` clean; `pnpm test` `Tests 381 passed (381)`; `pnpm build` Done; `pnpm api:check`
