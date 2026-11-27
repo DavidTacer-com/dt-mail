@@ -73,6 +73,26 @@ Restored → `Tests 15 passed (15)`.
   vault key on the server).
 - Local prod-compose run with images — compose validated, the mount behaviour reproduced with a minimal compose file.
 
+### Review round 1 (fresh-context high-tier security review: 2 bugs, 6 risks, 5 nits)
+| # | Finding | Action |
+|---|---|---|
+| 1 | bug: parallel requests beat the rate limit (30 parallel → 30 IMAP logins) | check + reserve in one transaction under advisory locks before the IMAP login; given back on 503; test: 8 parallel → exactly 3 logins, 5 × 429. Break: no reservation → 3 tests fail |
+| 2 | bug: login CSRF through a form (urlencoded accepted, cookie set cross-site) | JSON only (400), cross-site `Origin`/`null`/`Sec-Fetch-Site` → 403; tested. Break: check removed → `× login CSRF …` |
+| 3 | risk: existing account entered through another configured server (forged MX) or a case-different login | existing mailbox signs in only via its own profile, with its stored username, as primary mailbox; tested (credential unchanged). Break: rule off → `× an existing account cannot be entered …` |
+| 4 | risk: suspended users not refused | sign-in 401, sessions join `users.status = active`; tested |
+| 5 | risk: trailing-dot Host fell back to the default tenant; cache cleared wholesale | dot stripped (tested), oldest entry dropped. Unknown hosts still use the default tenant (architecture §8) |
+| 6 | risk: cookie tossing from a sibling subdomain | `__Host-dt_session`, `Path=/`; every value tried (tested: planted first value) |
+| 7 | risk: IPv6 rotation inside a /64 | IP key per /64, IPv4-mapped unwrapped (unit tests) |
+| 8 | risk: `trust proxy` uniquelocal broad | kept with reasoning in `deployment.md` (port bound to 127.0.0.1; Caddy replaces XFF); `DT_TRUST_PROXY` to narrow |
+| 9 | nit: Dovecot penalty per api IP | documented in `deployment.md` |
+| 10 | nit: DNS/DB work before the limit check | limit checked first (canonical key computed without DNS); DNS failure 503 not counted (test: 11 from one IP, then 200) |
+| 11 | nit: sign-out audit row without a revoked session | only when a row changed |
+| 12 | nit: prod-test creates `infra/prod/secrets` | `.gitignore` |
+| 13 | nit: test gaps | parallel, DNS error, form, cross-site, suspended, trailing dot, other server, secondary mailbox, planted cookie added |
+
+After the fixes (2026-11-27 ~15:42 UTC): lint clean, typecheck no errors, `pnpm test` `Tests 166 passed (166)`, build
+Done, `api:check` current, `pnpm test:int` `Tests 149 passed (149)`, `pnpm test:sh` passed.
+
 ### Owner actions
 Before (or right after) the release that contains this PR: the server block in `docs/technical/vault.md` §Production
 (creates `/opt/dt-mail/secrets/vault-keys`, never prints it), then the separate off-server copy step.

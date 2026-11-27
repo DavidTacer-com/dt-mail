@@ -1,11 +1,11 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { sql, type Database, type Kysely } from "@dt-mail/db";
-import { resolveServerProfile, systemMxLookup, type MxLookup } from "@dt-mail/mail-servers";
+import { normalizeAddress, resolveServerProfile, systemMxLookup, type MxLookup } from "@dt-mail/mail-servers";
 import { replaceCredential, storeCredential } from "@dt-mail/vault";
 import { ApiException } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
 import { IMAP_LOGIN, type ImapLogin } from "./imap-login.js";
-import { SignInRateLimit } from "./rate-limit.js";
+import { ipKey, SignInRateLimit } from "./rate-limit.js";
 import { newToken, SESSION_IDLE_MS, SESSION_MAX_MS, tokenHash } from "./tokens.js";
 import { VAULT, type VaultRef } from "./vault.provider.js";
 
@@ -51,44 +51,47 @@ export class SignInService {
    */
   async signIn(input: SignInInput): Promise<SignInResult> {
     const { tenantId } = input;
-    const resolution = await resolveServerProfile(this.db, { tenantId, address: input.email }, this.mx);
-    // Rate-limit keys: the canonical address when there is one, so "Ana@X.com" and "ana@x.com" count together.
-    const address = resolution.kind === "found" ? resolution.address.toLowerCase() : input.email.trim().toLowerCase();
-    const keys = { address, ip: input.ip };
-    const wait = await this.limits.retryAfter(tenantId, keys);
-    if (wait > 0) throw Object.assign(new ApiException("rate_limited", "Too many sign-in attempts"), { retryAfter: wait });
+    // Limit first, before any DNS or IMAP work. Keys: the canonical address (any case) and the client IP (/64).
+    const address = (normalizeAddress(input.email)?.address ?? input.email.trim()).toLowerCase();
+    const keys = { address, ip: ipKey(input.ip) };
+    const reservation = await this.limits.reserve(tenantId, keys);
+    if (reservation.retryAfter > 0) {
+      throw Object.assign(new ApiException("rate_limited", "Too many sign-in attempts"), { retryAfter: reservation.retryAfter });
+    }
+    // From here every exit either keeps the reserved attempt (a failed password counts) or gives it back.
+    const unavailable = async (message: string): Promise<never> => {
+      await this.limits.release(reservation.ids);
+      throw new ApiException("unavailable", message);
+    };
 
-    if (resolution.kind === "dns_error") throw new ApiException("unavailable", "Mail server lookup failed");
-    if (resolution.kind === "none") {
-      await this.limits.recordFailure(tenantId, keys);
-      throw INVALID();
-    }
+    const resolution = await resolveServerProfile(this.db, { tenantId, address: input.email }, this.mx);
+    if (resolution.kind === "dns_error") return unavailable("Mail server lookup failed");
+    if (resolution.kind === "none") throw INVALID();
     const { profile } = resolution;
-    const result = await this.login(profile.imap, resolution.address, input.password);
-    if (result === "unavailable") throw new ApiException("unavailable", "Mail server unavailable");
-    if (result === "invalid_credentials") {
-      await this.limits.recordFailure(tenantId, keys);
-      throw INVALID();
-    }
+    const existing = await this.findMailbox(this.db, tenantId, address);
+    // An existing account signs in only through its own server, with its stored login name, through its primary
+    // mailbox, and only while the user is active: otherwise another server (forged MX) or another mailbox of the
+    // account could replace its password.
+    if (existing && !this.mayUse(existing, profile.id)) throw INVALID();
+    const result = await this.login(profile.imap, existing?.username ?? resolution.address, input.password);
+    if (result === "unavailable") return unavailable("Mail server unavailable");
+    if (result === "invalid_credentials") throw INVALID();
     let vault;
     try {
       vault = this.vault.get();
     } catch {
       process.stderr.write(`${JSON.stringify({ msg: "vault not available", where: "sign-in" })}\n`);
-      throw new ApiException("unavailable", "Credential store unavailable");
+      return unavailable("Credential store unavailable");
     }
-    await this.limits.clearAddress(tenantId, address);
+    await this.limits.succeeded(tenantId, keys, reservation.ids);
 
     const token = newToken();
     const out = await this.db.transaction().execute(async (trx) => {
       // Lock the address's mailbox row (or its absence, via the unique index) against a concurrent first sign-in.
       await sql`select pg_advisory_xact_lock(hashtextextended(${`signin:${tenantId}:${address}`}, 0))`.execute(trx);
-      const existing = await trx
-        .selectFrom("mailboxes")
-        .select(["id", "user_id", "credential_id"])
-        .where("tenant_id", "=", tenantId)
-        .where(sql`lower(address)`, "=", address)
-        .executeTakeFirst();
+      const existing = await this.findMailbox(trx, tenantId, address);
+      // Created or changed by a concurrent request since the check above: apply the same rules again.
+      if (existing && !this.mayUse(existing, profile.id)) throw INVALID();
       let userId: string;
       let mailboxId: string;
       const created = !existing;
@@ -139,15 +142,30 @@ export class SignInService {
     return { token, ...out };
   }
 
+  private findMailbox(db: Kysely<Database>, tenantId: string, address: string) {
+    return db
+      .selectFrom("mailboxes as m")
+      .innerJoin("users as u", "u.id", "m.user_id")
+      .select(["m.id", "m.user_id", "m.credential_id", "m.username", "m.mail_server_id", "u.status as user_status", "u.primary_mailbox_id"])
+      .where("m.tenant_id", "=", tenantId)
+      .where(sql`lower(m.address)`, "=", address)
+      .executeTakeFirst();
+  }
+
+  private mayUse(m: { id: string; mail_server_id: string; user_status: string; primary_mailbox_id: string | null }, profileId: string): boolean {
+    return m.mail_server_id === profileId && m.primary_mailbox_id === m.id && m.user_status === "active";
+  }
+
   async signOut(tenantId: string, userId: string, sessionId: string): Promise<void> {
-    await this.db
+    const r = await this.db
       .updateTable("sessions")
       .set({ revoked_at: sql`now()` })
       .where("id", "=", sessionId)
       .where("tenant_id", "=", tenantId)
       .where("user_id", "=", userId)
       .where("revoked_at", "is", null)
-      .execute();
+      .executeTakeFirst();
+    if (r.numUpdatedRows === 0n) return;
     await this.db.insertInto("audit_log").values({ tenant_id: tenantId, user_id: userId, action: "session.revoked", target: `session:${sessionId}` }).execute();
   }
 }

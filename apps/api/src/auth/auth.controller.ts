@@ -9,7 +9,26 @@ import { ApiAuth } from "./auth.guard.js";
 import { MeDto, SignInDto, SignInResponseDto } from "./auth.dto.js";
 import { CurrentPrincipal, Public, type Principal } from "./principal.js";
 import { SignInService } from "./sign-in.service.js";
-import { clearedSessionCookie, cookieValue, csrfTokenOf, SESSION_COOKIE, SESSION_MAX_MS, sessionCookie } from "./tokens.js";
+import { clearedSessionCookie, cookieValues, csrfTokenOf, SESSION_COOKIE, SESSION_MAX_MS, sessionCookie, tokenHash } from "./tokens.js";
+import { hostOf } from "../tenant/tenant.js";
+
+/**
+ * Login CSRF guard: a cross-site page must not be able to sign the browser in to another account. Only JSON bodies
+ * (a form cannot send them without a CORS preflight, and CORS is off), and no cross-site Origin / Sec-Fetch-Site.
+ */
+export function assertSameSiteJson(req: HttpRequest): void {
+  const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+  if (type !== "application/json") throw new ApiException("validation_failed", "Content-Type must be application/json", [{ field: "Content-Type", issue: "unsupported" }]);
+  if (req.headers["sec-fetch-site"] === "cross-site") throw new ApiException("forbidden", "Cross-site sign-in refused");
+  const origin = req.headers.origin;
+  if (typeof origin === "string" && origin !== "null") {
+    const originHost = URL.canParse(origin) ? new URL(origin).host.toLowerCase() : "";
+    if (!originHost) throw new ApiException("forbidden", "Cross-site sign-in refused");
+    if (originHost.replace(/:\d+$/, "") !== hostOf(req)) throw new ApiException("forbidden", "Cross-site sign-in refused");
+  } else if (origin === "null") {
+    throw new ApiException("forbidden", "Cross-site sign-in refused");
+  }
+}
 
 @ApiTags("auth")
 @Controller()
@@ -20,7 +39,7 @@ export class AuthController {
     @Inject(DB) private readonly db: Kysely<Database>,
   ) {}
 
-  /** Sign in with the mailbox address and password (ADR-012). Sets the `dt_session` cookie. */
+  /** Sign in with the mailbox address and password (ADR-012). Sets the `__Host-dt_session` cookie. */
   @Public()
   @Post("auth/sign-in")
   @HttpCode(200)
@@ -28,6 +47,7 @@ export class AuthController {
   @ApiOkResponse({ type: SignInResponseDto })
   @ApiErrors("validation_failed", "unauthenticated", "forbidden", "rate_limited", "unavailable")
   async signIn(@Body() body: SignInDto, @Req() req: HttpRequest & { ip?: string }, @Res({ passthrough: true }) res: HttpResponse): Promise<SignInResponseDto> {
+    assertSameSiteJson(req);
     const tenantId = await this.tenants.forRequest(req);
     try {
       const r = await this.signIns.signIn({
@@ -76,7 +96,11 @@ export class AuthController {
       .where("tenant_id", "=", p.tenantId)
       .orderBy("created_at")
       .execute();
-    const token = cookieValue(req.headers.cookie, SESSION_COOKIE);
+    // The cookie this session was found by (several of that name can arrive).
+    const session = p.sessionId
+      ? await this.db.selectFrom("sessions").select("token_hash").where("id", "=", p.sessionId).executeTakeFirst()
+      : undefined;
+    const token = session ? cookieValues(req.headers.cookie, SESSION_COOKIE).find((t) => tokenHash(t).equals(session.token_hash)) : undefined;
     return {
       userId: p.userId,
       tenantId: p.tenantId,

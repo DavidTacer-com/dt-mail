@@ -2,7 +2,11 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 // Opaque session tokens: 32 random bytes, base64url; the database keeps only their SHA-256 (sessions.token_hash).
 
-export const SESSION_COOKIE = "dt_session";
+/**
+ * `__Host-` prefix: the browser accepts the cookie only with Secure, Path=/ and no Domain, so a sibling subdomain
+ * on the shared server cannot plant or shadow it (cookie tossing).
+ */
+export const SESSION_COOKIE = "__Host-dt_session";
 export const CSRF_HEADER = "x-csrf-token";
 /** Owner, 2026-11-27: web sessions last 30 days from the last use, 90 days at most. */
 export const SESSION_IDLE_MS = 30 * 86_400_000;
@@ -25,18 +29,19 @@ export function csrfMatches(sessionToken: string, header: string | string[] | un
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-/** Value of one cookie from the Cookie header, or undefined. */
-export function cookieValue(header: string | undefined, name: string): string | undefined {
-  if (!header) return undefined;
+/** Every value of a cookie name in the Cookie header (a browser can send several). */
+export function cookieValues(header: string | undefined, name: string): string[] {
+  if (!header) return [];
+  const out: string[] = [];
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
-    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+    if (eq > 0 && part.slice(0, eq).trim() === name) out.push(part.slice(eq + 1).trim());
   }
-  return undefined;
+  return out;
 }
 
 export function sessionCookie(token: string, maxAgeMs: number): string {
-  return `${SESSION_COOKIE}=${token}; Path=/api/v1; Max-Age=${Math.floor(maxAgeMs / 1000)}; HttpOnly; Secure; SameSite=Lax`;
+  return `${SESSION_COOKIE}=${token}; Path=/; Max-Age=${Math.floor(maxAgeMs / 1000)}; HttpOnly; Secure; SameSite=Lax`;
 }
 
-export const clearedSessionCookie = (): string => `${SESSION_COOKIE}=; Path=/api/v1; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+export const clearedSessionCookie = (): string => `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;

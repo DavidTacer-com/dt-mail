@@ -9,3 +9,6 @@ coverage/
 .env.*
 !.env.example
 .DS_Store
+
+# Created by the prod-compose test run (docs/technical/deployment.md); vault keys never belong in the repo.
+infra/prod/secrets/

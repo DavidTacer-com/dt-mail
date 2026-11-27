@@ -97,7 +97,12 @@ docker compose -p dt-mail-prodtest -f infra/prod/compose.yml down -v
 `vault-keys` in it. Missing file → the api runs, sign-in answers 503. Owner steps and the off-server copy:
 `vault.md` §Production. `DT_TRUST_PROXY` (optional, Express "trust proxy" syntax, default `loopback, uniquelocal`)
 decides from which peers `X-Forwarded-For` is believed for the sign-in rate limit; Caddy reaches the api over the
-Docker bridge (a private address).
+Docker bridge (a private address) and replaces a client-sent `X-Forwarded-For` with the real client address (Caddy's
+default for `reverse_proxy`; keep it). The api port is published on `127.0.0.1` only, so the trusted peers are processes
+on the server itself (Caddy, host-network containers); other containers on other Docker networks cannot reach it.
+Narrow it to the bridge gateway with `DT_TRUST_PROXY=<gateway ip>` in `.env` if the server's set-up changes.
+Dovecot delays failed logins per remote IP, and every sign-in comes from the api's IP, so a burst of wrong passwords
+slows sign-in for everyone briefly; the per-address and per-IP limits keep that burst small.
 
 ## Migrations on deploy (TASK-004, ADR-020, ADR-021)
 

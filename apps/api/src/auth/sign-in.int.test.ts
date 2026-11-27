@@ -4,6 +4,8 @@ import { loadKeyRing, readCredential, Vault } from "@dt-mail/vault";
 import { randomBytes } from "node:crypto";
 import { request } from "node:http";
 import { IMAP_LOGIN, imapLogin, type ImapLogin } from "./imap-login.js";
+import { MX_LOOKUP } from "./sign-in.service.js";
+import { createTestMailbox } from "@dt-mail/db/test-util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createIntApp, type IntApp } from "../int.test-util.js";
 import { tokenHash } from "./tokens.js";
@@ -14,12 +16,22 @@ const vault = new Vault(loadKeyRing({ DT_VAULT_KEYS_FILE: KEYS }));
 
 // Dovecot delays every failed login (about 2 s), so wrong passwords are answered by a fake that only knows the fixture
 // password; right passwords still go to the real server. Tests that need the real failure use realLogin.
-const fastLogin: ImapLogin = (endpoint, user, password) => (password === mailEnv.password ? imapLogin(endpoint, user, password) : Promise.resolve("invalid_credentials"));
+const logins = { n: 0 };
+const fastLogin: ImapLogin = async (endpoint, user, password) => {
+  logins.n += 1;
+  if (password === mailEnv.password) return imapLogin(endpoint, user, password);
+  await new Promise((r) => setTimeout(r, 150)); // a slow "no", so parallel requests overlap
+  return "invalid_credentials";
+};
+const mxLookup = async (domain: string) => {
+  if (domain === "dnsfail.example") throw Object.assign(new Error("dns"), { code: "ESERVFAIL" });
+  return [];
+};
 
 let t: IntApp;
 let otherTenant: string;
 beforeAll(async () => {
-  t = await createIntApp([], { realAuth: true, overrides: [[IMAP_LOGIN, fastLogin]] });
+  t = await createIntApp([], { realAuth: true, overrides: [[IMAP_LOGIN, fastLogin], [MX_LOOKUP, mxLookup]] });
   // Local Dovecot as the fixture domain's server (plain IMAP: tests run outside production).
   const { id } = await t.t.db
     .insertInto("mail_servers")
@@ -39,17 +51,17 @@ let ipN = 0;
 const freshIp = () => `10.9.${Math.floor(++ipN / 250)}.${ipN % 250}`;
 const freshAddress = (p = "u") => `${p}-${randomBytes(4).toString("hex")}@${FIXTURE_DOMAIN}`;
 
-async function signIn(email: string, password = mailEnv.password, opts: { ip?: string; host?: string } = {}) {
-  const headers: Record<string, string> = { "Content-Type": "application/json", "X-Forwarded-For": opts.ip ?? freshIp() };
+async function signIn(email: string, password = mailEnv.password, opts: { ip?: string; host?: string; headers?: Record<string, string>; body?: string } = {}) {
+  const headers: Record<string, string> = { "Content-Type": "application/json", "X-Forwarded-For": opts.ip ?? freshIp(), ...opts.headers };
   if (opts.host) headers.Host = opts.host;
-  const res = await raw("POST", "/api/v1/auth/sign-in", headers, JSON.stringify({ email, password }));
+  const res = await raw("POST", "/api/v1/auth/sign-in", headers, opts.body ?? JSON.stringify({ email, password }));
   const setCookie = res.headers["set-cookie"];
   const cookie = Array.isArray(setCookie) ? setCookie[0]! : (setCookie ?? null);
-  const token = /dt_session=([^;]*)/.exec(cookie ?? "")?.[1];
+  const token = /__Host-dt_session=([^;]*)/.exec(cookie ?? "")?.[1];
   const retryAfter = res.headers["retry-after"];
   return { status: res.status, cookie, token, retryAfter: typeof retryAfter === "string" ? retryAfter : null, body: JSON.parse(res.text) as Record<string, unknown> & { error?: { code: string; message: string } } };
 }
-const authed = (token: string, extra: Record<string, string> = {}) => ({ Cookie: `dt_session=${token}`, ...extra });
+const authed = (token: string, extra: Record<string, string> = {}) => ({ Cookie: `__Host-dt_session=${token}`, ...extra });
 /** node:http, because fetch does not let a test set the Host header. */
 function raw(method: string, path: string, headers: Record<string, string>, body?: string): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; text: string }> {
   return new Promise((resolve, reject) => {
@@ -73,7 +85,7 @@ describe("POST /api/v1/auth/sign-in", () => {
     const r = await signIn(email);
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ created: true, userId: expect.any(String), mailboxId: expect.any(String), csrfToken: expect.any(String) });
-    expect(r.cookie).toMatch(/^dt_session=[A-Za-z0-9_-]{43}; Path=\/api\/v1; Max-Age=7776000; HttpOnly; Secure; SameSite=Lax$/);
+    expect(r.cookie).toMatch(/^__Host-dt_session=[A-Za-z0-9_-]{43}; Path=\/; Max-Age=7776000; HttpOnly; Secure; SameSite=Lax$/);
     const db = t.t.db;
     const user = await db.selectFrom("users").selectAll().where("id", "=", String(r.body.userId)).executeTakeFirstOrThrow();
     expect(user.primary_mailbox_id).toBe(r.body.mailboxId);
@@ -134,6 +146,51 @@ describe("POST /api/v1/auth/sign-in", () => {
     expect(Number((await t.t.db.selectFrom("users").select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirstOrThrow()).n)).toBe(users);
   });
 
+  it("login CSRF: only JSON, no cross-site Origin or Sec-Fetch-Site", async () => {
+    const email = freshAddress("csrf");
+    const form = await signIn(email, mailEnv.password, { headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: `email=${encodeURIComponent(email)}&password=${mailEnv.password}` });
+    expect(form.status).toBe(400);
+    expect(form.cookie).toBeNull();
+    expect((await signIn(email, mailEnv.password, { headers: { "Content-Type": "text/plain" } })).status).toBe(400);
+    for (const headers of [{ Origin: "https://evil.example" }, { Origin: "null" }, { "Sec-Fetch-Site": "cross-site" }]) {
+      const r = await signIn(email, mailEnv.password, { headers });
+      expect(r.status, JSON.stringify(headers)).toBe(403);
+      expect(r.cookie).toBeNull();
+    }
+    const host = new URL(t.url).host;
+    expect((await signIn(email, mailEnv.password, { headers: { Origin: `http://${host}`, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json; charset=utf-8" } })).status).toBe(200);
+  });
+
+  it("an existing account cannot be entered through another server, a secondary mailbox or a suspended user", async () => {
+    // A mailbox of the fixture domain that belongs to another server profile (as after a forged MX answer).
+    const elsewhere = freshAddress("elsewhere");
+    const { id: other } = await t.t.db
+      .insertInto("mail_servers")
+      .values({ tenant_id: DEFAULT_TENANT_ID, name: `other-${elsewhere}`, imap_host: "imap.other.example", imap_port: 993, imap_tls: "implicit", smtp_host: "smtp.other.example", smtp_port: 465, smtp_tls: "implicit" })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const mailbox = await createTestMailbox(t.t.db, { address: elsewhere });
+    await t.t.db.updateTable("mailboxes").set({ mail_server_id: other }).where("id", "=", mailbox).execute();
+    const ownerOf = (await t.t.db.selectFrom("mailboxes").select("user_id").where("id", "=", mailbox).executeTakeFirstOrThrow()).user_id;
+    await t.t.db.updateTable("users").set({ primary_mailbox_id: mailbox }).where("id", "=", ownerOf).execute();
+    const credBefore = (await t.t.db.selectFrom("credentials as c").innerJoin("mailboxes as m", "m.credential_id", "c.id").select("c.ciphertext").where("m.id", "=", mailbox).executeTakeFirstOrThrow()).ciphertext;
+    expect((await signIn(elsewhere)).status).toBe(401);
+    const credAfter = (await t.t.db.selectFrom("credentials as c").innerJoin("mailboxes as m", "m.credential_id", "c.id").select("c.ciphertext").where("m.id", "=", mailbox).executeTakeFirstOrThrow()).ciphertext;
+    expect(credAfter.equals(credBefore)).toBe(true);
+
+    const secondary = freshAddress("secondary");
+    const first = await signIn(secondary);
+    await t.t.db.updateTable("users").set({ primary_mailbox_id: null }).where("id", "=", String(first.body.userId)).execute();
+    expect((await signIn(secondary)).status).toBe(401);
+
+    const suspended = freshAddress("suspended");
+    const s1 = await signIn(suspended);
+    expect((await me(s1.token!)).status).toBe(200);
+    await t.t.db.updateTable("users").set({ status: "suspended" }).where("id", "=", String(s1.body.userId)).execute();
+    expect((await me(s1.token!)).status).toBe(401);
+    expect((await signIn(suspended)).status).toBe(401);
+  });
+
   it("rejects unknown properties and missing fields (400)", async () => {
     const res = await fetch(`${t.url}/api/v1/auth/sign-in`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "a@b.example", admin: true }) });
     expect(res.status).toBe(400);
@@ -173,6 +230,22 @@ describe("rate limits (3 per address, 10 per IP, 15 minutes)", () => {
     expect((await signIn(freshAddress("ip"), mailEnv.password)).status).toBe(200);
   });
 
+  it("parallel attempts count while in flight: 8 at once for one address reach IMAP at most 3 times", async () => {
+    const email = freshAddress("burst");
+    const before = logins.n;
+    const results = await Promise.all(Array.from({ length: 8 }, () => signIn(email, "Wrong-Marker-55aa")));
+    const statuses = results.map((r) => r.status).sort();
+    expect(statuses.filter((x) => x === 401)).toHaveLength(3);
+    expect(statuses.filter((x) => x === 429)).toHaveLength(5);
+    expect(logins.n - before).toBe(3);
+  });
+
+  it("a DNS failure is 503 and does not count: 11 from one IP, then that IP still signs in", async () => {
+    const ip = freshIp();
+    for (let i = 0; i < 11; i++) expect((await signIn("a@dnsfail.example", mailEnv.password, { ip })).status).toBe(503);
+    expect((await signIn(freshAddress("afterdns"), mailEnv.password, { ip })).status).toBe(200);
+  });
+
   it("stores only hashes: no address or IP in auth_attempts", async () => {
     const dump = await sql<{ t: string }>`select row_to_json(a)::text as t from auth_attempts a`.execute(t.t.db);
     for (const r of dump.rows) {
@@ -192,7 +265,7 @@ describe("cookie sessions", () => {
     expect((await post(authed(r.token!, { "X-CSRF-Token": "x".repeat(43) }))).status).toBe(403);
     const ok = await post(authed(r.token!, { "X-CSRF-Token": String(r.body.csrfToken) }));
     expect(ok.status).toBe(204);
-    expect(ok.headers.get("set-cookie")).toMatch(/^dt_session=; Path=\/api\/v1; Max-Age=0/);
+    expect(ok.headers.get("set-cookie")).toMatch(/^__Host-dt_session=; Path=\/; Max-Age=0/);
     expect((await me(r.token!)).status).toBe(401);
   });
 
@@ -210,6 +283,11 @@ describe("cookie sessions", () => {
       expect((await me(r.token!)).status, label).toBe(401);
     }
     expect((await me("not-a-token")).status).toBe(401);
+    // A planted cookie of the same name first does not lock the user out.
+    const good = await signIn(freshAddress("two"));
+    const both = await raw("GET", "/api/v1/me", { Cookie: `__Host-dt_session=${"B".repeat(43)}; __Host-dt_session=${good.token}` });
+    expect(both.status).toBe(200);
+    expect(JSON.parse(both.text)).toMatchObject({ csrfToken: good.body.csrfToken });
     expect((await me("A".repeat(43))).status).toBe(401);
   });
 
@@ -217,6 +295,7 @@ describe("cookie sessions", () => {
     const r = await signIn(freshAddress("tenant"));
     expect((await me(r.token!, "mail.other.example")).status).toBe(401);
     expect((await me(r.token!, "MAIL.OTHER.EXAMPLE:443")).status).toBe(401);
+    expect((await me(r.token!, "mail.other.example.")).status).toBe(401);
     expect((await signIn(freshAddress("gone"), mailEnv.password, { host: "mail.gone.example" })).status).toBe(403);
     // The other tenant has no profile for the fixture domain: no sign-in there.
     expect((await signIn(freshAddress("tenant"), mailEnv.password, { host: "mail.other.example" })).status).toBe(401);

@@ -8,7 +8,7 @@ import type { HttpRequest } from "../common/http.js";
 export function hostOf(req: HttpRequest): string {
   const raw = req.headers.host ?? "";
   const host = raw.startsWith("[") ? raw.slice(0, raw.indexOf("]") + 1) : raw.split(":")[0]!;
-  return host.toLowerCase();
+  return host.toLowerCase().replace(/\.$/, "");
 }
 
 const CACHE_MS = 60_000;
@@ -28,7 +28,8 @@ export class TenantResolver {
         ? await this.db.selectFrom("tenants").select(["id", "status"]).where("primary_domain", "=", host).executeTakeFirst()
         : undefined;
       hit = { id: row ? (row.status === "active" ? row.id : null) : DEFAULT_TENANT_ID, until: now + CACHE_MS };
-      if (this.cache.size > 1000) this.cache.clear();
+      // Bounded: drop the oldest entry, so random Host headers cannot grow it (they still cost one query each).
+      if (this.cache.size >= 1000) this.cache.delete(this.cache.keys().next().value!);
       this.cache.set(host, hit);
     }
     if (!hit.id) throw new ApiException("forbidden", "Tenant suspended");

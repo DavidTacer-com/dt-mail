@@ -311,7 +311,7 @@
       },
       "cookie": {
         "in": "cookie",
-        "name": "dt_session",
+        "name": "__Host-dt_session",
         "type": "apiKey"
       }
     }

@@ -93,25 +93,36 @@ real one.
 
 | Endpoint | What |
 |---|---|
-| `POST /api/v1/auth/sign-in` (public) | `{ email, password, deviceName? }` → 200 `{ userId, mailboxId, created, csrfToken }` + cookie `dt_session` |
+| `POST /api/v1/auth/sign-in` (public) | `{ email, password, deviceName? }` → 200 `{ userId, mailboxId, created, csrfToken }` + cookie `__Host-dt_session` |
 | `POST /api/v1/auth/sign-out` | Revokes the session (CSRF header required), 204, clears the cookie |
 | `GET /api/v1/me` | `{ userId, tenantId, locale, csrfToken, mailboxes: [{ id, address, status, primary }] }` |
 
-Sign-in: tenant by `Host` → rate limit (failures in 15 min: 3 per address, 10 per client IP; hashes only, table
-`auth_attempts`; 429 `rate_limited` + `Retry-After`) → server profile (`mail-servers.md`) → IMAP login against it →
-find or create user and primary mailbox, store or replace the password in the vault → device + session. Wrong password,
-unknown server and non-address all answer the same 401 `Invalid email or password`. DNS, IMAP or vault unavailable →
-503 `unavailable` (no failure counted). A successful sign-in clears the address's failures and sets `auth_failed`
-mailboxes back to `active` (password changed on the server, ADR-012).
+Sign-in: JSON only and same-site (below) → tenant by `Host` → rate limit **before any DNS or IMAP work**: attempts in
+15 min, 3 per canonical address (any case), 10 per client IP (IPv6 per /64, IPv4-mapped unwrapped); hashes only, table
+`auth_attempts`; 429 `rate_limited` + `Retry-After`. Check and reservation are one step under advisory locks: the attempt
+row is written before the IMAP login, so parallel requests count while in flight (tested: 8 at once → 3 logins) →
+server profile (`mail-servers.md`) → existing mailbox rules → IMAP login → find or create user and primary mailbox,
+store or replace the password in the vault → device + session. A reserved attempt stays when the password failed,
+is given back when DNS, IMAP or the vault is unavailable (503 `unavailable`), and a success removes it and clears the
+address's earlier failures. Wrong password, unknown server, non-address and refused account all answer the same 401
+`Invalid email or password`. A successful sign-in sets `auth_failed` mailboxes back to `active` (ADR-012).
+Existing accounts: an address that already has a mailbox signs in only (a) through that mailbox's own server profile
+(a forged MX answer pointing at another configured server cannot replace its password), (b) with the stored login
+name, (c) if it is the user's primary mailbox, (d) while the user is `active`. Suspended users' sessions stop working
+too.
 
-Cookie: `dt_session=<32 random bytes, base64url>; Path=/api/v1; Max-Age=90 days; HttpOnly; Secure; SameSite=Lax`. The
-database keeps only its SHA-256. Valid 30 days from the last use (moved at most once an hour), 90 days at most (Owner,
+Cookie: `__Host-dt_session=<32 random bytes, base64url>; Path=/; Max-Age=90 days; HttpOnly; Secure; SameSite=Lax`.
+The `__Host-` prefix makes browsers refuse a version with a Domain or another path, so a sibling subdomain on the shared
+server cannot plant one; when several values arrive anyway, the first valid one counts. The database keeps only its
+SHA-256. Valid 30 days from the last use (moved at most once an hour), 90 days at most (Owner,
 2026-11-27); the device must not be revoked; the session must belong to the request host's tenant.
 CSRF: mutating requests with the cookie need `X-CSRF-Token` = the `csrfToken` from sign-in or `GET /me` (derived from
-the session token, not stored); missing or wrong → 403 `forbidden`. Sign-in itself needs `Content-Type:
-application/json` (a cross-site form cannot send it without a preflight).
-Tenant: `tenants.primary_domain` = Host (port stripped, lower case), else the default tenant; a suspended tenant's host
-→ 403. Client IP for limits: `X-Forwarded-For` from trusted peers only (`DT_TRUST_PROXY`, `deployment.md`).
+the session token, not stored); missing or wrong → 403 `forbidden`. Login CSRF (signing a browser in to the attacker's
+account): sign-in needs `Content-Type: application/json` (400 otherwise; a cross-site form cannot send it without a
+CORS preflight, and CORS is off), and `Origin` (when sent) must name the request host, `Sec-Fetch-Site: cross-site` is
+refused (403).
+Tenant: `tenants.primary_domain` = Host (port and a trailing dot stripped, lower case), else the default tenant; a
+suspended tenant's host → 403. Cached 60 s, at most 1000 hosts (oldest dropped). Client IP for limits: `X-Forwarded-For` from trusted peers only (`DT_TRUST_PROXY`, `deployment.md`).
 Native clients (access + refresh tokens) and the device list come in TASK-007-2.
 
 ## Pagination
