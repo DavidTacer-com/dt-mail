@@ -1,8 +1,41 @@
 @import "tailwindcss";
 
-/* Tailwind colours map to CSS variables set from @dt-mail/tokens in layout.tsx. */
+/* Tailwind maps to the CSS variables from @dt-mail/tokens (set per theme in layout.tsx). */
 @theme inline {
-  --color-brand: var(--dt-color-brand);
+  --color-paper: var(--dt-color-paper);
   --color-surface: var(--dt-color-surface);
-  --color-text: var(--dt-color-text);
+  --color-hover: var(--dt-color-hover);
+  --color-line: var(--dt-color-line);
+  --color-ink: var(--dt-color-ink);
+  --color-muted: var(--dt-color-muted);
+  --color-selected: var(--dt-color-selected);
+  --color-chip: var(--dt-color-chip);
+  --color-chip-ink: var(--dt-color-chip-ink);
+  --color-notice: var(--dt-color-notice);
+  --color-inverse: var(--dt-color-inverse);
+  --color-brand: var(--dt-color-brand);
+  --color-danger: var(--dt-color-danger);
+  --font-ui: var(--dt-font-ui);
+  --font-read: var(--dt-font-read);
+  --radius-control: var(--dt-radius-control);
+}
+
+html {
+  font-size: 100%;
+}
+body {
+  font-size: var(--dt-size-ui);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+/* One visible focus style everywhere: an ink outline, never the browser default blue. */
+:focus-visible {
+  outline: 2px solid var(--dt-color-ink);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
 }

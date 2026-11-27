@@ -10,7 +10,7 @@
 | Feel | "Miren, papirnat" (calm, paper-like), readable and easy on the eyes | 2026-11-27 |
 | Scope | Web app shell, thread list, thread view, compose (TASK-014/015/016/018); languages sl + en | task index |
 | Primary action | Read and act on mail fast; compose | product spec |
-| Chosen direction | _pending — Owner picks from the style tiles_ | |
+| Chosen direction | **A · Papir** — Owner: "ja, top mi je dizajn kar sem zgoraj na slikah videl" (also covers the ink DT mark on light surfaces and the self-hosted fonts shown) | 2026-11-27 |
 
 First attempt was to follow davidtacer.com's identity; the site could not be reached from the cloud
 session (network policy), and the Owner then chose a new identity around the DT mark.

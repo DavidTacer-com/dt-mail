@@ -1,31 +1,99 @@
 /**
- * Design tokens as platform-neutral data (ADR-013).
- * Values are placeholders until TASK-014 (design system).
+ * Design tokens as platform-neutral data (ADR-013). Direction "A · Papir" (docs/design/DESIGN.md).
+ * The web app turns them into CSS custom properties; native clients read the same values.
  */
+export const colorTokens = [
+  "paper", // app ground, sidebar
+  "surface", // list and reading surfaces
+  "hover",
+  "line",
+  "ink", // text, primary button, links, focus
+  "muted", // secondary text
+  "selected", // selected row, active nav item
+  "chip",
+  "chipInk",
+  "notice", // banners (image blocking)
+  "inverse", // text on ink surfaces
+  "brand", // DT green: only the unread block and the logo
+  "danger",
+] as const;
+export type ColorToken = (typeof colorTokens)[number];
+export type Theme = "light" | "dark";
+
 export const tokens = {
   color: {
     light: {
-      brand: "#1f5fbf",
-      surface: "#ffffff",
-      text: "#1a1d23",
+      paper: "#F3EFE6",
+      surface: "#FBF9F4",
+      hover: "#F0EBDF",
+      line: "#E2DCCE",
+      ink: "#1E1C17",
+      muted: "#5F5A4F",
+      selected: "#ECE6D8",
+      chip: "#ECE6D8",
+      chipInk: "#4A463D",
+      notice: "#F1ECDF",
+      inverse: "#FBF9F4",
+      brand: "#8EF503",
+      danger: "#A3261B",
     },
     dark: {
-      brand: "#7aa7ec",
-      surface: "#15171c",
-      text: "#e8eaef",
+      paper: "#161512",
+      surface: "#1D1C18",
+      hover: "#24231E",
+      line: "#33302A",
+      ink: "#ECE7DC",
+      muted: "#ABA496",
+      selected: "#2A2823",
+      chip: "#2A2823",
+      chipInk: "#CFC9BC",
+      notice: "#24231E",
+      inverse: "#161512",
+      brand: "#8EF503",
+      danger: "#F08A7E",
     },
+  } satisfies Record<Theme, Record<ColorToken, string>>,
+  font: {
+    ui: '"Source Sans 3", system-ui, sans-serif',
+    read: '"Literata", Georgia, serif',
   },
+  size: { ui: "15.5px", small: "14px", read: "17px", title: "26px" },
+  radius: { control: "6px" },
 } as const;
 
-export type Theme = keyof typeof tokens.color;
-export type ColorToken = keyof (typeof tokens.color)["light"];
+const HEX = /^#[0-9a-fA-F]{6}$/;
+/** `chipInk` → `chip-ink` */
+const kebab = (name: string) => name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
-/** CSS custom properties for one theme, e.g. `--dt-color-brand`. */
-export function cssVariables(theme: Theme): Record<`--dt-color-${ColorToken}`, string> {
-  const c = tokens.color[theme];
-  return {
-    "--dt-color-brand": c.brand,
-    "--dt-color-surface": c.surface,
-    "--dt-color-text": c.text,
-  };
+/**
+ * Tenant colour overrides (white-label). Only known colour tokens with a 6-digit hex value are kept;
+ * anything else is dropped, because the values end up in a style attribute.
+ */
+export function sanitizeOverrides(input: unknown): Partial<Record<ColorToken, string>> {
+  const out: Partial<Record<ColorToken, string>> = {};
+  if (!input || typeof input !== "object") return out;
+  for (const name of colorTokens) {
+    const value = (input as Record<string, unknown>)[name];
+    if (typeof value === "string" && HEX.test(value)) out[name] = value;
+  }
+  return out;
+}
+
+/** CSS custom properties for one theme, e.g. `--dt-color-ink`, plus fonts and sizes. */
+export function cssVariables(theme: Theme, overrides: unknown = {}): Record<string, string> {
+  const colors = { ...tokens.color[theme], ...sanitizeOverrides(overrides) };
+  const vars: Record<string, string> = {};
+  for (const name of colorTokens) vars[`--dt-color-${kebab(name)}`] = colors[name];
+  vars["--dt-font-ui"] = tokens.font.ui;
+  vars["--dt-font-read"] = tokens.font.read;
+  for (const [k, v] of Object.entries(tokens.size)) vars[`--dt-size-${k}`] = v;
+  vars["--dt-radius-control"] = tokens.radius.control;
+  return vars;
+}
+
+/** The same variables as a CSS declaration block body, for a stylesheet. */
+export function cssText(theme: Theme, overrides: unknown = {}): string {
+  return Object.entries(cssVariables(theme, overrides))
+    .map(([k, v]) => `${k}: ${v};`)
+    .join(" ");
 }

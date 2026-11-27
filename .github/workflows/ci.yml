@@ -61,6 +61,30 @@ jobs:
       - if: always()
         run: pnpm env:down
 
+  e2e:
+    name: e2e
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "@dt-mail/web..." build
+      - run: pnpm --filter @dt-mail/web exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - name: Playwright report on failure (synthetic data only)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: apps/web/test-results
+          retention-days: 7
+
   images:
     name: images
     needs: verify
