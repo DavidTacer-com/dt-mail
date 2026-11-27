@@ -129,12 +129,17 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   ADR-027), #47 TASK-031-2 change records from sync, #48 TASK-018-1 drafts/uploads API + `mail_jobs` outbox (0013),
   #49 TASK-015 thread list, #50 TASK-031-3 messages.draft_id + signed attachment URLs (0014).
   Next free: migration 0015, ADR-028.
-- Sessions now: stream A2 `session_01VKnrU5MkSNGz8mepTfH54Y` (018-2 → 019), stream B2
-  `session_01VKnrU6bb9wAKSdetyD6nAZ` (012 → 013), stream C `session_01VKnrU66YA9ACzHa1sd4EfW` (016 → 018 UI). The first
-  stream A and B sessions finished and were replaced (context size). Agreed contracts: drafts APPEND via `mail_jobs`
+- Stream sessions (all finished 2026-11-27): A, A2 `session_01VKnrU5MkSNGz8mepTfH54Y`, B, B2
+  `session_01VKnrU6bb9wAKSdetyD6nAZ`, C, C2 `session_01VKnrU3z99KkTCGGLuMaem2`. New work starts new sessions. Agreed contracts: drafts APPEND via `mail_jobs`
   (A2 owns table + draft consumers, B2 reuses it for write-back); undo = server snapshot + `restore` action with an
   opaque 10-min token (TASK-013); message HTML iframe with `allow-same-origin` but no scripts (C writes the ADR,
   superseding architecture §7.3).
+- 2026-11-27 (streams, final): merged — #52 TASK-018-2 drafts worker + `@dt-mail/mime`, #54 TASK-016 thread view
+  (ADR-028), #55 vector logo + brand `#92F90A`, #56 TASK-012-1 incremental sync, #57 TASK-019-1 send API (0015), #58
+  TASK-019-2 SMTP send (0016), #59 TASK-012-2 sync runner + IDLE + worker DB env on prod (0017, ADR-029), #60 TASK-018
+  composer (ADR-030, TipTap), #61 TASK-013-1 flag write-back (0018, ADR-031), #62 TASK-018b send + undo (ADR-032), #63
+  TASK-013-2 move write-back (0019, ADR-033), #64 TASK-015b server-token undo, #65 TASK-032 stack E2E, #66 smoke check
+  follows the `/` redirect. Beta scope complete on dev.
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
@@ -154,12 +159,17 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-TASK-004b-2 (pagination, idempotency, `changes` + `GET /sync`), spec `docs/tasks/TASK-004b-api-foundation.md` §5–§7.
+**Beta release.** Everything in the beta scope (ADR-023) is merged on `dev`. Release checks done by the coordinator on
+2026-11-27 (f305b11): `STACK_E2E_RESET=1 pnpm test:e2e:stack` 6/6 green; local prod-compose upgrade from the current
+prod release 8ddb7c5 applied migrations 0002–0019, api/web/worker healthy, `dt-vault status` OK, rollback to 8ddb7c5
+and forward again both clean. The smoke check needed a fix for the new `/` redirect (#66). Release PR `dev → main`:
+see below; after the deploy the Owner runs `dt-vault status` and signs in with his mailbox (first real sync).
+Then: rollback and restore drills (TASK-003 open items); 70k-purge integration test flake (statement timeout in
+`refreshThreads` under load, seen twice) needs a small fix task; after the beta: TASK-017 realtime push, TASK-020
+search, TASK-022 PWA, AI (TASK-026+).
 Next time the deploy hook changes for another reason: start postgres with `up -d --wait --no-recreate postgres` before
-`run --no-deps migrate`, so a stopped or fresh stack deploys without the manual step (TASK-004b feedback). Open acceptance items of TASK-003, now possible: rollback drill (Owner dispatches *Deploy prod*
-on `main` with `sha` = 1f65221…, then again with 9e66375…; the old compose has no `migrate`, so this also proves the
-skip path of ADR-021 on prod) and a restore drill on the server.
-Latest TASK number: 029 (spec files: TASK-001 to TASK-004b). Latest ADR: ADR-022.
+`run --no-deps migrate` (TASK-004b feedback).
+Latest TASK number: 032 (spec files TASK-001…019, 030, 030a, 030c, 031, 032). Latest ADR: ADR-033. Latest migration: 0019.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.
