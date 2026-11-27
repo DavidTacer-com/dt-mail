@@ -1,5 +1,6 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 import type { MailboxRef } from "../folders/store.js";
+import { lockThreads, refreshThreads, threadsOfFolders } from "../threads/assign.js";
 import type { EnvelopeRow } from "./parse.js";
 
 /** Server state of a folder when the initial pass (re)starts on it. */
@@ -44,16 +45,21 @@ export async function detachFolders(
 ): Promise<void> {
   if (!folderIds.length) return;
   await lockMailboxExclusive(trx, mailbox.mailboxId);
+  await lockThreads(trx, mailbox.mailboxId);
   const affected = await trx
     .selectFrom("message_locations")
     .select("message_id")
     .distinct()
     .where("folder_id", "in", folderIds)
     .execute();
+  // Before the locations go: afterwards nothing links these threads to the folders.
+  const threads = await threadsOfFolders(trx, mailbox, folderIds);
   if (what === "folders") await trx.deleteFrom("folders").where("id", "in", folderIds).execute();
   else await trx.deleteFrom("message_locations").where("folder_id", "in", folderIds).execute();
   await deleteOrphanMessages(trx, mailbox);
   await refreshDerivedFlags(trx, affected.map((r) => r.message_id));
+  // Counts and snippets follow; threads left without messages go.
+  await refreshThreads(trx, mailbox, threads);
 }
 
 /** Messages of the mailbox that no longer have any location (their folder was purged or reset). */
@@ -121,6 +127,8 @@ export interface BatchResult {
   messages: number;
   /** Locations written (new or refreshed). */
   locations: number;
+  /** Messages of the batch (new and existing), for threading and thread aggregates. */
+  messageIds: string[];
 }
 
 /**
@@ -139,6 +147,9 @@ export async function storeEnvelopeBatch(
   return db.transaction().execute(async (trx) => {
     await lockMailboxShared(trx, mailbox.mailboxId);
     await lockFolder(trx, folder.id);
+    // The batch writes messages rows (upsert, derived flags) that threading also writes: same lock order everywhere,
+    // mailbox → folder → thread → rows (a row deadlock with threadMessages was reproduced in review round 1).
+    await lockThreads(trx, mailbox.mailboxId);
     const current = await trx.selectFrom("folders").select("uidvalidity").where("id", "=", folder.id).executeTakeFirst();
     if (!current || current.uidvalidity !== folder.uidvalidity) throw new FolderChangedError("uidvalidity changed");
 
@@ -228,7 +239,7 @@ export async function storeEnvelopeBatch(
       })
       .where("id", "=", folder.id)
       .execute();
-    return { messages: created, locations: rows.length };
+    return { messages: created, locations: rows.length, messageIds: [...idByKey.values()] };
   });
 }
 

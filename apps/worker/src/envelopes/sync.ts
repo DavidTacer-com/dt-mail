@@ -5,6 +5,7 @@ import { connectMailbox } from "../imap/connect.js";
 import type { MailboxAccount, MailboxDirectory } from "../mailbox/account.js";
 import type { Log } from "../worker.js";
 import { ENVELOPE_QUERY, envelopeRow } from "./parse.js";
+import { threadMessages } from "../threads/assign.js";
 import { beginFolderPass, finishFolderPass, storeEnvelopeBatch } from "./store.js";
 
 export const DEFAULT_BATCH_SIZE = 500;
@@ -42,6 +43,21 @@ export interface EnvelopeSyncResult {
   skipped: number;
   /** Folders whose pass failed in this run; the others still ran. */
   failedFolders: number;
+  /** Threading runs that failed (retried at the end of this run and by the next one). */
+  threadingFailures: number;
+}
+
+/** The mailbox owner's addresses, left out of the subject fallback (every message shares them). */
+function selfAddresses(account: MailboxAccount): string[] {
+  return account.username.includes("@") ? [account.username.toLowerCase()] : [];
+}
+
+async function threadSafely(db: Kysely<Database>, account: MailboxAccount, result: EnvelopeSyncResult, touched: readonly string[]): Promise<void> {
+  try {
+    await threadMessages(db, account, { touched, selfAddresses: selfAddresses(account) });
+  } catch {
+    result.threadingFailures++;
+  }
 }
 
 /** Wraps an error thrown by the caller's `onBatch`, so the folder loop does not mistake it for a folder error. */
@@ -74,7 +90,7 @@ export async function syncEnvelopes(
 ): Promise<EnvelopeSyncResult> {
   const started = Date.now();
   const batchSize = Math.min(Math.max(Math.trunc(options.batchSize ?? DEFAULT_BATCH_SIZE), 1), MAX_BATCH_SIZE);
-  const result: EnvelopeSyncResult = { folders: 0, batches: 0, messages: 0, locations: 0, resets: 0, skipped: 0, failedFolders: 0 };
+  const result: EnvelopeSyncResult = { folders: 0, batches: 0, messages: 0, locations: 0, resets: 0, skipped: 0, failedFolders: 0, threadingFailures: 0 };
   try {
     const account = await deps.directory.get(mailboxId);
     const folders = (
@@ -107,6 +123,8 @@ export async function syncEnvelopes(
     } finally {
       await client.logout().catch(() => client.close());
     }
+    // Messages left unthreaded by an earlier failure or crash are picked up here, even when no batch ran.
+    await threadSafely(deps.db, account, result, []);
     deps.log({ msg: "envelopes synced", mailboxId, ...result, ms: Date.now() - started });
     return result;
   } catch (error) {
@@ -164,12 +182,13 @@ async function syncFolder(
         } catch (error) {
           if (!isDataError(error)) throw error;
           // One message the database refuses must not block the folder forever: store one by one, skip the bad ones.
-          stored = { messages: 0, locations: 0 };
+          stored = { messages: 0, locations: 0, messageIds: [] as string[] };
           for (const row of rows) {
             try {
               const one = await storeEnvelopeBatch(db, mailbox, target, [row], floor);
               stored.messages += one.messages;
               stored.locations += one.locations;
+              stored.messageIds.push(...one.messageIds);
             } catch (rowError) {
               if (!isDataError(rowError)) throw rowError;
               result.skipped++;
@@ -177,6 +196,10 @@ async function syncFolder(
           }
           await storeEnvelopeBatch(db, mailbox, target, [], low);
         }
+        // Thread the new messages and refresh the threads whose messages changed flags, after the batch committed,
+        // so the inbox list is complete after its first batch. A threading failure never fails the folder: threads are
+        // derived data, and the run threads whatever is left at its end.
+        await threadSafely(db, mailbox, result, stored.messageIds);
         floor = low;
         result.batches++;
         result.messages += stored.messages;

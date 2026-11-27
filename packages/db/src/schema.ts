@@ -190,6 +190,33 @@ export interface MessagesTable {
 
 export type BodyState = "pending" | "fetched" | "failed";
 
+export interface ThreadsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  mailbox_id: string;
+  /** Subject without Re:/Fwd:/[list] prefixes, lower case; '' when empty (no subject fallback then). */
+  subject_norm: Generated<string>;
+  first_message_at: Date | null;
+  last_message_at: Date | null;
+  message_count: Generated<number>;
+  unread_count: Generated<number>;
+  has_attachments: Generated<boolean>;
+  flagged: Generated<boolean>;
+  /** Senders, latest first, at most 10. */
+  participants: ColumnType<MailAddress[], string | undefined, string>;
+  snippet: string | null;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+export interface ThreadRefsTable {
+  mailbox_id: string;
+  /** A Message-ID the thread has seen (own, In-Reply-To or References of any of its messages). */
+  ref_id: string;
+  tenant_id: string;
+  thread_id: string;
+}
+
 export interface MessageBodiesTable {
   message_id: string;
   tenant_id: string;
@@ -334,6 +361,8 @@ export interface Database {
   message_locations: MessageLocationsTable;
   message_bodies: MessageBodiesTable;
   attachments: AttachmentsTable;
+  threads: ThreadsTable;
+  thread_refs: ThreadRefsTable;
   mail_servers: MailServersTable;
   mail_server_matches: MailServerMatchesTable;
   mailboxes: MailboxesTable;
@@ -362,6 +391,7 @@ export type MessageLocation = Selectable<MessageLocationsTable>;
 export type NewMessageLocation = Insertable<MessageLocationsTable>;
 export type MessageBody = Selectable<MessageBodiesTable>;
 export type Attachment = Selectable<AttachmentsTable>;
+export type Thread = Selectable<ThreadsTable>;
 
 type ColumnList<T> = readonly (keyof T & string)[];
 
@@ -452,6 +482,23 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   ],
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
+  threads: [
+    "id",
+    "tenant_id",
+    "mailbox_id",
+    "subject_norm",
+    "first_message_at",
+    "last_message_at",
+    "message_count",
+    "unread_count",
+    "has_attachments",
+    "flagged",
+    "participants",
+    "snippet",
+    "created_at",
+    "updated_at",
+  ],
+  thread_refs: ["mailbox_id", "ref_id", "tenant_id", "thread_id"],
   message_locations: [
     "folder_id",
     "uid",

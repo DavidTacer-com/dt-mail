@@ -1,6 +1,6 @@
 # Sync engine — `apps/worker`
 
-Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync, TASK-010 bodies). Not yet wired into the running worker: there is no mailbox source in
+Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync, TASK-010 bodies, TASK-011 threading). Not yet wired into the running worker: there is no mailbox source in
 prod until the account tables of stream A exist (TASK-007); scheduling, the mailbox lock and IDLE come in TASK-012.
 Design: `docs/02-ARCHITECTURE.md` §4.
 
@@ -21,6 +21,8 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/bodies/store.ts` | `storeBody`, `markBodyFailed` |
 | `src/bodies/sync.ts` | `syncBodies(deps, mailboxId, { limit?, days?, now?, messageIds? })` → `{ fetched, failed, skippedFolders }` |
 | `src/bodies/corpus.test-util.ts` | Test-only regression corpus of awkward MIME |
+| `src/threads/subject.ts` | `normalizeSubject(subject)` |
+| `src/threads/assign.ts` | `threadMessages(db, mailbox, { touched? })`, `refreshThreads`, `threadsOf`, `lockThreads` |
 | `src/sync.test-util.ts` | Test-only: `freshUser(prefix)` (a new empty Dovecot user), `testAccount(user)` |
 
 ## Mailbox source
@@ -132,6 +134,56 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   The eager run never picks failed messages (no loop); a lazy request by id tries again and never overwrites a body
   that is already stored.
 
+## Threading (TASK-011, architecture §4.5)
+- `threadMessages` gives every unthreaded message of a mailbox its thread, oldest first, 500 per transaction, under
+  the per-mailbox thread lock:
+  1. any of its ids (Message-ID, In-Reply-To, References) in `thread_refs` → that thread; ids of several threads →
+     those threads are merged into the oldest (messages and refs move, the others are deleted);
+  2. otherwise, only when the subject has a reply/forward prefix (a reply whose client dropped the headers): the same
+     normalised subject (`Re:`/`Fwd:`/`AW:`/`Odg:`/`Odp:`/`SV:`/… and `[list]` tags removed, lower case, ≤ 500 UTF-8
+     bytes), a thread whose span [first − 30 days, last + 30 days] contains the message, and a shared address other
+     than the owner's (a sender of the thread among the message's From/To/Cc; owner = the mailbox user name when it is
+     an address) → that thread. Plain repeated subjects (newsletters, alerts, "Invoice") never join by subject;
+  3. otherwise a new thread.
+  Every id of the message is recorded in `thread_refs`, so a reply that arrives before its parent still finds the
+  conversation (all 24 arrival orders of a 4-message chain give one thread; tested). Threads never span mailboxes.
+- Resolution is per chunk of 500 (oldest first): bulk reads of known refs and subject candidates, in-memory
+  resolution with merge aliases, bulk writes (`unnest` updates, array parameters — no list of one bind parameter per
+  message, so 70 000-message folders work).
+- Aggregates (`message_count`, `unread_count`, first/last date, `has_attachments`, `flagged`, `participants` = senders
+  latest first ≤ 10, `snippet` = snippet of the latest message that has one) are recomputed for every thread a run touches, and for the
+  threads of `touched` messages (flag changes). Empty threads are deleted.
+- Called by the envelope sync after every committed batch (with the batch's message ids), so the inbox list is complete
+  after its first batch, and once more at the end of every envelope run, so messages left unthreaded by a failure or
+  crash are picked up. A threading failure never fails a folder (threads are derived data); it is counted in
+  `threadingFailures`. Body storage refreshes the thread snippet; removal of locations (UIDVALIDITY reset, folder
+  purge) refreshes or deletes the affected threads.
+- Lock order everywhere: envelope mailbox lock → folder lock → thread lock → message row locks. Envelope batches take
+  the thread lock too, because they write the same `messages` rows (a row deadlock with threading was reproduced in
+  review and is now a test).
+- Known limits: a reply-prefixed subject can still chain a long run of replies without headers into one thread (the
+  window is measured from the thread's span); the database does not enforce that a message and its thread belong to
+  the same mailbox (all writers scope by mailbox; a composite FK can be added later).
+- Not yet: change records for `GET /sync` — see "Next for stream B".
+
+## Next for stream B (open items, as of TASK-011)
+- **Change records** (`recordChange`, `packages/db/src/changes.ts`): not written by the worker yet. `mailboxes.user_id`
+  exists since TASK-007-1. To do (TASK-031): `thread` upsert/delete from `refreshThreads`, `message` upsert/delete for
+  new/changed/removed messages, `label` for folder add/rename/remove; inside the same transactions, user ids in
+  ascending order (`recordChange` takes a per-user lock: thread lock → per-user lock).
+- **TASK-031 (read endpoints for stream C)**, agreed with the coordinator: `GET /api/v1/threads` (views, unified or per
+  mailbox, keyset cursor `{lastMessageAt, id}`), `GET /api/v1/threads/:id`, `GET /api/v1/messages/:id/body?images=`;
+  every query filtered by tenant and the principal's mailboxes; authz test user B vs A; `pnpm api:generate`.
+  Image/attachment URLs through stream A's `CapabilityUrls` (`apps/api/src/capability/capability-urls.ts`, TASK-030a):
+  `signImageUrl(principal, messageId, url)` → `/api/v1/img/<token>` (http/https only; throws
+  `CapabilityUnavailableError` without the vault key → render blocked) and
+  `signAttachmentUrl(principal, attachmentId, "inline" | "attachment")`. Until it lands: `images=blocked` only.
+- **TASK-012**: scheduling (BullMQ), mailbox owner lock, IDLE, CONDSTORE/QRESYNC, flag changes and expunges after the
+  initial pass, lazy body fetch requested by the API; batch BODYSTRUCTURE fetches (TASK-010 review note).
+- **TASK-013**: write-back queue, plus the action endpoints `POST /threads/actions` and `POST /messages/actions`.
+- The worker's mailbox source is still `MailboxDirectory` (tests: `StaticMailboxDirectory`); a database-backed
+  directory (mailbox row + vault-decrypted credential) is needed before anything is scheduled.
+
 ## Connection errors
 `ImapConnectError.kind`: `auth` (any NO to LOGIN — the code separates `AUTHENTICATIONFAILED` from a transient
 `UNAVAILABLE`), `network` (errno codes, `CONNECT_TIMEOUT`, `GREETING_TIMEOUT`, `NoConnection`), `tls` (certificate or
@@ -154,11 +206,13 @@ user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17;
 
 ## Tests
 - Unit (`pnpm test`): `folders/discover.test.ts`, `imap/connect.test.ts`.
-- Unit: `envelopes/parse.test.ts`, `bodies/bodies.test.ts` (part selection, sanitiser attack list, snippet).
+- Unit: `envelopes/parse.test.ts`, `bodies/bodies.test.ts` (part selection, sanitiser attack list, snippet),
+  `threads/subject.test.ts`.
 - Integration (`pnpm test:int`, needs `pnpm env:up`): `folders/sync.int.test.ts`, `envelopes/sync.int.test.ts` (fixture
   mailbox, cross-folder de-duplication, 10 000-message resume after a simulated crash, the same batch twice, two
   concurrent runs, UIDVALIDITY reset, purge with orphan cleanup), `bodies/sync.int.test.ts` (14-message regression
-  corpus, fixture mailbox, 90-day rule, vanished message, lazy fetch by id). The 10k mailbox is loaded with `bulkImportInbox`
+  corpus, fixture mailbox, 90-day rule, vanished message, lazy fetch by id), `threads/assign.int.test.ts` (arrival
+  orders, merge, subject fallback, mailbox isolation, aggregates, concurrency, the fixture conversation end to end). The 10k mailbox is loaded with `bulkImportInbox`
   (`packages/test-mail`, `doveadm import` in the container) in about a second. Each test uses a fresh Dovecot user
   (static passdb: any user on `dt-mail.test` logs in with the shared test password), so tests never see each other's
   folders and do not depend on `pnpm env:seed`. A server without SPECIAL-USE is simulated by deleting the capability
