@@ -15,7 +15,8 @@ async function main(): Promise<void> {
   if (command === "down" && process.env.NODE_ENV === "production") {
     throw new DbConfigError("down is refused in production; fix forward with a new migration");
   }
-  const db = createDb({ max: 1 });
+  // Migrations are bounded by the server-side statement_timeout (PGOPTIONS on prod), not a client timeout.
+  const db = createDb({ max: 1, statementTimeoutMs: 0 });
   try {
     if (command === "latest") print(await migrateToLatest(db));
     else if (command === "down") print(await migrateDown(db));

@@ -7,12 +7,12 @@ Status: **Built** (TASK-001, health endpoints TASK-003a). Nothing is deployed ye
 | Path | Package | What it is |
 |---|---|---|
 | `apps/web` | `@dt-mail/web` | Next.js (App Router) + Tailwind 4. Presentation only; no server actions; one route handler, `/healthz` (ADR-017, `deployment.md`) |
-| `apps/api` | `@dt-mail/api` | NestJS. Global prefix `api/v1`, port from `PORT` (default 3001). Only route: `GET /api/v1/health` |
+| `apps/api` | `@dt-mail/api` | NestJS. Global prefix `api/v1`, port from `PORT` (default 3001). Routes: `GET /api/v1/health`, `GET /api/v1/openapi.json`; conventions in `api.md` |
 | `apps/worker` | `@dt-mail/worker` | Node process; logs JSON lines, health server on `DT_WORKER_HEALTH_PORT` (3002), stops on SIGTERM/SIGINT. Sync and queues come later |
 | `packages/core` | `@dt-mail/core` | Platform-neutral logic (no DOM, Node, React or framework APIs) |
 | `packages/i18n` | `@dt-mail/i18n` | `sl.json`, `en.json`, typed `t(locale, key)`; default locale `sl` |
 | `packages/tokens` | `@dt-mail/tokens` | Design tokens as data; `cssVariables(theme)` gives `--dt-color-*` |
-| `packages/api-client` | `@dt-mail/api-client` | Empty; generated from OpenAPI in TASK-004b |
+| `packages/api-client` | `@dt-mail/api-client` | Typed `/api/v1` client: committed `openapi.json` + generated `src/schema.ts`, `createApiClient` on openapi-fetch (`api.md`) |
 | `packages/db` | `@dt-mail/db` | Kysely + `pg`: schema types, migrations, `dt-db` CLI (`database.md`) |
 | `packages/test-mail` | `@dt-mail/test-mail` | Synthetic fixture mail, seed and list CLIs, integration tests (`local-environment.md`) |
 
@@ -64,7 +64,7 @@ Per app: `pnpm --filter @dt-mail/<web|api|worker> dev` and `start`.
 ## CI
 
 `.github/workflows/ci.yml`, job `verify` (timeout 10 min): install with frozen lockfile → lint → typecheck →
-test → `test:sh` (shell tests of `infra/`) → build; then, in parallel, job `integration` (`needs: verify`, timeout 10 min): `env:up` → `env:seed` →
+test → `test:sh` (shell tests of `infra/`) → build → `api:check` (generated API contract current, `api.md`); then, in parallel, job `integration` (`needs: verify`, timeout 10 min): `env:up` → `env:seed` →
 `test:int` → service logs on failure → `env:down`, and job `images` (`needs: verify`, timeout 15 min): builds the
 three Docker images without pushing (`deployment.md`). Runs only on `pull_request` to `dev`/`main`; a merge or a push
 runs nothing (DEVELOPMENT-RULES §16.2, ADR-019). Docs-only changes (`docs/**`, `**/*.md`) run nothing. Superseded PR runs are cancelled. The pnpm store is

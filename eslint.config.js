@@ -13,7 +13,7 @@ const nodeBuiltins = [
 
 export default tseslint.config(
   {
-    ignores: ["**/node_modules/**", "**/dist/**", "**/.next/**", "**/next-env.d.ts", "**/coverage/**"],
+    ignores: ["**/node_modules/**", "**/dist/**", "packages/api-client/src/schema.ts", "**/.next/**", "**/next-env.d.ts", "**/coverage/**"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

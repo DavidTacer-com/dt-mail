@@ -37,6 +37,7 @@ jobs:
       - run: pnpm test
       - run: pnpm test:sh
       - run: pnpm build
+      - run: pnpm api:check
 
   integration:
     name: integration
