@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { colorTokens, cssText, cssVariables, sanitizeOverrides, tokens } from "./index.js";
+
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi! + 0.05) / (lo! + 0.05);
+}
+
+describe("tokens", () => {
+  it("defines every colour token in both themes", () => {
+    for (const theme of ["light", "dark"] as const) {
+      expect(Object.keys(tokens.color[theme]).sort()).toEqual([...colorTokens].sort());
+    }
+  });
+
+  it.each(["light", "dark"] as const)("%s: text pairs meet WCAG AA (4.5:1)", (theme) => {
+    const c = tokens.color[theme];
+    const pairs: [string, string][] = [
+      [c.ink, c.paper], [c.ink, c.surface], [c.ink, c.selected], [c.ink, c.notice],
+      [c.muted, c.paper], [c.muted, c.surface], [c.muted, c.selected], [c.muted, c.hover],
+      [c.chipInk, c.chip], [c.inverse, c.ink], [c.danger, c.surface],
+    ];
+    for (const [fg, bg] of pairs) expect(contrast(fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("emits kebab-case CSS variables", () => {
+    const vars = cssVariables("dark");
+    expect(vars["--dt-color-chip-ink"]).toBe("#CFC9BC");
+    expect(vars["--dt-font-read"]).toContain("Literata");
+    expect(cssText("light")).toContain("--dt-color-paper: #F3EFE6;");
+  });
+
+  it("applies valid tenant overrides and drops everything else", () => {
+    expect(sanitizeOverrides({ ink: "#102030", paper: "red", bogus: "#000000", muted: "#123" })).toEqual({ ink: "#102030" });
+    expect(sanitizeOverrides({ ink: "#000000; background:url(x)" })).toEqual({});
+    expect(sanitizeOverrides(null)).toEqual({});
+    expect(cssVariables("light", { ink: "#102030" })["--dt-color-ink"]).toBe("#102030");
+  });
+});

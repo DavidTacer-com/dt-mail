@@ -183,9 +183,10 @@ export class AuthController {
       .where("id", "=", p.userId)
       .where("tenant_id", "=", p.tenantId)
       .executeTakeFirstOrThrow();
+    const tenant = await this.db.selectFrom("tenants").select(["id", "name", "theme"]).where("id", "=", p.tenantId).executeTakeFirstOrThrow();
     const mailboxes = await this.db
       .selectFrom("mailboxes")
-      .select(["id", "address", "status"])
+      .select(["id", "address", "status", "display_name"])
       .where("user_id", "=", p.userId)
       .where("tenant_id", "=", p.tenantId)
       .orderBy("created_at")
@@ -195,16 +196,60 @@ export class AuthController {
       ? await this.db.selectFrom("sessions").select("token_hash").where("id", "=", p.sessionId).executeTakeFirst()
       : undefined;
     const token = session ? cookieValues(req.headers.cookie, SESSION_COOKIE).find((t) => tokenHash(t).equals(session.token_hash)) : undefined;
+    const primary = mailboxes.find((m) => m.id === user.primary_mailbox_id);
     return {
+      user: { id: p.userId, name: primary?.display_name ?? null, email: primary?.address ?? null, locale: user.locale },
+      tenant: { id: tenant.id, name: tenant.name, theme: publicTheme(tenant.theme) },
       userId: p.userId,
       tenantId: p.tenantId,
       locale: user.locale,
       csrfToken: token ? csrfTokenOf(token) : null,
-      mailboxes: mailboxes.map((m) => ({ ...m, primary: m.id === user.primary_mailbox_id })),
+      mailboxes: mailboxes.map((m) => ({ id: m.id, address: m.address, status: m.status, primary: m.id === user.primary_mailbox_id })),
     };
   }
 }
 
 function pair(t: IssuedTokens): TokenPairDto {
   return { accessToken: t.access!.token, accessExpiresAt: t.access!.expiresAt.toISOString(), refreshToken: t.refresh!.token, refreshExpiresAt: t.refresh!.expiresAt.toISOString() };
+}
+
+const TOKEN_NAME = /^[a-z][a-z0-9-]{0,63}$/;
+// CSS values only: colours, lengths, font stacks. No `;`, braces, `url(`, quotes, backslashes or angle brackets.
+const TOKEN_VALUE = /^[A-Za-z0-9 #.,%()-]{1,100}$/;
+// Characters a logo URL may contain: no quotes, parentheses, braces, semicolons, backslashes, spaces or backticks, so
+// it cannot break out of an attribute or a CSS url() even if a client misuses it.
+const URL_SAFE = /^[A-Za-z0-9\-._~:/?#[\]@!$&*+,=%]+$/;
+
+function balanced(v: string): boolean {
+  let depth = 0;
+  for (const ch of v) {
+    if (ch === "(") depth++;
+    if (ch === ")" && --depth < 0) return false;
+  }
+  return depth === 0;
+}
+
+/** https URL (normalized) or a path on this host (never `//` or `/\`, which browsers read as another host). */
+export function safeLogoUrl(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > 2048 || !URL_SAFE.test(raw)) return null;
+  if (raw.startsWith("/")) return /^\/(?![/\\])/.test(raw) ? raw : null;
+  if (!URL.canParse(raw)) return null;
+  const u = new URL(raw);
+  if (u.protocol !== "https:" || u.username || u.password) return null;
+  return URL_SAFE.test(u.href) ? u.href : null;
+}
+
+/**
+ * The tenant theme as clients may apply it (white-label, ADR-006): a logo URL and design token overrides. Anything
+ * else in `tenants.theme` stays server-side; invalid entries are dropped, not echoed. Clients use the logo only as an
+ * <img src> and set tokens with `style.setProperty("--" + name, value)`, never by building CSS text.
+ */
+export function publicTheme(theme: unknown): { logoUrl: string | null; tokens: Record<string, string> } {
+  const t = theme && typeof theme === "object" && !Array.isArray(theme) ? (theme as Record<string, unknown>) : {};
+  const tokens: Record<string, string> = {};
+  const raw = t.tokens && typeof t.tokens === "object" && !Array.isArray(t.tokens) ? (t.tokens as Record<string, unknown>) : {};
+  for (const [k, v] of Object.entries(raw).slice(0, 200)) {
+    if (TOKEN_NAME.test(k) && typeof v === "string" && TOKEN_VALUE.test(v) && balanced(v) && !/url\(|expression\(/i.test(v)) tokens[k] = v;
+  }
+  return { logoUrl: safeLogoUrl(t.logoUrl), tokens };
 }

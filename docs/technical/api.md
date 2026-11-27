@@ -139,6 +139,24 @@ a refresh and a sign-out; tested). `POST /auth/sign-out` revokes the
 caller's device (all its tokens); `DELETE /devices/:id` does the same for any of the caller's devices. Token kinds are
 not interchangeable (tested). Sign-in rules and limits are shared with the web sign-in.
 
+## Account endpoints for the web shell (TASK-030)
+All need a principal and filter by tenant and user (`apps/api/src/account/`).
+| Endpoint | Response |
+|---|---|
+| `GET /api/v1/me` | adds `user: { id, name, email, locale }` (name and email of the primary mailbox) and `tenant: { id, name, theme: { logoUrl, tokens } }`; earlier fields stay |
+| `GET /api/v1/mailboxes` | `{ items: [{ id, address, displayName, syncState: ok \| syncing \| error, lastSyncedAt }] }` — `error` = the server refused the stored password; `syncing` = the inbox has not finished its first sync (other folders do not hold it back) |
+| `GET /api/v1/folders?mailboxId=` | `{ items: [{ id, mailboxId, name, path, parentPath, specialUse, unreadCount, totalCount }] }`, selectable and present folders only; another user's `mailboxId` → 404 |
+| `GET /api/v1/views` | `{ items: [{ view: inbox \| starred \| drafts \| sent \| archive \| trash \| junk, unreadCount, totalCount }] }` over all the user's mailboxes |
+| `GET /api/v1/identities` | `{ items: [{ mailboxId, address, displayName, signatureHtml, isDefault }] }` (`signatureHtml` null until TASK-018) |
+
+Counts are folder locations (a duplicate copy in one folder counts twice), not threads, until stream B's threads exist.
+`starred` = flagged messages with a location in a present folder outside Trash and Junk (as Gmail).
+Tenant theme: only `logoUrl` (normalized https URL or a path on this host, never `//` or `/\`; no quotes, parentheses,
+braces, semicolons, backslashes or spaces) and `tokens` (name `^[a-z][a-z0-9-]{0,63}$`, value of CSS-safe characters
+with balanced parentheses, no `url(`/`expression(`, ≤ 100 chars) leave the server; anything else in `tenants.theme`
+stays private. Clients use `logoUrl` only as `<img src>` and set tokens with `style.setProperty("--" + name, value)`,
+never by building CSS text.
+
 ## Capability URLs (TASK-030a)
 Links the sandboxed mail iframe loads without a cookie: `CapabilityUrls` (`apps/api/src/capability/capability-urls.ts`,
 global `CapabilityModule`; inject it with `@Inject(CapabilityUrls)`).

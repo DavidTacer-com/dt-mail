@@ -1,0 +1,100 @@
+# Design direction — DT Mail web app
+
+Status: **Accepted** (Owner, 2026-11-27: "ja, top mi je dizajn kar sem zgoraj na slikah videl"). Strategy and the
+directions considered: `BRIEF.md`. Implemented by TASK-014 (tokens in `packages/tokens`, shell in `apps/web`).
+
+## Project and audience
+- Product: Gmail-class webmail for ordinary IMAP/SMTP mailboxes; later white-labelled for the Owner's clients.
+- Users: the Owner (power user, hours a day, desktop + phone) and client employees ("works like Gmail").
+- Primary goal: read and act on mail calmly and fast. Languages: sl (default), en.
+
+## Brand decision
+- New identity around the Owner's existing **DT logo**, which stays unchanged (Owner, 2026-11-27).
+- Kept exactly: DT block mark geometry and its green `#8EF503` (measured from the supplied raster; the original vector
+  is still requested). On light surfaces the mark is drawn in ink blocks (Owner approved with the screenshots).
+- Added: "mail" built from the same blocks, the i's dot is the green block.
+
+## Design direction
+- Name: **A · Papir**.
+- The one idea: mail that reads like paper — warm paper surfaces, a book serif for reading, and the DT green block
+  used only where the logo uses it: as the unread marker.
+- Not chosen: B · Grafit (dense, graphite rail; read as a generic power-user inbox), C · Pismo (one sheet of paper on
+  a desk; only one screen was designed — kept as an idea for a full-width reading mode later).
+
+## References (mood only)
+| Reference | Screenshot | Take | Do not copy |
+|---|---|---|---|
+| capacities-io (Inspo) | Inspo capture | Serif reading column inside a quiet sans UI | Gradients, marketing layout |
+| forestadmin-com (Inspo) | Inspo capture | Green kept calm next to a serif | Lime surfaces, pill buttons |
+| dia-com (Inspo) | Inspo capture | Cream canvas, warmth without decoration | Photography, pastel accents |
+
+## Visual identity (`packages/tokens`)
+| Token | Light | Dark | Role |
+|---|---|---|---|
+| paper | `#F3EFE6` | `#161512` | App ground, sidebar |
+| surface | `#FBF9F4` | `#1D1C18` | List and reading surfaces |
+| hover | `#F0EBDF` | `#24231E` | Hover, search field |
+| line | `#E2DCCE` | `#33302A` | Dividers, borders |
+| ink | `#1E1C17` | `#ECE7DC` | Text, primary button, links (underlined), focus ring |
+| muted | `#5F5A4F` | `#ABA496` | Secondary text |
+| selected | `#ECE6D8` | `#2A2823` | Selected row (plus a 3 px ink bar), active nav item |
+| chip / chipInk | `#ECE6D8` / `#4A463D` | `#2A2823` / `#CFC9BC` | Label chips |
+| notice | `#F1ECDF` | `#24231E` | Banners (image blocking) |
+| inverse | `#FBF9F4` | `#161512` | Text on ink |
+| brand | `#8EF503` | `#8EF503` | **Only** the unread block and the logo |
+| danger | `#A3261B` | `#F08A7E` | Errors |
+
+Contrast (tested in `packages/tokens/src/index.test.ts`, all ≥ 4.5:1): ink on paper 14.8 / 14.8 (dark), muted on
+surface 6.5 / 6.9, muted on selected 5.8 / 5.8, chip ink on chip 7.6 / 8.9. The lime block is 1.3:1 on paper: in the
+light theme it gets a 1 px ink outline, and unread rows are also bold, so colour is never the only signal.
+
+## Typography
+Why: Literata was drawn for long reading on screens; Source Sans 3 is a calm humanist sans with plain zeros
+(Atkinson Hyperlegible's slashed zero read as technical in review). Both OFL, self-hosted from Fontsource packages
+(no request to Google), full Latin Extended (č, š, ž).
+
+| Role | Font | Weight | Size / line height |
+|---|---|---|---|
+| View title (list) | Literata | 600 | 26 px |
+| Thread subject (reading) | Literata | 600 | 28 px / 1.25 |
+| Message body | Literata | 400 | 17 px / 1.65, max 31 em (≈ 65 characters) |
+| UI | Source Sans 3 | 400/600/700 | 15.5 px / 1.45 |
+| Small (snippets, meta) | Source Sans 3 | 400 | 14–15 px |
+
+No uppercase micro labels, no monospace outside code.
+
+## Layout
+- ≥ 1280 px: sidebar 248 px · list 360–440 px · reading pane.
+- 768–1279 px: sidebar · list; the open thread takes the list's place (TASK-016).
+- < 768 px: top bar (menu, search, DT mark), list full width, sidebar as a drawer, compose button bottom right; the
+  list keeps ≥ 104 px bottom padding so the button never covers the last row.
+- Rows: two-line rows (sender + time, subject, snippet, chips), ≈ 76 px; 1 px dividers.
+
+## Components
+- Compose: ink button with pencil icon; mobile: floating "Novo".
+- Sidebar nav: icon + label + count (unread bold; drafts total in muted). Active: selected background, bold.
+- Mailboxes: small square marker + address (no initials chips).
+- Preferences: segmented controls for theme (system/light/dark) and language (SL/EN) at the sidebar foot.
+- Image-blocking notice (TASK-016): notice background, ink underlined action at the right.
+- Focus: 2 px ink outline, offset 2 px, everywhere.
+
+## Motion
+None beyond hover colour changes; `prefers-reduced-motion` removes transitions.
+
+## Accessibility
+Landmarks (nav "Mape", main, skip link), `aria-current` on the active view, drawer as a modal dialog (focus in, Esc
+closes, focus returns), radio groups for preferences, `lang` follows the locale.
+
+## Do / Don't
+- Do: one accent with one job; underline links; keep reading lines ≤ 70 characters; keep numbers in plain zeros.
+- Don't: lime surfaces or lime buttons; colour-only states; card grids; pill-shaped everything; Inter/DM Sans defaults.
+
+## Logo
+`apps/web/app/_components/BrandMark.tsx`. UI sizes use a pixel grid (blocks 7×5 px, row 3 7 px tall, 1 px seams) at
+whole-number scales with `shape-rendering: crispEdges`; large sizes should use the Owner's original vector once
+supplied.
+
+## Evidence and assumptions
+- Observed: two independent design-review rounds on the style tiles (BRIEF.md §10); Playwright screenshots in
+  `docs/tasks/TASK-014/`.
+- Unknown: the original logo vector; tenant brand palettes (only `brand` is applied in dark mode, BRIEF/ADR-026).
