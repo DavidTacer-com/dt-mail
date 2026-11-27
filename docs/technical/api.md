@@ -96,6 +96,10 @@ real one.
 | `POST /api/v1/auth/sign-in` (public) | `{ email, password, deviceName? }` → 200 `{ userId, mailboxId, created, csrfToken }` + cookie `__Host-dt_session` |
 | `POST /api/v1/auth/sign-out` | Revokes the session (CSRF header required), 204, clears the cookie |
 | `GET /api/v1/me` | `{ userId, tenantId, locale, csrfToken, mailboxes: [{ id, address, status, primary }] }` |
+| `POST /api/v1/auth/token` (public) | Native sign-in: `{ email, password, platform, deviceName? }` → `{ userId, mailboxId, deviceId, created, accessToken, accessExpiresAt, refreshToken, refreshExpiresAt }`, no cookie |
+| `POST /api/v1/auth/refresh` (public) | `{ refreshToken }` → a new pair; the old refresh token is spent |
+| `GET /api/v1/devices` | `{ items: [{ id, name, platform, createdAt, lastSeenAt, current }] }` (devices with a live token) |
+| `DELETE /api/v1/devices/:id` | Revokes the device and all its tokens (204; 404 if not the caller's) |
 
 Sign-in: JSON only and same-site (below) → tenant by `Host` → rate limit **before any DNS or IMAP work**: attempts in
 15 min, 3 per canonical address (any case), 10 per client IP (IPv6 per /64, IPv4-mapped unwrapped); hashes only, table
@@ -123,7 +127,17 @@ CORS preflight, and CORS is off), and `Origin` (when sent) must name the request
 refused (403).
 Tenant: `tenants.primary_domain` = Host (port and a trailing dot stripped, lower case), else the default tenant; a
 suspended tenant's host → 403. Cached 60 s, at most 1000 hosts (oldest dropped). Client IP for limits: `X-Forwarded-For` from trusted peers only (`DT_TRUST_PROXY`, `deployment.md`).
-Native clients (access + refresh tokens) and the device list come in TASK-007-2.
+Native clients (TASK-007-2): `Authorization: Bearer <access token>`; no CSRF (a browser never adds the header by
+itself). A request with an `Authorization` header is judged by it alone: a cookie next to it is ignored. Access tokens
+last 15 minutes, refresh tokens 60 days from the last use (Owner, 2026-11-27), each a `sessions` row (`kind` `access` /
+`refresh`; hashed with the kind as domain, `sha256("dt-mail/<kind>/v1|<token>")`, so they never match a cookie lookup,
+also not in an older release after a rollback). Refresh rotates: the spent token stays as a revoked row with
+`replaced_by`; presenting it again revokes the whole device (theft detection, audit `device.revoked_reuse`), except
+within 30 s of the rotation while the replacement is still unused (a parallel or retried refresh after a lost
+response): then only 401. Lock order is device, then its sessions, in refresh and in every revoke (no deadlock between
+a refresh and a sign-out; tested). `POST /auth/sign-out` revokes the
+caller's device (all its tokens); `DELETE /devices/:id` does the same for any of the caller's devices. Token kinds are
+not interchangeable (tested). Sign-in rules and limits are shared with the web sign-in.
 
 ## Pagination
 Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last

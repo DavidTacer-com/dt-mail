@@ -5,8 +5,12 @@ import type { HttpRequest } from "../common/http.js";
 export interface Principal {
   tenantId: string;
   userId: string;
-  /** The session the request used (sign-out revokes it). */
+  /** The session the request used. */
   sessionId?: string;
+  /** Its device (sign-out and the device list use it). */
+  deviceId?: string;
+  /** How the request authenticated: `cookie` (CSRF applies) or `bearer` (native access token). */
+  via?: "cookie" | "bearer";
 }
 
 /** Resolves the principal of a request, or null when it carries no valid credentials. */
