@@ -396,7 +396,8 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
             <button type="button" aria-label={t("compose.attach")} title={t("compose.attach")} onClick={() => fileInput.current?.click()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
               <Icon name="clip" />
             </button>
-            <div className="min-w-0 flex-1 px-1">
+            {/* A refusal can be long: on a phone it gets its own row above the buttons. */}
+            <div className={`min-w-0 flex-1 px-1 ${sendError ? "max-md:order-first max-md:basis-full" : ""}`}>
               {sendError ? <SendErrorLine error={sendError} /> : <StatusLine status={save.status} savedAt={save.savedAt} />}
             </div>
             <button type="button" aria-label={t("compose.discard")} title={t("compose.discard")} onClick={() => void discard()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-danger">

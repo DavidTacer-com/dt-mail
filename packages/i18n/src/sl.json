@@ -197,7 +197,7 @@
   "send.error.sent": "To sporočilo je že poslano.",
   "send.error.gone": "Osnutka ni več (zavržen ali poslan v drugem oknu).",
   "send.error.failed": "Pošiljanje ni uspelo. Preverite povezavo in poskusite znova.",
-  "send.error.rateLimited": "Dosegli ste omejitev pošiljanja. Znova lahko pošljete čez {wait}.",
+  "send.error.rateLimited": "Dosegli ste omejitev pošiljanja. Znova lahko pošljete čez {wait}.",
   "send.error.rateLimitedLater": "Dosegli ste omejitev pošiljanja. Poskusite znova pozneje.",
   "send.wait.minutes.one": "{count} minuto",
   "send.wait.minutes.two": "{count} minuti",
@@ -209,5 +209,9 @@
   "send.wait.hours.other": "{count} ur",
   "toast.seconds": "{count} s",
   "send.failed.title": "Sporočilo ni bilo poslano.",
-  "send.failed.unknownTitle": "Ni znano, ali je bilo sporočilo poslano."
+  "send.failed.unknownTitle": "Ni znano, ali je bilo sporočilo poslano.",
+  "send.undoHint.one": "Razveljavite lahko še {count} sekundo.",
+  "send.undoHint.two": "Razveljavite lahko še {count} sekundi.",
+  "send.undoHint.few": "Razveljavite lahko še {count} sekunde.",
+  "send.undoHint.other": "Razveljavite lahko še {count} sekund."
 }

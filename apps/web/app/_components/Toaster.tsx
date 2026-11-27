@@ -57,17 +57,19 @@ export function Toaster() {
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
-      className={`pointer-events-auto flex w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-control bg-ink py-2 pr-2 pl-4 text-inverse shadow-lg md:w-auto md:max-w-[560px] md:flex-nowrap ${toast.error ? "border-l-4 border-inverse" : ""}`}
+      className={`pointer-events-auto flex w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-control bg-ink py-2 pr-2 pl-4 text-inverse shadow-lg md:w-auto md:max-w-[560px] md:flex-nowrap`}
     >
-      <p className="flex min-w-0 flex-1 basis-full items-start gap-2.5 py-1.5 md:basis-auto">
+      {/* A failure's longer text takes the full width on a phone, its actions below; a short note stays on one row. */}
+      <p className={`flex min-w-0 flex-1 items-start gap-2.5 py-1.5 md:basis-auto ${toast.error ? "basis-full" : ""}`}>
         {toast.error && (
           <span aria-hidden className="mt-0.5 shrink-0">
-            <Icon name="junk" size={18} />
+            <Icon name="alert" size={18} />
           </span>
         )}
         <span>
           {toast.title && <strong className="font-bold">{toast.title} </strong>}
           {toast.message}
+          {toast.hint && <span className="sr-only"> {toast.hint}</span>}
         </span>
       </p>
       <div className="ml-auto flex items-center gap-1">

@@ -148,7 +148,7 @@ function useUndoSend() {
  */
 export function useSendDraft() {
   const api = useApi();
-  const { t } = useT();
+  const { t, tn } = useT();
   const show = useToast((s) => s.show);
   const add = useSends((s) => s.add);
   const undo = useUndoSend();
@@ -166,10 +166,16 @@ export function useSendDraft() {
         startedAt: now,
       };
       add(tracked);
-      if (windowMs - UNDO_MARGIN_MS >= 1000) show({ message: t("send.scheduled"), undo: () => void undo(tracked), undoLabel: t("send.undoLabel"), until: tracked.undoUntil });
+      if (windowMs - UNDO_MARGIN_MS >= 1000) show({
+          message: t("send.scheduled"),
+          hint: tn("send.undoHint", Math.floor((tracked.undoUntil - now) / 1000)),
+          undo: () => void undo(tracked),
+          undoLabel: t("send.undoLabel"),
+          until: tracked.undoUntil,
+        });
       else show({ message: t("send.sending"), sticky: true });
       return result;
     },
-    [add, api, show, t, undo],
+    [add, api, show, t, tn, undo],
   );
 }

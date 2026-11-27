@@ -11,14 +11,16 @@ export interface Toast {
   /** Another action (e.g. "Odpri osnutek"); the toast closes when it runs. No shortcut. */
   action?: { label: string; run: () => void };
   /**
-   * A fixed deadline (epoch ms): the toast shows the seconds left and closes then, hover or focus do not extend it
-   * (the undo window of a send ends on the server, not here).
+   * A fixed deadline (epoch ms): the toast shows the seconds left and closes then; hover or focus do not extend it
+   * (the undo window of a send ends on the server, not here; ADR-032). Say the duration in `hint`.
    */
   until?: number;
   /** Stays until replaced or closed (a send in progress, a failed send). */
   sticky?: boolean;
   /** A failure: shown with a warning mark and a bold lead (`title`), announced assertively (role="alert"). */
   error?: boolean;
+  /** Read out with the message but not shown (e.g. how long the undo stays available). */
+  hint?: string;
   /** Bold first sentence before `message` (the outcome, e.g. "Sporočilo ni bilo poslano."). */
   title?: string;
 }
