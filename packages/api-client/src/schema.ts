@@ -101,6 +101,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AccountController_folders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -109,6 +125,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["HealthController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AccountController_identities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mailboxes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AccountController_mailboxes"];
         put?: never;
         post?: never;
         delete?: never;
@@ -197,6 +245,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AccountController_views"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -266,6 +330,22 @@ export interface components {
             /** @example max */
             issue: string;
         };
+        FolderDto: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            mailboxId: string;
+            name: string;
+            parentPath: string | null;
+            path: string;
+            /** @enum {string|null} */
+            specialUse: "inbox" | "drafts" | "sent" | "trash" | "junk" | "archive" | "all" | "flagged" | null;
+            totalCount: number;
+            unreadCount: number;
+        };
+        FolderListDto: {
+            items: components["schemas"]["FolderDto"][];
+        };
         HealthChecksDto: {
             /** @enum {string} */
             db: "ok" | "fail";
@@ -281,14 +361,45 @@ export interface components {
             /** @enum {string} */
             status: "ok" | "degraded";
         };
+        IdentityDto: {
+            address: string;
+            displayName: string | null;
+            /** @description The primary mailbox */
+            isDefault: boolean;
+            /** Format: uuid */
+            mailboxId: string;
+            /** @description Sanitised HTML; null until signatures exist (TASK-018) */
+            signatureHtml: string | null;
+        };
+        IdentityListDto: {
+            items: components["schemas"]["IdentityDto"][];
+        };
+        MailboxDto: {
+            address: string;
+            displayName: string | null;
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            lastSyncedAt: string | null;
+            /**
+             * @description error: the server refused the stored password (sign in again); syncing: the inbox has not finished its first sync
+             * @enum {string}
+             */
+            syncState: "ok" | "syncing" | "error";
+        };
+        MailboxListDto: {
+            items: components["schemas"]["MailboxDto"][];
+        };
         MeDto: {
             /** @description CSRF token of this cookie session (null for other auth) */
             csrfToken: string | null;
             /** @enum {string} */
             locale: "sl" | "en";
             mailboxes: components["schemas"]["MeMailboxDto"][];
+            tenant: components["schemas"]["MeTenantDto"];
             /** Format: uuid */
             tenantId: string;
+            user: components["schemas"]["MeUserDto"];
             /** Format: uuid */
             userId: string;
         };
@@ -299,6 +410,22 @@ export interface components {
             primary: boolean;
             /** @enum {string} */
             status: "active" | "auth_failed";
+        };
+        MeTenantDto: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            theme: components["schemas"]["TenantThemeDto"];
+        };
+        MeUserDto: {
+            /** @description Address of the primary mailbox */
+            email: string | null;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            locale: "sl" | "en";
+            /** @description Display name of the primary mailbox */
+            name: string | null;
         };
         MessageBodyDto: {
             /** @description Sanitised HTML; render it in a sandboxed iframe. Blocked remote images keep their URL in data-dt-src */
@@ -410,6 +537,14 @@ export interface components {
             /** @description More changes are waiting; call again right away */
             hasMore: boolean;
         };
+        TenantThemeDto: {
+            /** @description https URL or a path on this host */
+            logoUrl: string | null;
+            /** @description Design token overrides (name → CSS value) */
+            tokens: {
+                [key: string]: string;
+            };
+        };
         ThreadDetailDto: {
             folderIds: string[];
             /** Format: uuid */
@@ -449,6 +584,15 @@ export interface components {
             refreshExpiresAt: string;
             /** @description One use: POST /auth/refresh returns a new pair; reusing an old one revokes the device */
             refreshToken: string;
+        };
+        ViewDto: {
+            totalCount: number;
+            unreadCount: number;
+            /** @enum {string} */
+            view: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk";
+        };
+        ViewListDto: {
+            items: components["schemas"]["ViewDto"][];
         };
     };
     responses: never;
@@ -870,6 +1014,64 @@ export interface operations {
             };
         };
     };
+    AccountController_folders: {
+        parameters: {
+            query?: {
+                /** @description Only this mailbox's folders (default: all of the user's mailboxes) */
+                mailboxId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderListDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
     HealthController_get: {
         parameters: {
             query?: never;
@@ -903,6 +1105,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthDto"];
+                };
+            };
+        };
+    };
+    AccountController_identities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityListDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    AccountController_mailboxes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailboxListDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
                 };
             };
         };
@@ -1163,6 +1439,43 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    AccountController_views: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ViewListDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

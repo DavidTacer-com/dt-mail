@@ -220,6 +220,75 @@
         ],
         "type": "object"
       },
+      "FolderDto": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mailboxId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parentPath": {
+            "nullable": true,
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "specialUse": {
+            "enum": [
+              "inbox",
+              "drafts",
+              "sent",
+              "trash",
+              "junk",
+              "archive",
+              "all",
+              "flagged"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "totalCount": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unreadCount": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "mailboxId",
+          "name",
+          "path",
+          "parentPath",
+          "specialUse",
+          "unreadCount",
+          "totalCount"
+        ],
+        "type": "object"
+      },
+      "FolderListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FolderDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "HealthChecksDto": {
         "properties": {
           "db": {
@@ -272,6 +341,103 @@
         ],
         "type": "object"
       },
+      "IdentityDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "displayName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "isDefault": {
+            "description": "The primary mailbox",
+            "type": "boolean"
+          },
+          "mailboxId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "signatureHtml": {
+            "description": "Sanitised HTML; null until signatures exist (TASK-018)",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "mailboxId",
+          "address",
+          "displayName",
+          "signatureHtml",
+          "isDefault"
+        ],
+        "type": "object"
+      },
+      "IdentityListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/IdentityDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "MailboxDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "displayName": {
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastSyncedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "syncState": {
+            "description": "error: the server refused the stored password (sign in again); syncing: the inbox has not finished its first sync",
+            "enum": [
+              "ok",
+              "syncing",
+              "error"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "address",
+          "displayName",
+          "syncState",
+          "lastSyncedAt"
+        ],
+        "type": "object"
+      },
+      "MailboxListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MailboxDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "MeDto": {
         "properties": {
           "csrfToken": {
@@ -292,9 +458,15 @@
             },
             "type": "array"
           },
+          "tenant": {
+            "$ref": "#/components/schemas/MeTenantDto"
+          },
           "tenantId": {
             "format": "uuid",
             "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/MeUserDto"
           },
           "userId": {
             "format": "uuid",
@@ -302,6 +474,8 @@
           }
         },
         "required": [
+          "user",
+          "tenant",
           "userId",
           "tenantId",
           "locale",
@@ -335,6 +509,58 @@
           "address",
           "status",
           "primary"
+        ],
+        "type": "object"
+      },
+      "MeTenantDto": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "theme": {
+            "$ref": "#/components/schemas/TenantThemeDto"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "theme"
+        ],
+        "type": "object"
+      },
+      "MeUserDto": {
+        "properties": {
+          "email": {
+            "description": "Address of the primary mailbox",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "locale": {
+            "enum": [
+              "sl",
+              "en"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name of the primary mailbox",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "locale"
         ],
         "type": "object"
       },
@@ -686,6 +912,27 @@
         ],
         "type": "object"
       },
+      "TenantThemeDto": {
+        "properties": {
+          "logoUrl": {
+            "description": "https URL or a path on this host",
+            "nullable": true,
+            "type": "string"
+          },
+          "tokens": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Design token overrides (name → CSS value)",
+            "type": "object"
+          }
+        },
+        "required": [
+          "logoUrl",
+          "tokens"
+        ],
+        "type": "object"
+      },
       "ThreadDetailDto": {
         "properties": {
           "folderIds": {
@@ -816,6 +1063,50 @@
           "accessExpiresAt",
           "refreshToken",
           "refreshExpiresAt"
+        ],
+        "type": "object"
+      },
+      "ViewDto": {
+        "properties": {
+          "totalCount": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unreadCount": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "view": {
+            "enum": [
+              "inbox",
+              "starred",
+              "drafts",
+              "sent",
+              "archive",
+              "trash",
+              "junk"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "view",
+          "unreadCount",
+          "totalCount"
+        ],
+        "type": "object"
+      },
+      "ViewListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ViewDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
         ],
         "type": "object"
       }
@@ -1350,6 +1641,86 @@
         ]
       }
     },
+    "/api/v1/folders": {
+      "get": {
+        "operationId": "AccountController_folders",
+        "parameters": [
+          {
+            "description": "Only this mailbox's folders (default: all of the user's mailboxes)",
+            "in": "query",
+            "name": "mailboxId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
     "/api/v1/health": {
       "get": {
         "operationId": "HealthController_get",
@@ -1388,6 +1759,104 @@
         },
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/v1/identities": {
+      "get": {
+        "operationId": "AccountController_identities",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/mailboxes": {
+      "get": {
+        "operationId": "AccountController_mailboxes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailboxListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
         ]
       }
     },
@@ -1846,6 +2315,55 @@
         ],
         "tags": [
           "threads"
+        ]
+      }
+    },
+    "/api/v1/views": {
+      "get": {
+        "operationId": "AccountController_views",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
         ]
       }
     }

@@ -15,6 +15,7 @@ Every PR that changes a path below updates the doc next to it in the same PR.
 | `apps/worker/src/**` except health (sync engine) | `sync-engine.md` | Built (TASK-008–011, TASK-031-1) |
 | `packages/vault/**`, `infra/local/vault/**` (vault, key file, rotation runbook) | `vault.md` | Built |
 | `packages/mail-servers/**` (profiles, matching, probe) | `mail-servers.md` | Built |
+| `apps/web/**` (shell, theme, i18n, API seam, e2e), `packages/tokens/**`, `packages/i18n/**` | `web.md`, `../design/DESIGN.md` | Built (TASK-014) |
 | Server facts, ports, install blocks (generated from `infra/prod/*`), change log | `../SERVER.md` | Live |
 
 Status labels: **Live** (in use on an environment) · **Built** (in the repo) · **Planned** (spec/ADR only).

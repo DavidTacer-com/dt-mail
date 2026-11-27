@@ -49,7 +49,7 @@ visible change the sync engine makes to a message, thread or folder is a change 
 
 ## Decisions already made (do not re-decide)
 - Endpoint shapes above (stream C, coordinator). Subject fallback of threading stays as in TASK-011.
-- Views by folder membership of a thread's messages; the summary describes the whole thread (see ADR-026).
+- Views by folder membership of a thread's messages; the summary describes the whole thread (see ADR-027).
 - No new dependencies. Action endpoints and IMAP write-back: TASK-013.
 
 ## Tests

@@ -13,7 +13,7 @@ Status: DONE (Built). Part 2 (change records) is a separate PR with `TASK-031-2.
   `{lastMessageAt, id}`), `GET /api/v1/threads/:id` (thread + `MessageMeta[]` oldest first),
   `GET /api/v1/messages/:id/body?images=blocked|shown`. DTOs with explicit types, `@ApiErrors`, `no-store`, generated
   client. Every query scoped by tenant and the caller's mailboxes; foreign/unknown ids 404, malformed 400.
-- View semantics and summary rules: ADR-026.
+- View semantics and summary rules: ADR-027.
 - `@dt-mail/core` `rewriteMailImages`: pure-string rewrite of the worker's sanitised HTML (`cid:` → signed attachment
   URL, `data-dt-src` → signed image-proxy URL only with `images=shown`; unsignable → blocked).
 - Migration `0012_thread_list`: list index `(mailbox_id, last_message_at desc, id desc)` (replaces
@@ -28,7 +28,7 @@ Status: DONE (Built). Part 2 (change records) is a separate PR with `TASK-031-2.
 - `packages/db/src/migrations/0012_thread_list.ts`, `migrations/index.ts`, `schema.ts`, `db.test-util.ts`.
 - `apps/worker/src/bodies/sync.ts`, `sync.int.test.ts`, `bodies.test.ts` (sanitiser output through the rewriter).
 - `packages/api-client/openapi.json`, `src/schema.ts` (generated).
-- Docs: spec `TASK-031-thread-endpoints.md`, ADR-026, `api.md`, `database.md`, `sync-engine.md`, `technical/README.md`.
+- Docs: spec `TASK-031-thread-endpoints.md`, ADR-027, `api.md`, `database.md`, `sync-engine.md`, `technical/README.md`.
 
 ## Deviations from the task (and why)
 1. Split into two PRs (ADR-023 size rule): the combined change was ~1660 changed lines of code and tests plus docs.
@@ -85,15 +85,15 @@ Run with `/tmp/claude-0/brk.sh` (replace one code fragment, run the test file, r
    test now asserts the requested fetch itself.)
 
 ## NOT RUN (item — reason)
-- Large-mailbox timing of the list query (sparse views scan the thread index) — not measured; ADR-026 notes it.
+- Large-mailbox timing of the list query (sparse views scan the thread index) — not measured; ADR-027 notes it.
 
 ## Docs updated
 `docs/technical/api.md` (Threads and messages), `database.md` (0012), `sync-engine.md` (lazy fetch, next items),
-`technical/README.md`, ADR-026, spec.
+`technical/README.md`, ADR-027, spec.
 
 ## Open questions / risks
 - The image proxy and attachment content endpoints that consume the signed URLs are stream A's (TASK-030).
-- Migration and ADR numbers (0012, ADR-026) are re-checked against `origin/dev` right before the merge request.
+- Migration and ADR numbers (0012, ADR-027) are re-checked against `origin/dev` right before the merge request.
 
 ## Review round 1 (fresh-context subagent, high tier)
 Ran typecheck, lint, the rewriter and sanitiser unit tests, the endpoint integration tests, and a probe with 60k

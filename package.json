@@ -15,6 +15,7 @@
     "api:generate": "sh packages/api-client/scripts/generate.sh",
     "api:check": "sh packages/api-client/scripts/generate.sh --check",
     "test:int": "vitest run --config vitest.int.config.ts",
+    "test:e2e": "pnpm --filter @dt-mail/web test:e2e",
     "env:up": "docker compose up -d --wait",
     "env:down": "docker compose down",
     "env:reset": "docker compose down -v",
