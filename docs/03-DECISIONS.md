@@ -313,3 +313,25 @@ Decision:
   TASK-004 correctly when the migration succeeds; only a failing migration would cause an outage.
 Consequences: One Owner server step per hook change. Every deploy starts the api image one extra time (a few
 seconds).
+
+## ADR-022 — API contract tooling and conventions
+Date: 2026-11-27 · Status: Accepted (Owner: libraries; agent: conventions)
+
+Context: ADR-013 requires an OpenAPI document generated from the NestJS code, a typed client generated from it, one
+error format, cursor pagination and `Idempotency-Key` on mutations, but names no libraries. The client must run in the
+browser now and in desktop and Expo apps later.
+Decision:
+- `@nestjs/swagger` builds the document from controllers and DTOs; `class-validator` + `class-transformer` validate
+  input through a global `ValidationPipe` that rejects unknown properties.
+- `openapi-typescript` (dev) generates the client types; `openapi-fetch` is the only runtime dependency of
+  `packages/api-client`. `openapi.json` and the generated types are committed; CI regenerates them and fails on a
+  difference.
+- The document is generated with the app in Nest preview mode (no providers, no database, no network).
+- Errors: `{ error: { code, message, requestId, details? } }` from one global filter; clients branch on `code` only;
+  5xx bodies never carry the real error.
+- Pagination: keyset only, opaque base64url cursor carrying a position; the cursor is not a security boundary,
+  every query filters by tenant and user.
+- Idempotency: keys scoped to tenant + principal, 24 h, request hash over method, route template and canonical body;
+  replays return the stored response with `Idempotent-Replayed: true`; 5xx outcomes are not stored.
+Consequences: Five dependencies. DTO classes carry decorators (Nest style) and are the single source of the contract.
+Generated files make some PR diffs larger.
