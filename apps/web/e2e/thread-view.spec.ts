@@ -26,7 +26,7 @@ test("opening an unread conversation shows it and marks it read without a toast"
   const id = await first.getAttribute("data-thread-id");
   await first.getByRole("link").click();
   await expect(page).toHaveURL(new RegExp(`thread=${id}`));
-  await expect(reader(page).getByRole("heading", { level: 1 })).toHaveText("Ponudba za prenovo pisarne – popravljena različica");
+  await expect(reader(page).getByRole("heading", { level: 2 })).toHaveText("Ponudba za prenovo pisarne – popravljena različica");
   await expect.poll(() => api.actions.at(-1)).toMatchObject({ action: "markRead", threadIds: [id] });
   await expect(page.getByRole("status")).not.toContainText("Označeno");
 });
@@ -48,11 +48,34 @@ test("older read messages are collapsed and open on click; text mail keeps its l
   const t = api.threads.threads[2]!; // three messages
   await page.goto(`/mail/inbox?thread=${t.id}`);
   await expect(reader(page).getByText("3 sporočila")).toBeVisible();
+  await expect(reader(page).getByRole("article")).toHaveCount(1);
   const collapsed = reader(page).getByRole("button", { name: /Pošiljam še nekaj podrobnosti/ });
   await expect(collapsed).toBeVisible();
   await collapsed.click();
   await expect(reader(page).getByRole("article")).toHaveCount(2);
   await expect(reader(page).getByText("Lep pozdrav").first()).toBeVisible();
+});
+
+test("several unread messages all stay open after being marked read", async ({ page, api }) => {
+  const t = api.threads.threads[2]!; // three messages
+  t.unreadCount = 3;
+  await page.goto(`/mail/inbox?thread=${t.id}`);
+  await expect(reader(page).getByRole("article")).toHaveCount(3);
+  await expect.poll(() => api.actions.at(-1)?.action).toBe("markRead");
+  await page.waitForTimeout(500); // the thread refetches after the action
+  await expect(reader(page).getByRole("article")).toHaveCount(3);
+});
+
+test("focus lands on the subject when a conversation opens, and Back does not reopen it", async ({ page }) => {
+  await page.goto("/mail/inbox");
+  await rows(page).first().getByRole("link").click();
+  await expect(reader(page).getByRole("heading", { level: 2 })).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/mail\/inbox$/);
+  await rows(page).first().getByRole("link").click();
+  await page.keyboard.press("Escape");
+  const close = reader(page).getByRole("button", { name: /Nazaj na seznam|Arhiviraj/ }).first();
+  await expect(close).toBeVisible();
 });
 
 test("archive from the conversation closes it and removes the row", async ({ page, api, isMobile }) => {
@@ -82,6 +105,8 @@ test("on phones the conversation replaces the list and Back returns", async ({ p
   await expect(page.getByRole("list", { name: "Prejeto" })).toBeHidden();
   await reader(page).getByRole("button", { name: "Nazaj na seznam" }).click();
   await expect(page.getByRole("list", { name: "Prejeto" })).toBeVisible();
+  await page.goBack(); // Back after closing must not reopen the conversation
+  await expect(page).not.toHaveURL(/thread=/);
 });
 
 test("an unknown conversation says so", async ({ page, errors }) => {

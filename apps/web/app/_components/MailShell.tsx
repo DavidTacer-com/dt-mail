@@ -127,7 +127,11 @@ export function MailShell({ view }: { view: View }) {
   const mailboxId = params.get("mailbox") ?? undefined;
   const openId = params.get("thread") ?? undefined;
   const router = useRouter();
-  const closeThread = () => router.push(`/mail/${view}${mailboxId ? `?mailbox=${mailboxId}` : ""}`);
+  // Replace, not push: browser Back after closing must not reopen the conversation.
+  const closeThread = () => {
+    const q = mailboxId ? `?${new URLSearchParams({ mailbox: mailboxId })}` : "";
+    router.replace(`/mail/${view}${q}`);
+  };
   if (useRequireSession()) return null;
   return (
     <>

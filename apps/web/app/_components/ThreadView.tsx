@@ -12,7 +12,23 @@ const ICON: Partial<Record<ThreadAction, IconName>> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", notSpam: "inbox", markUnread: "read", star: "starred", unstar: "starred",
 };
 
-/** The open conversation: toolbar, subject, messages (read ones collapsed, the latest and unread ones open). */
+function ActionButton({ action, onClick }: { action: ThreadAction; onClick: () => void }) {
+  const { t } = useT();
+  return (
+    <button
+      type="button"
+      title={t(`action.${action}`)}
+      onClick={onClick}
+      className="flex min-h-10 items-center gap-2 rounded-control px-2.5 text-muted hover:bg-hover hover:text-ink"
+    >
+      <Icon name={ICON[action] ?? "archive"} size={19} />
+      {/* Labels as on the approved tile on wide screens; icons with the same accessible name below. */}
+      <span className="max-xl:sr-only">{t(`action.${action}`)}</span>
+    </button>
+  );
+}
+
+/** The open conversation: actions, subject, messages (the latest and unread ones open, older read ones collapsed). */
 export function ThreadView({ id, view, onClose }: { id: string; view: View; onClose: () => void }) {
   const { t, tn } = useT();
   const api = useApi();
@@ -20,14 +36,26 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
   const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1 });
   const heading = useRef<HTMLHeadingElement>(null);
 
-  // Opening an unread conversation marks it read (silently: no toast; undo would be odd here).
+  // Which messages open is decided once, from the state at opening: marking read must not fold them again.
+  const openAtStart = useRef<Set<string> | null>(null);
+  if (thread.data && !openAtStart.current) {
+    const msgs = thread.data.messages;
+    openAtStart.current = new Set(msgs.filter((m, i) => i === msgs.length - 1 || !m.seen).map((m) => m.id));
+  }
+
+  // Opening an unread conversation marks it read (silently: no toast, no undo).
   const unread = thread.data?.messages.some((m) => !m.seen) ?? false;
   const actRef = useRef(act);
   actRef.current = act;
   useEffect(() => {
     if (unread) actRef.current([id], "markRead", { undoable: false, silent: true });
   }, [id, unread]);
-  useEffect(() => heading.current?.focus(), [id]);
+
+  // Focus the subject once it is there, so keyboard and screen-reader users land in the conversation.
+  const loaded = thread.isSuccess;
+  useEffect(() => {
+    if (loaded) heading.current?.focus();
+  }, [id, loaded]);
 
   if (thread.isPending) return <p className="p-8 text-muted">{t("read.loading")}</p>;
   if (thread.isError)
@@ -42,10 +70,7 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
 
   const d = thread.data;
   const flagged = d.messages.some((m) => m.flagged);
-  const actions: ThreadAction[] = [quickMove(view), view === "trash" ? "markUnread" : "trash", "markUnread", flagged ? "unstar" : "star"].filter(
-    (a, i, all) => all.indexOf(a) === i,
-  ) as ThreadAction[];
-  const last = d.messages.length - 1;
+  const move = quickMove(view);
   const run = (a: ThreadAction) => {
     act([id], a);
     if (!staysInView(view, a) || a === "markUnread") onClose();
@@ -53,25 +78,25 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div role="toolbar" aria-label={t("list.actions")} className="flex items-center gap-1 border-b border-line px-3 py-2 text-muted md:px-5">
+      <div className="flex items-center gap-1 border-b border-line px-3 py-2 md:px-5">
         <button type="button" onClick={onClose} className="flex min-h-10 items-center gap-2 rounded-control px-2.5 font-semibold text-ink hover:bg-hover xl:hidden">
           <Icon name="back" size={18} />
           <span className="max-sm:sr-only">{t("read.back")}</span>
         </button>
+        <ActionButton action={move} onClick={() => run(move)} />
+        {view !== "trash" && <ActionButton action="trash" onClick={() => run("trash")} />}
         <span className="flex-1" />
-        {actions.map((a) => (
-          <button key={a} type="button" title={t(`action.${a}`)} aria-label={t(`action.${a}`)} onClick={() => run(a)} className="grid size-10 place-items-center rounded-control hover:bg-hover hover:text-ink">
-            <Icon name={ICON[a] ?? "archive"} size={19} />
-          </button>
-        ))}
+        <ActionButton action="markUnread" onClick={() => run("markUnread")} />
+        <ActionButton action={flagged ? "unstar" : "star"} onClick={() => run(flagged ? "unstar" : "star")} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-28 md:px-10 md:pb-10">
-        <h1 ref={heading} tabIndex={-1} className="font-read text-[26px] leading-tight font-semibold outline-none md:text-[28px]">
+        {/* h2: the list title is the page's h1 (both are visible on wide screens). */}
+        <h2 ref={heading} tabIndex={-1} className="max-w-[680px] font-read text-[26px] leading-tight font-semibold outline-none md:text-[28px]">
           {d.subject?.trim() || t("list.noSubject")}
-        </h1>
+        </h2>
         <p className="mt-1.5 mb-2 text-sm text-muted">{tn("read.messages", d.messages.length)}</p>
-        {d.messages.map((m, i) => (
-          <MessageCard key={m.id} meta={m} open={i === last || !m.seen} />
+        {d.messages.map((m) => (
+          <MessageCard key={m.id} meta={m} open={openAtStart.current?.has(m.id) ?? false} />
         ))}
       </div>
     </div>

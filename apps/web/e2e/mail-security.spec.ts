@@ -13,6 +13,8 @@ const HOSTILE = [
   `<form action="https://evil.example/steal" method="post"><input name="pw" value="x"><button id="go">Pošlji</button></form>`,
   `<iframe src="https://evil.example/frame"></iframe>`,
   `<a id="link" href="https://example.org/page">povezava</a>`,
+  `<a id="self" href="https://evil.example/self" target="_self">v okvirju</a>`,
+  `<a id="leak" href="https://evil.example/leak" referrerpolicy="unsafe-url" target="_top">referer</a>`,
   `<meta http-equiv="refresh" content="0;url=https://evil.example/">`,
 ].join("\n");
 
@@ -25,7 +27,7 @@ test("hostile HTML cannot run, phone home, submit or navigate", async ({ page, i
   const blocked: string[] = [];
   page.on("request", (r) => new URL(r.url()).hostname.endsWith(".example") && attempted.push(r.url()));
   page.on("response", (r) => new URL(r.url()).hostname.endsWith(".example") && answered.push(r.url()));
-  page.on("requestfailed", (r) => r.failure()?.errorText === "csp" && blocked.push(r.url()));
+  page.on("requestfailed", (r) => r.failure()?.errorText === "csp" && new URL(r.url()).hostname.endsWith(".example") && blocked.push(r.url()));
   await page.goto("/mail/inbox");
   await page.getByRole("list", { name: "Prejeto" }).getByRole("listitem").first().getByRole("link").click();
   const iframe = page.locator('iframe[title^="Vsebina sporočila"]');
@@ -44,4 +46,16 @@ test("hostile HTML cannot run, phone home, submit or navigate", async ({ page, i
   expect(blocked.sort()).toEqual(attempted.sort());
   await expect(page).toHaveURL(/\/mail\/inbox\?thread=/);
   await expect(frame.locator("#link")).toHaveAttribute("href", "https://example.org/page");
+
+  // Links are forced to a new tab without opener or referrer, whatever the mail asked for.
+  for (const id of ["#link", "#self", "#leak"]) {
+    await expect(frame.locator(id)).toHaveAttribute("target", "_blank");
+    await expect(frame.locator(id)).toHaveAttribute("rel", "noopener noreferrer nofollow");
+  }
+  await expect(frame.locator("#leak")).not.toHaveAttribute("referrerpolicy", /.*/);
+  // A click on the former _self link opens a new tab; the reading pane keeps the message.
+  const popup = page.waitForEvent("popup");
+  await frame.locator("#self").click();
+  await (await popup).close();
+  await expect(frame.getByText("povezava")).toBeVisible();
 });

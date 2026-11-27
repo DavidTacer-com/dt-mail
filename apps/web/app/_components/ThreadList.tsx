@@ -102,7 +102,7 @@ function Row({ th, selected, selecting, onToggle, view, href, open }: {
               if (!staysInView(view, a)) focusAfterRemoval(li);
               act([th.id], a);
             }}
-            className="grid size-8 place-items-center rounded-[4px] hover:bg-hover"
+            className="grid size-7 place-items-center rounded-[4px] hover:bg-hover"
           >
             <Icon name={ACTION_ICON[a]} size={18} />
           </button>

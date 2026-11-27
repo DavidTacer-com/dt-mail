@@ -6,7 +6,7 @@ describe("mailSrcdoc", () => {
   it("locks resources to our origin and blocks everything else", () => {
     const csp = doc.match(/Content-Security-Policy" content="([^"]+)"/)![1]!;
     expect(csp).toContain("default-src 'none'");
-    expect(csp).toContain("img-src https://dtmail.example data:");
+    expect(csp).toContain("img-src https://dtmail.example/api/v1/img/ https://dtmail.example/api/v1/attachments/ data:");
     expect(csp).toContain("form-action 'none'");
     expect(csp).not.toMatch(/script-src/); // falls back to default-src 'none'
   });

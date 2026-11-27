@@ -145,7 +145,7 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
       replyTo: [],
       sentAt: at,
       receivedAt: at,
-      seen: !(last && t.unreadCount > 0),
+      seen: !(t.unreadCount > 0 && k >= t.messageCount - t.unreadCount),
       flagged: last && t.flagged,
       answered: false,
       draft: false,
