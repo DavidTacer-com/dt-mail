@@ -10,13 +10,17 @@ const ALICE = "alice@dt-mail.test";
 const BOB = "bob@dt-mail.test";
 const run = Date.now().toString(36);
 
-// Every test fails on a page error or a console error (failed requests the tests provoke are logged as resources).
+// Every test fails on a page error, a console error, an api answer ≥ 500 or a request to a remote image host.
 const test = base.extend<{ errors: string[] }>({
   errors: [
     async ({ page }, use) => {
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(String(e)));
       page.on("console", (m) => m.type() === "error" && !/Failed to load resource|Blocked script execution in 'about:srcdoc'/.test(m.text()) && errors.push(m.text()));
+      // The console line of a failed request says little: server errors and any request to a remote image host fail
+      // the test themselves (images must only load through our proxy, and only after "Prikaži slike").
+      page.on("response", (r) => new URL(r.url()).pathname.startsWith("/api/") && r.status() >= 500 && errors.push(`${r.status()} ${new URL(r.url()).pathname}`));
+      page.context().on("request", (r) => new URL(r.url()).hostname === "images.example.com" && errors.push(`remote image requested: ${r.url()}`));
       await use(errors);
       expect(errors).toEqual([]);
     },
@@ -37,7 +41,10 @@ async function signIn(page: Page) {
 const toast = (page: Page) => page.locator('[role="status"][aria-live], [role="alert"]').filter({ hasText: /\S/ });
 const list = (page: Page) => page.getByRole("list", { name: "Prejeto" });
 
-/** The list after the worker synced (it takes the mailbox within ~20 s of the first sign-in): reload until it shows. */
+/**
+ * The list after the worker synced (it takes the mailbox within ~20 s of the first sign-in): reload until it shows.
+ * The web app has no live push yet (TASK-017), so a new message appears on the next load, not by itself.
+ */
 async function waitForThread(page: Page, subject: string, timeout = 60_000) {
   await expect(async () => {
     await page.reload();
@@ -88,11 +95,11 @@ test("sign in, the inbox shows the seeded threads", async ({ page }) => {
     await expect(list(page).getByRole("link").filter({ hasText: s }).first()).toBeVisible();
 });
 
-test("a new HTML message arrives live; it opens sandboxed with remote images blocked", async ({ page }) => {
+test("a new HTML message from a second client is synced; it opens sandboxed with remote images blocked", async ({ page }) => {
   await signIn(page);
   await waitForThread(page, "Room booking for Thursday");
   const subject = `Remote image ${run}`;
-  // A second client delivers a message with a remote image; IDLE brings it into the list.
+  // A second client delivers a message with a remote image; the worker's IDLE sync stores it, a reload lists it.
   await appendToInbox(
     ALICE,
     [
@@ -131,7 +138,8 @@ test("star and mark unread show on the IMAP server through a second client", asy
 
   await row.getByRole("checkbox").check();
   await page.getByRole("toolbar").getByRole("button", { name: "Označi kot neprebrano" }).click();
-  await expect.poll(async () => ((await imapFlags(ALICE, "INBOX", "Welcome to the test mailbox")) ?? []).includes("\\Seen"), { timeout: 60_000 }).toBe(false);
+  // Starred and no longer read; a missing message (null) fails too.
+  await expect.poll(() => imapFlags(ALICE, "INBOX", "Welcome to the test mailbox"), { timeout: 60_000 }).toEqual(["\\Flagged"]);
 
   // Put the fixture back (the next steps and runs expect it read and unstarred).
   await row.getByRole("checkbox").check();
@@ -156,15 +164,16 @@ test("reply: Mailpit receives it, threaded, and the Sent copy appears", async ({
   await expect(toast(page)).toContainText("Sporočilo bo poslano.");
   await expect(toast(page)).toContainText("Sporočilo je poslano.", { timeout: 60_000 });
 
+  await expect.poll(async () => (await mailpit(subject)).length, { timeout: 30_000 }).toBe(1);
   const [captured] = await mailpit(subject);
-  expect(captured?.To.map((t) => t.Address)).toEqual([BOB]);
+  expect(captured!.To.map((t) => t.Address)).toEqual([BOB]);
   const raw = await (await fetch(`${mailEnv.mailpitUrl}/api/v1/message/${captured!.ID}/raw`)).text();
   expect(raw).toMatch(/^In-Reply-To: <thread-3\.alice@dt-mail\.test>/m);
   expect(raw).toContain("Thursday works for me.");
   await expect.poll(() => imapFlags(ALICE, "Sent", subject), { timeout: 60_000 }).toContain("\\Seen");
 });
 
-test("a send undone within the window never reaches Mailpit; the draft opens again", async ({ page }) => {
+test("a send undone within the window never reaches Mailpit; the reopened draft sent again does", async ({ page }) => {
   await signIn(page);
   await waitForThread(page, "Order list");
   await page.getByRole("button", { name: "Novo sporočilo" }).click();
@@ -181,7 +190,8 @@ test("a send undone within the window never reaches Mailpit; the draft opens aga
   // Well past the 10 s window and the worker's job tick: still nothing captured.
   await page.waitForTimeout(15_000);
   expect(await mailpit(subject)).toEqual([]);
-  // Clean up: discard the draft.
-  await page.getByRole("dialog").last().getByRole("button", { name: "Zavrzi osnutek" }).click();
-  await expect(toast(page)).toContainText("Osnutek je zavržen.");
+  // Proof that the pipeline was alive all along: the same draft, sent again and not undone, does arrive.
+  await page.getByRole("dialog").last().getByRole("button", { name: "Pošlji" }).click();
+  await expect(toast(page)).toContainText("Sporočilo je poslano.", { timeout: 60_000 });
+  await expect.poll(async () => (await mailpit(subject)).length, { timeout: 30_000 }).toBe(1);
 });

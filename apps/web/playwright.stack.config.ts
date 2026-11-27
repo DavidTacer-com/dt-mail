@@ -3,11 +3,12 @@ import { defineConfig, devices } from "@playwright/test";
 /**
  * Beta E2E against the real local stack (TASK-032): Postgres, Dovecot and Mailpit from docker-compose.yml, the built
  * api and worker, the standalone web server, and a small proxy giving them one origin (as Caddy does in prod).
- * Run with `pnpm test:e2e:stack` (scripts/stack-e2e.sh prepares the stack). Not the mocked suite in ./e2e.
+ * Run with `pnpm test:e2e:stack` (infra/local/stack-e2e.sh prepares the stack). Not the mocked suite in ./e2e.
  */
 const root = "../..";
 const env = {
   PGHOST: "127.0.0.1",
+  PGPORT: "5432",
   PGUSER: "dtmail",
   PGDATABASE: "dtmail",
   PGPASSWORD: process.env.DT_LOCAL_PG_PASSWORD ?? "dtmail-local",
@@ -17,6 +18,7 @@ const env = {
 export default defineConfig({
   testDir: "./e2e-stack",
   fullyParallel: false,
+  forbidOnly: true,
   workers: 1,
   retries: 0,
   timeout: 90_000,
