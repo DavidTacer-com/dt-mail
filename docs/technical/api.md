@@ -1,7 +1,7 @@
 # API — `/api/v1` conventions (TASK-004b, ADR-013, ADR-022)
 
-Status: **Built** (004b-1: database, OpenAPI, client, validation, errors). 004b-2 (pagination, idempotency, sync):
-Planned.
+Status: **Built** (004b-1: database, OpenAPI, client, validation, errors — live on prod; 004b-2: pagination,
+idempotency, auth guard, sync — built, not yet released).
 
 ## Layout (`apps/api/src`)
 | Path | What |
@@ -12,8 +12,13 @@ Planned.
 | `common/error.filter.ts` | Global filter: every non-2xx body has the error format; 5xx logged as one JSON line |
 | `common/validation.ts` | Global `ValidationPipe`, class-validator errors → `details` |
 | `common/request-id.ts` | `X-Request-Id` handling |
+| `common/cursor.ts`, `common/page.ts` | Cursor codec, `PageQueryDto`, `toPage`, `@ApiPage(ItemDto)` |
+| `auth/` | `Principal`, `PRINCIPAL_SOURCE` (nobody until TASK-007), global `AuthGuard`, `@Public()`, `@CurrentPrincipal()`, `@ApiAuth()` |
+| `idempotency/` | Global `IdempotencyInterceptor` |
+| `sync/` | `GET /api/v1/sync` |
 | `openapi.ts`, `openapi-cli.ts` | Document builder, deterministic JSON, CLI used by `pnpm api:generate` |
-| `test-app.test-util.ts` | Test-only: the real app with the database faked (or real with `realDb`) |
+| `test-app.test-util.ts` | Test-only: the real app with the database faked (or real with `realDb`); `principal` option, `headerPrincipal` (`X-Test-Principal: <tenantId>/<userId>`) |
+| `int.test-util.ts` | Test-only: `createIntApp(controllers)` = real app on its own migrated throwaway database, `newUser()` |
 
 ## Rules for every endpoint
 1. A DTO class per body, query and response. **Explicit types in DTOs**: `@ApiProperty({ type: String })`,
@@ -28,6 +33,13 @@ Planned.
 4. Run `pnpm api:generate` and commit `packages/api-client/openapi.json` and `src/schema.ts`. CI runs `pnpm api:check`
    and fails when they are stale.
 5. User-owned data: every query filters by tenant and user (authorization tests per DEVELOPMENT-RULES §6.6).
+6. Every route needs a principal unless marked `@Public()` (global guard, default deny). Protected controllers carry
+   `@ApiAuth()` and `@ApiErrors("unauthenticated", …)`; `openapi.test.ts` fails for an operation without security that
+   is not in its `PUBLIC_OPERATIONS` list. Read the caller with `@CurrentPrincipal()`.
+7. Lists: `PageQueryDto` (or an own query DTO with the same cursor rules), keyset query fetching `limit + 1` rows,
+   `toPage(...)`, `@ApiPage(ItemDto)`.
+8. Mutations: nothing to do for idempotency — the interceptor and the document cover every POST/PUT/PATCH/DELETE. Return
+   the body (no `@Res()` without `passthrough`), so it can be stored and replayed.
 
 ## Validation
 Global pipe with `whitelist`, `forbidNonWhitelisted`, `transform`: unknown properties are **rejected**
@@ -73,6 +85,45 @@ response header and in every error body.
 const api = createApiClient({ baseUrl: "https://dtmail.davidtacer.com" });
 const { data, error } = await api.GET("/api/v1/health");
 ```
+
+## Auth (until TASK-007)
+`AuthGuard` (`APP_GUARD`) asks `PRINCIPAL_SOURCE` for the caller (`{ tenantId, userId }`). The provided source returns
+nobody, so every protected route answers 401 `unauthenticated` (guards run before pipes: no validation details leak
+either). TASK-007 replaces the source with cookie session / bearer token resolution; controllers do not change. Tests
+override it (`createTestApp({ principal: headerPrincipal })`).
+
+## Pagination
+Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last
+page. Keyset only: `where (sort_key, id) < (…)` with an index on the same columns, never `OFFSET`.
+Cursor: base64url (no padding) of `{ "v": 1, ...position }`, decoded strictly against a per-endpoint shape
+(`decodeCursor(cursor, { seq: cursorField.bigint })`; checks `bigint`, `uuid`, `timestamp`): exactly the shape's keys,
+version 1. Anything else → 400 `validation_failed`, `details: [{ field: "cursor", issue: "invalid" }]`. The cursor is
+not a security boundary and is not signed: it carries only a position, and every query filters by tenant and user, so
+an edited cursor moves only within the caller's own rows (tested with another user's cursor).
+
+## Idempotency
+Global interceptor on POST, PUT, PATCH, DELETE of **authenticated** routes; the document declares the optional
+`Idempotency-Key` header and the 409/422 responses on each of them.
+- Key: 1–255 printable ASCII (0x20–0x7E), else 400 `validation_failed` (`field: "Idempotency-Key"`).
+- Scope: tenant + `user:<id>`. Request hash: SHA-256 over method, route template (`/api/v1/x/:id`) and the body as
+  canonical JSON (keys sorted). Path parameters are part of the template only, so put the target id in the body, or
+  use a new key per target.
+- First request: row `in_progress`, handler runs; status < 500 → row `completed` with status and body (stored as
+  `json`, so the replay has the same key order); thrown error (also a 4xx such as validation) or 5xx → row deleted, a
+  retry runs again.
+- Repeat: same hash + completed → stored status and body, header `Idempotent-Replayed: true`, handler not run; same
+  hash + in progress → 409 `idempotency_in_progress`; other hash → 422 `idempotency_key_reuse`; expired (24 h) → row
+  replaced, handler runs.
+- Public routes (no principal) ignore the header: a shared anonymous scope would let one caller replay another's
+  response (a sign-in response holds a session).
+- Rows: `idempotency_keys` (`database.md`). Cleanup `deleteExpiredIdempotencyKeys` is scheduled by TASK-024 (open).
+
+## Sync
+`GET /api/v1/sync?cursor=&limit=` (auth required, `no-store`): the caller's change records with `seq` after the
+cursor, ascending; `limit` 1–500 (default 200). Response `{ changes: [{ seq, entity, entityId, op, at }], cursor,
+hasMore }`. No cursor → from the start. `cursor` is always returned: the last change's position, or the request's
+cursor when there was nothing new. `hasMore: true` → call again right away. Writers append with `recordChange` from
+`@dt-mail/db` in the transaction of the data change (stream B, TASK-017 for push).
 
 ## Health
 `GET /api/v1/health`: `select 1` with a 2 s timeout. The api's pool sets a server-side `statement_timeout` of 10 s
