@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { Extension } from "@tiptap/core";
 import { safeLink } from "../_lib/compose";
 import { useT } from "../_lib/i18n";
 import { Icon, type IconName } from "./Icon";
@@ -19,6 +20,8 @@ const extensions = [
     strike: false,
     link: { openOnClick: false, autolink: true, defaultProtocol: "https", protocols: ["mailto"], isAllowedUri: (url) => safeLink(url) !== null },
   }),
+  // Ctrl/Cmd+Enter sends (the composer handles it); the line break stays on Shift+Enter only.
+  Extension.create({ name: "sendShortcut", priority: 1000, addKeyboardShortcuts: () => ({ "Mod-Enter": () => true }) }),
 ];
 
 export interface EditorChange {

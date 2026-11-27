@@ -29,9 +29,10 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     );
   const store = new ThreadStore(now());
   const drafts = new DraftStore(now, fixtureMe.mailboxes[0]!.id);
-  const check = <T>(result: T | "not_found" | "conflict"): T => {
+  const check = <T>(result: T | "not_found" | "conflict" | "sending" | "sent"): T => {
     if (result === "not_found") throw new ApiError(404, "not_found");
     if (result === "conflict") throw new ApiError(409, "conflict", [{ field: "version", issue: "stale" }]);
+    if (result === "sending" || result === "sent") throw new ApiError(409, "conflict", [{ field: "id", issue: result as string }]);
     return result;
   };
   const me = tenantTokens ? { ...fixtureMe, tenant: { ...fixtureMe.tenant, theme: { logoUrl: null, tokens: tenantTokens } } } : fixtureMe;
@@ -67,7 +68,24 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     draft: (id) => respond(() => check(drafts.get(id))),
     createDraft: (input) => respond(() => drafts.create(input)),
     updateDraft: (id, input) => respond(() => check(drafts.update(id, input))),
-    deleteDraft: (id) => respond(() => void check(drafts.remove(id) ? true : "not_found")),
+    deleteDraft: (id) =>
+      respond(() => {
+        const r = drafts.remove(id);
+        check(r === "sending" ? r : r ? true : "not_found");
+      }),
     upload: (file) => respond(() => drafts.upload(file.name, file.type, file.size)),
+    sendDraft: (id, undoSeconds) =>
+      respond(() => {
+        const r = drafts.send(id, undoSeconds);
+        if (r === "required") throw new ApiError(400, "validation_failed", [{ field: "to", issue: "required" }]);
+        return check(r);
+      }),
+    outbox: (id) => respond(() => check(drafts.outboxRow(id))),
+    cancelSend: (id) =>
+      respond(() => {
+        const r = drafts.cancel(id);
+        if (r === "not_found") throw new ApiError(404, "not_found");
+        if (r !== true) throw new ApiError(409, "conflict", [{ field: "id", issue: r }]);
+      }),
   };
 }

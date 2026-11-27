@@ -31,6 +31,10 @@ export interface MockOptions {
   uploadsFail?: boolean;
   /** The next draft write is applied but its response is lost (502), as behind a failing proxy. */
   loseNextDraftResponse?: boolean;
+  /** POST /drafts/:id/send answers 429 with this Retry-After (seconds) while `state.sendLimited` is set. */
+  sendRateLimited?: number;
+  /** DELETE /outbox/:id answers 409 with this issue (e.g. "expired": the server's window ended first). */
+  cancelConflict?: string;
 }
 
 export interface MockState {
@@ -55,21 +59,41 @@ export interface MockState {
   uploads: { filename: string; size: number; csrf: string | null }[];
   draftsFail: number | null;
   loseNextDraftResponse: boolean;
+  /** Send requests: draft, undo window, CSRF and Idempotency-Key headers. */
+  sends: { draftId: string; body: unknown; csrf: string | null; key: string | null }[];
+  /** DELETE /outbox/:id requests (undo). */
+  cancels: string[];
+  sendLimited: number | null;
+  /** The next send is applied but its response is lost (502); a retry with the same key is replayed. */
+  loseNextSendResponse: boolean;
+  /** Milliseconds added to the mock's clock (tests move it together with `page.clock`). */
+  skew: number;
 }
 
 const error = (route: Route, status: number, code: string) =>
   route.fulfill({ status, json: { error: { code, message: code, requestId: "00000000-0000-4000-8000-000000000000" } } });
+/** 409 on a frozen draft or an outbox row that can no longer be undone (api.md §Send). */
+const conflict = (route: Route, issue: string) =>
+  route.fulfill({ status: 409, json: { error: { code: "conflict", message: "conflict", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "id", issue }] } } });
 
 /** Answers /api/v1 in the browser with the shared fixtures, so e2e runs the real (live) client without a backend. */
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
+  const clock = { skew: 0 };
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], actions: [], imageLoads: [],
-    drafts: new DraftStore(Date.now, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null,
+    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
+    get skew() {
+      return clock.skew;
+    },
+    set skew(ms: number) {
+      clock.skew = ms;
+    },
   };
   // Idempotency as the api (api.md §Idempotency): the same key replays the stored response.
   const replies = new Map<string, { status: number; json?: unknown }>();
+  const sendReplies = new Map<string, unknown>();
   const password = options.password ?? "pravilno-geslo";
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request();
@@ -170,7 +194,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const body = method === "DELETE" ? null : (req.postDataJSON() as DraftInput & { version?: number });
       const key = req.headers()["idempotency-key"] ?? null;
       state.draftWrites.push({ method, id, body, csrf: req.headers()["x-csrf-token"] ?? null, key });
-      if (method === "DELETE" && id) return state.drafts.remove(id) ? route.fulfill({ status: 204 }) : error(route, 404, "not_found");
+      if (method === "DELETE" && id) {
+        const r = state.drafts.remove(id);
+        return r === "sending" ? conflict(route, r) : r ? route.fulfill({ status: 204 }) : error(route, 404, "not_found");
+      }
       if (state.draftsFail) return error(route, state.draftsFail, state.draftsFail === 400 ? "validation_failed" : "internal");
       const seen = key ? replies.get(key) : undefined;
       if (seen) return seen.json ? route.fulfill({ status: seen.status, json: seen.json }) : error(route, seen.status, seen.status === 409 ? "conflict" : "not_found");
@@ -178,6 +205,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (method === "POST" && !id) reply = { status: 201, json: state.drafts.create(body!) };
       if (method === "PUT" && id) {
         const r = state.drafts.update(id, body as DraftInput & { version: number });
+        if (r === "sending" || r === "sent") return conflict(route, r);
         reply = r === "not_found" ? { status: 404 } : r === "conflict" ? { status: 409 } : { status: 200, json: r };
       }
       if (key) replies.set(key, reply);
@@ -186,6 +214,43 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         return error(route, 502, "unavailable");
       }
       return reply.json ? route.fulfill({ status: reply.status, json: reply.json }) : error(route, reply.status, reply.status === 409 ? "conflict" : "not_found");
+    }
+    const sendMatch = path.match(/^\/api\/v1\/drafts\/([0-9a-f-]{36})\/send$/);
+    if (sendMatch && req.method() === "POST") {
+      const body = req.postDataJSON() as { undoSeconds?: unknown };
+      const key = req.headers()["idempotency-key"] ?? null;
+      state.sends.push({ draftId: sendMatch[1]!, body, csrf: req.headers()["x-csrf-token"] ?? null, key });
+      const seen = key ? sendReplies.get(key) : undefined;
+      const date = { date: new Date(Date.now() + clock.skew).toUTCString() };
+      if (seen) return route.fulfill({ status: 201, headers: { ...date, "idempotent-replayed": "true" }, json: seen });
+      if (state.sendLimited !== null)
+        return route.fulfill({ status: 429, headers: { "retry-after": String(state.sendLimited) }, json: { error: { code: "rate_limited", message: "rate_limited", requestId: "00000000-0000-4000-8000-000000000000" } } });
+      const undo = body.undoSeconds;
+      if (typeof undo !== "number" || !Number.isInteger(undo) || undo < 0 || undo > 30) return error(route, 400, "validation_failed");
+      const r = state.drafts.send(sendMatch[1]!, undo);
+      if (r === "not_found") return error(route, 404, "not_found");
+      if (r === "required") return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "to", issue: "required" }] } } });
+      if (r === "sending" || r === "sent") return conflict(route, r);
+      if (key) sendReplies.set(key, r);
+      if (state.loseNextSendResponse) {
+        state.loseNextSendResponse = false;
+        return error(route, 502, "unavailable");
+      }
+      return route.fulfill({ status: 201, headers: date, json: r });
+    }
+    const outboxMatch = path.match(/^\/api\/v1\/outbox\/([0-9a-f-]{36})$/);
+    if (outboxMatch) {
+      if (req.method() === "GET") {
+        const row = state.drafts.outboxRow(outboxMatch[1]!);
+        return row === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: row });
+      }
+      if (req.method() === "DELETE") {
+        state.cancels.push(outboxMatch[1]!);
+        if (options.cancelConflict) return conflict(route, options.cancelConflict);
+        const r = state.drafts.cancel(outboxMatch[1]!);
+        if (r === "not_found") return error(route, 404, "not_found");
+        return r === true ? route.fulfill({ status: 204 }) : conflict(route, r);
+      }
     }
     if (path === "/api/v1/uploads" && req.method() === "POST") {
       const raw = req.postDataBuffer() ?? Buffer.alloc(0);
