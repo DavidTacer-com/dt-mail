@@ -32,7 +32,7 @@ API conventions for all later tasks are set in TASK-004b (ADR-013).
 | TASK-007b | Add further mailboxes | Email + password on known servers; autodiscovery and manual override for others; SSRF guard | Second mailbox appears in unified inbox; private IPs rejected |
 
 | TASK-030 | Account and mail endpoints for the web (stream A) | `/me` with tenant theme, `/mailboxes`, `/folders` with counts and unified role counts, `/identities`, image proxy and attachment content via short-lived capability URLs (SSRF guard) | Authz tests; capability URL expires and is bound to user + message |
-| TASK-031 | Thread and message endpoints (stream B, with 011/013 if they fit) | `GET /threads` (views, unified, cursor), `GET /threads/:id`, `GET /messages/:id/body`, thread and message actions, `thread`/`message` change records | Authz tests; actions reflected on the IMAP server after write-back |
+| TASK-030a | Thread and message endpoints (stream B, with 011/013 if they fit) | `GET /threads` (views, unified, cursor), `GET /threads/:id`, `GET /messages/:id/body`, thread and message actions, `thread`/`message` change records | Authz tests; actions reflected on the IMAP server after write-back |
 | TASK-026 | AI gateway foundation | `ai` module, provider adapter interface, Anthropic + OpenAI-compatible + fake adapters, access resolution (off / byok / managed), key storage in the vault, `ai_settings`, `ai_usage` metering, streamed `/api/v1/ai` skeleton | Fake-provider tests; key never returned or logged; managed call over quota is refused |
 
 ## Phase 2 — Sync engine
