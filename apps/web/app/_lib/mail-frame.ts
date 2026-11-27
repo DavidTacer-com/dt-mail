@@ -22,7 +22,7 @@ export function mailSrcdoc(html: string, origin: string): string {
 <style>
 :root { color-scheme: light; }
 html, body { margin: 0; padding: 0; background: #FBF9F4; color: #1E1C17; }
-body { font: 17px/1.65 Literata, Georgia, serif; overflow-wrap: anywhere; }
+body { font: 17px/1.65 Literata, Georgia, serif; overflow-wrap: anywhere; max-width: 42em; }
 img { max-width: 100%; height: auto; }
 img[data-dt-src] { display: none; }
 table { max-width: 100%; }
