@@ -1,4 +1,5 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { recordMailChanges } from "../changes.js";
 import type { MailboxRef } from "../folders/store.js";
 import { lockThreads, refreshThreads, threadsOf } from "../threads/assign.js";
 import type { FetchedBody } from "./fetch.js";
@@ -58,7 +59,10 @@ export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messa
         )
         .execute();
     }
-    await refreshThreads(trx, mailbox, await threadsOf(trx, mailbox, [messageId]));
+    const threads = await threadsOf(trx, mailbox, [messageId]);
+    const refreshed = await refreshThreads(trx, mailbox, threads);
+    // An unthreaded message is not visible yet: threading records it (review round 1).
+    await recordMailChanges(trx, mailbox, { messageUpserts: threads.length ? [messageId] : [], threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted });
     return true;
   });
 }
@@ -76,18 +80,23 @@ export async function countBodyAttempt(db: Kysely<Database>, mailbox: MailboxRef
 
 /** Records a transient failure: the message stays `pending` (retried) until it has used `maxAttempts`. */
 export async function markBodyRetry(db: Kysely<Database>, mailbox: MailboxRef, messageId: string, error: string, maxAttempts: number): Promise<void> {
-  await db
-    .updateTable("messages")
-    .set((eb) => ({
-      body_error: error.slice(0, 100),
-      body_state: eb.case().when("body_attempts", ">=", maxAttempts).then(sql<"failed">`'failed'`).else(eb.ref("body_state")).end(),
-      updated_at: sql<Date>`now()`,
-    }))
-    .where("id", "=", messageId)
-    .where("tenant_id", "=", mailbox.tenantId)
-    .where("mailbox_id", "=", mailbox.mailboxId)
-    .where("body_state", "=", "pending")
-    .execute();
+  await db.transaction().execute(async (trx) => {
+    const row = await trx
+      .updateTable("messages")
+      .set((eb) => ({
+        body_error: error.slice(0, 100),
+        body_state: eb.case().when("body_attempts", ">=", maxAttempts).then(sql<"failed">`'failed'`).else(eb.ref("body_state")).end(),
+        updated_at: sql<Date>`now()`,
+      }))
+      .where("id", "=", messageId)
+      .where("tenant_id", "=", mailbox.tenantId)
+      .where("mailbox_id", "=", mailbox.mailboxId)
+      .where("body_state", "=", "pending")
+      .returning(["body_state", "thread_id"])
+      .executeTakeFirst();
+    // Only giving up is visible to clients (bodyState); a counted retry is not.
+    if (row?.body_state === "failed" && row.thread_id) await recordMailChanges(trx, mailbox, { messageUpserts: [messageId] });
+  });
 }
 
 /**
@@ -95,12 +104,22 @@ export async function markBodyRetry(db: Kysely<Database>, mailbox: MailboxRef, m
  * mail text. A message whose body is already stored keeps it (a lazy re-fetch that fails changes nothing).
  */
 export async function markBodyFailed(db: Kysely<Database>, mailbox: MailboxRef, messageId: string, error: string): Promise<void> {
-  await db
-    .updateTable("messages")
-    .set({ body_state: "failed", body_error: error.slice(0, 100), updated_at: sql<Date>`now()` })
-    .where("id", "=", messageId)
-    .where("body_state", "!=", "fetched")
-    .where("tenant_id", "=", mailbox.tenantId)
-    .where("mailbox_id", "=", mailbox.mailboxId)
-    .execute();
+  await db.transaction().execute(async (trx) => {
+    const before = await trx
+      .selectFrom("messages")
+      .select(["body_state", "thread_id"])
+      .where("id", "=", messageId)
+      .where("tenant_id", "=", mailbox.tenantId)
+      .where("mailbox_id", "=", mailbox.mailboxId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!before || before.body_state === "fetched") return;
+    await trx
+      .updateTable("messages")
+      .set({ body_state: "failed", body_error: error.slice(0, 100), updated_at: sql<Date>`now()` })
+      .where("id", "=", messageId)
+      .execute();
+    // Visible only when the state changes (pending → failed) on a threaded message.
+    if (before.body_state === "pending" && before.thread_id) await recordMailChanges(trx, mailbox, { messageUpserts: [messageId] });
+  });
 }

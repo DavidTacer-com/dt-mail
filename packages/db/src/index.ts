@@ -8,7 +8,7 @@ export {
   type MigrationState,
 } from "./migrate.js";
 export { migrations } from "./migrations/index.js";
-export { recordChange, type ChangeInput } from "./changes.js";
+export { recordChange, recordChanges, type ChangeInput } from "./changes.js";
 export { deleteExpiredIdempotencyKeys } from "./idempotency.js";
 export { enqueueMailJob, type MailJobInput } from "./mail-jobs.js";
 export * from "./schema.js";
