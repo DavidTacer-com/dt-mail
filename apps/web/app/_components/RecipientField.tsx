@@ -33,7 +33,7 @@ export function RecipientField({
   return (
     // Label column | chips and input (wrapping, with the error under them) | Kp/Skp: the toggle never takes a row.
     <div className="flex items-start gap-1.5 border-b border-line px-4">
-      <label htmlFor={id} className="mr-1 w-12 shrink-0 py-2.5 text-muted">
+      <label htmlFor={id} className="mr-1 w-[3.75rem] shrink-0 py-2.5 text-muted">
         {label}
       </label>
       <div className="min-w-0 flex-1">
@@ -86,7 +86,7 @@ export function RecipientField({
             } else if (e.key === "Backspace" && !text && value.length) onChange(value.slice(0, -1));
           }}
           onBlur={() => text.trim() && commit(text)}
-          className="min-w-[8rem] flex-1 bg-transparent py-1 outline-none"
+          className="w-16 min-w-0 flex-1 bg-transparent py-1 outline-none"
         />
       </div>
       {invalid.length > 0 && (

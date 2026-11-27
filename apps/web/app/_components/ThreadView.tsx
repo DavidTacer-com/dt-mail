@@ -94,7 +94,7 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
         <ActionButton action="markUnread" onClick={() => run("markUnread")} />
         <ActionButton action={flagged ? "unstar" : "star"} onClick={() => run(flagged ? "unstar" : "star")} />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-28 md:px-10 md:pb-10">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-28 md:px-10 md:pb-0">
         {/* h2: the list title is the page's h1 (both are visible on wide screens). */}
         <h2 ref={heading} tabIndex={-1} className="max-w-[560px] font-read text-[26px] leading-tight font-semibold outline-none md:text-[28px]">
           {d.subject?.trim() || t("list.noSubject")}
@@ -109,6 +109,8 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
           />
         ))}
         <InlineComposers threadId={id} />
+        {/* Bottom space as an element, not padding: a sticky send row then sits on the pane's real edge. */}
+        <div aria-hidden className="hidden h-10 md:block" />
       </div>
     </div>
   );

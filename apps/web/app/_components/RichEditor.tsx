@@ -104,7 +104,11 @@ function LinkField({ editor, onDone }: { editor: Editor; onDone: () => void }) {
   );
 }
 
-export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, children }: {
+export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, children, footer, dockClassName = "" }: {
+  /** The send row, under the toolbar. */
+  footer?: ReactNode;
+  /** Classes of the toolbar + send row block (sticky when inline). */
+  dockClassName?: string;
   /** Shown between the text and the toolbar (the attachments). */
   children?: ReactNode;
   initialHtml: string;
@@ -163,9 +167,10 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
     <div className="flex min-h-0 flex-1 flex-col">
       <EditorContent editor={editor} className="min-h-0 flex-1 overflow-y-auto" />
       {children}
+      <div className={dockClassName}>
       {linking && <LinkField editor={editor} onDone={() => setLinking(false)} />}
       {/* Formatting sits with the send row (thumb reach on a phone), not between the fields and the text. */}
-      <div role="toolbar" aria-label={t("compose.format")} className="flex flex-wrap items-center gap-0.5 border-t border-line px-2 py-1">
+      <div role="toolbar" aria-label={t("compose.format")} className="flex flex-wrap items-center gap-0.5 border-t border-line px-3 py-1">
         <ToolButton icon="bold" label={t("compose.bold")} active={state.bold} onClick={() => run((c) => c.toggleBold())} />
         <ToolButton icon="italic" label={t("compose.italic")} active={state.italic} onClick={() => run((c) => c.toggleItalic())} />
         <ToolButton icon="underline" label={t("compose.underline")} active={state.underline} onClick={() => run((c) => c.toggleUnderline())} />
@@ -175,6 +180,8 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
         <ToolButton icon="quote" label={t("compose.quote")} active={state.quote} onClick={() => run((c) => c.toggleBlockquote())} />
         <ToolButton icon="link" label={t("compose.link")} active={state.link || linking} expanded={linking} onClick={() => setLinking((v) => !v)} />
         <ToolButton icon="unformat" label={t("compose.clear")} onClick={() => run((c) => c.unsetAllMarks().clearNodes())} />
+      </div>
+      {footer}
       </div>
     </div>
   );

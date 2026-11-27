@@ -195,7 +195,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   const title = t(fields.forwardOfMessageId ? "compose.mode.forward" : fields.replyToMessageId ? "compose.mode.reply" : draft ? "compose.mode.draft" : "compose.new");
   const minimized = win.minimized && layout === "docked";
   useEffect(() => {
-    if (layout === "inline") root.current?.scrollIntoView({ block: "nearest" });
+    if (layout === "inline") root.current?.scrollIntoView({ block: "start" }); // fields and text in view, the send row sticks below
   }, [layout]);
   const identity = identities.find((i) => i.mailboxId === fields.mailboxId);
   const ccToggle = !showCc && (
@@ -226,7 +226,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
       }}
       className={
         layout === "inline"
-          ? `${frame} flex-col overflow-hidden bg-surface text-ink`
+          ? `${frame} flex-col bg-surface text-ink`
           : `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} min-h-0 flex-col overflow-hidden bg-surface text-ink md:relative md:inset-auto md:z-auto md:flex md:border md:border-line md:shadow-[0_16px_40px_rgb(30_28_23/0.24),0_2px_6px_rgb(30_28_23/0.12)] dark:md:border-field dark:md:shadow-[0_16px_40px_rgb(0_0_0/0.65)] ${frame}`
       }
     >
@@ -257,22 +257,24 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
               </button>
             </div>
           )}
-          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          {/* Inline it grows with the pane (no own scroller), so the send row can stick to the pane bottom. */}
+          <div className={`flex min-h-0 flex-1 flex-col ${layout === "inline" ? "" : "overflow-y-auto"}`}>
             {identities.length > 1 ? (
               <label className="flex min-h-11 items-center gap-1.5 border-b border-line px-4">
-                <span className="mr-1 w-12 shrink-0 text-muted">{t("compose.from")}</span>
-                <select value={fields.mailboxId} onChange={(e) => update({ mailboxId: e.target.value })} className="min-w-0 flex-1 bg-transparent py-2">
+                <span className="mr-1 w-[3.75rem] shrink-0 text-muted">{t("compose.from")}</span>
+                <select value={fields.mailboxId} onChange={(e) => update({ mailboxId: e.target.value })} className="min-w-0 flex-1 appearance-none bg-transparent py-2 pr-6">
                   {identities.map((i) => (
                     <option key={i.mailboxId} value={i.mailboxId}>
                       {i.displayName ? `${i.displayName} <${i.address}>` : i.address}
                     </option>
                   ))}
                 </select>
+                <span aria-hidden className="pointer-events-none -ml-6 text-muted"><Icon name="chevron" size={18} /></span>
               </label>
             ) : (
               identity && (
                 <p className="flex min-h-11 items-center gap-1.5 border-b border-line px-4">
-                  <span className="mr-1 w-12 shrink-0 text-muted">{t("compose.from")}</span>
+                  <span className="mr-1 w-[3.75rem] shrink-0 text-muted">{t("compose.from")}</span>
                   <span className="truncate">{identity.address}</span>
                 </p>
               )
@@ -284,17 +286,46 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
                 <RecipientField label={t("compose.bcc")} value={fields.bcc} onChange={(bcc) => update({ bcc })} />
               </>
             )}
-            <label className="flex min-h-11 items-center gap-1.5 px-4">
-              <span className="mr-1 w-12 shrink-0 text-muted">{t("compose.subject")}</span>
-              <input
-                type="text"
+            <label className="flex min-h-11 items-start gap-1.5 px-4">
+              <span className="mr-1 w-[3.75rem] shrink-0 py-2.5 leading-snug text-muted">{t("compose.subject")}</span>
+              {/* A one-line textarea that grows (field-sizing), so a long subject wraps instead of being cut. */}
+              <textarea
+                rows={1}
                 value={fields.subject}
                 maxLength={998}
-                onChange={(e) => update({ subject: e.target.value })}
-                className="w-full min-w-0 bg-transparent py-2 outline-none"
+                onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+                onChange={(e) => update({ subject: e.target.value.replace(/[\r\n]+/g, " ") })}
+                className="w-full min-w-0 resize-none bg-transparent py-2.5 leading-snug outline-none [field-sizing:content]"
               />
             </label>
-            <RichEditor key={editorKey} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })}>
+            <RichEditor key={editorKey} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })}
+              // Under a conversation the send row stays at the bottom of the reading pane while the reply is in view.
+              dockClassName={layout === "inline" ? "sticky bottom-0 rounded-b-[8px] bg-surface" : ""}
+              footer={
+          <footer className="flex flex-wrap items-center gap-2 px-4 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <button
+              type="button"
+              onClick={() => {
+                void save.flush();
+                toast({ message: t("compose.sendLater") });
+              }}
+              className="flex items-center gap-2 rounded-control bg-ink px-5 py-2.5 font-semibold text-inverse hover:opacity-90"
+            >
+              {t("compose.send")}
+            </button>
+            <input ref={fileInput} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} />
+            <button type="button" aria-label={t("compose.attach")} title={t("compose.attach")} onClick={() => fileInput.current?.click()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
+              <Icon name="clip" />
+            </button>
+            <div className="min-w-0 flex-1 px-1">
+              <StatusLine status={save.status} savedAt={save.savedAt} />
+            </div>
+            <button type="button" aria-label={t("compose.discard")} title={t("compose.discard")} onClick={() => void discard()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-danger">
+              <Icon name="trash" />
+            </button>
+          </footer>
+              }
+            >
             {(fields.attachments.length > 0 || pending.length > 0) && (
               <ul aria-label={t("read.attachments")} className="flex flex-wrap gap-2 border-t border-line px-4 py-3">
                 {fields.attachments.map((a) => (
@@ -324,28 +355,6 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
             )}
             </RichEditor>
           </div>
-          <footer className="flex flex-wrap items-center gap-2 px-3 pt-1 pb-2.5">
-            <button
-              type="button"
-              onClick={() => {
-                void save.flush();
-                toast({ message: t("compose.sendLater") });
-              }}
-              className="flex items-center gap-2 rounded-control bg-ink px-5 py-2.5 font-semibold text-inverse hover:opacity-90"
-            >
-              {t("compose.send")}
-            </button>
-            <input ref={fileInput} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} />
-            <button type="button" aria-label={t("compose.attach")} title={t("compose.attach")} onClick={() => fileInput.current?.click()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
-              <Icon name="clip" />
-            </button>
-            <div className="min-w-0 flex-1 px-1">
-              <StatusLine status={save.status} savedAt={save.savedAt} />
-            </div>
-            <button type="button" aria-label={t("compose.discard")} title={t("compose.discard")} onClick={() => void discard()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-danger">
-              <Icon name="trash" />
-            </button>
-          </footer>
         </>
       )}
     </div>
