@@ -111,7 +111,9 @@ it inside the transaction of the data change; given a plain `Kysely` it opens on
 `pg_advisory_xact_lock(0x0dc4, hashtext(user_id))`, so one user's changes commit in `seq` order and a sync client
 never skips a lower `seq` that committed late (tested: a second writer waits for the first transaction). Keep those
 transactions short; record several users in ascending user id order (no deadlock); never insert into
-`changes` directly. `deleteExpiredIdempotencyKeys(db)` removes rows past `expires_at`; scheduling it is TASK-024
+`changes` directly. `recordChanges(db, changes[])` (TASK-031-2) is the bulk form: the same per-user locks, taken once per user in ascending
+user id order, then inserts in input order in chunks of 2000; repeats of one entity + id collapse to the last op at its
+last position; call it last in the transaction. `deleteExpiredIdempotencyKeys(db)` removes rows past `expires_at`; scheduling it is TASK-024
 (open). Test helpers for other packages: `@dt-mail/db/test-util` (source condition only, never built).
 
 Escape trap: inside the `sql` template a backslash escape such as `\.` is lost (the template string is "cooked").

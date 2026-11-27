@@ -1,4 +1,5 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { recordMailChanges, type MailChanges } from "../changes.js";
 import type { MailboxRef } from "../folders/store.js";
 import { lockThreads, refreshThreads, threadsOfFolders } from "../threads/assign.js";
 import type { EnvelopeRow } from "./parse.js";
@@ -35,15 +36,16 @@ export const lockMailboxExclusive = (trx: Kysely<Database>, mailboxId: string) =
 /**
  * Removes every location of the given folders (or the folders themselves, locations cascade), deletes messages left
  * without a location and recomputes the derived flags of messages that keep other locations. Call inside a
- * transaction; takes the exclusive mailbox lock.
+ * transaction; takes the exclusive mailbox lock. Returns the change records; the caller records them last in its
+ * transaction (`recordMailChanges`).
  */
 export async function detachFolders(
   trx: Kysely<Database>,
   mailbox: MailboxRef,
   folderIds: readonly string[],
   what: "locations" | "folders",
-): Promise<void> {
-  if (!folderIds.length) return;
+): Promise<MailChanges> {
+  if (!folderIds.length) return {};
   await lockMailboxExclusive(trx, mailbox.mailboxId);
   await lockThreads(trx, mailbox.mailboxId);
   const affected = await trx
@@ -56,23 +58,26 @@ export async function detachFolders(
   const threads = await threadsOfFolders(trx, mailbox, folderIds);
   if (what === "folders") await trx.deleteFrom("folders").where("id", "in", folderIds).execute();
   else await trx.deleteFrom("message_locations").where("folder_id", "in", folderIds).execute();
-  await deleteOrphanMessages(trx, mailbox);
-  await refreshDerivedFlags(trx, affected.map((r) => r.message_id));
+  const deleted = new Set(await deleteOrphanMessages(trx, mailbox));
+  const kept = affected.map((r) => r.message_id).filter((id) => !deleted.has(id));
+  await refreshDerivedFlags(trx, kept);
   // Counts and snippets follow; threads left without messages go.
-  await refreshThreads(trx, mailbox, threads);
+  const refreshed = await refreshThreads(trx, mailbox, threads);
+  return { messageUpserts: kept, messageDeletes: [...deleted], threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted };
 }
 
-/** Messages of the mailbox that no longer have any location (their folder was purged or reset). */
-export async function deleteOrphanMessages(trx: Kysely<Database>, mailbox: MailboxRef): Promise<number> {
-  const res = await trx
+/** Deletes the messages of the mailbox that no longer have any location (their folder was purged or reset); their ids. */
+export async function deleteOrphanMessages(trx: Kysely<Database>, mailbox: MailboxRef): Promise<string[]> {
+  const rows = await trx
     .deleteFrom("messages")
     .where("tenant_id", "=", mailbox.tenantId)
     .where("mailbox_id", "=", mailbox.mailboxId)
     .where(({ not, exists, selectFrom }) =>
       not(exists(selectFrom("message_locations").select("uid").whereRef("message_locations.message_id", "=", "messages.id"))),
     )
-    .executeTakeFirst();
-  return Number(res.numDeletedRows);
+    .returning("id")
+    .execute();
+  return rows.map((r) => r.id);
 }
 
 /**
@@ -102,7 +107,7 @@ export async function beginFolderPass(
     if (!row) throw new FolderChangedError("folder row gone");
 
     const reset = row.uidvalidity !== null && row.uidvalidity !== snap.uidvalidity;
-    if (reset) await detachFolders(trx, mailbox, [folderId], "locations");
+    if (reset) await recordMailChanges(trx, mailbox, await detachFolders(trx, mailbox, [folderId], "locations"));
     if (reset || row.uidvalidity === null || row.initial_sync_floor === null) {
       await trx
         .updateTable("folders")
@@ -228,6 +233,17 @@ export async function storeEnvelopeBatch(
 
       await refreshDerivedFlags(trx, [...idByKey.values()]);
     }
+    // Messages already in a thread changed (flags, a new folder) and so did their threads' folder lists; new messages
+    // become visible with their thread, so threading records them (threadMessages).
+    const threaded = idByKey.size
+      ? await trx
+          .selectFrom("messages")
+          .select(["id", "thread_id"])
+          .where("mailbox_id", "=", mailbox.mailboxId)
+          .where("id", "in", [...idByKey.values()])
+          .where("thread_id", "is not", null)
+          .execute()
+      : [];
 
     await trx
       .updateTable("folders")
@@ -239,6 +255,7 @@ export async function storeEnvelopeBatch(
       })
       .where("id", "=", folder.id)
       .execute();
+    await recordMailChanges(trx, mailbox, { messageUpserts: threaded.map((r) => r.id), threadUpserts: threaded.map((r) => r.thread_id!) });
     return { messages: created, locations: rows.length, messageIds: [...idByKey.values()] };
   });
 }

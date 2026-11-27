@@ -1,5 +1,7 @@
 import { sql, type Kysely, type Database, type Folder } from "@dt-mail/db";
+import { recordMailChanges } from "../changes.js";
 import { detachFolders } from "../envelopes/store.js";
+import { threadsOfFolders } from "../threads/assign.js";
 import { IncompleteFolderListError, type ServerFolder } from "./discover.js";
 
 export interface MailboxRef {
@@ -108,7 +110,11 @@ export async function saveFolders(
     result.removed = purge.length;
     result.missing = absent.length - purge.length;
     // Locations go with the folder; messages left without any location go too; the others get their flags recomputed.
-    await detachFolders(trx, mailbox, purge, "folders");
+    const changes = await detachFolders(trx, mailbox, purge, "folders");
+    const labelUpserts: string[] = [...newlyMissing];
+    // Thread folder lists leave out missing folders: threads in folders that go missing or come back change too.
+    const comeBack = existing.filter((row) => row.missing_since !== null && listed.has(row.path)).map((r) => r.id);
+    const shifted = await threadsOfFolders(trx, mailbox, [...newlyMissing, ...comeBack]);
     if (newlyMissing.length) {
       await trx
         .updateTable("folders")
@@ -138,12 +144,21 @@ export async function saveFolders(
           .set({ ...next, updated_at: sql<Date>`now()` })
           .where("id", "=", row.id)
           .execute();
+        labelUpserts.push(row.id);
         result.updated++;
       } else {
         result.unchanged++;
       }
     }
-    if (inserts.length) await trx.insertInto("folders").values(inserts).execute();
+    if (inserts.length) {
+      for (const r of await trx.insertInto("folders").values(inserts).returning("id").execute()) labelUpserts.push(r.id);
+    }
+    await recordMailChanges(trx, mailbox, {
+      ...changes,
+      threadUpserts: [...(changes.threadUpserts ?? []), ...shifted.filter((id) => !changes.threadDeletes?.includes(id))],
+      labelUpserts,
+      labelDeletes: purge,
+    });
     return result;
   });
 }

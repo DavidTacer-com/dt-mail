@@ -38,3 +38,32 @@ export async function recordChange(db: Kysely<Database>, change: ChangeInput): P
     .executeTakeFirstOrThrow();
   return row.seq;
 }
+
+/**
+ * Appends many change records in one go (sync batches touch hundreds of messages): the same per-user locks as
+ * `recordChange`, taken once per user in ascending user id order, then bulk inserts in input order. Repeats of the same
+ * entity + id are collapsed to the last one (its op wins, at the position of its last occurrence), so a thread that is
+ * upserted and then deleted in one transaction ends as one `delete`. Call it as the last step of the transaction: the
+ * locks are held until commit.
+ */
+export async function recordChanges(db: Kysely<Database>, changes: readonly ChangeInput[]): Promise<void> {
+  if (!changes.length) return;
+  if (!db.isTransaction) return db.transaction().execute((trx) => recordChanges(trx, changes));
+  const last = new Map<string, ChangeInput>();
+  for (const c of changes) {
+    const key = `${c.tenantId}|${c.userId}|${c.entity}|${c.entityId}`;
+    last.delete(key);
+    last.set(key, c);
+  }
+  const rows = [...last.values()];
+  for (const userId of [...new Set(rows.map((c) => c.userId))].sort()) {
+    await sql`select pg_advisory_xact_lock(${CHANGES_LOCK_CLASS}, hashtext(${userId}))`.execute(db);
+  }
+  // 5 parameters per row; stay far below the 65 535 bind-parameter limit.
+  for (let i = 0; i < rows.length; i += 2000) {
+    await db
+      .insertInto("changes")
+      .values(rows.slice(i, i + 2000).map((c) => ({ tenant_id: c.tenantId, user_id: c.userId, entity: c.entity, entity_id: c.entityId, op: c.op })))
+      .execute();
+  }
+}
