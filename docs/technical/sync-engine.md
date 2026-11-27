@@ -1,7 +1,8 @@
 # Sync engine — `apps/worker`
 
-Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync, TASK-010 bodies, TASK-011 threading, TASK-031-2 change records). Not yet wired into the running worker: there is no mailbox source in
-prod until the account tables of stream A exist (TASK-007); scheduling, the mailbox lock and IDLE come in TASK-012.
+Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync, TASK-010 bodies, TASK-011 threading,
+TASK-031-2 change records, TASK-012 incremental sync and the sync runner). Runs in the worker when it has a database and
+the vault key (§Running the engine); on prod from the release that contains TASK-012-2.
 Design: `docs/02-ARCHITECTURE.md` §4.
 
 ## Layout
@@ -25,6 +26,7 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/threads/subject.ts` | `normalizeSubject(subject)` |
 | `src/threads/assign.ts` | `threadMessages(db, mailbox, { touched? })`, `refreshThreads`, `threadsOf`, `lockThreads` |
 | `src/changes.ts` | `recordMailChanges(trx, mailbox, { messageUpserts, …, labelDeletes })`: change records for the mailbox's user (TASK-031-2) |
+| `src/runner/lease.ts`, `src/runner/sync-runner.ts` | Mailbox leases; `startSyncRunner(deps, options)` → `{ owner, owned(), withMailbox(), wake(), stop() }` (TASK-012-2) |
 | `src/sync.test-util.ts` | Test-only: `freshUser(prefix)` (a new empty Dovecot user), `testAccount(user)` |
 
 ## Mailbox source
@@ -102,7 +104,7 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   OpenPGP signatures do not count. No
   attachment or body content is fetched (bodies: TASK-010).
 - Messages that lose their last location (folder purged by discovery, UIDVALIDITY reset) are deleted with it.
-- Not yet: new mail, flag changes and expunges after the initial pass (TASK-012). Change records: §Change records.
+- After the initial pass: §Incremental sync. Change records: §Change records.
 - Measured locally: 10 000 INBOX messages in 20 batches, both runs of the resume test together ≈ 3 s.
 
 ## Incremental sync (TASK-012-1, architecture §4.3)
@@ -129,12 +131,46 @@ stored by a pass that crashed before it advanced — review blocker). A HIGHESTM
 with the same UIDVALIDITY) makes CHANGEDSINCE report nothing: that pass runs in full-diff mode and stores the server's
 value. Mode per folder in `modes`: `qresync` / `condstore` / `full` (tests model a server without the extensions by
 connecting without `ENABLE QRESYNC` and hiding the capabilities). Measured locally, no-op pass over a 10 000-message
-INBOX: 90 ms with QRESYNC, 457 ms in full-diff mode (single-phase version; phase B adds one SELECT per folder). Not yet
-scheduled (TASK-012-2).
+INBOX: 90 ms with QRESYNC, 457 ms in full-diff mode (single-phase version; phase B adds one SELECT per folder). Scheduled by the sync
+runner (§Running the engine).
 Removal of many locations (folder purge, UIDVALIDITY reset, `removeLocations`) deletes orphans only among the affected
 messages, in statements of 5000 (`ORPHAN_CHUNK`): each deleted message fires five foreign-key checks, and one
 70 000-row delete took 4.3 s idle and passed the 10 s statement timeout under load. The threads to refresh come from the
 same read as the affected messages (no second join). The 70 000-message purge test runs with a 3 s statement budget.
+
+## Running the engine (TASK-012-2, ADR-029)
+`apps/worker/src/main.ts` starts, when `PGHOST` and `DT_VAULT_KEYS_FILE` are set (prod compose: both), the **sync
+runner** (`runner/sync-runner.ts`, off with `DT_SYNC=off`) and stream A's **mail job runner** (`jobs/runner.ts`), both
+on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault password).
+- **Ownership** (`runner/lease.ts`): every 20 s the runner renews its `mailbox_leases` (60 s) and takes unowned or
+  expired leases of active mailboxes, up to 100 per process. A lease lost to another worker stops that mailbox here;
+  `stop()` releases all (Ctrl-C, SIGTERM); a killed worker's mailboxes move after 60 s (tested with two runners).
+- **Per owned mailbox** a loop. Work runs in steps, each under `withMailbox` (one task per mailbox in this process).
+  The job runner claims jobs (drafts, `outbox.send`) only of owned mailboxes that are not busy (`busy()`), and runs
+  them under the same lock, so a job never waits behind a whole initial pass and never overlaps a sync step:
+  1. a cycle: folder discovery (first cycle, then every 10 min) → initial pass of incomplete folders → incremental pass
+     (again the initial pass after a UIDVALIDITY reset) → eager body runs (up to 20 × 500), each its own step;
+  2. the cycle runs at once on an IDLE event and every 2 min otherwise (folders other than INBOX are polled);
+  3. every 3 s: a body requested by a client (`body_requested_at`, pending, fewer than 3 attempts) → a body run of 50;
+     a run that fetched nothing (folder not selectable) is not repeated for 5 min.
+  - **IDLE**: a second connection selects INBOX read-only and enters IDLE at once (imapflow's auto-IDLE waits 15 s);
+    `exists` / `expunge` / `flags` wake the loop. A connection that ends within 60 s of opening counts as a failure and
+    the next one waits 2 s, 4 s, … 5 min (review round 1: a server dropping IDLE caused 161 logins in 6 s without it);
+    after a reconnect one cycle catches up. The IDLE client is closed on every exit path (drop, failed open, stop
+    during connect). imapflow keeps IDLE alive (a socket timeout during IDLE sends NOOP and IDLE resumes).
+  - **Failures**: logged as `describeError` codes; backoff 2 s → 5 min grows until a step succeeds. A **refused
+    password** — `isRefusedPassword`: a NO to LOGIN with `AUTHENTICATIONFAILED`, `AUTHORIZATIONFAILED` or no code — sets
+    the mailbox `auth_failed` (ADR-012) and releases its lease; `UNAVAILABLE`, `LIMIT` (too many connections), `INUSE`
+    and the like are temporary and only back off (also in the job runner). A mailbox the directory no longer returns
+    is dropped. A loop that throws anyway is logged and dropped, never an unhandled rejection.
+  - Known limits: a lease lost mid-cycle finishes the current step before the loop stops (writers are idempotent);
+    `stop()` waits for the running step, so a long initial-pass batch can exceed Docker's 10 s grace period (leases
+    then expire after 60 s).
+- Measured: change by a second IMAP client visible in the cache in < 5 s with a 60 s poll (IDLE test), and through the
+  api in 700 ms in the local recipe (`local-environment.md` §Web against the local api).
+- **Received HTML budget**: before sanitising, HTML is cut before its 30 001st tag (`MAX_HTML_TAGS`, body `truncated`);
+  sanitize-html is quadratic in unclosed nesting (160 000 nested `<b>` ≈ 10 s, stream A), capped it stays below 3 s
+  (tested).
 
 ## Bodies (TASK-010, ADR-011, ADR-025)
 - **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the
@@ -294,19 +330,14 @@ every folder, thread and message once, plus a thread upsert per batch and thread
 replay them once); a message in several folders adds a record per further folder. Within one transaction an
 entity's repeats collapse to its last op (`recordChanges`), deletes after upserts.
 
-## Next for stream B (open items, as of TASK-031-2)
+## Next for stream B (open items, as of TASK-012-2)
 - **TASK-031** (read endpoints, change records): built — `GET /api/v1/threads`, `GET /api/v1/threads/:id`,
   `GET /api/v1/messages/:id/body` (TASK-031-1, `api.md` §Threads and messages); change records above (TASK-031-2).
   Follow-up TASK-031-3: `messages.draft_id` from the `X-DT-Draft-Id` header (for TASK-018's drafts).
-- **TASK-012-2**: scheduling, mailbox owner lease, IDLE, the database-backed mailbox directory, lazy body runs, a
-  budget for received HTML before sanitising, the local-stack recipe; batch BODYSTRUCTURE fetches (TASK-010 review
-  note). The incremental pass itself is built (TASK-012-1).
+- Batch BODYSTRUCTURE fetches (TASK-010 review note); fewer polls of very large folders in full-diff mode.
 - **TASK-013**: write-back queue, plus the action endpoints `POST /threads/actions` and `POST /messages/actions`
   (`{ threadIds[1..500], action, folderId? }` → `{ items: ThreadSummary[] }`, `{ messageIds[1..500], action }` →
   `{ items: MessageMeta[] }`; the read DTOs and queries are in `apps/api/src/mail`).
-- Lazy body requests (`messages.body_requested_at`) are only picked up when a body run runs; TASK-012 schedules it.
-- The worker's mailbox source is still `MailboxDirectory` (tests: `StaticMailboxDirectory`); a database-backed
-  directory (mailbox row + vault-decrypted credential) is needed before anything is scheduled.
 
 ## Connection errors
 `ImapConnectError.kind`: `auth` (any NO to LOGIN — the code separates `AUTHENTICATIONFAILED` from a transient

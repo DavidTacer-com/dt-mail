@@ -156,6 +156,11 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 |---|---|
 | `messages` | `draft_id` (uuid, null): the `drafts` row of an IMAP draft copy (header `X-DT-Draft-Id`); FK `(tenant_id, draft_id) → drafts (tenant_id, id) on delete set null (draft_id)` — the column list matters: a plain `set null` would also null `tenant_id` and fail (review); partial index where not null |
 
+## `0017_mailbox_leases` (TASK-012-2, ADR-029)
+| Table | Columns | Rules |
+|---|---|---|
+| `mailbox_leases` | `mailbox_id` (PK), `tenant_id`, `owner`, `acquired_at`, `expires_at` | `owner` a random worker id (1–100 chars, nothing personal); FK (`tenant_id`, `mailbox_id`) → mailboxes, cascade; index on `owner`. Written only by the worker (`apps/worker/src/runner/lease.ts`) |
+
 These tables hold mail data (subjects, addresses): they are the cache of ADR-002. Nothing from them goes into logs.
 `messages.mailbox_id` gets its FK to `mailboxes` together with `folders.mailbox_id`.
 

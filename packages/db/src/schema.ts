@@ -317,6 +317,15 @@ export interface MailServerMatchesTable {
 export type MailboxStatus = "active" | "auth_failed";
 export type DevicePlatform = "web" | "ios" | "android" | "macos" | "windows" | "linux" | "other";
 
+/** TASK-012-2: the worker that currently owns a mailbox (sync, IDLE, mail jobs). */
+export interface MailboxLeasesTable {
+  mailbox_id: string;
+  tenant_id: string;
+  owner: string;
+  acquired_at: CreatedAt;
+  expires_at: ColumnType<Date, Date | string, Date | string>;
+}
+
 export interface MailboxesTable {
   id: Generated<string>;
   tenant_id: string;
@@ -448,6 +457,7 @@ export interface Database {
   mail_servers: MailServersTable;
   mail_server_matches: MailServerMatchesTable;
   mailboxes: MailboxesTable;
+  mailbox_leases: MailboxLeasesTable;
   devices: DevicesTable;
   auth_attempts: AuthAttemptsTable;
   uploads: UploadsTable;
@@ -629,6 +639,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
   ],
   mail_server_matches: ["tenant_id", "kind", "value", "mail_server_id"],
+  mailbox_leases: ["mailbox_id", "tenant_id", "owner", "acquired_at", "expires_at"],
   mailboxes: [
     "id",
     "tenant_id",

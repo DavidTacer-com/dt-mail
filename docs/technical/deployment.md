@@ -74,7 +74,7 @@ Project `dt-mail`: `web`, `api`, `worker`, `migrate` (one-shot, api image, TASK-
 | Images | `${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-<app>:${DT_IMAGE_TAG}`; `DT_IMAGE_TAG` required |
 | Published ports | web `127.0.0.1:${DT_WEB_PORT:-3200}`, api `127.0.0.1:${DT_API_PORT:-3201}`; nothing else |
 | Memory limits | web 384m, api 384m, worker 256m, migrate 128m, postgres 512m, redis 128m (`docs/SERVER.md` §B) |
-| Secrets | `.env` next to the compose file (server: `/opt/dt-mail/.env`); `DT_PG_PASSWORD` required; names in `infra/prod/env.example`. Only `api` and `postgres` receive it (web, worker and redis get no `env_file`); `migrate` and `api` get it as `PGPASSWORD` with `PGHOST=postgres`, `PGUSER`/`PGDATABASE` `dtmail` (TASK-004b) |
+| Secrets | `.env` next to the compose file (server: `/opt/dt-mail/.env`); `DT_PG_PASSWORD` required; names in `infra/prod/env.example`. Only `api` and `postgres` receive the file (web, worker and redis get no `env_file`); `migrate`, `api` and `worker` (TASK-012-2: sync and mail job runners) get it as `PGPASSWORD` with `PGHOST=postgres`, `PGUSER`/`PGDATABASE` `dtmail` (TASK-004b); `api` and `worker` mount `./secrets` read-only for `DT_VAULT_KEYS_FILE` |
 | Start order | postgres healthy → `migrate` exits 0 → api + worker (also need redis healthy) → web after api is healthy |
 | Logs | `json-file`, 10 MB × 3 per container |
 

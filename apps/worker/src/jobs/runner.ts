@@ -1,6 +1,6 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 import { MimeBuildError } from "@dt-mail/mime";
-import { connectMailbox, ImapConnectError } from "../imap/connect.js";
+import { connectMailbox, ImapConnectError, isRefusedPassword } from "../imap/connect.js";
 import { type MailboxDirectory, MailboxNotFoundError } from "../mailbox/account.js";
 import type { Log } from "../worker.js";
 import { DraftTooLargeError, runDraftJob } from "./drafts.js";
@@ -22,6 +22,12 @@ export interface RunnerDeps {
   db: Kysely<Database>;
   directory: MailboxDirectory;
   log: Log;
+  /**
+   * With the sync runner (TASK-012-2): only jobs of the mailboxes this process owns and that are not busy right now, each
+   * run under the same per-mailbox lock as the sync, so a job and a sync step never work on one mailbox at the same time
+   * and the job runner never waits behind a long sync of one mailbox (review round 1).
+   */
+  scope?: { owned(): string[]; busy(mailboxId: string): boolean; withMailbox<T>(mailboxId: string, fn: () => Promise<T>): Promise<T> };
   /** SMTP submission (tests may replace it); default nodemailer. */
   submit?: SmtpSubmit;
 }
@@ -36,9 +42,10 @@ async function failOrRetry(db: Kysely<Database>, job: ClaimedJob, code: string, 
 
 /** Runs one job; returns false when nothing was due. */
 export async function runNextJob(deps: RunnerDeps): Promise<boolean> {
-  const job = await claimNextJob(deps.db, JOB_KINDS);
+  const job = await claimNextJob(deps.db, JOB_KINDS, deps.scope?.owned().filter((id) => !deps.scope!.busy(id)));
   if (!job) return false;
-  await runClaimed(deps, job);
+  if (deps.scope) await deps.scope.withMailbox(job.mailboxId, () => runClaimed(deps, job));
+  else await runClaimed(deps, job);
   return true;
 }
 
@@ -60,7 +67,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
     client = await connectMailbox(account);
   } catch (error) {
     const code = error instanceof ImapConnectError ? `imap_${error.kind}` : "imap_connect";
-    if (error instanceof ImapConnectError && error.kind === "auth" && error.code !== "UNAVAILABLE") {
+    if (isRefusedPassword(error)) {
       // The server refused the stored password: pause the mailbox like the sync does (ADR-012) instead of logging in
       // again on every retry (server lockouts, fail2ban). The job waits for the next sign-in.
       await db.updateTable("mailboxes").set({ status: "auth_failed", updated_at: sql`now()` }).where("id", "=", job.mailboxId).execute();
