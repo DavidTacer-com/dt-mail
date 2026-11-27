@@ -144,9 +144,9 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 4. Done 2026-11-27: new deploy hook installed (B.4.2, checksums equal, Compose v5.1.4); release PR #23 merged.
 5. Done 2026-11-27: server install (B.4.1–B.4.7), GitHub environment `prod`, branch `main`, first deploy.
 
-6. Before or right after the release that contains TASK-007-1: run the vault key block in `docs/technical/vault.md`
-   §Production on the server (key generated there, never printed), then the separate off-server copy step (password
-   manager). Until then prod sign-in answers 503. The agent puts this into the release PR.
+6. Done 2026-11-27: vault key created on the server and copied to the password manager. Open: after the first release
+   with TASK-007, run `dt-vault status` (command in `docs/technical/vault.md` §Production, with
+   `DT_IMAGE_TAG=$(cat DEPLOYED_SHA) … -p dt-mail`); the agent asks for it in the release PR.
 7. Send the original DT logo as a vector (SVG/AI/PDF) to stream C; the app uses a reconstruction from the raster.
 
 ## Parked ideas
