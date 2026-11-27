@@ -152,15 +152,21 @@ workspace packages `@dt-mail/mime`, `@dt-mail/vault`, `@dt-mail/mail-servers` in
 | 10 | nit: interval ticks pile up during a long job | `setTimeout` loop, one pass at a time |
 | 11 | nit: docs (claim mechanism), forward not used | docs corrected; forward noted (deviation 2) |
 
-## Test results (018-2)
-See "Results 018-2" below.
 
 ## NOT RUN (018-2)
 - A server without UIDPLUS (the local Dovecot has it): the flag-only path is not exercised by a test.
 - The runner on prod (not started there yet, deviation 1).
 
 ## Results 018-2
-Filled in from this session's run.
+Before review (2026-11-27 ~18:10 UTC): lint clean, typecheck no errors, `pnpm test` `Tests 348 passed (348)`, build Done,
+`api:check` current, `pnpm test:int` `Tests 245 passed (245)`.
+After the review fixes (~18:20 UTC): `pnpm test` `Tests 350 passed (350)`, `pnpm test:int` `Tests 249 passed (249)`.
+After merging `dev` (e3d3cc1, TASK-031-3) and `pnpm env:reset` (~18:30 UTC): lint clean, typecheck no errors,
+`pnpm test` `Tests 353 passed (353)`, build Done, `api:check` current. `pnpm test:int` first run:
+`Tests 1 failed | 249 passed (250)` — stream B's new test `purging a folder of 70 000 messages works` hit the 10 s
+`statement_timeout` (`threadsOfFolders`) while the whole suite ran; this branch does not change that path. The test
+alone: `Tests 1 passed | 11 skipped (12)`; the full suite again: `Test Files 28 passed (28)`, `Tests 250 passed (250)`.
+Reported to the coordinator for stream B (timing-sensitive under load).
 
 ## Suggested commit message
 feat: drafts and uploads API with transactional mail jobs (TASK-018-1)
