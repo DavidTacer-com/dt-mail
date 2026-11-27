@@ -1,6 +1,6 @@
 "use client";
 import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { ApiError, applyAction, changes, MOVES, staysInView, undoAction, type Page, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
+import { ApiError, applyAction, staysInView, type Page, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
 import { useApi } from "./api-context";
 import { useT } from "./i18n";
 import { useToast } from "./toast";
@@ -45,7 +45,7 @@ export function unreadDelta(view: View, action: ThreadAction, threads: ThreadSum
 
 /**
  * Applies a thread action optimistically to the current view's lists and counts, then sends it. Threads that leave the
- * view disappear at once; the toast offers undo for the threads that changed (back to the view they came from). On
+ * view disappear at once; the toast offers undo by the server's token (exactly what the action changed). On
  * failure the lists and counts are refetched (not restored from a snapshot, which could undo a concurrent action).
  */
 export function useThreadAction(view: View) {
@@ -79,26 +79,17 @@ export function useThreadAction(view: View) {
         queryClient.setQueryData<ViewCount[]>(["views"], (counts) =>
           counts?.map((c) => (c.view === view ? { ...c, unreadCount: Math.max(0, c.unreadCount + delta) } : c)),
         );
-      return { changed: touched.filter((th) => changes(th, action)).map((th) => th.id) };
     },
     onError: (_e, { silent }) => {
       if (!silent) toast.show({ message: t("toast.failed"), error: true });
     },
-    onSuccess: (result, { action, undoable, silent }, context) => {
+    onSuccess: (result, { action, undoable, silent }) => {
       replace(result.items);
-      const changed = context?.changed ?? [];
       if (silent) return;
-      // The server's undo token puts back exactly what this action changed (ADR-031). Without one: a move falls back
-      // to the inverse move from the client (moves have no token before TASK-013-2); a flag action changed nothing.
+      // Undo only by the server's token, which puts back exactly what this action changed (ADR-031). No token: the
+      // server changed nothing (e.g. already archived elsewhere), so an inverse action could only undo someone else's.
       const token = result.undo?.token;
-      const undo = !undoable
-        ? undefined
-        : token
-          ? () => void restore(token)
-          : MOVES[action] && changed.length
-            ? () => run(changed, undoAction(view, action), { undoable: false })
-            : undefined;
-      toast.show({ message: t(`done.${action}`), ...(undo ? { undo } : {}) });
+      toast.show({ message: t(`done.${action}`), ...(undoable && token ? { undo: () => void restore(token) } : {}) });
     },
     onSettled: () => {
       // Other views (and this one, after an undo or a failure) catch up with the server.

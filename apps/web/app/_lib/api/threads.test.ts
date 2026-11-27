@@ -104,5 +104,11 @@ describe("ThreadStore", () => {
     expect(store.threads.find((t) => t.id === a!.id)!.unreadCount).toBeGreaterThan(0);
     expect(store.threads.find((t) => t.id === b!.id)!.unreadCount).toBe(0);
     expect(store.restore(r.undo!.token)).toBe("not_found");
+    // Same thread, a later action on another field stays: undo of the archive keeps the star.
+    const x = store.list({ view: "inbox" }).items.find((t) => !t.flagged)!;
+    const archived = store.perform([x.id], "archive");
+    store.perform([x.id], "star");
+    store.restore(archived.undo!.token);
+    expect(store.threads.find((t) => t.id === x.id)).toMatchObject({ location: "inbox", flagged: true });
   });
 });

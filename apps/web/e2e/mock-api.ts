@@ -17,8 +17,8 @@ export interface MockOptions {
   signOutFails?: boolean;
   /** Thread actions answer 500 (to test rollback). */
   actionsFail?: boolean;
-  /** Moves answer `undo: null` (the api before TASK-013-2). */
-  noMoveUndo?: boolean;
+  /** Moves answer 400 `not_supported`, as the api does before TASK-013-2. */
+  movesNotSupported?: boolean;
   /** Every thread list answers empty. */
   noThreads?: boolean;
   /** Pages after the first answer 503. */
@@ -150,11 +150,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         const items = state.threads.restore(body.undoToken ?? "");
         return items === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: { items, undo: null } });
       }
+      if (options.movesNotSupported && MOVES[body.action])
+        return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "not_supported" }] } } });
       try {
-        const result = state.threads.perform(body.threadIds, body.action);
-        // Before TASK-013-2 the api has no undo for moves: the client falls back to the inverse move.
-        if (options.noMoveUndo && MOVES[body.action]) result.undo = null;
-        return route.fulfill({ json: result });
+        return route.fulfill({ json: state.threads.perform(body.threadIds, body.action) });
       } catch {
         return error(route, 404, "not_found");
       }

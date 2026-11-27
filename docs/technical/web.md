@@ -55,8 +55,8 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - `_lib/thread-actions.ts`: `useThreadAction(view)` updates the current view's lists and its unread count at once, sends
   the action, replaces rows with the server answer, and shows a toast with undo (TASK-015b): the server's token restores
   exactly what that action changed (once, 10 min; 404 → "Razveljavitev ni več mogoča."; success → "Razveljavljeno.").
-  Without a token a move falls back to the inverse move of the threads that changed (`undoAction`; moves have no token
-  until TASK-013-2), a flag action changed nothing and offers no undo.
+  No token means the server changed nothing, so no undo is offered (an inverse action could only undo someone else's
+  change). Until TASK-013-2 the api refuses moves (400 `not_supported`): the rows come back with "Dejanje ni uspelo.".
   After every action all thread lists and view counts are refetched; a failure refetches instead of restoring a snapshot
   (a snapshot could undo a concurrent action) and shows an error toast. Keyboard focus moves to the next row (quick
   action) or the list title (bulk action). `actionsFor`, `quickMove`, `unreadDelta` are unit-tested.

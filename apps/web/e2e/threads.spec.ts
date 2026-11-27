@@ -65,7 +65,6 @@ test("undo of a star with a token that was already used says it can no longer be
   await page.goto("/mail/inbox");
   const row = rows(page).nth(1);
   const id = (await row.getAttribute("data-thread-id"))!;
-  const before = { ...api.threads.threads.find((t) => t.id === id)! };
   await row.getByRole("checkbox").check();
   await page.getByRole("toolbar").getByRole("button", { name: "Dodaj zvezdico" }).click();
   await expect(page.getByRole("status")).toContainText("Zvezdica dodana.");
@@ -76,7 +75,6 @@ test("undo of a star with a token that was already used says it can no longer be
   await page.getByRole("status").getByRole("button", { name: "Razveljavi" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Razveljavitev ni več mogoča." }).or(page.getByRole("status").filter({ hasText: "Razveljavitev ni več mogoča." }))).toBeVisible();
   expect(api.actions.at(-1)).toMatchObject({ action: "restore", undoToken: token });
-  expect(before.flagged).toBe(false);
   expect(errors.every((e) => e.includes("404"))).toBe(true);
   errors.length = 0; // the browser logs the 404
 });
@@ -94,21 +92,46 @@ test("counts drop with the action, before the server answers", async ({ page, is
   await expect(page.getByText("3 neprebrana")).toBeVisible({ timeout: 1000 });
 });
 
-test.describe("before TASK-013-2 (moves without an undo token)", () => {
-  test.use({ mockOptions: { noMoveUndo: true } });
-  test("undo in Junk puts a deleted thread back in Junk, not in the Inbox", async ({ page, api }) => {
-    const spam = api.threads.threads[5]!;
-    spam.location = "junk";
-    await page.goto("/mail/junk");
-    const row = page.locator(`li[data-thread-id="${spam.id}"]`);
+test("undo in Junk puts a deleted thread back in Junk, not in the Inbox", async ({ page, api }) => {
+  const spam = api.threads.threads[5]!;
+  spam.location = "junk";
+  await page.goto("/mail/junk");
+  const row = page.locator(`li[data-thread-id="${spam.id}"]`);
+  await row.getByRole("checkbox").check();
+  await page.getByRole("toolbar").getByRole("button", { name: "Izbriši" }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole("status").getByRole("button", { name: "Razveljavi" }).click();
+  await expect.poll(() => api.actions.at(-1)?.action).toBe("restore");
+  await expect(row).toHaveCount(1);
+  expect(spam.location).toBe("junk");
+});
+
+test("mark read and undo by token puts back the unread state", async ({ page, api }) => {
+  await page.goto("/mail/inbox");
+  const row = rows(page).first();
+  await row.getByRole("checkbox").check();
+  await page.getByRole("toolbar").getByRole("button", { name: "Označi kot prebrano" }).click();
+  await expect(page.locator("li[data-unread]")).toHaveCount(3);
+  await page.getByRole("status").getByRole("button", { name: "Razveljavi" }).click();
+  await expect(page.locator("li[data-unread]")).toHaveCount(4);
+  expect(api.actions.at(-1)).toMatchObject({ action: "restore", undoToken: "undo-1" });
+});
+
+test.describe("before TASK-013-2 (the api refuses moves)", () => {
+  test.use({ mockOptions: { movesNotSupported: true } });
+  test("an archive the api refuses comes back and says so; no undo is offered", async ({ page, errors }) => {
+    await page.goto("/mail/inbox");
+    const row = rows(page).first();
+    const id = await row.getAttribute("data-thread-id");
     await row.getByRole("checkbox").check();
-    await page.getByRole("toolbar").getByRole("button", { name: "Izbriši" }).click();
-    await expect(row).toHaveCount(0);
-    await page.getByRole("status").getByRole("button", { name: "Razveljavi" }).click();
-    await expect.poll(() => api.actions.at(-1)?.action).toBe("spam");
-    expect(spam.location).toBe("junk");
+    await page.getByRole("toolbar").getByRole("button", { name: "Arhiviraj" }).click();
+    await expect(page.getByText("Dejanje ni uspelo.")).toBeVisible();
+    await expect(page.locator(`li[data-thread-id="${id}"]`)).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Razveljavi" })).toHaveCount(0);
+    errors.length = 0; // the browser logs the 400
   });
 });
+
 
 test("undo with the z key", async ({ page, api }) => {
   await page.goto("/mail/inbox");
@@ -116,7 +139,8 @@ test("undo with the z key", async ({ page, api }) => {
   await page.getByRole("toolbar").getByRole("button", { name: "Arhiviraj" }).click();
   await expect(page.getByRole("status")).toContainText("Arhivirano.");
   await page.keyboard.press("z");
-  await expect.poll(() => api.actions.at(-1)?.action).toBe("restore");
+  await expect.poll(() => api.actions.at(-1)).toMatchObject({ action: "restore", undoToken: "undo-1" });
+  await expect(page.getByRole("status")).toContainText("Razveljavljeno.");
 });
 
 test("a failed next page keeps the loaded rows and offers retry", async ({ page, errors }) => {

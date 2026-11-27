@@ -104,30 +104,34 @@ export class ThreadStore {
     }
     return null;
   }
-  /** Undo snapshots (ADR-031): token → the threads as they were before the action; single use. */
-  readonly snapshots = new Map<string, StoredThread[]>();
+  /** Undo snapshots (ADR-031): token → the earlier value of each field the action changed; single use. */
+  readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> }[]>();
   private undoSeq = 0;
   /** `POST /threads/actions` as the api answers it: the new state and an undo token when something changed. */
   perform(threadIds: string[], action: ThreadAction, now = Date.now()): ActionResult {
     const before = threadIds.map((id) => this.threads.find((t) => t.id === id)).filter((t): t is StoredThread => !!t).map((t) => ({ ...t }));
     const items = this.act(threadIds, action);
-    const changed = before.filter((b) => {
+    const changed = before.flatMap((b) => {
       const after = this.threads.find((t) => t.id === b.id)!;
-      return after.location !== b.location || after.unreadCount !== b.unreadCount || after.flagged !== b.flagged;
+      const fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> = {};
+      if (after.location !== b.location) fields.location = b.location;
+      if (after.unreadCount !== b.unreadCount) fields.unreadCount = b.unreadCount;
+      if (after.flagged !== b.flagged) fields.flagged = b.flagged;
+      return Object.keys(fields).length ? [{ id: b.id, fields }] : [];
     });
     if (!changed.length) return { items, undo: null };
     const token = `undo-${++this.undoSeq}`;
     this.snapshots.set(token, changed);
     return { items, undo: { token, expiresAt: new Date(now + 600_000).toISOString() } };
   }
-  /** `action: "restore"`: puts back exactly what the token's action changed; unknown or used → not found. */
+  /** `action: "restore"`: puts back only the fields the token's action changed; unknown or used → not found. */
   restore(token: string): ThreadSummary[] | "not_found" {
     const snapshot = this.snapshots.get(token);
     if (!snapshot) return "not_found";
     this.snapshots.delete(token);
-    return snapshot.map((b) => {
-      const t = this.threads.find((x) => x.id === b.id)!;
-      Object.assign(t, b);
+    return snapshot.map(({ id, fields }) => {
+      const t = this.threads.find((x) => x.id === id)!;
+      Object.assign(t, fields);
       return strip(t);
     });
   }
