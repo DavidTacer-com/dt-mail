@@ -1,0 +1,28 @@
+{
+  "name": "@dt-mail/mime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@dt-mail/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "nodemailer": "^10.6.1"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2",
+    "mailparser": "^3.15.0",
+    "@types/mailparser": "^3.9.0"
+  }
+}

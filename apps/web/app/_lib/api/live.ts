@@ -77,6 +77,12 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       if (cursor) query.cursor = cursor;
       return unwrap(client.GET("/api/v1/threads", { params: { query } }));
     },
+    async thread(id) {
+      return unwrap(client.GET("/api/v1/threads/{id}", { params: { path: { id } } }));
+    },
+    async messageBody(id, images) {
+      return unwrap(client.GET("/api/v1/messages/{id}/body", { params: { path: { id }, query: { images } } }));
+    },
     async threadAction(threadIds, action) {
       return (await raw<{ items: ThreadSummary[] }>("POST", "/api/v1/threads/actions", { threadIds, action })).items;
     },

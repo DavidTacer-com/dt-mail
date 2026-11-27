@@ -1,4 +1,4 @@
-import { fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "./fixtures";
+import { fixtureBody, fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import type { MailApi } from "./types";
 
@@ -28,6 +28,18 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     signIn: () => respond(() => ({ userId: me.userId, mailboxId: me.mailboxes[0]!.id, created: false, csrfToken: me.csrfToken ?? "" })),
     signOut: () => respond(() => undefined),
     threads: (query) => respond(() => store.list(query)),
+    thread: (id) =>
+      respond(() => {
+        const d = store.detail(id);
+        if (!d) throw new ApiError(404, "not_found");
+        return d;
+      }),
+    messageBody: (id, images) =>
+      respond(() => {
+        const m = store.message(id);
+        if (!m) throw new ApiError(404, "not_found");
+        return fixtureBody(m, images);
+      }),
     threadAction: (ids, action) =>
       respond(() => {
         try {

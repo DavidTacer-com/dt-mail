@@ -1,0 +1,107 @@
+import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { MimeBuildError } from "@dt-mail/mime";
+import { connectMailbox, ImapConnectError } from "../imap/connect.js";
+import { type MailboxDirectory, MailboxNotFoundError } from "../mailbox/account.js";
+import type { Log } from "../worker.js";
+import { DraftTooLargeError, runDraftJob } from "./drafts.js";
+import { claimNextJob, completeJob, deferJob, heartbeat, retryOrFail, type ClaimedJob } from "./queue.js";
+
+/** A paused or unavailable mailbox is looked at again after this; attempts are not counted meanwhile. */
+export const DEFER_MS = 5 * 60_000;
+const HEARTBEAT_MS = 60_000;
+
+// Drains `mail_jobs` (TASK-018-2). One job at a time per runner, one IMAP connection per job. Log lines carry ids,
+// kinds and codes only — never addresses, subjects or server text (DEVELOPMENT-RULES §17).
+
+export const DRAFT_KINDS = ["draft.append", "draft.remove"] as const;
+
+export interface RunnerDeps {
+  db: Kysely<Database>;
+  directory: MailboxDirectory;
+  log: Log;
+}
+
+/** Runs one job; returns false when nothing was due. */
+export async function runNextJob(deps: RunnerDeps): Promise<boolean> {
+  const job = await claimNextJob(deps.db, DRAFT_KINDS);
+  if (!job) return false;
+  await runClaimed(deps, job);
+  return true;
+}
+
+async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
+  const { db, log } = deps;
+  let account;
+  try {
+    account = await deps.directory.get(job.mailboxId);
+  } catch (error) {
+    // Mailbox gone, paused (auth_failed) or its credential unreadable: nothing was tried on the server. Deferred
+    // without counting an attempt, so the job runs once a sign-in has fixed the mailbox (ADR-012).
+    const code = error instanceof MailboxNotFoundError ? "mailbox_unavailable" : "credential_unavailable";
+    await deferJob(db, job, code, DEFER_MS);
+    log({ msg: "mail job deferred", jobId: job.id, kind: job.kind, code });
+    return;
+  }
+  let client;
+  try {
+    client = await connectMailbox(account);
+  } catch (error) {
+    const code = error instanceof ImapConnectError ? `imap_${error.kind}` : "imap_connect";
+    if (error instanceof ImapConnectError && error.kind === "auth" && error.code !== "UNAVAILABLE") {
+      // The server refused the stored password: pause the mailbox like the sync does (ADR-012) instead of logging in
+      // again on every retry (server lockouts, fail2ban). The job waits for the next sign-in.
+      await db.updateTable("mailboxes").set({ status: "auth_failed", updated_at: sql`now()` }).where("id", "=", job.mailboxId).execute();
+      await deferJob(db, job, code, DEFER_MS);
+      log({ msg: "mail job deferred", jobId: job.id, kind: job.kind, code });
+      return;
+    }
+    const outcome = await retryOrFail(db, job, code);
+    log({ msg: "mail job not run", jobId: job.id, kind: job.kind, code, outcome });
+    return;
+  }
+  const beat = setInterval(() => void heartbeat(db, job).catch(() => undefined), HEARTBEAT_MS);
+  try {
+    const result = await runDraftJob(db, client, account, job);
+    await completeJob(db, job);
+    log({ msg: "mail job done", jobId: job.id, kind: job.kind, result });
+  } catch (error) {
+    // A message that cannot be built or is too large stays so on a retry.
+    const permanent = error instanceof MimeBuildError || error instanceof DraftTooLargeError;
+    const code = error instanceof MimeBuildError ? "invalid_message" : error instanceof DraftTooLargeError ? "message_too_large" : "imap_command";
+    const outcome = await retryOrFail(db, job, code, permanent);
+    log({ msg: "mail job failed", jobId: job.id, kind: job.kind, code, outcome, errorClass: error instanceof Error ? error.name : "unknown" });
+  } finally {
+    clearInterval(beat);
+    await client.logout().catch(() => client.close());
+  }
+}
+
+export interface MailJobRunner {
+  stop(): Promise<void>;
+}
+
+/** Drains due jobs, then waits `intervalMs` (default 2 s) before looking again; never two passes at once. */
+export function startMailJobRunner(deps: RunnerDeps, intervalMs = 2_000): MailJobRunner {
+  let stopped = false;
+  let timer: NodeJS.Timeout | undefined;
+  let current: Promise<void> = Promise.resolve();
+  const pass = async () => {
+    try {
+      while (!stopped && (await runNextJob(deps)));
+    } catch (error) {
+      deps.log({ msg: "mail job runner error", errorClass: error instanceof Error ? error.name : "unknown" });
+    }
+    if (!stopped) timer = setTimeout(schedule, intervalMs);
+  };
+  const schedule = () => {
+    current = pass();
+  };
+  timer = setTimeout(schedule, intervalMs);
+  return {
+    async stop() {
+      stopped = true;
+      clearTimeout(timer);
+      await current;
+    },
+  };
+}

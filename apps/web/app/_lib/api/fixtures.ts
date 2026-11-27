@@ -1,5 +1,5 @@
 import { applyAction, inView, MOVES, type Location, type Page, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { Mailbox, Me, ViewCount } from "./types";
+import type { Mailbox, MessageBody, MessageMeta, Me, ThreadDetail, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -93,6 +93,17 @@ export class ThreadStore {
     const nextCursor = rest.length > limit && last ? btoa(JSON.stringify({ at: last.lastMessageAt, id: last.id })) : null;
     return { items: page.map(strip), nextCursor };
   }
+  detail(id: string): ThreadDetail | null {
+    const t = this.threads.find((x) => x.id === id);
+    return t ? fixtureDetail(t) : null;
+  }
+  message(id: string): MessageMeta | null {
+    for (const t of this.threads) {
+      const m = fixtureDetail(t).messages.find((x) => x.id === id);
+      if (m) return m;
+    }
+    return null;
+  }
   act(threadIds: string[], action: ThreadAction): ThreadSummary[] {
     const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
     if (found.some((t) => !t)) throw new Error("not_found");
@@ -110,4 +121,70 @@ function strip(thread: StoredThread): ThreadSummary {
   delete summary.location;
   delete summary.sent;
   return summary as ThreadSummary;
+}
+
+/** A pixel served by the e2e mock for proxied images (1×1 transparent PNG). */
+export const PIXEL_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+const ME_ADDR = { name: "Eva Zgled", address: "info@zgled-studio.si" };
+
+/** Messages of a stored thread, oldest first; the last one carries the thread's snippet. Synthetic. */
+export function fixtureDetail(t: StoredThread): ThreadDetail {
+  const from = t.participants[0]!;
+  const messages: MessageMeta[] = Array.from({ length: t.messageCount }, (_, k) => {
+    const last = k === t.messageCount - 1;
+    const self = !last && k % 2 === 1;
+    const at = new Date(Date.parse(t.lastMessageAt) - (t.messageCount - 1 - k) * 86_400_000).toISOString();
+    return {
+      id: `10000000-0000-4000-8000-${t.id.slice(-8)}${String(k).padStart(4, "0")}`,
+      threadId: t.id,
+      from: self ? ME_ADDR : { name: from.name, address: from.address },
+      to: [self ? { name: from.name, address: from.address } : ME_ADDR],
+      cc: [],
+      bcc: [],
+      replyTo: [],
+      sentAt: at,
+      receivedAt: at,
+      seen: !(t.unreadCount > 0 && k >= t.messageCount - t.unreadCount),
+      flagged: last && t.flagged,
+      answered: false,
+      draft: false,
+      draftId: null,
+      isSelf: self,
+      snippet: last ? t.snippet : self ? "Hvala, se slišimo." : "Pošiljam še nekaj podrobnosti.",
+      bodyState: "fetched",
+      hasRemoteImages: last && t.id.endsWith("1000"),
+      attachments: last && t.hasAttachments
+        ? [{
+            id: `20000000-0000-4000-8000-${t.id.slice(-12)}`, filename: "Ponudba_v2.pdf", mime: "application/pdf", size: 254_000, inline: false, contentId: null,
+            downloadUrl: `/api/v1/attachments/20000000-0000-4000-8000-${t.id.slice(-12)}/content?disposition=attachment&t=fixture-token`,
+            previewUrl: null,
+          },
+          ...(t.flagged
+            ? [{
+                id: `30000000-0000-4000-8000-${t.id.slice(-12)}`, filename: "Tloris.png", mime: "image/png", size: 48_200, inline: false, contentId: null,
+                downloadUrl: `/api/v1/attachments/30000000-0000-4000-8000-${t.id.slice(-12)}/content?disposition=attachment&t=fixture-token`,
+                previewUrl: `/api/v1/attachments/30000000-0000-4000-8000-${t.id.slice(-12)}/content?disposition=inline&t=fixture-token`,
+              }]
+            : [])]
+        : [],
+    };
+  });
+  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [], messages };
+}
+
+/** Body of a fixture message: the first thread's latest message is HTML with a remote image; the rest is text. */
+export function fixtureBody(meta: MessageMeta, images: "blocked" | "shown", origin = ""): MessageBody {
+  if (!meta.hasRemoteImages)
+    return { state: "fetched", html: null, text: `Pozdravljeni,\n\n${meta.snippet ?? ""}\n\nLep pozdrav`, remoteImages: 0, truncated: false };
+  const img = images === "shown"
+    ? `<img src="${origin}/api/v1/img/fixture-token" alt="Tloris pisarne" width="120" height="80">`
+    : `<img data-dt-src="https://sledilnik.primer.si/p.png" alt="Tloris pisarne" width="120" height="80">`;
+  return {
+    state: "fetched",
+    text: null,
+    html: `<p>Pozdravljeni,</p><p>v prilogi je nova različica ponudbe. Sejna miza je zdaj krajša za 40&nbsp;cm, zato se rok dobave skrajša na tri tedne.</p><p>${img}</p><p>Podrobnosti so na <a href="https://notranje-oprema.primer.si/ponudba" target="_blank" rel="noopener noreferrer nofollow">spletni strani</a>.</p><p>Lep pozdrav,<br>Mojca</p>`,
+    remoteImages: 1,
+    truncated: false,
+  };
 }

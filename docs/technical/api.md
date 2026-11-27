@@ -274,7 +274,8 @@ attachmentIds, attachments: [{ id, filename, mime, size }], createdAt, updatedAt
 - Addresses: a plain `local@domain.tld` (Unicode allowed; no quoted local part, spaces, controls, quotes, commas,
   angle brackets, semicolons, backslashes or brackets; a dot in the domain) — these values go into MIME headers.
   Names: no CR/LF (400); other control characters and U+2028/2029 in names and the subject become spaces.
-- Limits: ≤ 100 recipients per list, subject ≤ 998, text ≤ 1 000 000 characters, ≤ 50 attachments, ≤ 500 live
+- Limits: ≤ 100 recipients per list, subject ≤ 998, text ≤ 1 000 000 characters, ≤ 50 attachments of ≤ 25 MB together
+  (`details: [{ field: "attachmentIds", issue: "too_large" }]`), ≤ 500 live
   drafts per user (`details: [{ field: "drafts", issue: "quota" }]`). HTML ≤ 2 000 000 characters in and stored (after
   sanitising, which can grow it: `issue: "max_length"`), ≤ 30 000 tags (`issue: "too_complex"`; the sanitiser is
   quadratic on deep unclosed nesting). JSON bodies up to 5 MB on `/api/v1/drafts` only; every other route keeps 100 KB.
@@ -285,9 +286,10 @@ attachmentIds, attachments: [{ id, filename, mime, size }], createdAt, updatedAt
   cover the file (the hash is taken before multer reads it): reuse a key only to retry the same file.
 - HTML is sanitised with the mail sanitiser (`@dt-mail/mail-html`, ADR-025) before it is stored; the user's own
   remote images stay in `src` (`remoteImages: "keep"`).
-- IMAP (ADR-002): every create/update queues `draft.append` (`{ draftId, version }`) and DELETE `draft.remove`
+- IMAP (ADR-002): every create/update queues `draft.append` (`{ draftId, version }`, due 10 s later: autosaves within that
+  time merge into one upload) and DELETE `draft.remove`
   (`{ draftId, mailboxId }`) in `mail_jobs`, in the same transaction, key `draft:<id>` (a queued job is merged with the
-  next one: kind and payload replaced). Moving a draft to another mailbox also queues `draft.remove` for the old one. The worker writes the Drafts folder (TASK-018-2).
+  next one: kind and payload replaced). Moving a draft to another mailbox also queues `draft.remove` for the old one. The worker writes the Drafts folder (`sync-engine.md` §Mail jobs).
 - Drafts are not yet in `changes`/`GET /sync`.
 
 ## Pagination

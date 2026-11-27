@@ -1,5 +1,6 @@
 # TASK-018 feedback
-Status: PART 1 BUILT — drafts and uploads API, `mail_jobs` outbox (018-1). Part 2 (MIME + worker APPEND) follows.
+Status: BUILT — part 1 (drafts and uploads API, `mail_jobs` outbox, PR #48, merged) and part 2 (`@dt-mail/mime`, worker
+writes drafts to IMAP, this PR).
 
 ## Models used (part — tier — subagent yes/no)
 - Spec, implementation, tests, docs — high — no (stream A lead).
@@ -93,6 +94,79 @@ typecheck no errors, `pnpm test` `Tests 328 passed (328)`, build Done, `api:chec
 ## Open questions / risks
 - Orphaned uploads and deleted drafts are cleaned up by TASK-024 (rows stay until then).
 - Composer HTML keeps remote image URLs (the user's own content); received mail still blocks them.
+
+---
+
+# Part 2 (018-2): MIME and the worker's draft jobs
+
+## Models used
+- Implementation, tests, docs — high — no. Security review round 1 — high — yes (fresh context, read-only).
+
+## What I implemented
+- `packages/mime` (`@dt-mail/mime`): `buildMessage`, `draftMessageId`, `MimeBuildError`.
+- `apps/worker/src/jobs/queue.ts` (claim, complete, retry, defer, heartbeat, lease), `drafts.ts` (append/remove),
+  `runner.ts` (error mapping, loop); `apps/worker/src/mailbox/db-directory.ts`; `main.ts` starts the runner when the
+  worker has `PGHOST` and `DT_VAULT_KEYS_FILE`.
+- API follow-ups: appends due 10 s after the first save (debounce), attachments of one draft ≤ 25 MB together.
+- `enqueueMailJob`: a merge resets attempts and keeps the earlier `run_after`.
+- Docs: `sync-engine.md` §Mail jobs (consumer, drafts), `api.md`, spec §Scope (018-2).
+
+## Deviations
+1. The runner is not started on prod yet: the prod compose gives the worker no database variables (wired with the sync
+   scheduler, stream B). Locally and in tests it runs.
+2. `forwardOfMessageId` is stored but not used in the MIME yet (no forward threading or original attachments; TASK-019).
+3. Message-ID of a draft copy carries the draft id (`dt-draft.<id>.<version>@…`). TASK-019 must give sent messages a
+   random Message-ID (the reviewer's point: draft ids would otherwise reach recipients).
+
+## New dependencies
+None outside the fixed stack: `nodemailer` (worker stack, ADR-003; already in `@dt-mail/mail-servers`) in `@dt-mail/mime`;
+workspace packages `@dt-mail/mime`, `@dt-mail/vault`, `@dt-mail/mail-servers` in the worker.
+
+## Deliberate breaks
+| # | Break | Failing output |
+|---|---|---|
+| W1 | older copies not removed after an append | `× append writes one \Draft copy; …`, `Tests 1 failed \| 4 passed (5)` |
+| W2 | the draft's mailbox not compared (moved draft appended to the old mailbox) | `× a draft moved to another mailbox …`, `Tests 1 failed \| 4 passed (5)` |
+| W3 | Bcc dropped from the draft copy | `× append writes one \Draft copy; …`, `Tests 1 failed \| 4 passed (5)` |
+| W4 | several running jobs per mailbox | `× one running job per mailbox; …`, `Tests 1 failed \| 4 passed (5)` |
+| W5 | retries never give up | `× unreachable server: retried with backoff, then failed; …`, `Tests 1 failed \| 4 passed (5)` |
+| W6 | `auth_failed` mailbox returned by the directory | same test fails, `Tests 1 failed \| 4 passed (5)` |
+| W7 | (after review) no exact header / `\Draft` check | `× only exact copies are deleted: …`, `Tests 1 failed \| 9 passed (10)` |
+| W8 | (after review) delete every copy but ours | first test (two parallel runs) did not catch it (timing); replaced by a deterministic test that appends a newer copy right after ours → `× an append deletes only older copies: …`, `Tests 1 failed \| 8 passed (9)` |
+| W9 | (after review) a remove may create Drafts | the integration test could not catch it (the local Dovecot auto-creates Drafts); replaced by a unit test with a fake client → `× prefers the \Drafts special-use folder, …`, `× creates (and subscribes) one only for an append, …`, `Tests 2 failed (2)` |
+| W10 | (after review) refused password retried | `× a refused password pauses the mailbox …`, `Tests 1 failed \| 9 passed (10)` |
+| W11 | (after review) a merge keeps retry state | `× a merge resets retry state; …`, `Tests 1 failed \| 9 passed (10)` |
+
+## Review round 1 (fresh-context high-tier review: 2 bugs, 6 risks, 3 nits)
+| # | Finding | Action |
+|---|---|---|
+| 1 | bug: lease recovery could run a job twice; both runs delete each other's copy → draft lost on IMAP; stale run overwrites the newer outcome | only older (lower-UID) copies are deleted; heartbeat every minute; every outcome update names the claim (`running` + attempts); test (W8) |
+| 2 | bug: `search`/`messageDelete` returning `false` taken as "nothing"/success | strict SEARCH; `false` throws `ImapRefusedError` (retried) |
+| 3 | risk: without UIDPLUS a plain EXPUNGE removes the user's other `\Deleted` messages | without UIDPLUS only `\Deleted` is set, no EXPUNGE (not testable against the local Dovecot, which has UIDPLUS) |
+| 4 | risk: SEARCH HEADER is a substring match; forged headers; draft id in sent Message-IDs | SEARCH + `DRAFT`, then exact header value and `\Draft` per candidate; test with a forged list value, a copy without `\Draft`, another case and another folder (W7); sent Message-ID → TASK-019 (deviation 3) |
+| 5 | risk: memory/bandwidth: every autosave re-uploads up to ~250 MB | ≤ 25 MB of attachments per draft (api); messages over 30 MB or APPENDLIMIT fail permanently (`message_too_large`); appends debounced 10 s |
+| 6 | risk: jobs of a paused mailbox burn attempts and are never retried; wrong password retried 5 times | deferral without counting an attempt; a refused password pauses the mailbox (`auth_failed`); tests (W6, W10) |
+| 7 | risk: every TypeError treated as permanent | `MimeBuildError` from `@dt-mail/mime`; error class logged |
+| 8 | risk: remove creates Drafts; returned literal path, top-level name only | remove never creates; created path from the server, subscribed; any-level name match on selectable folders; unit tests (W9) |
+| 9 | nit: recovery re-runs exhausted jobs; merged jobs inherit backoff | recovery fails exhausted jobs (`lease_expired`); merge resets attempts, earlier `run_after`; test (W11) |
+| 10 | nit: interval ticks pile up during a long job | `setTimeout` loop, one pass at a time |
+| 11 | nit: docs (claim mechanism), forward not used | docs corrected; forward noted (deviation 2) |
+
+
+## NOT RUN (018-2)
+- A server without UIDPLUS (the local Dovecot has it): the flag-only path is not exercised by a test.
+- The runner on prod (not started there yet, deviation 1).
+
+## Results 018-2
+Before review (2026-11-27 ~18:10 UTC): lint clean, typecheck no errors, `pnpm test` `Tests 348 passed (348)`, build Done,
+`api:check` current, `pnpm test:int` `Tests 245 passed (245)`.
+After the review fixes (~18:20 UTC): `pnpm test` `Tests 350 passed (350)`, `pnpm test:int` `Tests 249 passed (249)`.
+After merging `dev` (e3d3cc1, TASK-031-3) and `pnpm env:reset` (~18:30 UTC): lint clean, typecheck no errors,
+`pnpm test` `Tests 353 passed (353)`, build Done, `api:check` current. `pnpm test:int` first run:
+`Tests 1 failed | 249 passed (250)` — stream B's new test `purging a folder of 70 000 messages works` hit the 10 s
+`statement_timeout` (`threadsOfFolders`) while the whole suite ran; this branch does not change that path. The test
+alone: `Tests 1 passed | 11 skipped (12)`; the full suite again: `Test Files 28 passed (28)`, `Tests 250 passed (250)`.
+Reported to the coordinator for stream B (timing-sensitive under load).
 
 ## Suggested commit message
 feat: drafts and uploads API with transactional mail jobs (TASK-018-1)

@@ -132,6 +132,9 @@ describe("drafts", () => {
     expect(await field(input(b.mailbox, { forwardOfMessageId: msg.id }))).toEqual([{ field: "forwardOfMessageId", issue: "unknown" }]);
     const up = await upload(a.p);
     expect(await field(input(b.mailbox, { attachmentIds: [up.body.id] }))).toEqual([{ field: "attachmentIds", issue: "unknown" }]);
+    // All attachments of one draft together ≤ 25 MB (rows that only claim their size).
+    const big = await t.t.db.insertInto("uploads").values([1, 2].map(() => ({ tenant_id: DEFAULT_TENANT_ID, user_id: b.p.userId, filename: "big", mime: "application/octet-stream", size: 13 * 1024 * 1024, content: Buffer.alloc(1) }))).returning("id").execute();
+    expect(await field(input(b.mailbox, { attachmentIds: big.map((x) => x.id) }))).toEqual([{ field: "attachmentIds", issue: "too_large" }]);
     expect((await call(a.p, "POST", "drafts", input(a.mailbox, { replyToMessageId: msg.id }))).status).toBe(201);
     expect((await call(null, "POST", "drafts", input(a.mailbox))).status).toBe(401);
     expect(await jobs(b.mailbox)).toEqual([]);

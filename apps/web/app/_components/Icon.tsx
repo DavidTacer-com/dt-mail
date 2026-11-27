@@ -18,6 +18,10 @@ const paths = {
   opened: ["M4 10l8-6 8 6v10H4z", "M4 10l8 5 8-5"],
   clip: ["M8 12l6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l7-7"],
   restore: ["M4 12a8 8 0 1 0 2.3-5.6", "M4 4v4h4"],
+  back: ["M15 6l-6 6 6 6"],
+  image: ["M3 5h18v14H3z", "M3 16l5-5 4 4 3-3 6 6"],
+  folder: ["M3 7h7l2 2h9v10H3z"],
+  download: ["M12 4v11", "M7 10l5 5 5-5", "M5 20h14"],
 } as const;
 
 export type IconName = keyof typeof paths;
