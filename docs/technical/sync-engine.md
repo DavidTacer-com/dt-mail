@@ -167,6 +167,22 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   the same mailbox (all writers scope by mailbox; a composite FK can be added later).
 - Change records: see §Change records.
 
+## Mail jobs (`mail_jobs`, TASK-018)
+IMAP write-backs queued by the api (and later by stream B's write-back paths, TASK-013) in the transaction of the data
+change, run by the worker. One table for every kind:
+| Column | Meaning |
+|---|---|
+| `kind` | `draft.append`, `draft.remove` (TASK-018); stream B adds its kinds (`flags.*`, `move`, `delete` …) |
+| `payload` | jsonb, kind-specific (`{ draftId, version }`, `{ draftId, mailboxId }`); never mail content or addresses |
+| `dedupe_key` | debounce: at most one **queued** job per `(mailbox_id, dedupe_key)`; a new one merges into it (kind and payload replaced), a **running** one never blocks the next |
+| `state` | `queued` → `running` → `done` / `failed`; `attempts`, `run_after` (backoff), `last_error_code` (a code, never server text) |
+Writers: `enqueueMailJob(trx, { tenantId, mailboxId, kind, payload, dedupeKey? })` from `@dt-mail/db`. Consumer rules
+(the worker loop, TASK-018-2): claim due jobs with `for update skip locked`, at most one running job per mailbox, the
+handler reads the current data (e.g. the latest draft version) rather than trusting the payload alone. Drafts:
+`draft.append` replaces every copy with the same `X-DT-Draft-Id` in the mailbox's Drafts folder (so an append merged
+over a queued remove is still correct); `draft.remove` deletes the copies in the job's mailbox unless the draft is
+live in that mailbox.
+
 ## Change records (TASK-031-2)
 Every change a client can see becomes a record for `GET /api/v1/sync` (`changes`, ADR-013), written by
 `recordMailChanges` → `recordChanges` (`@dt-mail/db`) for the mailbox's user, as the **last** statement of the

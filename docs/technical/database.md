@@ -161,6 +161,16 @@ creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailbox
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
 
+## Tables of `0013_drafts` (TASK-018)
+- `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the
+  beta like bodies, ADR-025). Per user at most 250 MB stored (checked under a per-user advisory lock). Orphans (never
+  attached, or their draft deleted/sent) are cleaned up by TASK-024.
+- `drafts`: composer working copy, owned by user and mailbox; `version` for optimistic concurrency; recipients as
+  jsonb `[{ name, address }]`; `html` sanitised before it is stored; `attachment_ids` = upload ids; `deleted_at` set by
+  DELETE until the worker has removed the IMAP copy. Reply/forward references are set null when the message goes.
+- `mail_jobs`: generic IMAP write-back jobs (`sync-engine.md` §Mail jobs). Rows are inserted with `enqueueMailJob`
+  in the transaction of the data change.
+
 ## Tests
 - Unit (`pnpm test`): `createDb` config errors, registry names unique and sorted, CLI argument parsing.
 - Migration tests read the migration names from the registry (`Object.keys(migrations)`), so a new migration needs

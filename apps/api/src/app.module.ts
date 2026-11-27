@@ -4,11 +4,12 @@ import { AuthModule } from "./auth/auth.module.js";
 import { VaultModule } from "./auth/vault.provider.js";
 import { CapabilityModule } from "./capability/capability-urls.js";
 import { DbModule } from "./db/db.module.js";
+import { DraftsModule } from "./drafts/drafts.module.js";
 import { HealthModule } from "./health/health.module.js";
 import { IdempotencyModule } from "./idempotency/idempotency.module.js";
 import { MailModule } from "./mail/mail.module.js";
 import { MediaModule } from "./media/media.module.js";
 import { SyncModule } from "./sync/sync.module.js";
 
-@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, AccountModule, MediaModule, MailModule] })
+@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, AccountModule, MediaModule, MailModule, DraftsModule] })
 export class AppModule {}
