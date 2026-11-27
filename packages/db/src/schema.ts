@@ -93,6 +93,186 @@ export interface ChangesTable {
   at: CreatedAt;
 }
 
+/** Role of a folder: RFC 6154 special-use attribute (lower case, without the backslash) or `inbox`. */
+export type FolderSpecialUse = "inbox" | "drafts" | "sent" | "trash" | "junk" | "archive" | "all" | "flagged";
+/** `server`: SPECIAL-USE attribute from LIST; `name`: matched by folder name (server without SPECIAL-USE, or INBOX). */
+export type FolderSpecialUseSource = "server" | "name";
+
+export interface FoldersTable {
+  id: Generated<string>;
+  tenant_id: string;
+  /** FK to `mailboxes` arrives with the `mailboxes` table (stream A, TASK-007). */
+  mailbox_id: string;
+  /** Full IMAP path, decoded from modified UTF-7 (as imapflow uses it in commands). */
+  path: string;
+  /** Last path segment, for display. */
+  name: string;
+  parent_path: string | null;
+  /** Hierarchy delimiter; null for a flat namespace. */
+  delimiter: string | null;
+  special_use: FolderSpecialUse | null;
+  special_use_source: FolderSpecialUseSource | null;
+  subscribed: Generated<boolean>;
+  /** False for \Noselect / \NonExistent folders (hierarchy only, hold no messages). */
+  selectable: Generated<boolean>;
+  /** bigint columns come back from pg as strings. Set by the envelope sync (TASK-009). */
+  uidvalidity: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  uidnext: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  highestmodseq: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  last_synced_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Set when a LIST answer no longer had the folder; the row is purged only if it is still missing later. */
+  missing_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Lowest UID stored by the initial newest-first pass (TASK-009); null = not started. */
+  initial_sync_floor: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  /** Set when the initial pass has reached the oldest message; incremental sync takes over (TASK-012). */
+  initial_synced_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+/** An address from the IMAP envelope; `name` is the decoded display name ("" when absent). */
+export interface MailAddress {
+  name: string;
+  address: string;
+}
+
+type AddressList = ColumnType<MailAddress[], string | undefined, string>;
+type BigintCol = ColumnType<string, string | number, string | number>;
+
+export interface MessagesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  mailbox_id: string;
+  /** `m:<Message-ID>` or `h:<sha256>` fallback; unique per mailbox (de-duplication, architecture §4.5). */
+  identity_key: string;
+  message_id_hdr: string | null;
+  in_reply_to: string | null;
+  references: ColumnType<string[], string[] | undefined, string[]>;
+  subject: string | null;
+  from_addrs: AddressList;
+  to_addrs: AddressList;
+  cc_addrs: AddressList;
+  bcc_addrs: AddressList;
+  reply_to_addrs: AddressList;
+  /** Date header; null when missing or unparsable. */
+  sent_at: Date | null;
+  /** Earliest INTERNALDATE of the message's locations. */
+  received_at: ColumnType<Date, Date | string, Date | string>;
+  size: number;
+  has_attachments: Generated<boolean>;
+  /** Derived from `message_locations`: seen in every location; flagged/answered/draft in any. */
+  seen: Generated<boolean>;
+  flagged: Generated<boolean>;
+  answered: Generated<boolean>;
+  draft: Generated<boolean>;
+  /** Set by threading (TASK-011). */
+  thread_id: string | null;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+  /** First words of the text body, for the list (TASK-010). */
+  snippet: string | null;
+  body_state: Generated<BodyState>;
+  /** Error kind/code of the last failed body fetch; never server or mail text. */
+  body_error: string | null;
+  /** Fetch attempts that ended in a transient error or a dead connection; reset on success. */
+  body_attempts: Generated<number>;
+}
+
+export type BodyState = "pending" | "fetched" | "failed";
+
+export interface MessageBodiesTable {
+  message_id: string;
+  tenant_id: string;
+  text_body: string | null;
+  /** Sanitised HTML; remote images have `data-dt-src` instead of `src`. */
+  html_body: string | null;
+  remote_images: Generated<number>;
+  /** A text part was longer than the stored limit. */
+  truncated: Generated<boolean>;
+  fetched_at: CreatedAt;
+}
+
+export interface AttachmentsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  message_id: string;
+  /** IMAP body part number (`2`, `1.2`), used to fetch the content on demand. */
+  part_id: string;
+  filename: string | null;
+  mime: string;
+  /** Size of the encoded part on the server (bigint as string). */
+  size: ColumnType<string, string | number, string | number>;
+  content_id: string | null;
+  /** An inline image referenced by Content-ID from the HTML. */
+  inline: Generated<boolean>;
+  storage_key: string | null;
+}
+
+export interface MessageLocationsTable {
+  folder_id: string;
+  uid: BigintCol;
+  tenant_id: string;
+  message_id: string;
+  modseq: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  seen: Generated<boolean>;
+  flagged: Generated<boolean>;
+  answered: Generated<boolean>;
+  draft: Generated<boolean>;
+  /** Other IMAP flags and keywords as listed by the server (`$Forwarded`, `$Junk`, ...). */
+  keywords: ColumnType<string[], string[] | undefined, string[]>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+export type CredentialPurpose = "mailbox_password" | "ai_api_key";
+
+export interface CredentialsTable {
+  /** Chosen by the vault before sealing: the id is part of the sealed value's context. */
+  id: string;
+  tenant_id: string;
+  /** Owner of a user's secret (deleted with the user); null for tenant-level secrets. */
+  user_id: string | null;
+  purpose: CredentialPurpose;
+  /** Master key version that wraps `wrapped_dek`. */
+  key_version: number;
+  /** nonce ‖ encrypted data key ‖ tag (60 bytes). */
+  wrapped_dek: Buffer;
+  nonce: Buffer;
+  /** Encrypted secret ‖ tag. */
+  ciphertext: Buffer;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+export type TlsMode = "implicit" | "starttls" | "none";
+export type MailServerStatus = "active" | "disabled";
+export type MailServerMatchKind = "domain" | "mx";
+
+export interface MailServersTable {
+  id: Generated<string>;
+  tenant_id: string;
+  name: string;
+  imap_host: string;
+  imap_port: number;
+  /** `implicit`: TLS from the first byte; `starttls`: upgrade required; `none`: local test servers only. */
+  imap_tls: TlsMode;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_tls: TlsMode;
+  status: Generated<MailServerStatus>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+export interface MailServerMatchesTable {
+  tenant_id: string;
+  /** `domain`: the address's domain; `mx`: a host its MX record points at. */
+  kind: MailServerMatchKind;
+  /** Lower-case ASCII host name (IDN as punycode). */
+  value: string;
+  mail_server_id: string;
+}
+
 export interface Database {
   tenants: TenantsTable;
   users: UsersTable;
@@ -100,6 +280,14 @@ export interface Database {
   audit_log: AuditLogTable;
   idempotency_keys: IdempotencyKeysTable;
   changes: ChangesTable;
+  folders: FoldersTable;
+  credentials: CredentialsTable;
+  messages: MessagesTable;
+  message_locations: MessageLocationsTable;
+  message_bodies: MessageBodiesTable;
+  attachments: AttachmentsTable;
+  mail_servers: MailServersTable;
+  mail_server_matches: MailServerMatchesTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -114,6 +302,15 @@ export type AuditEntry = Selectable<AuditLogTable>;
 export type NewAuditEntry = Insertable<AuditLogTable>;
 export type IdempotencyKeyRow = Selectable<IdempotencyKeysTable>;
 export type Change = Selectable<ChangesTable>;
+export type Folder = Selectable<FoldersTable>;
+export type NewFolder = Insertable<FoldersTable>;
+export type FolderUpdate = Updateable<FoldersTable>;
+export type Message = Selectable<MessagesTable>;
+export type NewMessage = Insertable<MessagesTable>;
+export type MessageLocation = Selectable<MessageLocationsTable>;
+export type NewMessageLocation = Insertable<MessageLocationsTable>;
+export type MessageBody = Selectable<MessageBodiesTable>;
+export type Attachment = Selectable<AttachmentsTable>;
 
 type ColumnList<T> = readonly (keyof T & string)[];
 
@@ -146,7 +343,105 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "expires_at",
   ],
   changes: ["seq", "tenant_id", "user_id", "entity", "entity_id", "op", "at"],
+  folders: [
+    "id",
+    "tenant_id",
+    "mailbox_id",
+    "path",
+    "name",
+    "parent_path",
+    "delimiter",
+    "special_use",
+    "special_use_source",
+    "subscribed",
+    "selectable",
+    "uidvalidity",
+    "uidnext",
+    "highestmodseq",
+    "last_synced_at",
+    "missing_since",
+    "created_at",
+    "updated_at",
+    "initial_sync_floor",
+    "initial_synced_at",
+  ],
+  messages: [
+    "id",
+    "tenant_id",
+    "mailbox_id",
+    "identity_key",
+    "message_id_hdr",
+    "in_reply_to",
+    "references",
+    "subject",
+    "from_addrs",
+    "to_addrs",
+    "cc_addrs",
+    "bcc_addrs",
+    "reply_to_addrs",
+    "sent_at",
+    "received_at",
+    "size",
+    "has_attachments",
+    "seen",
+    "flagged",
+    "answered",
+    "draft",
+    "thread_id",
+    "created_at",
+    "updated_at",
+    "snippet",
+    "body_state",
+    "body_error",
+    "body_attempts",
+  ],
+  message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
+  attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
+  message_locations: [
+    "folder_id",
+    "uid",
+    "tenant_id",
+    "message_id",
+    "modseq",
+    "seen",
+    "flagged",
+    "answered",
+    "draft",
+    "keywords",
+    "created_at",
+    "updated_at",
+  ],
+  credentials: [
+    "id",
+    "tenant_id",
+    "user_id",
+    "purpose",
+    "key_version",
+    "wrapped_dek",
+    "nonce",
+    "ciphertext",
+    "created_at",
+    "updated_at",
+  ],
+  mail_servers: [
+    "id",
+    "tenant_id",
+    "name",
+    "imap_host",
+    "imap_port",
+    "imap_tls",
+    "smtp_host",
+    "smtp_port",
+    "smtp_tls",
+    "status",
+    "created_at",
+    "updated_at",
+  ],
+  mail_server_matches: ["tenant_id", "kind", "value", "mail_server_id"],
 };
+
+/** Fixed id of the `mail.datavallis.com` profile inserted by `0007_mail_servers`. */
+export const DATAVALLIS_SERVER_ID = "00000000-0000-4000-8000-000000000101";
 
 /** Fixed id of the default tenant inserted by `0001_baseline`. */
 export const DEFAULT_TENANT_ID = "00000000-0000-4000-8000-000000000001";

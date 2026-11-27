@@ -1,0 +1,165 @@
+# Sync engine — `apps/worker`
+
+Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync, TASK-010 bodies). Not yet wired into the running worker: there is no mailbox source in
+prod until the account tables of stream A exist (TASK-007); scheduling, the mailbox lock and IDLE come in TASK-012.
+Design: `docs/02-ARCHITECTURE.md` §4.
+
+## Layout
+| Path | What |
+|---|---|
+| `src/mailbox/account.ts` | `MailboxAccount`, `MailboxDirectory` (`get(mailboxId)`), `StaticMailboxDirectory` (tests, local runs) |
+| `src/imap/connect.ts` | `connectMailbox(account)` (imapflow, logger off, 15 s connect/greeting and 60 s socket timeouts), `ImapConnectError` (`auth` / `network` / `tls` / `protocol` + code, no `cause`) |
+| `src/folders/discover.ts` | `listServerFolders(client)`, `mapFolderList(entries)`, `IncompleteFolderListError` |
+| `src/folders/store.ts` | `saveFolders(db, mailbox, folders, { now?, purgeAfterMs? })` → `{ added, updated, missing, removed, unchanged }` |
+| `src/folders/sync.ts` | `syncFolders(deps, mailboxId)`: directory → connect → LIST → logout → save, one log line |
+| `src/envelopes/parse.ts` | `ENVELOPE_QUERY`, `envelopeRow(msg)`, `normalizeMessageId`, `parseReferences`, `hasAttachment`, `identityKey` |
+| `src/envelopes/store.ts` | `beginFolderPass`, `storeEnvelopeBatch`, `finishFolderPass`, `refreshDerivedFlags`, `deleteOrphanMessages`, `FolderChangedError` |
+| `src/envelopes/sync.ts` | `syncEnvelopes(deps, mailboxId, { batchSize?, onBatch? })` → `{ folders, batches, messages, locations, resets }` |
+| `src/bodies/structure.ts` | `planBody(bodyStructure)`: which text parts to download, attachment metadata |
+| `src/bodies/sanitize.ts` | `sanitizeMailHtml(html)` → `{ html, remoteImages }` (sanitize-html, ADR-025) |
+| `src/bodies/fetch.ts` | `fetchBody(client, uid)`, `makeSnippet(text)`, `BodyGoneError` |
+| `src/bodies/store.ts` | `storeBody`, `markBodyFailed` |
+| `src/bodies/sync.ts` | `syncBodies(deps, mailboxId, { limit?, days?, now?, messageIds? })` → `{ fetched, failed, skippedFolders }` |
+| `src/bodies/corpus.test-util.ts` | Test-only regression corpus of awkward MIME |
+| `src/sync.test-util.ts` | Test-only: `freshUser(prefix)` (a new empty Dovecot user), `testAccount(user)` |
+
+## Mailbox source
+The sync code only sees `MailboxDirectory`. Until `mailboxes` and `credentials` exist (stream A), tests build accounts
+for the local Dovecot users with `testAccount`. The database-backed directory (mailbox row + decrypted credential,
+ADR-007) is added once those tables are on `dev`; nothing else changes. TLS modes: `implicit` (993), `starttls`
+(refused if the server does not offer it), `none` (local Dovecot only).
+
+## Folder discovery (TASK-008)
+- LIST through imapflow 2.12. Role detection is imapflow's: RFC 6154 attributes when SPECIAL-USE is advertised
+  (stored as `special_use_source = server`), otherwise its table of localized folder names, Slovenian included
+  (`name`). imapflow assigns each role to one folder (user hint > server > exact name > decorated name, then shallower
+  path, then alphabetical).
+- Our rules on top (`mapFolderList`): INBOX is always `inbox` (source `name`, RFC 3501); a `\Noselect` or
+  `\NonExistent` folder is stored with `selectable = false` and no role; a server role wins over a name match; INBOX is
+  always subscribed. A role matched by name only goes to a folder at the top level of the personal namespace (`Sent`,
+  or `INBOX.Sent` with prefix `INBOX.`), never to `Clients/Archive`. Folders of shared and other users' namespaces
+  (NAMESPACE) and paths or names over 1000 characters are left out. A list without a selectable INBOX or with a
+  duplicate path is rejected and nothing is applied.
+- Known gaps: on a server without SPECIAL-USE, a `\Noselect` container named like a role takes imapflow's pick and the
+  role stays empty; on a server whose shared folders are listed under the empty prefix they cannot be told apart.
+- `saveFolders` runs in one transaction under `pg_advisory_xact_lock(hashtextextended('folders:<mailbox id>', 0))`:
+  a folder missing from the answer is marked `missing_since` and loses its role; it is purged only when a later run
+  still misses it at least 10 minutes (`DEFAULT_PURGE_AFTER_MS`) after it was first missed. One short or broken LIST
+  answer therefore deletes nothing (and, from TASK-009, no cached messages); a folder that comes back keeps its row and
+  sync state. Then roles that move to another folder are cleared, new folders inserted, changed LIST columns updated.
+  Sync state (`uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`) is never written here. A list without INBOX
+  is refused. Readers must ignore rows with `missing_since` set.
+- A rename on the server is a delete + add (IMAP has no folder id); the envelope sync re-reads the new folder.
+- Read-only on the IMAP server.
+
+## Initial envelope sync (TASK-009)
+- Runs after folder discovery, over selectable, non-missing folders whose initial pass is not complete: INBOX first,
+  then Sent, Drafts, Archive, …, the rest by path, Junk and Trash last. Each folder is opened read-only (EXAMINE).
+- **Start of a pass** (`beginFolderPass`): first time, stores UIDVALIDITY, UIDNEXT and HIGHESTMODSEQ from the SELECT
+  answer and sets `initial_sync_floor = UIDNEXT`. Mail that arrives later has UIDs ≥ that UIDNEXT and is TASK-012's.
+  UIDVALIDITY differs from the stored one → every location of the folder is dropped, orphaned messages deleted, the
+  pass restarts (`resets` in the result).
+- **Batches**: `UID SEARCH 1:<floor-1>` (imapflow `strict`, so a truncated or garbled answer fails instead of
+  silently skipping UIDs), newest first, 500 UIDs per batch (max 1000), `UID FETCH low:high` (envelope, flags,
+  BODYSTRUCTURE, INTERNALDATE, RFC822.SIZE, `References` header). Rows without an envelope (unsolicited FETCH flag
+  updates from another client) are ignored; one row per UID. Each batch commits in one transaction together with the
+  new floor (= lowest UID of the batch, the floor only ever goes down), under the shared mailbox lock and the folder
+  lock, and only if the folder's UIDVALIDITY is still the one the batch was read with. The inbox is usable after its
+  first batch. A SELECT answer without UIDVALIDITY or UIDNEXT fails the folder.
+- **Hostile headers**: every string is cleaned (NUL removed, lone UTF-16 surrogates → U+FFFD), ids over 500 UTF-8
+  bytes are not stored (a too long Message-ID becomes the key `m#<sha256>`), size is clamped to the integer column.
+  If the database still refuses a batch with a data error (SQLSTATE class 22 or 54), the batch is stored message by
+  message and the refused ones are counted as `skipped`; the folder goes on. A failing folder is logged and counted
+  (`failedFolders`); the other folders still run. Only a dead connection or the caller's `onBatch` ends the run.
+- **Resumable, no duplicates**: a crash before commit loses the batch (it is fetched again); a crash after commit
+  resumes below the stored floor; a batch stored twice changes nothing (upserts on `(mailbox_id, identity_key)` and
+  `(folder_id, uid)`). Two runs on one mailbox store each message once (tested).
+- **Locks**: envelope batches take a mailbox-wide advisory lock in shared mode; anything that removes locations (a
+  UIDVALIDITY reset, a folder purge by discovery) takes it exclusively. Without this a removal could delete a message
+  as orphaned while a batch of another folder gave it a new location (reproduced in review, now a test). Lock order:
+  folder-discovery lock → mailbox lock → folder lock. The single-owner mailbox lock (Redis, architecture §4.1) is still
+  TASK-012; until then two concurrent runs are safe but do double work.
+- **De-duplication** (architecture §4.5): identity key `m:<Message-ID>`, or `h:<sha256 of date, first sender, subject,
+  size>` when there is no usable Message-ID (date = Date header, else INTERNALDATE). The same message in two folders
+  is one `messages` row with two `message_locations`. `received_at` is the earliest INTERNALDATE.
+- Known limits of Message-ID identity: copies with the same Message-ID but different content (an older draft and the
+  sent mail, a list copy with a footer) are one row with the envelope of the first copy seen; a mailer that reuses a
+  constant Message-ID merges unrelated mail. Accepted for the beta (architecture §4.5).
+- **Flags**: per location (the server's truth, incl. keywords such as `$Forwarded`); `messages.seen` = seen in every
+  location, `flagged` / `answered` = in any, `draft` = in every location. Recomputed in the same transaction for the
+  messages a batch touches and for those that lose a location (reset, purge).
+- **Attachments**: `has_attachments` from BODYSTRUCTURE — a part with `Content-Disposition: attachment`, a named
+  part, a non-text part without Content-ID, or an embedded message; inline images with a Content-ID and S/MIME or
+  OpenPGP signatures do not count. No
+  attachment or body content is fetched (bodies: TASK-010).
+- Messages that lose their last location (folder purged by discovery, UIDVALIDITY reset) are deleted with it.
+- Not yet: change records for `GET /sync` (need `mailboxes` → user, stream A), threads (TASK-011), new mail, flag
+  changes and expunges after the initial pass (TASK-012).
+- Measured locally: 10 000 INBOX messages in 20 batches, both runs of the resume test together ≈ 3 s.
+
+## Bodies (TASK-010, ADR-011, ADR-025)
+- **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the
+  last 90 days (eager rule) and fewer than 3 fetch attempts; with `messageIds` exactly those, any age (lazy fetch on open; the API → worker request
+  path comes with the queue, TASK-012). Older mail stays `pending` (back-fill job later). One location per message,
+  INBOX preferred; a folder whose UIDVALIDITY changed since the envelope sync (reset there first) or that cannot be
+  opened any more (deleted on the server; discovery marks it missing) is skipped and counted (`skippedFolders`).
+- **What is downloaded**: BODYSTRUCTURE first, then only the chosen text parts with their MIME headers
+  (`BODY.PEEK[n.MIME]` + `BODY.PEEK[n]<0.N>`; a single-part message uses `HEADER` + `1`), at most 1 MB encoded per
+  part and 2 MB per message. Rules (`planBody`): in `multipart/alternative` the first plain alternative for the text
+  and the last HTML alternative (else the plain one) for the HTML view; unchosen alternatives (AMP, watch-html) are
+  neither body nor attachment unless they carry a named file; in other multiparts every inline text part in order; a
+  text part is body only without disposition or with `inline`; attachments, embedded messages, calendar parts and
+  non-text parts are metadata only; S/MIME/PGP signatures are neither. Attachment parts are never downloaded.
+- **Decoding**: mailparser per part (transfer encoding, charset, RFC 2047/2231 names); HTML-only mail gets its text
+  from mailparser's HTML-to-text, with its `[url]` markers removed. NUL and lone surrogates are removed (`cleanText`).
+  A part over the limit is cut (`truncated = true`).
+- **HTML view**: the HTML parts and any plain parts next to them (a list footer in `multipart/mixed`) in document
+  order, plain ones as escaped `<div style="white-space:pre-wrap">`, so no text is missing from the view.
+- **HTML**: sanitised before storage (ADR-025): allow-listed tags/attributes, safe inline style properties without
+  `url()` (`background` as a colour only), absolute `http`/`https`/`mailto`/`tel` links and `#` anchors with
+  `rel="noopener noreferrer nofollow"` (relative links lose their `href`), remote images moved to
+  `data-dt-src` and counted in `remote_images`, `cid:` and small `data:image` kept. Scripts, handlers, forms, frames,
+  objects, `<style>`, `<meta>`, SVG are removed.
+- **Snippet**: first 200 characters of the text without quoted lines, attribution lines (English and Slovenian
+  Gmail forms) and anything after a signature or an Outlook "Original Message" separator.
+- **Storage**: `message_bodies` (text, sanitised HTML), `attachments` (part id, name, type, encoded size, Content-ID,
+  inline flag, `storage_key` null), `messages.snippet` / `body_state` / `body_error` — one transaction per message.
+- **Failures**: every fetch is counted in `body_attempts` before it starts. Permanent failures set `failed` at once:
+  `gone` (no message under the UID), `structure` (no BODYSTRUCTURE), `parse:<name>`, `db:<sqlstate>` of class
+  22/23/54. Transient failures (`imap:<response code>` for NO/BAD, other SQLSTATEs, `conn:*`) leave the message
+  `pending` with the kind in `body_error`; after 3 attempts it becomes `failed`. A message that kills the connection
+  ends the run but its attempt is already counted, so it is given up after 3 runs instead of stalling the mailbox.
+  The eager run never picks failed messages (no loop); a lazy request by id tries again and never overwrites a body
+  that is already stored.
+
+## Connection errors
+`ImapConnectError.kind`: `auth` (any NO to LOGIN — the code separates `AUTHENTICATIONFAILED` from a transient
+`UNAVAILABLE`), `network` (errno codes, `CONNECT_TIMEOUT`, `GREETING_TIMEOUT`, `NoConnection`), `tls` (certificate or
+handshake), `protocol` (anything else). TASK-012 bases retry and backoff on it. The error keeps no `cause`, because
+imapflow's error carries the server response, which can echo the user name.
+
+## Errors passed to callers
+`syncFolders` / `syncEnvelopes` log only name/kind/code, but rethrow the original error. imapflow errors carry server
+response text and pg errors can carry key values in `detail`, so a caller (the scheduler of TASK-012) must log them
+through `describeError` only, never the object.
+
+## Logging
+JSON lines through the worker's `Log`. Only ids, counts, durations and error name/kind/code — never folder names,
+user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17; asserted by the integration tests).
+
+```
+{"msg":"folders synced","mailboxId":"…","added":9,"updated":0,"missing":0,"removed":0,"unchanged":0,"ms":41}
+{"msg":"folder sync failed","mailboxId":"…","error":"ImapConnectError:auth:AUTHENTICATIONFAILED","ms":12}
+```
+
+## Tests
+- Unit (`pnpm test`): `folders/discover.test.ts`, `imap/connect.test.ts`.
+- Unit: `envelopes/parse.test.ts`, `bodies/bodies.test.ts` (part selection, sanitiser attack list, snippet).
+- Integration (`pnpm test:int`, needs `pnpm env:up`): `folders/sync.int.test.ts`, `envelopes/sync.int.test.ts` (fixture
+  mailbox, cross-folder de-duplication, 10 000-message resume after a simulated crash, the same batch twice, two
+  concurrent runs, UIDVALIDITY reset, purge with orphan cleanup), `bodies/sync.int.test.ts` (14-message regression
+  corpus, fixture mailbox, 90-day rule, vanished message, lazy fetch by id). The 10k mailbox is loaded with `bulkImportInbox`
+  (`packages/test-mail`, `doveadm import` in the container) in about a second. Each test uses a fresh Dovecot user
+  (static passdb: any user on `dt-mail.test` logs in with the shared test password), so tests never see each other's
+  folders and do not depend on `pnpm env:seed`. A server without SPECIAL-USE is simulated by deleting the capability
+  from imapflow's capability map after login (Dovecot always advertises it), so the name fallback runs on a real LIST.

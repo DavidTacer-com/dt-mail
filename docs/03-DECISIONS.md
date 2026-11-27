@@ -362,3 +362,48 @@ Decision:
   tables by A.
 Consequences: Faster to the beta; more merge conflicts in shared files and more review load on the coordinator. A
 stream that is blocked on another reports it to the coordinator instead of building a workaround.
+
+## ADR-024 — Vault key file, sealed-value format and rotation by re-wrapping
+Date: 2026-11-27 · Status: Accepted (agent, within ADR-007) · Refines: ADR-007
+
+Context: ADR-007 fixes AES-256-GCM data keys wrapped by a versioned master key supplied at runtime, and asks for a
+rotation runbook before production. TASK-005 has to fix how keys reach the processes, what a row holds and how
+rotation works, without a new dependency or a secret manager on the shared server.
+Decision:
+- Master keys come from a file named by `DT_VAULT_KEYS_FILE`: one `v<version>:<base64 of 32 bytes>` per line, the
+  highest version wraps new data keys. On prod the file is mounted read-only into api and worker (from TASK-007, with
+  the Owner's server step); it is never in the database, the repository, an image or an env var value.
+- A committed, public development key (`infra/local/vault/vault-keys`) serves local and CI; `NODE_ENV=production`
+  refuses it by SHA-256 fingerprint.
+- Row = `key_version`, `wrapped_dek` (nonce ‖ sealed DEK ‖ tag), `nonce`, `ciphertext` (sealed secret ‖ tag). The
+  secret's AAD binds it to credential id, tenant and purpose; the DEK's AAD adds the key version. Swapped or
+  relabelled rows fail to open.
+- Rotation re-wraps only the data keys (`dt-vault rotate`), one row per short transaction with `for update`; secret
+  ciphertexts are untouched. An old key line is removed only after `dt-vault status` shows no row at its version.
+- Library: `node:crypto` only (no new dependency); package `@dt-mail/vault`.
+Consequences: One file to protect and back up off-server (losing every key version loses every stored password —
+users would sign in again). Rotation is cheap and online. A compromised master key needs rotation plus replacing the
+secrets themselves (users re-enter passwords), because re-wrapping keeps the old data keys.
+
+
+## ADR-025 — Server-side HTML sanitising with sanitize-html; bodies in Postgres for the beta
+Date: 2026-11-27 · Status: Accepted (Owner: library, "sanitize-html"; agent: rules and storage) · Refines: ADR-003,
+ADR-011, ADR-016
+
+Context: TASK-010 stores message bodies. HTML mail must be cleaned before any client sees it (scripts, event handlers,
+forms, frames, tracking images). No sanitiser is in the fixed stack (ADR-003). Options shown to the Owner:
+sanitize-html, DOMPurify + jsdom, js-xss. ADR-016 deferred the local S3 stand-in to the first task that stores blobs
+(production object storage is Hetzner, ADR-003).
+Decision:
+- `sanitize-html` (allow-list) in the worker, at fetch time; only the sanitised HTML is stored. Remote images keep their
+  URL in `data-dt-src` instead of `src`; `cid:` and small `data:image` stay; links get `rel="noopener noreferrer
+  nofollow"` and `target="_blank"`, and only absolute `http`/`https`/`mailto`/`tel` URLs or `#` anchors are kept (a
+  relative URL would resolve against the app inside the iframe); `<style>` blocks are dropped (inline styles are kept
+  for a safe property list, never with `url()`). The client still renders in a sandboxed iframe (TASK-016): two layers.
+- Bodies (text and sanitised HTML) live in Postgres (`message_bodies`) for the beta. Bodies are not blobs in the sense
+  of ADR-016, so the local S3 stand-in decision moves to the task that caches attachment contents (TASK-016). Text parts
+  are capped at 1 MB encoded each and 2 MB encoded per message (`truncated`). Attachments are metadata only
+  (`attachments`, part id for on-demand IMAP fetch, `storage_key` null).
+- Only text parts are downloaded (chosen from BODYSTRUCTURE), never attachment parts (ADR-011).
+Consequences: One dependency (plus htmlparser2/postcss transitively). Email layouts relying on `<style>` blocks render
+plainer. Postgres grows with mail volume; moving bodies to object storage later is a migration of `message_bodies`.

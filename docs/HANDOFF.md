@@ -109,6 +109,10 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   `docs/tasks/TASK-004b.feedback.md`. PR #26 merged (CI 3 min 25 s; one review round, 4 findings fixed).
 - 2026-11-27: Owner merged `dev → main` (8ddb7c5); *Deploy prod* run 46009637958 green, `dt-db: nothing to do`, smoke
   OK. TASK-004b-1 live on prod. Owner chose parallel streams to the beta (ADR-023).
+- 2026-11-27: streams A, B, C started as cloud sessions. Stream A: PR #30 TASK-004b-2 merged (cursor pagination,
+  `Idempotency-Key` with 120 s lease, `changes` + `GET /api/v1/sync`, default-deny `AuthGuard` with `@Public()`;
+  migrations 0002, 0003; `idempotency_keys.response_body` is `json`, not `jsonb`, to keep key order on replay).
+  Every write to `changes` goes through `recordChange` (per-user advisory lock).
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
