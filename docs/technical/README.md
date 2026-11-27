@@ -12,7 +12,7 @@ Every PR that changes a path below updates the doc next to it in the same PR.
 | `Dockerfile`, `.dockerignore`, `infra/prod/**`, `infra/deploy/**`, health endpoints, `.github/workflows/deploy-*.yml` | `deployment.md` | Live on prod (TASK-003) |
 | `apps/api/src/**` conventions, `packages/api-client/**` | `api.md` | Built |
 | `packages/db/**` (schema, migrations, CLI) | `database.md` | Live on prod (TASK-004); `folders`, `messages`, `message_locations` Built (TASK-008/009) |
-| `apps/worker/src/**` except health (sync engine) | `sync-engine.md` | Built (TASK-008, TASK-009) |
+| `apps/worker/src/**` except health (sync engine) | `sync-engine.md` | Built (TASK-008–011, TASK-031-1) |
 | `packages/vault/**`, `infra/local/vault/**` (vault, key file, rotation runbook) | `vault.md` | Built |
 | `packages/mail-servers/**` (profiles, matching, probe) | `mail-servers.md` | Built |
 | `apps/web/**` (shell, theme, i18n, API seam, e2e), `packages/tokens/**`, `packages/i18n/**` | `web.md`, `../design/DESIGN.md` | Built (TASK-014) |
