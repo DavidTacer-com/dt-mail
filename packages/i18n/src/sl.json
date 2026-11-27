@@ -34,5 +34,16 @@
   "list.unread.other": "{count} neprebranih",
   "list.placeholder": "Seznam pogovorov bo tukaj.",
   "read.empty.title": "Izberite pogovor",
-  "read.empty.body": "Sporočilo se odpre na tem mestu."
+  "read.empty.body": "Sporočilo se odpre na tem mestu.",
+  "shell.signOut": "Odjava",
+  "auth.title": "Prijava",
+  "auth.intro": "Prijavite se z e-naslovom in geslom svojega poštnega predala. DT Mail nima posebnega gesla.",
+  "auth.email": "E-naslov",
+  "auth.password": "Geslo",
+  "auth.submit": "Prijava",
+  "auth.submitting": "Prijavljanje …",
+  "auth.error.invalid": "Napačen e-naslov ali geslo.",
+  "auth.error.rate": "Preveč poskusov. Poskusite znova čez nekaj minut.",
+  "auth.error.unavailable": "Poštni strežnik trenutno ni dosegljiv. Poskusite znova kasneje.",
+  "auth.error.other": "Prijava ni uspela. Poskusite znova."
 }

@@ -1,7 +1,10 @@
 import { expect, test as base } from "@playwright/test";
+import { mockApi, type MockState } from "./mock-api";
 
 /** Every test fails on console errors or uncaught page errors. */
-const test = base.extend<{ errors: string[] }>({
+const test = base.extend<{ errors: string[]; api: MockState }>({
+  // The live client talks to a mocked /api/v1 (shared fixtures); tests that need other answers re-route first.
+  api: [async ({ page }, use) => use(await mockApi(page)), { auto: true }],
   errors: [
     async ({ page }, use) => {
       const errors: string[] = [];
@@ -25,7 +28,7 @@ test.describe("desktop shell", () => {
     await expect(nav.getByRole("link", { name: /Prejeto/ })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: /Prejeto/ })).toContainText("4");
     await expect(page.getByText("4 neprebrana")).toBeVisible();
-    await expect(page.getByText("info@zgled-studio.si")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Nabiralniki" }).getByText("info@zgled-studio.si")).toBeVisible();
     await expect(page.getByText("Izberite pogovor")).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "sl");
   });
@@ -80,7 +83,9 @@ test.describe("desktop shell", () => {
   });
 
   test("tenant colours override the brand in both themes", async ({ page }) => {
-    await page.goto("/mail/inbox?fake=tenant");
+    await page.unrouteAll();
+    await mockApi(page, { tenantTokens: { brand: "#FF6600", ink: "#102030" } });
+    await page.goto("/mail/inbox");
     const brand = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--dt-color-brand").trim());
     const ink = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--dt-color-ink").trim());
     await page.getByRole("radio", { name: "Svetla" }).click();
@@ -119,13 +124,61 @@ test.describe("desktop shell", () => {
 });
 
 test.describe("both layouts", () => {
-  test("shows an error with a working retry when the api fails", async ({ page }) => {
-    await page.goto("/mail/inbox?fake=fail");
+  test("shows an error with a working retry when the api fails", async ({ page, errors }) => {
+    await page.unrouteAll();
+    await mockApi(page, { fail: true });
+    await page.goto("/mail/inbox");
     const alert = page.getByRole("alert").filter({ hasText: "Podatkov ni bilo mogoče naložiti." });
     await expect(alert).toBeVisible();
     await alert.getByRole("button", { name: "Poskusi znova" }).click();
-    // The fake keeps failing, so the alert comes back after the retry.
+    // The mock keeps failing, so the alert comes back after the retry.
     await expect(alert).toBeVisible();
+    // The browser logs each failed (500) response; those are the point of this test.
+    expect(errors.every((e) => e.includes("500"))).toBe(true);
+    errors.length = 0;
+  });
+});
+
+test.describe("sign-in", () => {
+  test.skip(({ isMobile }) => isMobile, "flow is layout-independent");
+
+  test("signed-out visitors go to sign-in and come back after signing in", async ({ page, api, errors }) => {
+    api.signedIn = false;
+    await page.goto("/mail/sent");
+    await expect(page).toHaveURL(/\/sign-in\?next=%2Fmail%2Fsent$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Prijava" })).toBeVisible();
+
+    await page.getByLabel("E-naslov").fill("info@zgled-studio.si");
+    await page.getByLabel("Geslo").fill("napacno");
+    await page.getByRole("button", { name: "Prijava" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Napačen e-naslov ali geslo." })).toBeVisible();
+
+    await page.getByLabel("Geslo").fill("pravilno-geslo");
+    await page.getByRole("button", { name: "Prijava" }).click();
+    await expect(page).toHaveURL(/\/mail\/sent$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Poslano" })).toBeVisible();
+    // 401 answers are logged by the browser; they are expected while signed out.
+    expect(errors.every((e) => e.includes("401"))).toBe(true);
+    errors.length = 0;
+  });
+
+  test("sign-out sends the CSRF token and returns to sign-in", async ({ page, api }) => {
+    await page.goto("/mail/inbox");
+    await expect(page.getByText("info@zgled-studio.si").first()).toBeVisible();
+    await page.getByRole("button", { name: "Odjava" }).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
+    expect(api.signOutCsrf).toEqual(["fixture-csrf-token"]);
+  });
+
+  test("an outside next target is ignored", async ({ page, api, errors }) => {
+    api.signedIn = false;
+    await page.goto("/sign-in?next=https://evil.test/");
+    await page.getByLabel("E-naslov").fill("info@zgled-studio.si");
+    await page.getByLabel("Geslo").fill("pravilno-geslo");
+    await page.getByRole("button", { name: "Prijava" }).click();
+    await expect(page).toHaveURL(/\/mail\/inbox$/);
+    expect(errors.every((e) => e.includes("401"))).toBe(true);
+    errors.length = 0;
   });
 });
 

@@ -34,5 +34,16 @@
   "list.unread.other": "{count} unread",
   "list.placeholder": "The conversation list goes here.",
   "read.empty.title": "Select a conversation",
-  "read.empty.body": "The message opens here."
+  "read.empty.body": "The message opens here.",
+  "shell.signOut": "Sign out",
+  "auth.title": "Sign in",
+  "auth.intro": "Sign in with the email address and password of your mailbox. DT Mail has no separate password.",
+  "auth.email": "Email",
+  "auth.password": "Password",
+  "auth.submit": "Sign in",
+  "auth.submitting": "Signing in …",
+  "auth.error.invalid": "Wrong email or password.",
+  "auth.error.rate": "Too many attempts. Try again in a few minutes.",
+  "auth.error.unavailable": "The mail server is not reachable right now. Try again later.",
+  "auth.error.other": "Sign-in failed. Try again."
 }

@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { locales } from "@dt-mail/i18n";
 import { views, type Mailbox, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
@@ -83,6 +84,33 @@ function Preferences() {
   );
 }
 
+function Account() {
+  const { t } = useT();
+  const api = useApi();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api.me() });
+  async function signOut() {
+    try {
+      await api.signOut();
+    } finally {
+      // Even if the server call failed, this tab forgets the account and shows the sign-in page.
+      queryClient.clear();
+      router.replace("/sign-in");
+    }
+  }
+  return (
+    <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
+      <span className="truncate" title={me.data?.user.name ?? undefined}>
+        {me.data?.user.email}
+      </span>
+      <button type="button" onClick={() => void signOut()} className="shrink-0 font-semibold text-ink underline underline-offset-4">
+        {t("shell.signOut")}
+      </button>
+    </div>
+  );
+}
+
 export function Sidebar({ current, onNavigate }: { current: View; onNavigate?: () => void }) {
   const { t } = useT();
   const api = useApi();
@@ -145,6 +173,7 @@ export function Sidebar({ current, onNavigate }: { current: View; onNavigate?: (
       <div className="mt-auto flex flex-col gap-3 px-3 pt-4 text-sm text-muted">
         {mailboxes.data && <SyncStatus mailboxes={mailboxes.data} />}
         <Preferences />
+        <Account />
       </div>
     </div>
   );

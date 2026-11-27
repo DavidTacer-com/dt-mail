@@ -1,7 +1,7 @@
 "use client";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
-import { createApi } from "../_lib/api";
+import { createApi, isUnauthenticated } from "../_lib/api";
 import { ApiProvider, useApi } from "../_lib/api-context";
 import { useLocale } from "../_lib/i18n";
 import { tenantCss } from "../_lib/tenant-theme";
@@ -38,8 +38,10 @@ function LangSync() {
 }
 
 export function Providers({ children }: { children: ReactNode }) {
-  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 1 } } }));
-  const [api] = useState(() => createApi(typeof window === "undefined" ? "" : window.location.search));
+  const [client] = useState(() => new QueryClient({
+        defaultOptions: { queries: { staleTime: 30_000, retry: (count, error) => !isUnauthenticated(error) && count < 1 } },
+      }));
+  const [api] = useState(() => createApi(typeof window === "undefined" ? null : window.location));
   const hydrate = useUi((s) => s.hydrate);
   useEffect(() => hydrate(), [hydrate]);
   return (
