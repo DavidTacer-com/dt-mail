@@ -1,6 +1,6 @@
 # Sync engine — `apps/worker`
 
-Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync, TASK-010 bodies). Not yet wired into the running worker: there is no mailbox source in
+Status: **Built** (TASK-008 folder discovery, TASK-009 initial envelope sync, TASK-010 bodies, TASK-011 threading). Not yet wired into the running worker: there is no mailbox source in
 prod until the account tables of stream A exist (TASK-007); scheduling, the mailbox lock and IDLE come in TASK-012.
 Design: `docs/02-ARCHITECTURE.md` §4.
 
@@ -21,6 +21,8 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/bodies/store.ts` | `storeBody`, `markBodyFailed` |
 | `src/bodies/sync.ts` | `syncBodies(deps, mailboxId, { limit?, days?, now?, messageIds? })` → `{ fetched, failed, skippedFolders }` |
 | `src/bodies/corpus.test-util.ts` | Test-only regression corpus of awkward MIME |
+| `src/threads/subject.ts` | `normalizeSubject(subject)` |
+| `src/threads/assign.ts` | `threadMessages(db, mailbox, { touched? })`, `refreshThreads`, `threadsOf`, `lockThreads` |
 | `src/sync.test-util.ts` | Test-only: `freshUser(prefix)` (a new empty Dovecot user), `testAccount(user)` |
 
 ## Mailbox source
@@ -132,6 +134,26 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   The eager run never picks failed messages (no loop); a lazy request by id tries again and never overwrites a body
   that is already stored.
 
+## Threading (TASK-011, architecture §4.5)
+- `threadMessages` gives every unthreaded message of a mailbox its thread, oldest first, 500 per transaction, under
+  the per-mailbox thread lock:
+  1. any of its ids (Message-ID, In-Reply-To, References) in `thread_refs` → that thread; ids of several threads →
+     those threads are merged into the oldest (messages and refs move, the others are deleted);
+  2. otherwise the same normalised subject (`Re:`/`Fwd:`/`AW:`/`Odg:`/`SV:`/… and `[list]` tags removed, lower case),
+     a thread whose messages lie within 30 days, and a shared address (a sender of the thread among the message's
+     From/To/Cc) → that thread; no subject → never matched by subject;
+  3. otherwise a new thread.
+  Every id of the message is recorded in `thread_refs`, so a reply that arrives before its parent still finds the
+  conversation (all 24 arrival orders of a 4-message chain give one thread; tested). Threads never span mailboxes.
+- Aggregates (`message_count`, `unread_count`, first/last date, `has_attachments`, `flagged`, `participants` = senders
+  latest first ≤ 10, `snippet` = latest message snippet) are recomputed for every thread a run touches, and for the
+  threads of `touched` messages (flag changes). Empty threads are deleted.
+- Called by the envelope sync after every committed batch (with the batch's message ids), so the inbox list is complete
+  after its first batch; body storage refreshes the thread snippet; removal of locations (UIDVALIDITY reset, folder
+  purge) refreshes or deletes the affected threads.
+- Lock order everywhere: envelope mailbox lock (removals only) → thread lock → message row locks.
+- Not yet: change records for `GET /sync` (`thread` upserts/deletes, once a mailbox maps to a user).
+
 ## Connection errors
 `ImapConnectError.kind`: `auth` (any NO to LOGIN — the code separates `AUTHENTICATIONFAILED` from a transient
 `UNAVAILABLE`), `network` (errno codes, `CONNECT_TIMEOUT`, `GREETING_TIMEOUT`, `NoConnection`), `tls` (certificate or
@@ -154,11 +176,13 @@ user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17;
 
 ## Tests
 - Unit (`pnpm test`): `folders/discover.test.ts`, `imap/connect.test.ts`.
-- Unit: `envelopes/parse.test.ts`, `bodies/bodies.test.ts` (part selection, sanitiser attack list, snippet).
+- Unit: `envelopes/parse.test.ts`, `bodies/bodies.test.ts` (part selection, sanitiser attack list, snippet),
+  `threads/subject.test.ts`.
 - Integration (`pnpm test:int`, needs `pnpm env:up`): `folders/sync.int.test.ts`, `envelopes/sync.int.test.ts` (fixture
   mailbox, cross-folder de-duplication, 10 000-message resume after a simulated crash, the same batch twice, two
   concurrent runs, UIDVALIDITY reset, purge with orphan cleanup), `bodies/sync.int.test.ts` (14-message regression
-  corpus, fixture mailbox, 90-day rule, vanished message, lazy fetch by id). The 10k mailbox is loaded with `bulkImportInbox`
+  corpus, fixture mailbox, 90-day rule, vanished message, lazy fetch by id), `threads/assign.int.test.ts` (arrival
+  orders, merge, subject fallback, mailbox isolation, aggregates, concurrency, the fixture conversation end to end). The 10k mailbox is loaded with `bulkImportInbox`
   (`packages/test-mail`, `doveadm import` in the container) in about a second. Each test uses a fresh Dovecot user
   (static passdb: any user on `dt-mail.test` logs in with the shared test password), so tests never see each other's
   folders and do not depend on `pnpm env:seed`. A server without SPECIAL-USE is simulated by deleting the capability

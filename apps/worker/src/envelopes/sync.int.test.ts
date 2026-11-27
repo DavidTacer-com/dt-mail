@@ -179,8 +179,8 @@ describe("initial envelope sync against Dovecot", () => {
     });
     const first = await storeEnvelopeBatch(t.db, account, { id: inbox.id, uidvalidity: rows.uidvalidity }, rows.out, 1);
     const again = await storeEnvelopeBatch(t.db, account, { id: inbox.id, uidvalidity: rows.uidvalidity }, rows.out, 1);
-    expect(first).toEqual({ messages: 6, locations: 6 });
-    expect(again).toEqual({ messages: 0, locations: 6 });
+    expect(first).toMatchObject({ messages: 6, locations: 6 });
+    expect(again).toMatchObject({ messages: 0, locations: 6 });
     expect(await counts(account.mailboxId)).toEqual({ messages: 6, locations: 6, distinctKeys: 6 });
     // A batch for an older UIDVALIDITY is refused as a whole.
     await expect(storeEnvelopeBatch(t.db, account, { id: inbox.id, uidvalidity: "1" }, rows.out, 1)).rejects.toThrow(FolderChangedError);

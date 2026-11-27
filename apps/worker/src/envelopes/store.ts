@@ -1,5 +1,6 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 import type { MailboxRef } from "../folders/store.js";
+import { lockThreads, refreshThreads, threadsOf } from "../threads/assign.js";
 import type { EnvelopeRow } from "./parse.js";
 
 /** Server state of a folder when the initial pass (re)starts on it. */
@@ -44,6 +45,7 @@ export async function detachFolders(
 ): Promise<void> {
   if (!folderIds.length) return;
   await lockMailboxExclusive(trx, mailbox.mailboxId);
+  await lockThreads(trx, mailbox.mailboxId);
   const affected = await trx
     .selectFrom("message_locations")
     .select("message_id")
@@ -52,8 +54,11 @@ export async function detachFolders(
     .execute();
   if (what === "folders") await trx.deleteFrom("folders").where("id", "in", folderIds).execute();
   else await trx.deleteFrom("message_locations").where("folder_id", "in", folderIds).execute();
+  const threads = await threadsOf(trx, affected.map((r) => r.message_id));
   await deleteOrphanMessages(trx, mailbox);
   await refreshDerivedFlags(trx, affected.map((r) => r.message_id));
+  // Counts and snippets follow; threads left without messages go.
+  await refreshThreads(trx, threads);
 }
 
 /** Messages of the mailbox that no longer have any location (their folder was purged or reset). */
@@ -121,6 +126,8 @@ export interface BatchResult {
   messages: number;
   /** Locations written (new or refreshed). */
   locations: number;
+  /** Messages of the batch (new and existing), for threading and thread aggregates. */
+  messageIds: string[];
 }
 
 /**
@@ -228,7 +235,7 @@ export async function storeEnvelopeBatch(
       })
       .where("id", "=", folder.id)
       .execute();
-    return { messages: created, locations: rows.length };
+    return { messages: created, locations: rows.length, messageIds: [...idByKey.values()] };
   });
 }
 

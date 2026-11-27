@@ -5,6 +5,7 @@ import { connectMailbox } from "../imap/connect.js";
 import type { MailboxAccount, MailboxDirectory } from "../mailbox/account.js";
 import type { Log } from "../worker.js";
 import { ENVELOPE_QUERY, envelopeRow } from "./parse.js";
+import { threadMessages } from "../threads/assign.js";
 import { beginFolderPass, finishFolderPass, storeEnvelopeBatch } from "./store.js";
 
 export const DEFAULT_BATCH_SIZE = 500;
@@ -164,12 +165,13 @@ async function syncFolder(
         } catch (error) {
           if (!isDataError(error)) throw error;
           // One message the database refuses must not block the folder forever: store one by one, skip the bad ones.
-          stored = { messages: 0, locations: 0 };
+          stored = { messages: 0, locations: 0, messageIds: [] as string[] };
           for (const row of rows) {
             try {
               const one = await storeEnvelopeBatch(db, mailbox, target, [row], floor);
               stored.messages += one.messages;
               stored.locations += one.locations;
+              stored.messageIds.push(...one.messageIds);
             } catch (rowError) {
               if (!isDataError(rowError)) throw rowError;
               result.skipped++;
@@ -177,6 +179,9 @@ async function syncFolder(
           }
           await storeEnvelopeBatch(db, mailbox, target, [], low);
         }
+        // Thread the new messages and refresh the threads whose messages changed flags, after the batch committed,
+        // so the inbox list is complete after its first batch.
+        await threadMessages(db, mailbox, { touched: stored.messageIds });
         floor = low;
         result.batches++;
         result.messages += stored.messages;

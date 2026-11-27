@@ -1,5 +1,6 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 import type { MailboxRef } from "../folders/store.js";
+import { lockThreads, refreshThreads, threadsOf } from "../threads/assign.js";
 import type { FetchedBody } from "./fetch.js";
 
 /**
@@ -8,6 +9,8 @@ import type { FetchedBody } from "./fetch.js";
  */
 export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messageId: string, body: FetchedBody): Promise<boolean> {
   return db.transaction().execute(async (trx) => {
+    // Thread lock before the message row lock (lock order, see lockThreads): the thread snippet changes too.
+    await lockThreads(trx, mailbox.mailboxId);
     const updated = await trx
       .updateTable("messages")
       .set({ snippet: body.snippet, body_state: "fetched", body_error: null, body_attempts: 0, updated_at: sql<Date>`now()` })
@@ -55,6 +58,7 @@ export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messa
         )
         .execute();
     }
+    await refreshThreads(trx, await threadsOf(trx, [messageId]));
     return true;
   });
 }
