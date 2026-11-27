@@ -50,6 +50,12 @@ function cleanHtml(html: string): string {
 }
 
 
+/** A draft with a scheduled or running send is frozen (TASK-019): cancel the send to edit it. Call with the draft locked. */
+async function assertNotSending(trx: Transaction<Database>, draftId: string): Promise<void> {
+  const active = await trx.selectFrom("outbox").select("id").where("draft_id", "=", draftId).where("state", "in", ["scheduled", "sending"]).executeTakeFirst();
+  if (active) throw new ApiException("conflict", "Draft is being sent", [{ field: "id", issue: "sending" }]);
+}
+
 @Injectable()
 export class DraftsService {
   constructor(@Inject(DB) private readonly db: Kysely<Database>) {}
@@ -131,6 +137,7 @@ export class DraftsService {
         .forUpdate()
         .executeTakeFirst();
       if (!current) throw NOT_FOUND();
+      await assertNotSending(trx, id);
       if (current.version !== input.version) throw new ApiException("conflict", "Draft was changed elsewhere", [{ field: "version", issue: "stale" }]);
       const ids = await this.checkRefs(trx, p, input);
       const updated = await trx
@@ -151,6 +158,9 @@ export class DraftsService {
 
   async remove(p: Principal, id: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
+      const own = await trx.selectFrom("drafts").select("id").where("id", "=", id).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("deleted_at", "is", null).forUpdate().executeTakeFirst();
+      if (!own) throw NOT_FOUND();
+      await assertNotSending(trx, id);
       const row = await trx
         .updateTable("drafts")
         .set({ deleted_at: sql`now()`, updated_at: sql`now()` })

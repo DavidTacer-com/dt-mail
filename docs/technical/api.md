@@ -292,6 +292,22 @@ attachmentIds, attachments: [{ id, filename, mime, size }], createdAt, updatedAt
   next one: kind and payload replaced). Moving a draft to another mailbox also queues `draft.remove` for the old one. The worker writes the Drafts folder (`sync-engine.md` §Mail jobs).
 - Drafts are not yet in `changes`/`GET /sync`.
 
+## Send (TASK-019)
+`apps/api/src/drafts/outbox.*`. All need a principal; the draft and outbox rows must be the caller's (else 404).
+| Endpoint | What |
+|---|---|
+| `POST /api/v1/drafts/:id/send` | `{ undoSeconds: 0..30 }` → 201 `{ outboxId, sendAt }` |
+| `GET /api/v1/outbox/:id` | `{ id, draftId, state: scheduled \| sending \| sent \| failed \| cancelled, sendAt, sentAt, errorCode }` |
+| `DELETE /api/v1/outbox/:id` | undo: 204 while `scheduled` and before `sendAt`; afterwards 409 `conflict` (`issue: "sending"` or `"cancelled"`) |
+- A send freezes the draft: `PUT`/`DELETE /drafts/:id` and a second send answer 409 (`details: [{ field: "id", issue:
+  "sending" }]`) while a send is scheduled or running; an undo unfreezes it. One active send per draft (unique index).
+- At least one recipient (`issue: "required"`), at most 100 in to + cc + bcc (`"too_many"`).
+- Rate limit per user (not counting cancelled sends): 100 per hour, 500 per day → 429 `rate_limited` with
+  `Retry-After` (seconds until the oldest counted send leaves the window); checked under a per-user advisory lock.
+- The send request queues `outbox.send` in `mail_jobs` with `run_after = sendAt` in the same transaction; an undo marks
+  that job done (`cancelled`). The worker moves the row `scheduled → sending` under the row lock (TASK-019-2), so an
+  undo and a start never both succeed.
+
 ## Pagination
 Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last
 page. Keyset only: `where (sort_key, id) < (…)` with an index on the same columns, never `OFFSET`.
