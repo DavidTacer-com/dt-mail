@@ -317,6 +317,15 @@ export interface MailServerMatchesTable {
 export type MailboxStatus = "active" | "auth_failed";
 export type DevicePlatform = "web" | "ios" | "android" | "macos" | "windows" | "linux" | "other";
 
+/** TASK-012-2: the worker that currently owns a mailbox (sync, IDLE, mail jobs). */
+export interface MailboxLeasesTable {
+  mailbox_id: string;
+  tenant_id: string;
+  owner: string;
+  acquired_at: CreatedAt;
+  expires_at: ColumnType<Date, Date | string, Date | string>;
+}
+
 export interface MailboxesTable {
   id: Generated<string>;
   tenant_id: string;
@@ -408,6 +417,28 @@ export interface MailJobsTable {
   updated_at: Timestamp;
 }
 
+export type OutboxState = "scheduled" | "sending" | "sent" | "failed" | "cancelled";
+
+/** Send requests (TASK-019); the draft is frozen while one is scheduled or sending. */
+export interface OutboxTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  mailbox_id: string;
+  draft_id: string;
+  state: Generated<OutboxState>;
+  send_at: ColumnType<Date, Date | string, Date | string>;
+  message_id: string | null;
+  /** Set before the SMTP submission, cleared on a definite refusal (TASK-019-2). */
+  submit_started_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  smtp_accepted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  sent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  last_error_code: string | null;
+  recipients: number;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
 export interface Database {
   tenants: TenantsTable;
   users: UsersTable;
@@ -426,11 +457,13 @@ export interface Database {
   mail_servers: MailServersTable;
   mail_server_matches: MailServerMatchesTable;
   mailboxes: MailboxesTable;
+  mailbox_leases: MailboxLeasesTable;
   devices: DevicesTable;
   auth_attempts: AuthAttemptsTable;
   uploads: UploadsTable;
   drafts: DraftsTable;
   mail_jobs: MailJobsTable;
+  outbox: OutboxTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -606,6 +639,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
   ],
   mail_server_matches: ["tenant_id", "kind", "value", "mail_server_id"],
+  mailbox_leases: ["mailbox_id", "tenant_id", "owner", "acquired_at", "expires_at"],
   mailboxes: [
     "id",
     "tenant_id",
@@ -642,6 +676,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
   ],
   mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
+  outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at"],
 };
 
 /** Fixed id of the `mail.datavallis.com` profile inserted by `0007_mail_servers`. */

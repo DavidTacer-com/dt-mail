@@ -1,4 +1,5 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { finishFailedSend } from "./send.js";
 
 // The worker side of `mail_jobs` (TASK-018-2, sync-engine.md §Mail jobs): claim a due job (at most one running per
 // mailbox), then complete it, retry it with backoff or fail it for good. A job left running by a dead worker is
@@ -22,17 +23,22 @@ export interface ClaimedJob {
  * Claims the oldest due queued job of the given kinds whose mailbox has no running job. One claim at a time per
  * database (a transaction-level advisory lock), so two workers never start jobs of the same mailbox together.
  */
-export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[]): Promise<ClaimedJob | null> {
+export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[], mailboxIds?: readonly string[]): Promise<ClaimedJob | null> {
+  // `mailboxIds`: only jobs of mailboxes this worker owns (TASK-012-2 leases); an empty list claims nothing.
+  if (mailboxIds && !mailboxIds.length) return null;
   return db.transaction().execute(async (trx) => {
     await sql`select pg_advisory_xact_lock(hashtextextended('mail_jobs:claim', 0))`.execute(trx);
     // Abandoned by a dead worker (no heartbeat for the lease): back to the queue, or failed when its attempts are used.
-    await trx
+    const recovered = await trx
       .updateTable("mail_jobs")
       .set({ state: sql`case when attempts >= ${MAX_ATTEMPTS} then 'failed' else 'queued' end`, last_error_code: "lease_expired", updated_at: sql`now()` })
       .where("state", "=", "running")
       .where("updated_at", "<", sql<Date>`now() - make_interval(secs => ${RUNNING_LEASE_MS / 1000})`)
+      .returning(["kind", "state", "payload"])
       .execute();
-    const next = await trx
+    // A send failed this way ends its outbox row too (TASK-019-2), so the draft does not stay frozen.
+    for (const j of recovered) if (j.state === "failed" && j.kind === "outbox.send") await finishFailedSend(trx, j.payload.outboxId, "lease_expired");
+    let pick = trx
       .selectFrom("mail_jobs as j")
       .select("j.id")
       .where("j.state", "=", "queued")
@@ -43,8 +49,9 @@ export async function claimNextJob(db: Kysely<Database>, kinds: readonly string[
       )
       .orderBy("j.run_after")
       .orderBy("j.created_at")
-      .limit(1)
-      .executeTakeFirst();
+      .limit(1);
+    if (mailboxIds) pick = pick.where("j.mailbox_id", "in", [...mailboxIds]);
+    const next = await pick.executeTakeFirst();
     if (!next) return null;
     const row = await trx
       .updateTable("mail_jobs")
@@ -88,9 +95,10 @@ export async function deferJob(db: Kysely<Database>, job: ClaimedJob, code: stri
 }
 
 /** Retries with backoff until MAX_ATTEMPTS, then `failed`. `code` is a short code, never server text. */
-export async function retryOrFail(db: Kysely<Database>, job: ClaimedJob, code: string, permanent = false): Promise<"retry" | "failed"> {
+/** `lost`: this run no longer holds the claim (lease expired, claimed again): nothing was changed. */
+export async function retryOrFail(db: Kysely<Database>, job: ClaimedJob, code: string, permanent = false): Promise<"retry" | "failed" | "lost"> {
   const failed = permanent || job.attempts >= MAX_ATTEMPTS;
-  await db
+  const r = await db
     .updateTable("mail_jobs")
     .set({
       state: failed ? "failed" : "queued",
@@ -101,6 +109,7 @@ export async function retryOrFail(db: Kysely<Database>, job: ClaimedJob, code: s
     .where("id", "=", job.id)
     .where("state", "=", "running")
     .where("attempts", "=", job.attempts)
-    .execute();
+    .executeTakeFirst();
+  if (Number(r.numUpdatedRows) === 0) return "lost";
   return failed ? "failed" : "retry";
 }

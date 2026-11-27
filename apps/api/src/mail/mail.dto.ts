@@ -135,5 +135,5 @@ export class MessageBodyDto {
   @ApiProperty({ type: String, nullable: true, description: "Sanitised HTML; render it in a sandboxed iframe. Blocked remote images keep their URL in data-dt-src" })
   html!: string | null;
   @ApiProperty({ type: "integer", description: "Remote images in the HTML (blocked unless images=shown)" }) remoteImages!: number;
-  @ApiProperty({ type: Boolean, description: "A text part was longer than the stored limit" }) truncated!: boolean;
+  @ApiProperty({ type: Boolean, description: "Part of the body is missing: a text part was longer than the stored limit, or the HTML had more tags than the sanitiser budget" }) truncated!: boolean;
 }

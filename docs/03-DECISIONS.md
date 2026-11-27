@@ -478,7 +478,24 @@ Details:
 Consequences: Our web fonts are not available inside the frame (HTML mail without its own fonts shows Georgia). A future
 need for scripts in mail (none planned) would require a separate origin instead.
 
-## ADR-029 — Composer body editor: TipTap (ProseMirror)
+## ADR-029 — Mailbox ownership by a Postgres lease, not a Redis lock
+Date: 2026-11-27 · Status: Accepted (agent) · Refines: architecture §4.1 ("Redis lock with heartbeat")
+
+Context: TASK-012-2 makes one worker own a mailbox at a time (sync loop, IDLE connection, mail jobs). Architecture §4.1
+names a Redis lock; the worker has no Redis client yet (a new dependency), while stream A's `mail_jobs` already
+coordinate workers through Postgres, and every sync writer already relies on Postgres locks.
+Decision:
+- Table `mailbox_leases` (`mailbox_id` PK, `owner` = random id per worker process, `expires_at`). A worker renews its
+  leases every 20 s for 60 s and takes unowned or expired leases of active mailboxes (one upsert; the row lock lets one
+  racer win). Stop releases them; a crashed worker's mailboxes are taken over after the expiry.
+- In the owning process, sync and mail jobs of one mailbox run one at a time (`withMailbox`); the job runner claims
+  jobs only of owned mailboxes.
+- Writers stay idempotent and take the database locks of `sync-engine.md`: a stalled process that misses a renewal
+  and resumes does double work for a moment, never damage.
+Consequences: No Redis dependency for ownership; one small table and a few statements per worker every 20 s. Takeover
+takes up to 60 s. Redis stays for pub/sub (TASK-017).
+
+## ADR-030 — Composer body editor: TipTap (ProseMirror)
 Date: 2026-11-27 · Status: Accepted (Owner approved the dependency 2026-11-27) · Relates: ADR-025, ADR-013
 
 Context: TASK-018's composer needs rich text (bold, italic, underline, lists, quotes, links) that survives paste from

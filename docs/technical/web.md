@@ -86,7 +86,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - `Composer.tsx`: ≥ 768 px docked bottom right (560 px, newest on the right), minimise, "Povečaj" (centred, 920 px,
   modal); below 768 px the newest window takes the screen. Fields: Od (identities, `GET /identities`), Za, Kp/Skp
   (`RecipientField`: chips on `,` `;` Enter Tab or blur, pasted lists split, invalid entries kept as marked chips and never
-  sent), Zadeva, body (`RichEditor`, TipTap, ADR-029), attachments (`POST /uploads`, 25 MB in total checked before
+  sent), Zadeva, body (`RichEditor`, TipTap, ADR-030), attachments (`POST /uploads`, 25 MB in total checked before
   upload). Escape or "Shrani in zapri" saves at once and closes (a window whose save failed stays open).
 - `_lib/use-draft.ts` `useDraftSave`: autosave 1.5 s after the last change, one request at a time, `POST /drafts` once
   something is typed (an untouched message is never stored) then `PUT /drafts/:id` with `version`; 409 → "Osnutek je

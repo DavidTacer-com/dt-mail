@@ -179,17 +179,17 @@ feat: drafts and uploads API with transactional mail jobs (TASK-018-1)
 
 ## What I implemented
 - `apps/web`: `Composer.tsx` (dock, windows, fields, attachments, autosave status, conflict banner), `RecipientField.tsx`,
-  `RichEditor.tsx` (TipTap, ADR-029); reply / reply all / forward (`ReplyBar` in `MessageCard`), "Nadaljuj z urejanjem"
+  `RichEditor.tsx` (TipTap, ADR-030); reply / reply all / forward (`ReplyBar` in `MessageCard`), "Nadaljuj z urejanjem"
   on draft messages; compose buttons in the sidebar and on the phone.
 - `_lib/compose.ts` (address rule, recipients, reply set-up, draft body, links), `_lib/compose-store.ts`,
   `_lib/use-draft.ts` (autosave), `_lib/format.ts`; `MailApi` + live/fake: identities, drafts, uploads; fixtures with a
   `DraftStore` and a draft thread.
-- i18n (sl, en) `compose.*`; ADR-029; `web.md` §Composer; spec `TASK-018-composer.md`.
+- i18n (sl, en) `compose.*`; ADR-030; `web.md` §Composer; spec `TASK-018-composer.md`.
 
 ## Deviations
 1. Sending is TASK-019: "Pošlji" says so and keeps the draft.
 2. ~1 900 changed lines (over the ~1 500 guide): tests (~420) and review fixes; the composer is one feature.
-3. The quoted original passes through the editor schema (tables, images, colours are lost in replies; ADR-029).
+3. The quoted original passes through the editor schema (tables, images, colours are lost in replies; ADR-030).
 4. Signatures are inserted when `GET /identities` returns `signatureHtml` (the api returns null until signature
    settings exist); changing "Od" does not swap the signature.
 5. No real-server check that a draft reaches IMAP Drafts from the browser (needs the web-against-api recipe, TASK-012);

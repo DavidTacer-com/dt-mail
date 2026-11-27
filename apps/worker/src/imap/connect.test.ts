@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyConnectError } from "./connect.js";
+import { classifyConnectError, isRefusedPassword } from "./connect.js";
 
 describe("classifyConnectError", () => {
   it("auth failure", () => {
@@ -30,5 +30,17 @@ describe("classifyConnectError", () => {
     const e = classifyConnectError(new Error("* BYE secret-user@example.test is over quota"));
     expect(e).toMatchObject({ kind: "protocol", code: undefined });
     expect(e.message).toBe("IMAP connection failed (protocol)");
+  });
+});
+
+describe("isRefusedPassword (TASK-012-2)", () => {
+  it("only a wrong password pauses a mailbox; limits and outages do not", () => {
+    const auth = (code?: string) => classifyConnectError({ authenticationFailed: true, ...(code ? { serverResponseCode: code } : {}) });
+    expect(isRefusedPassword(auth("AUTHENTICATIONFAILED"))).toBe(true);
+    expect(isRefusedPassword(auth("AUTHORIZATIONFAILED"))).toBe(true);
+    expect(isRefusedPassword(auth())).toBe(true);
+    for (const code of ["UNAVAILABLE", "LIMIT", "INUSE", "ALERT"]) expect(isRefusedPassword(auth(code)), code).toBe(false);
+    expect(isRefusedPassword(classifyConnectError({ code: "ECONNREFUSED" }))).toBe(false);
+    expect(isRefusedPassword(new Error("x"))).toBe(false);
   });
 });

@@ -2,17 +2,25 @@ import { createDb } from "@dt-mail/db";
 import { loadKeyRing, Vault } from "@dt-mail/vault";
 import { startMailJobRunner, type MailJobRunner } from "./jobs/runner.js";
 import { DbMailboxDirectory } from "./mailbox/db-directory.js";
+import { startSyncRunner, type SyncRunner } from "./runner/sync-runner.js";
 import { jsonLog, startWorker } from "./worker.js";
 
 const worker = await startWorker();
 
-// The mail job runner (TASK-018-2) starts only when the worker has a database and the vault key; the prod compose
-// gives the worker neither yet (wired with the sync scheduler), so there it stays off.
+// The sync runner (TASK-012-2) and the mail job runner (TASK-018-2) start when the worker has a database and the vault
+// key (prod compose: PG* and the secrets mount). Jobs run only for mailboxes this process owns, under the same
+// per-mailbox lock as the sync. `DT_SYNC=off` keeps only the job runner (for debugging; then jobs take any mailbox).
 let runner: MailJobRunner | undefined;
+let sync: SyncRunner | undefined;
 let db: ReturnType<typeof createDb> | undefined;
 if (process.env.PGHOST && process.env.DT_VAULT_KEYS_FILE) {
   db = createDb();
-  runner = startMailJobRunner({ db, directory: new DbMailboxDirectory(db, new Vault(loadKeyRing(process.env))), log: jsonLog });
+  const directory = new DbMailboxDirectory(db, new Vault(loadKeyRing(process.env)));
+  if (process.env.DT_SYNC !== "off") {
+    sync = startSyncRunner({ db, directory, log: jsonLog });
+    jsonLog({ msg: "sync runner started", owner: sync.owner });
+  }
+  runner = startMailJobRunner({ db, directory, log: jsonLog, ...(sync ? { scope: sync } : {}) });
   jsonLog({ msg: "mail job runner started" });
 }
 
@@ -20,6 +28,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     void (async () => {
       await runner?.stop();
+      await sync?.stop();
       await db?.destroy();
       await worker.stop();
     })();

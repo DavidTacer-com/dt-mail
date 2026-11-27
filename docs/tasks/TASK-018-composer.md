@@ -1,7 +1,7 @@
 # TASK-018-UI — Composer and drafts (web)
 Depends on: TASK-016 (thread view), TASK-018-1 (drafts and uploads API, PR #48), TASK-018-2 (drafts to IMAP, PR #52)
 Read first: docs/technical/api.md §Drafts and uploads; docs/technical/web.md; docs/01-PRODUCT-SPEC.md §Compose;
-ADR-002, ADR-013, ADR-025, ADR-029
+ADR-002, ADR-013, ADR-025, ADR-030
 
 ## Goal
 The user writes a new message, a reply, reply all or forward in a docked composer; the draft saves itself to the server
@@ -16,7 +16,7 @@ The user writes a new message, a reply, reply all or forward in a docked compose
 ### 2. Fields
 - From: identities (`GET /identities`), the thread's mailbox for replies, else the default.
 - To, Cc, Bcc: chips; pasted lists; invalid addresses marked, kept in the field and never sent (api rule copied).
-- Subject; body in TipTap (ADR-029) with a mail-only toolbar; links http/https/mailto only.
+- Subject; body in TipTap (ADR-030) with a mail-only toolbar; links http/https/mailto only.
 - Attachments: `POST /uploads`, shown with name and size, removable; 25 MB in total checked before uploading; failed
   uploads shown on the file.
 - A new message starts with the identity's signature (`signatureHtml`, when the api has one).
