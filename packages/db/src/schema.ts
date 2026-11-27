@@ -93,6 +93,39 @@ export interface ChangesTable {
   at: CreatedAt;
 }
 
+/** Role of a folder: RFC 6154 special-use attribute (lower case, without the backslash) or `inbox`. */
+export type FolderSpecialUse = "inbox" | "drafts" | "sent" | "trash" | "junk" | "archive" | "all" | "flagged";
+/** `server`: SPECIAL-USE attribute from LIST; `name`: matched by folder name (server without SPECIAL-USE, or INBOX). */
+export type FolderSpecialUseSource = "server" | "name";
+
+export interface FoldersTable {
+  id: Generated<string>;
+  tenant_id: string;
+  /** FK to `mailboxes` arrives with the `mailboxes` table (stream A, TASK-007). */
+  mailbox_id: string;
+  /** Full IMAP path, decoded from modified UTF-7 (as imapflow uses it in commands). */
+  path: string;
+  /** Last path segment, for display. */
+  name: string;
+  parent_path: string | null;
+  /** Hierarchy delimiter; null for a flat namespace. */
+  delimiter: string | null;
+  special_use: FolderSpecialUse | null;
+  special_use_source: FolderSpecialUseSource | null;
+  subscribed: Generated<boolean>;
+  /** False for \Noselect / \NonExistent folders (hierarchy only, hold no messages). */
+  selectable: Generated<boolean>;
+  /** bigint columns come back from pg as strings. Set by the envelope sync (TASK-009). */
+  uidvalidity: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  uidnext: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  highestmodseq: ColumnType<string | null, string | number | null | undefined, string | number | null>;
+  last_synced_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Set when a LIST answer no longer had the folder; the row is purged only if it is still missing later. */
+  missing_since: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
 export type CredentialPurpose = "mailbox_password" | "ai_api_key";
 
 export interface CredentialsTable {
@@ -120,6 +153,7 @@ export interface Database {
   audit_log: AuditLogTable;
   idempotency_keys: IdempotencyKeysTable;
   changes: ChangesTable;
+  folders: FoldersTable;
   credentials: CredentialsTable;
 }
 
@@ -135,6 +169,9 @@ export type AuditEntry = Selectable<AuditLogTable>;
 export type NewAuditEntry = Insertable<AuditLogTable>;
 export type IdempotencyKeyRow = Selectable<IdempotencyKeysTable>;
 export type Change = Selectable<ChangesTable>;
+export type Folder = Selectable<FoldersTable>;
+export type NewFolder = Insertable<FoldersTable>;
+export type FolderUpdate = Updateable<FoldersTable>;
 
 type ColumnList<T> = readonly (keyof T & string)[];
 
@@ -167,6 +204,26 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "expires_at",
   ],
   changes: ["seq", "tenant_id", "user_id", "entity", "entity_id", "op", "at"],
+  folders: [
+    "id",
+    "tenant_id",
+    "mailbox_id",
+    "path",
+    "name",
+    "parent_path",
+    "delimiter",
+    "special_use",
+    "special_use_source",
+    "subscribed",
+    "selectable",
+    "uidvalidity",
+    "uidnext",
+    "highestmodseq",
+    "last_synced_at",
+    "missing_since",
+    "created_at",
+    "updated_at",
+  ],
   credentials: [
     "id",
     "tenant_id",

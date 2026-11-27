@@ -14,13 +14,14 @@ never returned by an API or logged.
 |---|---|
 | `src/keyring.ts` | `parseKeyFile`, `loadKeyRing(env)` (`DT_VAULT_KEYS_FILE`), `VaultConfigError`, dev-key fingerprints |
 | `src/vault.ts` | `Vault.seal(secret, context)`, `open`, `rewrap`; `VaultError`; secret 1–4096 UTF-8 bytes |
-| `src/credentials.ts` | `storeCredential`, `readCredential`, `replaceCredential`, `deleteCredential` (all scoped by tenant), `rotateCredentials`, `credentialKeyVersions` |
+| `src/credentials.ts` | `storeCredential`, `readCredential`, `replaceCredential`, `deleteCredential` (scoped by tenant, and by owner when `userId` is given: a user id or `null` for tenant-level rows), `rotateCredentials`, `credentialKeyVersions` |
 | `src/cli.ts` | `dt-vault status \| rotate` |
 
 ```ts
 const vault = new Vault(loadKeyRing());
 const id = await storeCredential(db, vault, { tenantId, userId, purpose: "mailbox_password", secret });
-const password = await readCredential(db, vault, { id, tenantId }); // in memory only
+const password = await readCredential(db, vault, { id, tenantId, userId }); // in memory only
+// Code acting for a user always passes userId; only system code (the sync worker for its mailbox) may omit it.
 ```
 
 ## Sealed value
@@ -31,9 +32,11 @@ const password = await readCredential(db, vault, { id, tenantId }); // in memory
 | `nonce` | 12-byte nonce of the secret |
 | `ciphertext` | encrypted secret ‖ 16-byte tag |
 
-AAD of the secret: `dt-mail/secret/v1|credential|<id>|<tenant>|<purpose>`; of the DEK: the same context plus
-`|k<version>`. A row copied to another id, tenant or purpose, or claiming another key version, does not open
-(`VaultError`, tested). Error messages name the failure class only, never a secret, key or path.
+AAD of the secret: `dt-mail/secret/v1|credential|<id>|<tenant>|<user id or "tenant">|<purpose>`; of the DEK: the same
+context plus `|k<version>`. A row copied to another id, tenant, owner or purpose, or claiming another key version, does
+not open (`VaultError`, tested). The DEK's AAD already rejects these; the secret's own AAD is a second check, tested
+with a hand-built value whose DEK unwraps. Zeroing of key and plaintext buffers is best effort (intermediate buffers
+and JS strings cannot be wiped). Error messages name the failure class only, never a secret, key or path.
 
 ## Key file
 `DT_VAULT_KEYS_FILE` names a file with one key per line; `#` comments and blank lines are ignored:
@@ -64,7 +67,8 @@ then sign in again, mail on the IMAP server is not affected. Create a key with `
 ## Rotation runbook
 1. Generate the next key (`openssl rand -base64 32`), append `v<N+1>:<key>` to the key file; keep the old lines.
 2. Restart api and worker so new secrets use version N+1.
-3. `dt-vault rotate` → `rewrapped <n>`, exit 0. Any `could not open credential <id>` → stop and investigate.
+3. `dt-vault rotate` → `rewrapped <n>`, exit 0. It fully opens every secret before re-wrapping, so a row that no
+   longer decrypts is reported (`could not open credential <id>`, exit 1) and stays at its old version → investigate.
 4. `dt-vault status` → only `key version N+1`.
 5. Remove the old line(s), restart api and worker, `dt-vault status` again. Update the off-server copy.
 Re-wrapping keeps each secret's DEK. After a suspected master-key leak, rotate **and** replace the secrets (users

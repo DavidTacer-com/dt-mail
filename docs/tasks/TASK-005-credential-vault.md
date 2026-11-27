@@ -18,7 +18,7 @@ master key can read them; a database dump alone reveals nothing. Master keys are
   tenant), `rotateCredentials` (re-wrap DEKs to the active version, batched, one row per transaction with
   `for update`, unreadable rows reported by id), `credentialKeyVersions`.
 - CLI `dt-vault status | rotate`: prints versions, counts and ids only.
-### 2. Migration `0004_credentials` (expand-only)
+### 2. Migration `0005_credentials` (expand-only)
 `id` (chosen before sealing), `tenant_id`, `user_id` (nullable, composite FK → users, cascade), `purpose`
 (`mailbox_password` | `ai_api_key`), `key_version`, `wrapped_dek` (60 B), `nonce` (12 B), `ciphertext`
 (17–4112 B), `created_at`, `updated_at`; index on `key_version`.

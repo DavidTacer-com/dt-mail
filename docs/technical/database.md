@@ -1,7 +1,7 @@
 # Database — `packages/db` (TASK-004, ADR-020)
 
 Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46002728437: `dt-db: up 0001_baseline: Success`).
-`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0004_credentials`: Built (TASK-005); not yet released.
+`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005); not yet released.
 
 ## Package layout (`@dt-mail/db`)
 | File | What |
@@ -13,7 +13,7 @@ Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46
 | `src/migrations/index.ts` | Static registry of all migrations (no file-system scanning) |
 | `src/migrate.ts` | `migrateToLatest`, `migrateDown` (one step), `migrationStatus`; `MigrationError` |
 | `src/cli.ts`, `src/cli-args.ts` | CLI `dt-db latest \| down \| status` |
-| `src/db.test-util.ts` | Test-only helpers (throwaway database per test file); not built into `dist` |
+| `src/db.test-util.ts` | Test-only helpers (throwaway database per test file); not built into `dist`. Other workspaces import it as `@dt-mail/db/test-util` (source condition only, so tests only) |
 
 Table types are written by hand. The integration test compares `expectedColumns` with `information_schema`, so a
 migration that adds or drops a column without updating `schema.ts` fails `pnpm test:int`.
@@ -75,7 +75,7 @@ passwords (DEVELOPMENT-RULES §17).
 | `idempotency_keys` | `tenant_id`, `principal`, `key`, `method`, `route`, `request_hash`, `state`, `response_status`, `response_body` (json), `created_at`, `expires_at` | PK (`tenant_id`, `principal`, `key`); principal `user:<uuid>` or `anonymous`; key 1–255 printable ASCII; method POST/PUT/PATCH/DELETE; hash exactly 32 bytes; `completed` needs a status 100–499; `expires_at` default `now() + 24 h`; index on `expires_at`; cascade on tenant delete. `json`, not `jsonb`: jsonb reorders keys, so a replay would differ from the first response (found by the replay test). Bodies may hold personal data: 24 h, never logged |
 | `changes` | `seq` (bigint identity), `tenant_id`, `user_id`, `entity`, `entity_id`, `op`, `at` | entity `thread`/`message`/`label`/`mailbox`; op `upsert`/`delete`; FK (`tenant_id`, `user_id`) → users, cascade; index (`user_id`, `seq`) |
 
-## Table `credentials` (`0004_credentials`, TASK-005)
+## Table `credentials` (`0005_credentials`, TASK-005)
 | Columns | Rules |
 |---|---|
 | `id` (chosen by the vault before sealing), `tenant_id`, `user_id`, `purpose`, `key_version`, `wrapped_dek`, `nonce`, `ciphertext`, `created_at`, `updated_at` | purpose `mailbox_password`/`ai_api_key`; `wrapped_dek` exactly 60 bytes, `nonce` 12, `ciphertext` 17–4112 (secret 1–4096 bytes + 16-byte tag); `key_version` 1–99999 (index, for rotation); FK (`tenant_id`, `user_id`) → users, cascade (null = tenant-level secret); unique (`tenant_id`, `id`) for later composite FKs from `mailboxes`. Only sealed values: written and read through `@dt-mail/vault` (`vault.md`) |
@@ -91,11 +91,22 @@ transactions short; record several users in ascending user id order (no deadlock
 Escape trap: inside the `sql` template a backslash escape such as `\.` is lost (the template string is "cooked").
 Write regex classes as `[.]`, never `\.` (found in review; covered by the audit action test).
 
+## Tables (`0004_folders`, TASK-008)
+| Table | Columns | Rules |
+|---|---|---|
+| `folders` | `id`, `tenant_id`, `mailbox_id`, `path`, `name`, `parent_path`, `delimiter`, `special_use`, `special_use_source`, `subscribed`, `selectable`, `uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`, `missing_since`, `created_at`, `updated_at` | unique (`mailbox_id`, `path`); one folder per `special_use` per mailbox (partial unique index); `special_use` in inbox/drafts/sent/trash/junk/archive/all/flagged with `special_use_source` server/name, both or neither; no role when not `selectable` or `missing_since` set (missing folders are kept for a grace period, readers skip them); `delimiter` one character or null; `uidvalidity` > 0; bigint columns come back as strings; unique (`tenant_id`, `id`) |
+
+`folders.mailbox_id` has **no foreign key yet**: `mailboxes` is stream A's table (ADR-023). The migration that
+creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailboxes (tenant_id, id) on delete cascade`
+(column comment says the same). Writer: the sync engine (`docs/technical/sync-engine.md`).
+
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
 
 ## Tests
 - Unit (`pnpm test`): `createDb` config errors, registry names unique and sorted, CLI argument parsing.
+- Migration tests read the migration names from the registry (`Object.keys(migrations)`), so a new migration needs
+  no edits there; synthetic test migrations use `9xxx_` names.
 - Integration (`pnpm test:int`): each file creates database `dtmail_t_<random>` on the local Postgres and drops it
   afterwards. Schema equals `expectedColumns`; idempotent `latest`; `down` leaves no application table and `latest`
   rebuilds the same schema; every constraint by its SQLSTATE; cascade and set-null on user delete; concurrent runs;

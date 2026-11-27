@@ -115,6 +115,16 @@ importers:
       '@dt-mail/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@dt-mail/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      imapflow:
+        specifier: ^2.12.2
+        version: 2.12.2
+    devDependencies:
+      '@dt-mail/test-mail':
+        specifier: workspace:*
+        version: link:../../packages/test-mail
 
   packages/api-client:
     dependencies:

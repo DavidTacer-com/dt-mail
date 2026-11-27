@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { columnsOf, createTestDatabase, type TestDatabase } from "./db.test-util.js";
+import { migrations } from "./migrations/index.js";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const cli = fileURLToPath(new URL("./cli.ts", import.meta.url));
@@ -45,10 +46,8 @@ describe("dt-db CLI", () => {
 
   it("applies, reports and refuses down in production", async () => {
     const latest = run(["latest"], t.env);
-    expect(latest).toEqual({
-      code: 0,
-      out: "dt-db: up 0001_baseline: Success\ndt-db: up 0002_idempotency_keys: Success\ndt-db: up 0003_changes: Success\ndt-db: up 0004_credentials: Success\n",
-    });
+    const names = Object.keys(migrations);
+    expect(latest).toEqual({ code: 0, out: names.map((n) => `dt-db: up ${n}: Success\n`).join("") });
     expect(run(["status"], t.env).out).toMatch(/^dt-db: 0001_baseline: applied \d{4}-/);
     const down = run(["down"], { ...t.env, NODE_ENV: "production" });
     expect(down.code).toBe(1);
