@@ -109,7 +109,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   minutes below two hours, else hours, rounded up), 400 `to` required / too many, 409 sending / sent, 404, network.
 - The countdown toast ("Sporočilo bo poslano." + "Razveljavi 9", accessible name "Razveljavi pošiljanje", shortcut
   `z`) ends `UNDO_MARGIN_MS` (750 ms) before the window, counted from when the answer arrived (a wrong device clock
-  cannot stretch it); hover does not extend it (the window ends on the server). The seconds are `aria-hidden`, so the
+  cannot stretch it); hover does not extend it (the window ends on the server, ADR-032); the duration is read out once (`hint`). The seconds are `aria-hidden`, so the
   live region speaks once. Undo → `DELETE /outbox/:id` → the draft reopens in a composer (under its conversation for
   an inline reply); 409 `expired`/`sending` → "Prepozno za razveljavitev …" and the outcome still follows.
 - `SendTracker` (mounted in `MailShell`) follows each send of this tab from `useSends`: after the window it polls
@@ -127,9 +127,9 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - Toasts (`_lib/toast.ts`) gained `until` (deadline with countdown "Razveljavi (9 s)"), `sticky`, `action` (a second
   button), `title` (bold lead) and `undoLabel`; `show()` returns the toast's id. A queue keeps what matters on screen
   (`waits`): a running countdown is only replaced by another countdown, a sticky failure only by another failure or a
-  countdown (and comes back after it); waiting toasts follow when the current one ends. Errors are shown with a
-  warning mark and a light left edge and live in a `role="alert"` region; the rest in the polite `role="status"`.
-  Below 768 px the toast spans the gutters, text above the actions; controls are 44 px there.
+  countdown (and comes back after it); waiting toasts follow when the current one ends. Errors are shown with an
+  alert mark and a bold lead and live in a `role="alert"` region; the rest in the polite `role="status"`.
+  Below 768 px the toast spans the gutters (a failure: text above the actions); controls are 44 px there.
 
 ## Theme
 - Tokens come from `@dt-mail/tokens`; `globals.css` maps them to Tailwind colours (`bg-paper`, `text-muted`, …),

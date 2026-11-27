@@ -70,7 +70,7 @@ which is correct behaviour, so the break was redone as "neither".
 - Screen reader run (VoiceOver/NVDA): not available in the cloud session; roles and names asserted in e2e.
 
 ## Docs updated
-`docs/technical/web.md` (§Send and undo, tests), this file, the spec.
+`docs/03-DECISIONS.md` ADR-032, `docs/technical/web.md` (§Send and undo, tests), this file, the spec.
 
 ## Open questions / risks
 - A user setting for the undo delay (0–30 s) can replace `UNDO_SECONDS` later.
@@ -93,4 +93,15 @@ Code review (fresh context, high tier) — findings and outcome:
 Design review round 1 (independent): FAIL — error toast not distinguishable, mobile layout of the failed toast, copy,
 countdown unit, 40 px targets, widths, number/unit wrap. All seven changes made: warning mark + left edge + bold
 "Sporočilo ni bilo poslano." + `role="alert"`; stacked on mobile; copy outcome → reason → action; "Razveljavi (10 s)";
-44 px controls below 768 px; toast spans the gutters on mobile; no-break spaces in waits. Round 2: see below.
+44 px controls below 768 px; toast spans the gutters on mobile; no-break spaces in waits.
+
+Design review round 2 (new reviewer): FAIL on responsive 6, no Critical/High. Changes made: the left border removed
+(it drew in the paper colour); only failures stack on a phone (the undo toast is one row); "čez 30 minut" joined with
+a no-break space and the refusal gets its own row above "Pošlji" on a phone; the undo duration is read out once
+(`hint`, "Razveljavite lahko še 9 sekund.") and the fixed window recorded as ADR-032; a circle alert icon instead of
+the Junk triangle. Round 3: see the PR conversation / below.
+
+## Results after review fixes and the merge of `dev` (TASK-013-1)
+`pnpm lint` clean; `pnpm typecheck` clean; `pnpm test` `Tests 381 passed (381)`; `pnpm build` Done; `pnpm api:check`
+"openapi.json and src/schema.ts are current"; `pnpm test:e2e` `124 passed`, `46 skipped` (2.2 m); screenshots `4 passed`;
+`pnpm test:int` `Test Files 34 passed (34)`, `Tests 303 passed (303)`.
