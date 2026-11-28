@@ -28,7 +28,8 @@ import type { AddMailboxDto, MailboxDto, ManualServerDto, ManualTls, UpdateMailb
 
 // TASK-007b: further mailboxes of an account (ADR-004, ADR-005, ADR-012, ADR-035). Adding one tests a mailbox password,
 // exactly like sign-in, so it shares sign-in's limiter rows (per address and IP) and adds a per-user key; every
-// credential failure, and an address that belongs to another account, answers with one generic error. Addresses and
+// credential failure answers with one generic error; an address another account also holds is no special case
+// (ADR-036), so there is nothing to probe. Addresses and
 // passwords are never logged.
 
 /** DNS and address rules for manual servers; tests replace them (fake DNS, the local test server). */
@@ -43,7 +44,7 @@ export const defaultServerGuard = (): ServerGuard => ({ lookup: systemHostLookup
 export const MAX_MAILBOXES_PER_USER = 20;
 
 const invalid = (field: string, issue: string, message = "Request validation failed") => new ApiException("validation_failed", message, [{ field, issue }]);
-/** Wrong password, refused SMTP AUTH, or an address of another account: one answer, nothing to tell them apart. */
+/** Wrong password or refused SMTP AUTH: one answer, nothing to tell them apart. */
 const CREDENTIALS = () => invalid("password", "invalid_credentials", "Could not sign in to the mailbox");
 const unavailable = (details: ErrorDetail[]) => new ApiException("unavailable", "Mail server unavailable", details);
 const tlsMode = (t: ManualTls): TlsMode => (t === "tls" ? "implicit" : "starttls");
@@ -146,12 +147,8 @@ export class MailboxesService {
         // Same lock as sign-in's first sign-in of this address: the two cannot both create a mailbox for it.
         await sql`select pg_advisory_xact_lock(hashtextextended(${`signin:${p.tenantId}:${lower}`}, 0))`.execute(trx);
         if (await this.ownsAddress(trx, p, lower)) throw new ApiException("conflict", "Mailbox already added", [{ field: "email", issue: "already_added" }]);
-        if (!target.manual) {
-          // A hosted address is one account's (a sign-in identity): another account's → the generic answer, after the
-          // same server checks as any other attempt (no timing difference), and the attempt keeps counting.
-          const taken = await trx.selectFrom("mailboxes").select("id").where("tenant_id", "=", p.tenantId).where(sql`lower(address)`, "=", lower).where("manual", "=", false).executeTakeFirst();
-          if (taken) throw CREDENTIALS();
-        }
+        // Another account may hold the same address (as its primary or a further mailbox): allowed (ADR-036, Owner
+        // 2026-11-28). Whoever knows the password may attach it; each row syncs on its own and sees only its own data.
         let serverId = target.profile.id;
         if (target.manual) {
           serverId = (
@@ -196,7 +193,6 @@ export class MailboxesService {
     } catch (error) {
       // The unique indexes are the last word under concurrency. Their messages name the address: never passed on.
       if (isUniqueViolation(error, "mailboxes_user_address")) throw new ApiException("conflict", "Mailbox already added", [{ field: "email", issue: "already_added" }]);
-      if (isUniqueViolation(error)) throw CREDENTIALS();
       throw error;
     }
     // A manual success proves nothing about the typed address (any server can accept): its failures stay.

@@ -643,3 +643,27 @@ Consequences: The same address can exist in several accounts when it is on manua
 server's mail). A manual host that later resolves to a private address stops syncing without notice to the user
 (sync backoff; a UI state for it is future work). Four times more lease statements per worker (negligible). Removing a
 mailbox (and its manual server row) is TASK-023.
+
+## ADR-036 — Sign-in always works: one primary per address, any number of further attachments
+Date: 2026-11-28 · Status: Accepted (Owner: "sign-in always works", relayed by the coordinator; agent: schema) ·
+Supersedes: ADR-035 "addresses on preconfigured servers stay unique per tenant" and "another account's hosted address
+answers like a wrong password"
+
+Context: With ADR-035 the first account to attach a hosted address (anyone who knew its password) blocked its owner's
+later sign-in for good (TASK-007b security review). The Owner decided that a user who signs in with an address and its
+password must always get in, to their own account with that address as primary, and that another user who attached the
+same address keeps it (both know the password).
+Decision:
+- Uniqueness per tenant only for primaries: `mailboxes.is_primary` (mirrors `users.primary_mailbox_id`, set when
+  sign-in creates the account) with a partial unique index; one row per address per user stays. The same address can be
+  one account's primary and several accounts' further mailbox, on preconfigured or manual servers.
+- Sign-in looks only at the primary mailbox of the address; without one it creates the account, whatever further
+  attachments exist. `POST /mailboxes` no longer looks at other accounts at all (no oracle, nothing to refuse).
+- Each row is its own mailbox: own credential, lease, IMAP connection and cached data; nothing links rows across accounts.
+Consequences: Two accounts on one IMAP login sync it twice (two leases, two connections, the cache twice); many
+attachments of one login could reach a server's per-login connection limit (Dovecot default 10 per user and IP) and
+slow the owner's own sync — a cap per server login is future work. Anyone who knows (or once knew) a mailbox's
+password can attach it without the owner being told; after a password change that attachment only pauses and keeps
+its cached copy. Telling the owner and purging paused attachments are open product questions (TASK-007c feedback). A
+user who attached an address and later signs in with it gets a second, separate account (no account merge).
+`is_primary` and `users.primary_mailbox_id` must change together; sign-in requires both.
