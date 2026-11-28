@@ -1,6 +1,6 @@
 # TASK-033 feedback
-Status: part 1 (switcher and All inboxes cues) DONE in a PR to `dev`, not merged by the stream. Part 2 (add mailbox,
-new password) waits for the A3 contract.
+Status: part 1 (switcher and All inboxes cues) merged (PR #77). Part 2 (add mailbox, new password) DONE in a PR to
+`dev`, not merged by the stream.
 
 ## Models used (part — tier — subagent yes/no)
 - Implementation, tests, docs — high — no (lead session, stream C).
@@ -95,3 +95,47 @@ unknown id asserted absent. Kept: optimistic counts in a mailbox scope (document
 
 ## Suggested commit message
 `feat(web): mailbox switcher and All inboxes cues (TASK-033-1)`
+
+---
+
+# Part 2 — add mailbox, new password (TASK-033-2)
+
+## Models used (part — tier — subagent yes/no)
+- Implementation, tests, docs — high — no (lead session, stream C5).
+- Code review (fresh context) and design review (independent reviewer, screenshots only) — high — yes.
+
+## What I implemented
+- `MailboxDialog.tsx`: one native modal `<dialog>` (page behind inert, Escape closes unless a check runs, focus back to
+  the opener; full screen below 768 px). Add: address + password → `POST /mailboxes`; `unknown_server` → server step
+  (IMAP/SMTP host suggested from the domain, port, security following the port, optional user name sent only when it
+  differs); `known_server` (also `manual.username`) → sent once more without `manual`. New password: `PATCH
+  /mailboxes/:id { password }` from "Vnesi novo geslo" under a mailbox in `syncState: error`.
+- `_lib/add-mailbox.ts`: `mailboxOutcome` (every code/detail of the contract → server step, resend, or a message on a
+  field), `addMailboxInput`, `manualDefaults`, `tlsForPort`. Field messages are the field's description and sit under
+  it (focus moves there); the rest on the dialog's line. 429 shows the wait from `Retry-After`. The password is read
+  from the form at submit, never held in React state.
+- After success: toast; `mailboxes`, `identities`, `views`, `folders`, `threads` refetched; `useMailboxes` polls every
+  5 s while a mailbox is `syncing` (no push before TASK-017); `MailShell` refetches lists and counts when one finishes.
+- Fixtures `MailboxStore` (add/new-password rules for the fake api and the e2e mock), mock `POST`/`PATCH /mailboxes`
+  with recorded writes and a forced-error option.
+- Stack E2E (last test): alice adds bob's mailbox through the dialog; All inboxes shows a message only bob has, with
+  bob's mailbox cue, next to alice's threads; the reply from it is sent from bob (Mailpit raw `From`, To = the sender,
+  bob's Sent has it, alice's not). `playwright.stack.config.ts` also copies `public/` (favicon PR).
+
+## Deviations
+- No display-name editing and no removal (`DELETE` is TASK-023), as agreed.
+
+## Test results (real outputs, this session, 2026-11-28)
+- `pnpm lint` exit 0; `pnpm typecheck` exit 0; `pnpm api:check` "current"; `pnpm build` exit 0.
+- `pnpm test`: Tests 442 passed (incl. 23 in `add-mailbox.test.ts`).
+- `pnpm test:e2e`: 185 passed, 0 failed (`add-mailbox.spec.ts` 18: 9 per layout).
+- `STACK_E2E_RESET=1 pnpm test:e2e:stack`: 7 passed (1.4 m), incl. "bob's mailbox added as a second mailbox …" (17.1 s).
+
+## Deliberate breaks
+1. `mailboxOutcome` maps `unknown_server` to a generic error → `add-mailbox.spec.ts` desktop: 3 failed (server step,
+   host errors, wrong password on the server step), 6 passed. Restored → 18 passed.
+2. Composer ignores `init.mailboxId` → stack test "bob's mailbox …" failed: `Expected substring: "bob@dt-mail.test"`,
+   `Received string: "alice@dt-mail.test"` (the From of the reply). Restored → passes in the full stack run above.
+
+## NOT RUN
+- `pnpm test:int`: no api, worker or db change in this part (CI runs it).
