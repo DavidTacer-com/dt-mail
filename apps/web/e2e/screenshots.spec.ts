@@ -110,4 +110,28 @@ for (const scheme of ["light", "dark"] as const) {
       await page.screenshot({ path: `../../docs/tasks/TASK-016b/${info.project.name}-${scheme}-${kind}-${process.env.SHOT_TAG ?? "after"}.png` });
     });
   }
+
+  test(`mailboxes ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page, { mailboxes: (b) => b.map((m, i) => (i === 2 ? { ...m, syncState: "error" } : m)) });
+    await page.goto("/mail/inbox");
+    const list = page.getByRole("list", { name: "Prejeto" });
+    await list.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const dir = "../../docs/tasks/TASK-033";
+    if (info.project.name === "desktop") {
+      await list.getByRole("link").nth(1).click();
+      await page.getByRole("region", { name: "Pogovor" }).getByRole("heading", { level: 2 }).waitFor();
+      await page.mouse.move(700, 880);
+      await page.screenshot({ path: `${dir}/desktop-${scheme}-all-inboxes.png` });
+      await page.locator("aside").getByRole("link", { name: /^eva@zgled-studio\.si/ }).click();
+      await page.getByRole("region", { name: "Prejeto" }).locator("header").getByText("eva@zgled-studio.si").waitFor();
+      await page.screenshot({ path: `${dir}/desktop-${scheme}-one-mailbox.png` });
+    } else {
+      await page.screenshot({ path: `${dir}/mobile-${scheme}-all-inboxes.png` });
+      await page.getByRole("button", { name: "Meni" }).click();
+      await page.getByRole("dialog").waitFor();
+      await page.screenshot({ path: `${dir}/mobile-${scheme}-drawer.png` });
+    }
+  });
 }

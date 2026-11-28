@@ -1,5 +1,5 @@
 import { applyAction, inView, MOVES, type Location, type Page, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, Draft, DraftInput, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, Draft, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -219,6 +219,24 @@ export function fixtureBody(meta: MessageMeta, images: "blocked" | "shown", orig
     remoteImages: 1,
     truncated: false,
   };
+}
+
+/**
+ * One mailbox's role folders with counts that follow the store (threads stand in for messages), as
+ * `GET /folders?mailboxId` answers them; ids are stable per mailbox and role.
+ */
+export function fixtureFolders(mailboxId: string, store: ThreadStore): Folder[] {
+  const roles = ["inbox", "drafts", "sent", "archive", "junk", "trash"] as const;
+  return roles.map((role, i) => ({
+    id: `f${String(i)}${mailboxId.slice(2)}`,
+    mailboxId,
+    name: role === "inbox" ? "INBOX" : role[0]!.toUpperCase() + role.slice(1),
+    path: role === "inbox" ? "INBOX" : role[0]!.toUpperCase() + role.slice(1),
+    parentPath: null,
+    specialUse: role,
+    unreadCount: role === "drafts" ? 0 : store.list({ view: role, mailboxId, unread: true, limit: 1000 }).items.length,
+    totalCount: store.list({ view: role, mailboxId, limit: 1000 }).items.length,
+  }));
 }
 
 /** The draft behind the fixture thread with `draftCount: 1` (a reply in progress). */

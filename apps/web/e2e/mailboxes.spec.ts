@@ -1,0 +1,152 @@
+import { expect, test as base, type Page } from "@playwright/test";
+import { mockApi, type MockOptions, type MockState } from "./mock-api";
+
+/** TASK-033: mailbox switcher, All inboxes cues, the sender of replies and new messages. */
+const test = base.extend<{ errors: string[]; api: MockState; mockOptions: MockOptions }>({
+  mockOptions: [{}, { option: true }],
+  api: [async ({ page, mockOptions }, use) => use(await mockApi(page, mockOptions)), { auto: true }],
+  errors: [
+    async ({ page }, use) => {
+      const errors: string[] = [];
+      page.on("console", (m) => m.type() === "error" && !/Blocked script execution in 'about:srcdoc'/.test(m.text()) && errors.push(m.text()));
+      page.on("pageerror", (e) => errors.push(String(e)));
+      await use(errors);
+      expect(errors).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
+
+const INFO = "00000000-0000-4000-8000-000000000101";
+const EVA = "00000000-0000-4000-8000-000000000102";
+const PRODAJA = "00000000-0000-4000-8000-000000000103";
+
+/** The sidebar: on a phone it is in the drawer, opened first. */
+async function sidebar(page: Page, isMobile: boolean) {
+  if (isMobile) {
+    await page.getByRole("button", { name: "Meni" }).click();
+    return page.getByRole("dialog", { name: "Meni" });
+  }
+  return page.locator("aside");
+}
+const switcher = (scope: import("@playwright/test").Locator) => scope.getByRole("navigation", { name: "Nabiralniki" });
+const rows = (page: Page, view = "Prejeto") => page.getByRole("list", { name: view, exact: true }).getByRole("listitem");
+const composer = (page: Page) => page.locator('[role="dialog"], [role="region"]:not([aria-label="Pogovor"])').filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) }).last();
+const from = (page: Page) => composer(page).getByRole("combobox", { name: "Od" });
+
+test("the switcher lists All inboxes and every mailbox with its inbox unread count", async ({ page, isMobile }) => {
+  await page.goto("/mail/inbox");
+  const nav = switcher(await sidebar(page, isMobile));
+  const links = nav.getByRole("link");
+  await expect(links).toHaveCount(4);
+  await expect(links.nth(0)).toHaveAccessibleName("Vsi nabiralniki 4 neprebrana");
+  await expect(links.nth(0)).toHaveAttribute("aria-current", "true");
+  // Fixture threads 0–3 are unread and spread over the mailboxes in turn: info 0 and 3, eva 1, prodaja 2.
+  await expect(links.nth(1)).toHaveAccessibleName("info@zgled-studio.si 2 neprebrani");
+  await expect(links.nth(2)).toHaveAccessibleName("eva@zgled-studio.si 1 neprebrano");
+  await expect(links.nth(3)).toHaveAccessibleName("prodaja@primer.si 1 neprebrano");
+});
+
+test("choosing a mailbox scopes every view until All inboxes is chosen again", async ({ page, api, isMobile }) => {
+  await page.goto("/mail/inbox");
+  await switcher(await sidebar(page, isMobile)).getByRole("link", { name: /^eva@zgled-studio\.si/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/mail/inbox\\?mailbox=${EVA}$`));
+  await expect.poll(() => api.listQueries.at(-1)?.get("mailboxId")).toBe(EVA);
+  const header = page.getByRole("region", { name: "Prejeto" }).locator("header");
+  await expect(header).toContainText("eva@zgled-studio.si");
+  await expect(header).toContainText("1 neprebrano");
+  // Only that mailbox's threads, so no mailbox cue on the rows.
+  await expect(rows(page).first()).toContainText("Računovodstvo Zgled");
+  await expect(rows(page).first().getByText("Nabiralnik", { exact: false })).toHaveCount(0);
+
+  // The folder links keep the scope: Sent of eva's mailbox.
+  const side = await sidebar(page, isMobile);
+  await expect(switcher(side).getByRole("link", { name: /^eva@zgled-studio\.si/ })).toHaveAttribute("aria-current", "true");
+  await side.getByRole("navigation", { name: "Mape" }).getByRole("link", { name: /^Poslano/ }).click();
+  await expect(page).toHaveURL(new RegExp(`/mail/sent\\?mailbox=${EVA}$`));
+  await expect.poll(() => [api.listQueries.at(-1)?.get("view"), api.listQueries.at(-1)?.get("mailboxId")]).toEqual(["sent", EVA]);
+
+  await switcher(await sidebar(page, isMobile)).getByRole("link", { name: /^Vsi nabiralniki/ }).click();
+  await expect(page).toHaveURL(/\/mail\/sent$/);
+  await expect.poll(() => api.listQueries.at(-1)?.has("mailboxId")).toBe(false);
+});
+
+test("the switcher works with the keyboard", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the drawer's keyboard handling is covered in shell.spec");
+  await page.goto("/mail/inbox");
+  await switcher(page.locator("aside")).getByRole("link", { name: /^prodaja@primer\.si/ }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`mailbox=${PRODAJA}$`));
+  await expect(page.getByRole("region", { name: "Prejeto" }).locator("header")).toContainText("prodaja@primer.si");
+});
+
+test("in All inboxes each row says which mailbox it is in", async ({ page }) => {
+  await page.goto("/mail/inbox");
+  await expect(rows(page).nth(0).getByText("Nabiralnik info@zgled-studio.si")).toBeAttached();
+  await expect(rows(page).nth(0)).toContainText("info");
+  await expect(rows(page).nth(1).getByText("Nabiralnik eva@zgled-studio.si")).toBeAttached();
+  await expect(rows(page).nth(2).getByText("Nabiralnik prodaja@primer.si")).toBeAttached();
+  // Each mailbox has its own colour, the same in the row and in the switcher.
+  const colour = (i: number) => rows(page).nth(i).locator("[style]").first().evaluate((el) => getComputedStyle(el).backgroundColor);
+  const [a, b, c] = [await colour(0), await colour(1), await colour(2)];
+  expect(new Set([a, b, c]).size).toBe(3);
+});
+
+test("an unknown mailbox in the address goes back to All inboxes", async ({ page, api }) => {
+  await page.goto("/mail/archive?mailbox=00000000-0000-4000-8000-000000000999");
+  await expect(page).toHaveURL(/\/mail\/archive$/);
+  await expect(rows(page, "Arhiv").first()).toBeVisible();
+  expect(api.listQueries.every((q) => q.get("mailboxId") !== "00000000-0000-4000-8000-000000000999")).toBe(true);
+});
+
+test("a reply in All inboxes is sent from the thread's mailbox; the sender can be changed", async ({ page, api }) => {
+  await page.goto("/mail/inbox");
+  await rows(page).nth(1).getByRole("link").click(); // eva's thread
+  const reader = page.getByRole("region", { name: "Pogovor" });
+  await expect(reader).toContainText("V nabiralniku eva@zgled-studio.si");
+  await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
+  await expect(from(page)).toHaveValue(EVA);
+  await page.keyboard.type("Hvala.");
+  await expect.poll(() => api.draftWrites.at(-1)?.body?.mailboxId).toBe(EVA);
+  await from(page).selectOption(PRODAJA);
+  await expect.poll(() => api.draftWrites.at(-1)?.body?.mailboxId).toBe(PRODAJA);
+});
+
+test("a new message starts from the default identity in All inboxes and from the chosen mailbox otherwise", async ({ page, api, isMobile }) => {
+  const compose = page.getByRole("button", { name: /^(Novo sporočilo|Novo)$/ }).filter({ visible: true }).first();
+  await page.goto("/mail/inbox");
+  await page.getByRole("heading", { level: 1 }).waitFor();
+  await compose.click();
+  await expect(from(page)).toHaveValue(INFO);
+  await page.keyboard.press("Escape");
+  await expect(composer(page)).toHaveCount(0);
+
+  await switcher(await sidebar(page, isMobile)).getByRole("link", { name: /^prodaja@primer\.si/ }).click();
+  await expect(page).toHaveURL(new RegExp(`mailbox=${PRODAJA}$`));
+  await compose.click();
+  await expect(from(page)).toHaveValue(PRODAJA);
+  await composer(page).getByRole("textbox", { name: "Zadeva" }).fill("Ponudba");
+  await expect.poll(() => api.draftWrites.at(-1)?.body?.mailboxId).toBe(PRODAJA);
+});
+
+test.describe("a mailbox whose password the server refused", () => {
+  test.use({ mockOptions: { mailboxes: (b) => b.map((m) => (m.id === PRODAJA ? { ...m, syncState: "error" } : m.id === EVA ? { ...m, syncState: "syncing" } : m)) } });
+  test("shows that it needs a new password, and one still syncing says so", async ({ page, isMobile }) => {
+    await page.goto("/mail/inbox");
+    const nav = switcher(await sidebar(page, isMobile));
+    await expect(nav.getByRole("link", { name: /^prodaja@primer\.si/ })).toContainText("Potrebno je novo geslo");
+    await expect(nav.getByRole("link", { name: /^eva@zgled-studio\.si/ })).toContainText("Sinhronizacija …");
+  });
+});
+
+test.describe("one mailbox", () => {
+  test.use({ mockOptions: { mailboxes: (b) => b.slice(0, 1) } });
+  test("has no All inboxes entry and no mailbox cues", async ({ page, isMobile }) => {
+    await page.goto("/mail/inbox");
+    await expect(rows(page).first()).toBeVisible();
+    await expect(page.getByText(/^Nabiralnik /)).toHaveCount(0);
+    const nav = switcher(await sidebar(page, isMobile));
+    await expect(nav.getByRole("link")).toHaveCount(1);
+    await expect(nav.getByRole("link", { name: /^Vsi nabiralniki/ })).toHaveCount(0);
+  });
+});

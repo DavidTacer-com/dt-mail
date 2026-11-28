@@ -1,6 +1,6 @@
 # Web app — `apps/web` (TASK-014)
 
-Status: **Built** (shell and sign-in, TASK-014/014b; thread list TASK-015; thread view TASK-016; compose TASK-018; send + undo TASK-018b). Design: `../design/DESIGN.md`.
+Status: **Built** (shell and sign-in, TASK-014/014b; thread list TASK-015; thread view TASK-016; compose TASK-018; send + undo TASK-018b; multiple mailboxes TASK-033). Design: `../design/DESIGN.md`.
 
 ## Layout
 | Path | What |
@@ -66,6 +66,22 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - `fixtures.ts` `ThreadStore`: 120 synthetic threads with the agreed filtering, keyset paging, actions and undo tokens
   (`perform`, `restore`); backs the fake
   API and the e2e mock (whose view counts follow the store).
+
+## Multiple mailboxes (TASK-033)
+- `_lib/use-mailboxes.ts`: `useMailboxes()` (`["mailboxes"]` plus each mailbox's marker colour and short label),
+  `useMailboxCounts(ids)` (`["folders", id]` = `GET /folders?mailboxId`, turned into view counts by `mailboxViewCounts`:
+  folders summed per role; starred has no folder, so no per-mailbox starred count). `["folders"]` is invalidated
+  wherever `["views"]` is (actions, sends, draft saves); counts in a mailbox scope are not updated optimistically.
+- `_lib/mailboxes.ts`: `markerIndexes` (FNV-1a of the id over `tokens.marker`, the next free colour on a clash),
+  `shortLabels` (local part when unique), `mailboxViewCounts`. `MailboxMarker` / `AllMarker` draw the squares
+  (`--dt-marker-<n>`, set per theme by `cssVariables`).
+- Sidebar "Nabiralniki" (`nav`): "Vsi nabiralniki" (more than one mailbox) and each mailbox with inbox unread count and
+  sync state ("Sinhronizacija …", "Potrebno je novo geslo"); current scope `aria-current="true"`. `scopeHref(view,
+  mailboxId)` builds every sidebar link, so the folders keep `?mailbox=`.
+- `MailShell`: a `?mailbox=` the user does not have is replaced by All inboxes; the list waits for `/mailboxes` first.
+  The new-message buttons pass the scoped mailbox as `init.mailboxId` (the composer falls back to the default identity).
+- All inboxes rows (more than one mailbox) show the mailbox square + short label before the snippet, accessible text
+  "Nabiralnik <address>"; the thread view shows "V nabiralniku <address>"; the composer's From shows the colour.
 
 ## Thread view (TASK-016)
 - `?thread=<id>` opens a conversation: ≥ 1280 px in the reading pane next to the list, below that instead of the list
@@ -167,7 +183,7 @@ the defaults.
   in the browser by `e2e/mock-api.ts` (same fixtures as the fake), so no backend is needed. Every test fails on a
   console or page error. Threads (`threads.spec.ts`): order and unread marks, infinite scroll without duplicates,
   bulk archive + undo with server state, optimistic counts, Junk undo target, `z` undo, read state, rollback on 500,
-  failed next page, select all, mailbox filter, quick action with focus, empty view. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
+  failed next page, select all, mailbox filter, quick action with focus, empty view. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
   (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required

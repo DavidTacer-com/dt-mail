@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { views, type Mailbox, type View } from "../_lib/api";
+import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
+import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { useApi } from "../_lib/api-context";
 import { relativeTime, useT } from "../_lib/i18n";
 import { Lockup } from "./BrandMark";
@@ -65,13 +67,79 @@ function Account() {
   );
 }
 
+function Unread({ n }: { n: number }) {
+  const { tn } = useT();
+  if (n <= 0) return null;
+  return (
+    <span className="font-bold tabular-nums">
+      <span aria-hidden>{n}</span>
+      <span className="sr-only">{tn("list.unread", n)}</span>
+    </span>
+  );
+}
+
+/** `/mail/<view>`, scoped to one mailbox with `?mailbox=` (unified without it). */
+export const scopeHref = (view: View, mailboxId?: string) => `/mail/${view}${mailboxId ? `?${new URLSearchParams({ mailbox: mailboxId })}` : ""}`;
+
+/**
+ * The mailbox switcher (TASK-033): "All inboxes" (unified, the default) and each mailbox with its inbox unread count
+ * and sync state. Choosing one keeps the current view and scopes every view to that mailbox.
+ */
+function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxId: string | undefined; onNavigate: (() => void) | undefined }) {
+  const { t } = useT();
+  const { list } = useMailboxes();
+  const api = useApi();
+  const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
+  const perMailbox = useMailboxCounts(list.map((m) => m.id));
+  const unified = counts.data?.find((c) => c.view === "inbox")?.unreadCount ?? 0;
+  const nav = onNavigate ? { onClick: onNavigate } : {};
+  const item = "flex items-center gap-3 rounded-control px-3 py-2 hover:bg-hover aria-[current=true]:bg-selected aria-[current=true]:font-bold";
+  return (
+    <nav aria-labelledby="mailboxes-h">
+      <h2 id="mailboxes-h" className="mb-1.5 px-3 text-sm font-semibold text-muted">
+        {t("shell.mailboxes")}
+      </h2>
+      <ul className="flex flex-col gap-0.5">
+        {list.length > 1 && (
+          <li>
+            <Link href={scopeHref(current)} {...nav} aria-current={!mailboxId ? "true" : undefined} className={item}>
+              <AllMarker markers={list.map((m) => m.marker)} />
+              <span className="min-w-0 flex-1 truncate">{t("shell.allMailboxes")}</span>
+              <Unread n={unified} />
+            </Link>
+          </li>
+        )}
+        {list.map((m) => {
+          const unread = perMailbox.get(m.id)?.find((c) => c.view === "inbox")?.unreadCount ?? 0;
+          return (
+            <li key={m.id}>
+              <Link href={scopeHref(current, m.id)} {...nav} aria-current={m.id === mailboxId ? "true" : undefined} title={m.displayName ?? undefined} className={item}>
+                <MailboxMarker marker={m.marker} />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-sm">{m.address}</span>
+                  {m.syncState === "syncing" && <span className="text-[13px] font-normal text-muted">{t("shell.mailboxSyncing")}</span>}
+                  {m.syncState === "error" && <span className="text-[13px] font-semibold text-danger">{t("shell.mailboxNeedsPassword")}</span>}
+                </span>
+                <Unread n={unread} />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
 export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mailboxId?: string | undefined; onNavigate?: () => void }) {
   const { t } = useT();
   const api = useApi();
   const openCompose = useOpenCompose();
-  const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
-  const mailboxes = useQuery({ queryKey: ["mailboxes"], queryFn: () => api.mailboxes() });
-  const countOf = (v: View) => counts.data?.find((c) => c.view === v);
+  const unified = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
+  const scoped = useMailboxCounts(mailboxId ? [mailboxId] : []);
+  const { query: mailboxes } = useMailboxes();
+  // One mailbox has no starred count (starred is not a folder): no number rather than the unified one.
+  const counts = mailboxId ? scoped.get(mailboxId) : unified.data;
+  const countOf = (v: View) => counts?.find((c) => c.view === v);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto bg-paper px-3.5 py-5 text-ink">
@@ -81,7 +149,8 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
       <button
         type="button"
         onClick={() => {
-          openCompose({});
+          // From one mailbox, a new message starts from it; from All inboxes from the default identity.
+          openCompose(mailboxId ? { init: { mailboxId } } : {});
           onNavigate?.();
         }}
         className="flex items-center gap-2.5 rounded-control bg-ink px-4 py-3 font-semibold text-inverse hover:opacity-90"
@@ -98,9 +167,9 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
             return (
               <li key={v}>
                 <Link
-                  href={`/mail/${v}`}
+                  href={scopeHref(v, mailboxId)}
                   {...(onNavigate ? { onClick: onNavigate } : {})}
-                  aria-current={v === current && !mailboxId ? "page" : undefined}
+                  aria-current={v === current ? "page" : undefined}
                   className="flex items-center gap-3 rounded-control px-3 py-2.5 hover:bg-hover aria-[current=page]:bg-selected aria-[current=page]:font-bold"
                 >
                   <Icon name={v} />
@@ -115,27 +184,7 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
         </ul>
       </nav>
 
-      <section aria-labelledby="mailboxes-h">
-        <h2 id="mailboxes-h" className="mb-2 px-3 text-sm font-semibold text-muted">
-          {t("shell.mailboxes")}
-        </h2>
-        <ul className="flex flex-col">
-          {mailboxes.data?.map((m) => (
-            <li key={m.id}>
-              <Link
-                href={`/mail/${current}?mailbox=${m.id}`}
-                {...(onNavigate ? { onClick: onNavigate } : {})}
-                aria-current={m.id === mailboxId ? "page" : undefined}
-                title={m.displayName ?? undefined}
-                className="flex items-center gap-3 rounded-control px-3 py-1.5 text-sm hover:bg-hover aria-[current=page]:bg-selected aria-[current=page]:font-bold"
-              >
-                <span aria-hidden className="size-2.5 shrink-0 bg-ink dark:bg-muted" />
-                <span className="truncate">{m.address}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <Mailboxes current={current} mailboxId={mailboxId} onNavigate={onNavigate} />
 
       <div className="mt-auto flex flex-col gap-3 px-3 pt-4 text-sm text-muted">
         {mailboxes.data && <SyncStatus mailboxes={mailboxes.data} />}

@@ -56,6 +56,14 @@ export const tokens = {
       danger: "#F08A7E",
     },
   } satisfies Record<Theme, Record<ColorToken, string>>,
+  /**
+   * Mailbox markers (TASK-033): one colour per mailbox in unified lists, never the only signal (a label goes with
+   * it). Earthy hues, ≥ 3:1 against paper, surface, hover and selected (WCAG 1.4.11); no lime, no danger red.
+   */
+  marker: {
+    light: ["#B0502C", "#1F6F6B", "#3D52A0", "#7E3F80", "#5C6B1A", "#8A6210", "#2F6C9A", "#8C4A5C"],
+    dark: ["#E39270", "#6CC3BB", "#9DABEE", "#D298D2", "#B5C26C", "#DCB25E", "#7FB7E0", "#E49AAF"],
+  } satisfies Record<Theme, readonly string[]>,
   font: {
     ui: '"Source Sans 3", system-ui, sans-serif',
     read: '"Literata", Georgia, serif',
@@ -87,6 +95,7 @@ export function cssVariables(theme: Theme, overrides: unknown = {}): Record<stri
   const colors = { ...tokens.color[theme], ...sanitizeOverrides(overrides) };
   const vars: Record<string, string> = {};
   for (const name of colorTokens) vars[`--dt-color-${kebab(name)}`] = colors[name];
+  tokens.marker[theme].forEach((c, i) => (vars[`--dt-marker-${i}`] = c));
   vars["--dt-font-ui"] = tokens.font.ui;
   vars["--dt-font-read"] = tokens.font.read;
   for (const [k, v] of Object.entries(tokens.size)) vars[`--dt-size-${k}`] = v;

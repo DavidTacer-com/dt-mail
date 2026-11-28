@@ -27,8 +27,8 @@ test.describe("desktop shell", () => {
     const nav = page.getByRole("navigation", { name: "Mape" });
     await expect(nav.getByRole("link", { name: /Prejeto/ })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: /Prejeto/ })).toContainText("4");
-    await expect(page.getByText("4 neprebrana")).toBeVisible();
-    await expect(page.getByRole("region", { name: "Nabiralniki" }).getByText("info@zgled-studio.si")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Prejeto" }).getByText("4 neprebrana")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Nabiralniki" }).getByText("info@zgled-studio.si")).toBeVisible();
     await expect(page.getByText("Izberite pogovor")).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "sl");
   });
@@ -228,7 +228,7 @@ test.describe("sign-in", () => {
 
   test("the next user never sees the previous user's data", async ({ page, errors }) => {
     await page.goto("/mail/inbox");
-    const box = page.getByRole("region", { name: "Nabiralniki" }).locator("..");
+    const box = page.getByRole("navigation", { name: "Nabiralniki" }).locator("..");
     await expect(page.getByText("info@zgled-studio.si").last()).toBeVisible();
     await page.getByRole("button", { name: "Odjava" }).click();
     await expect(page).toHaveURL(/\/sign-in$/);

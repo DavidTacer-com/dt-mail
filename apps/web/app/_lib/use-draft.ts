@@ -86,6 +86,7 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
         if (!sent.id) {
           onCreatedRef.current(d.id);
           void queryClient.invalidateQueries({ queryKey: ["views"] });
+          void queryClient.invalidateQueries({ queryKey: ["folders"] });
         }
         queryClient.setQueryData(["draft", d.id], d);
       })
@@ -174,6 +175,7 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
     if (id.current) {
       queryClient.removeQueries({ queryKey: ["draft", id.current] });
       void queryClient.invalidateQueries({ queryKey: ["views"] });
+      void queryClient.invalidateQueries({ queryKey: ["folders"] });
       void queryClient.invalidateQueries({ queryKey: ["threads"] });
     }
   }, [api, flush, queryClient]);

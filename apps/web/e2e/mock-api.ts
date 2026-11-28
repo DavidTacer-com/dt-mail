@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { DraftStore, fixtureBody, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
-import type { DraftInput } from "../app/_lib/api/types";
+import { DraftStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
+import type { DraftInput, Mailbox } from "../app/_lib/api/types";
 import { MOVES, type ThreadAction } from "../app/_lib/api/threads";
 
 export interface MockOptions {
@@ -35,6 +35,8 @@ export interface MockOptions {
   loseNextDraftResponse?: boolean;
   /** POST /drafts/:id/send answers 429 with this Retry-After (seconds) while `state.sendLimited` is set. */
   sendRateLimited?: number;
+  /** Change the fixture mailboxes (e.g. one in `syncState: "error"`, or only one mailbox). */
+  mailboxes?: (boxes: Mailbox[]) => Mailbox[];
   /** DELETE /outbox/:id answers 409 with this issue (e.g. "expired": the server's window ended first). */
   cancelConflict?: string;
 }
@@ -123,7 +125,13 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const user = { ...fixtureMe.user, email: state.email };
       return route.fulfill({ json: { ...fixtureMe, user, tenant: { ...fixtureMe.tenant, theme } } });
     }
-    if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: fixtureMailboxes(Date.now()) } });
+    const mailboxes = (options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()));
+    if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: mailboxes } });
+    if (path === "/api/v1/folders") {
+      const id = new URL(req.url()).searchParams.get("mailboxId");
+      if (id && !mailboxes.some((m) => m.id === id)) return error(route, 404, "not_found");
+      return route.fulfill({ json: { items: (id ? [id] : mailboxes.map((m) => m.id)).flatMap((m) => fixtureFolders(m, state.threads)) } });
+    }
     if (path === "/api/v1/views") {
       // Unread counts follow the store, as the real server's do; totals stay as in the fixtures.
       const items = fixtureViews.map((v) => ({ ...v, unreadCount: v.view === "drafts" ? 0 : state.threads.list({ view: v.view, unread: true, limit: 1000 }).items.length }));
@@ -186,7 +194,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         return error(route, 404, "not_found");
       }
     }
-    if (path === "/api/v1/identities") return route.fulfill({ json: { items: fixtureIdentities(Date.now()) } });
+    if (path === "/api/v1/identities") {
+      const own = new Set(mailboxes.map((m) => m.id));
+      return route.fulfill({ json: { items: fixtureIdentities(Date.now()).filter((i) => own.has(i.mailboxId)) } });
+    }
     const draftMatch = path.match(/^\/api\/v1\/drafts(?:\/([0-9a-f-]{36}))?$/);
     if (draftMatch) {
       const id = draftMatch[1] ?? null;

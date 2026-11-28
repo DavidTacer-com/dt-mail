@@ -1,4 +1,4 @@
-import { DraftStore, fixtureBody, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "./fixtures";
+import { DraftStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import type { MailApi } from "./types";
 
@@ -40,6 +40,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     me: () => respond(() => me),
     mailboxes: () => respond(() => fixtureMailboxes(now())),
     viewCounts: () => respond(() => fixtureViews),
+    folders: (mailboxId) => respond(() => fixtureFolders(mailboxId, store)),
     signIn: () => respond(() => ({ userId: me.userId, mailboxId: me.mailboxes[0]!.id, created: false, csrfToken: me.csrfToken ?? "" })),
     signOut: () => respond(() => undefined),
     threads: (query) => respond(() => store.list(query)),

@@ -7,6 +7,8 @@ import { useT } from "../_lib/i18n";
 import { quickMove, useThreadAction } from "../_lib/thread-actions";
 import { Icon, type IconName } from "./Icon";
 import { MessageCard } from "./MessageCard";
+import { MailboxMarker } from "./MailboxMarker";
+import { useMailboxes } from "../_lib/use-mailboxes";
 import { InlineComposers } from "./Composer";
 import { useCompose } from "../_lib/compose-store";
 
@@ -35,6 +37,7 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
   const { t, tn } = useT();
   const api = useApi();
   const act = useThreadAction(view);
+  const { list: mailboxes, byId } = useMailboxes();
   const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1 });
   const heading = useRef<HTMLHeadingElement>(null);
   // While a reply to this conversation is open under it, the reply buttons give way to it.
@@ -73,6 +76,8 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
     );
 
   const d = thread.data;
+  // With several mailboxes, say which one the conversation (and so the reply's sender) belongs to.
+  const mailbox = mailboxes.length > 1 ? byId.get(d.mailboxId) : undefined;
   const replyTo = [...d.messages].reverse().find((m) => !m.draft)?.id;
   const flagged = d.messages.some((m) => m.flagged);
   const move = quickMove(view);
@@ -99,7 +104,15 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
         <h2 ref={heading} tabIndex={-1} className="max-w-[560px] font-read text-[26px] leading-tight font-semibold outline-none md:text-[28px]">
           {d.subject?.trim() || t("list.noSubject")}
         </h2>
-        <p className="mt-1.5 mb-2 text-sm text-muted">{tn("read.messages", d.messages.length)}</p>
+        <p className="mt-1.5 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+          <span>{tn("read.messages", d.messages.length)}</span>
+          {mailbox && (
+            <span className="flex min-w-0 items-center gap-1.5">
+              <MailboxMarker marker={mailbox.marker} className="size-2" />
+              <span className="truncate">{t("read.inMailbox", { address: mailbox.address })}</span>
+            </span>
+          )}
+        </p>
         {d.messages.map((m) => (
           <MessageCard
             key={m.id}

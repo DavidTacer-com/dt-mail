@@ -75,7 +75,10 @@ No uppercase micro labels, no monospace outside code.
 ## Components
 - Compose: ink button with pencil icon; mobile: floating "Novo".
 - Sidebar nav: icon + label + count (unread bold; drafts total in muted). Active: selected background, bold.
-- Mailboxes: small square marker + address (no initials chips).
+- Mailboxes (TASK-033): small square marker in the mailbox's own colour (`tokens.marker`, 8 earthy hues per theme,
+  ≥ 3:1 on every list surface, never lime or danger red) + address; "Vsi nabiralniki" uses a 2×2 block of the first
+  four colours. In All inboxes the row's snippet line starts with the square + a short label; colour is never the only
+  signal (label text, accessible "Nabiralnik <address>").
 - Preferences: segmented controls for theme (system/light/dark) and language (SL/EN) at the sidebar foot.
 - Message body (TASK-016b, ADR-034): no card around it, in the 560 px message column. Mail without its own colours reads
   like our text (app theme, Literata, 31 em); mail with its own colours keeps them on light paper, a wider layout scaled

@@ -35,11 +35,19 @@ describe("tokens", () => {
     for (const bg of [c.paper, c.surface]) expect(contrast(c.field, bg), `${c.field} on ${bg}`).toBeGreaterThanOrEqual(3);
   });
 
+  it.each(["light", "dark"] as const)("%s: mailbox markers meet 3:1 on every list surface", (theme) => {
+    const c = tokens.color[theme];
+    expect(tokens.marker[theme]).toHaveLength(tokens.marker.light.length);
+    for (const m of tokens.marker[theme])
+      for (const bg of [c.paper, c.surface, c.hover, c.selected]) expect(contrast(m, bg), `${m} on ${bg}`).toBeGreaterThanOrEqual(3);
+  });
+
   it("emits kebab-case CSS variables", () => {
     const vars = cssVariables("dark");
     expect(vars["--dt-color-chip-ink"]).toBe("#CFC9BC");
     expect(vars["--dt-font-read"]).toContain("Literata");
     expect(cssText("light")).toContain("--dt-color-paper: #F3EFE6;");
+    expect(vars["--dt-marker-0"]).toBe(tokens.marker.dark[0]);
   });
 
   it("applies valid tenant overrides and drops everything else", () => {

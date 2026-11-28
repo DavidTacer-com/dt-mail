@@ -215,5 +215,9 @@
   "send.undoHint.few": "Razveljavite lahko še {count} sekunde.",
   "send.undoHint.other": "Razveljavite lahko še {count} sekund.",
   "toast.undone": "Razveljavljeno.",
-  "toast.undoExpired": "Razveljavitev ni več mogoča."
+  "toast.undoExpired": "Razveljavitev ni več mogoča.",
+  "shell.mailboxSyncing": "Sinhronizacija …",
+  "shell.mailboxNeedsPassword": "Potrebno je novo geslo",
+  "list.inMailbox": "Nabiralnik {address}",
+  "read.inMailbox": "V nabiralniku {address}"
 }

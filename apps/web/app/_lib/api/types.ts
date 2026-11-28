@@ -13,6 +13,7 @@ type Schemas = components["schemas"];
 export type Me = Schemas["MeDto"];
 export type Mailbox = Schemas["MailboxDto"];
 export type ViewCount = Schemas["ViewDto"];
+export type Folder = Schemas["FolderDto"];
 export type SignInResult = Schemas["SignInResponseDto"];
 export type ThreadDetail = Schemas["ThreadDetailDto"];
 export type MessageMeta = Schemas["MessageMetaDto"];
@@ -53,7 +54,10 @@ export function isUnauthenticated(error: unknown): boolean {
 export interface MailApi {
   me(): Promise<Me>;
   mailboxes(): Promise<Mailbox[]>;
+  /** Unified counts over all mailboxes. */
   viewCounts(): Promise<ViewCount[]>;
+  /** One mailbox's folders with unread and total counts (per-mailbox view counts, TASK-033). */
+  folders(mailboxId: string): Promise<Folder[]>;
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;
