@@ -159,11 +159,13 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-**Beta release.** Everything in the beta scope (ADR-023) is merged on `dev`. Release checks done by the coordinator on
-2026-11-27 (f305b11): `STACK_E2E_RESET=1 pnpm test:e2e:stack` 6/6 green; local prod-compose upgrade from the current
-prod release 8ddb7c5 applied migrations 0002–0019, api/web/worker healthy, `dt-vault status` OK, rollback to 8ddb7c5
-and forward again both clean. The smoke check needed a fix for the new `/` redirect (#66). Release PR `dev → main`:
-see below; after the deploy the Owner runs `dt-vault status` and signs in with his mailbox (first real sync).
+**Beta live on prod since 2026-11-28** (release PR #68, merge eb78d05, *Deploy prod* run 46120022737: migrations
+0002–0019 applied, smoke OK). Owner checks: `dt-vault status` → 1 key, then 1 credential after his first sign-in;
+sign-in, sync, reading, flags, moves, drafts and sending work on his real mailbox (worker log: all mail jobs `done`
+on the first attempt). Owner feedback, in progress: message body looks like an embedded iframe widget (stream C3,
+TASK-016b, `session_01VKnrU6EDH57ZFbcqpASVr4`); a draft appeared in Drafts only ~6 min later because the mailbox had
+no Drafts folder and folder discovery runs every few minutes (stream B3, TASK-012c + the 70k-purge test flake,
+`session_01VKnrU55kkYNDjEfALD1Te1`). Next release: those two fixes.
 Then: rollback and restore drills (TASK-003 open items); 70k-purge integration test flake (statement timeout in
 `refreshThreads` under load, seen twice) needs a small fix task; after the beta: TASK-017 realtime push, TASK-020
 search, TASK-022 PWA, AI (TASK-026+).
