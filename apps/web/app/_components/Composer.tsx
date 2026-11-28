@@ -10,6 +10,8 @@ import { useToast } from "../_lib/toast";
 import { useDraftSave, type SaveStatus } from "../_lib/use-draft";
 import { sendErrorOf, useSendDraft, waitUnit, type SendError } from "../_lib/send";
 import { Icon } from "./Icon";
+import { MailboxMarker } from "./MailboxMarker";
+import { useMailboxes } from "../_lib/use-mailboxes";
 import { RecipientField } from "./RecipientField";
 import { RichEditor } from "./RichEditor";
 import { fileSize } from "../_lib/format";
@@ -271,6 +273,8 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
     if (layout === "inline") root.current?.scrollIntoView({ block: "start" }); // fields and text in view, the send row sticks below
   }, [layout]);
   const identity = identities.find((i) => i.mailboxId === fields.mailboxId);
+  // The sender's mailbox colour, as on its threads in All inboxes.
+  const fromMarker = useMailboxes().byId.get(fields.mailboxId)?.marker;
   const ccToggle = !showCc && (
     <button type="button" onClick={() => setShowCc(true)} className="ml-auto shrink-0 px-1 text-sm font-semibold text-muted underline underline-offset-4 hover:text-ink">
       {t("compose.showCc")}
@@ -341,6 +345,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
             {identities.length > 1 ? (
               <label className="flex min-h-11 items-center gap-1.5 border-b border-line px-4">
                 <span className="mr-1 w-[3.75rem] shrink-0 text-muted">{t("compose.from")}</span>
+                {fromMarker !== undefined && <MailboxMarker marker={fromMarker} className="size-2.5" />}
                 <select value={fields.mailboxId} onChange={(e) => update({ mailboxId: e.target.value })} className="min-w-0 flex-1 appearance-none bg-transparent py-2 pr-6">
                   {identities.map((i) => (
                     <option key={i.mailboxId} value={i.mailboxId}>

@@ -56,6 +56,9 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     async viewCounts() {
       return (await unwrap(client.GET("/api/v1/views"))).items;
     },
+    async folders(mailboxId) {
+      return (await unwrap(client.GET("/api/v1/folders", { params: { query: { mailboxId } } }))).items;
+    },
     async signIn(email, password) {
       const result = await unwrap(client.POST("/api/v1/auth/sign-in", { body: { email, password } }));
       csrfToken = result.csrfToken;

@@ -82,14 +82,14 @@ test("undo of a star with a token that was already used says it can no longer be
 test("counts drop with the action, before the server answers", async ({ page, isMobile }) => {
   test.skip(isMobile, "sidebar is in the drawer on phones");
   await page.goto("/mail/inbox");
-  await expect(page.getByText("4 neprebrana")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Prejeto" }).getByText("4 neprebrana")).toBeVisible();
   await page.route("**/api/v1/threads/actions", async (route) => {
     await new Promise((r) => setTimeout(r, 1500)); // slow server: the count must already be down
     await route.fallback();
   });
   await rows(page).first().getByRole("checkbox").check();
   await page.getByRole("toolbar").getByRole("button", { name: "Arhiviraj" }).click();
-  await expect(page.getByText("3 neprebrana")).toBeVisible({ timeout: 1000 });
+  await expect(page.getByRole("region", { name: "Prejeto" }).getByText("3 neprebrana")).toBeVisible({ timeout: 1000 });
 });
 
 test("undo in Junk puts a deleted thread back in Junk, not in the Inbox", async ({ page, api }) => {
@@ -188,10 +188,10 @@ test("select all, then clear", async ({ page }) => {
 test("filters by mailbox from the sidebar", async ({ page, api, isMobile }) => {
   test.skip(isMobile, "sidebar is in the drawer on phones");
   await page.goto("/mail/inbox");
-  await page.getByRole("region", { name: "Nabiralniki" }).getByRole("link", { name: "eva@zgled-studio.si" }).click();
+  await page.getByRole("navigation", { name: "Nabiralniki" }).getByRole("link", { name: /^eva@zgled-studio\.si/ }).click();
   await expect(page).toHaveURL(/mailbox=00000000-0000-4000-8000-000000000102/);
   await expect.poll(() => api.listQueries.at(-1)?.get("mailboxId")).toBe("00000000-0000-4000-8000-000000000102");
-  await page.getByRole("link", { name: "Vsi nabiralniki" }).click();
+  await page.getByRole("link", { name: /^Vsi nabiralniki/ }).first().click();
   await expect(page).toHaveURL(/\/mail\/inbox$/);
 });
 

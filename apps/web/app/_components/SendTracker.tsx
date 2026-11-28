@@ -22,6 +22,7 @@ function Tracked({ send }: { send: TrackedSend }) {
       remove(send.outboxId);
       if (row.state === "cancelled") return; // undone in another tab
       void queryClient.invalidateQueries({ queryKey: ["views"] });
+      void queryClient.invalidateQueries({ queryKey: ["folders"] });
       void queryClient.invalidateQueries({ queryKey: ["threads"] });
       void queryClient.invalidateQueries({ queryKey: ["thread"] });
       if (row.state === "sent") {
