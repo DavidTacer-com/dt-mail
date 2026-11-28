@@ -93,7 +93,7 @@ match `mx:mail.datavallis.com`, no domain list. Profiles hold no secret.
 ## Tables of `0009_accounts` (TASK-007)
 | Table | Columns | Rules |
 |---|---|---|
-| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at`, `manual` | unique (`tenant_id`, `lower(address)`) where not `manual`, and (`tenant_id`, `user_id`, `lower(address)`) (`0020`, TASK-007b); status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
+| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at`, `manual`, `is_primary` | unique (`tenant_id`, `user_id`, `lower(address)`) (`0020`) and (`tenant_id`, `lower(address)`) where `is_primary` (`0021`, ADR-037: one sign-in mailbox per address, any number of further ones); `is_primary` mirrors `users.primary_mailbox_id`; status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
 | `devices` | `id`, `tenant_id`, `user_id`, `name`, `platform`, `created_at`, `last_seen_at`, `revoked_at` | platform `web`/`ios`/`android`/`macos`/`windows`/`linux`/`other`; FK to users, cascade |
 | `auth_attempts` | `id`, `tenant_id`, `scope` (`address`/`ip`/`user`), `key_hash`, `at` | failed sign-ins and mailbox adds (`user` from `0020`); `key_hash` = SHA-256, never the address or IP |
 

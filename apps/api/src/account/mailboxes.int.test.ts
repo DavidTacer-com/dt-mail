@@ -161,7 +161,7 @@ describe("POST /api/v1/mailboxes", () => {
     expect(row).toEqual({ name: "local dovecot by mx", address: email });
   });
 
-  it("the same address twice (any case) → 409; secondary mailboxes are no sign-in identity", async () => {
+  it("the same address twice (any case) → 409; signing in with a further mailbox's address opens its own account", async () => {
     const s = await signIn();
     const email = fresh("dup");
     expect((await add(s, { email, password: mailEnv.password })).status).toBe(201);
@@ -172,23 +172,62 @@ describe("POST /api/v1/mailboxes", () => {
     const primary = (await t.t.db.selectFrom("mailboxes").select("address").where("id", "=", s.mailboxId).executeTakeFirstOrThrow()).address;
     expect((await add(s, { email: primary, password: "x" })).status).toBe(409);
     const signIn2 = await raw("POST", "/api/v1/auth/sign-in", { "Content-Type": "application/json", "X-Forwarded-For": freshIp() }, JSON.stringify({ email, password: mailEnv.password }));
-    expect(signIn2.status).toBe(401);
+    expect(signIn2.status).toBe(200);
+    expect(signIn2.body).toMatchObject({ created: true });
+    expect(signIn2.body.userId).not.toBe(s.userId);
   });
 
-  it("another account's address answers exactly like a wrong password, and leaves it untouched", async () => {
+  it("ADR-037: an address can be one account's primary and other accounts' further mailbox; data stays separate", async () => {
     const owner = await signIn();
     const ownerRow = await t.t.db.selectFrom("mailboxes").selectAll().where("id", "=", owner.mailboxId).executeTakeFirstOrThrow();
     const before = await t.t.db.selectFrom("credentials").selectAll().where("id", "=", ownerRow.credential_id).executeTakeFirstOrThrow();
-    const s = await signIn();
-    const takenRight = await add(s, { email: ownerRow.address, password: mailEnv.password });
-    const wrong = await add(s, { email: fresh("free"), password: "wrong" });
-    const takenWrong = await add({ ...s, ip: freshIp() }, { email: ownerRow.address, password: "wrong" });
-    for (const r of [takenRight, wrong, takenWrong]) {
-      expect(r.status).toBe(400);
-      expect({ ...r.body.error, requestId: null }).toEqual({ code: "validation_failed", message: "Could not sign in to the mailbox", requestId: null, details: [{ field: "password", issue: "invalid_credentials" }] });
-    }
+    const b = await signIn();
+    const c = await signIn();
+    // A wrong password is still the generic error (nothing else to tell apart now).
+    const wrong = await add(b, { email: ownerRow.address, password: "wrong" });
+    expect(wrong.status).toBe(400);
+    expect(issue(wrong)).toEqual({ field: "password", issue: "invalid_credentials" });
+    const rb = await add(b, { email: ownerRow.address, password: mailEnv.password });
+    const rc = await add(c, { email: ownerRow.address, password: mailEnv.password });
+    expect([rb.status, rc.status]).toEqual([201, 201]);
+    const ids = [String(rb.body.id), String(rc.body.id)];
+    expect(new Set([owner.mailboxId, ...ids]).size).toBe(3);
+    // The owner's row and credential are untouched; each attachment has its own sealed credential.
     expect(await t.t.db.selectFrom("credentials").selectAll().where("id", "=", ownerRow.credential_id).executeTakeFirstOrThrow()).toEqual(before);
-    expect(await t.t.db.selectFrom("mailboxes").select("id").where("user_id", "=", s.userId).execute()).toHaveLength(1);
+    const rows = await t.t.db.selectFrom("mailboxes").select(["id", "user_id", "credential_id", "is_primary"]).where("id", "in", ids).orderBy("created_at").execute();
+    expect(rows.map((r) => [r.user_id, r.is_primary])).toEqual([[b.userId, false], [c.userId, false]]);
+    expect(new Set([ownerRow.credential_id, ...rows.map((r) => r.credential_id)]).size).toBe(3);
+
+    // Separate data: a folder of B's row is visible to B only; the owner sees only the owner's.
+    const folderOf = async (mailboxId: string) =>
+      (await t.t.db.insertInto("folders").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mailboxId, path: "INBOX", name: "INBOX", parent_path: null, delimiter: "/", special_use: null, special_use_source: null }).returning("id").executeTakeFirstOrThrow()).id;
+    const fb = await folderOf(ids[0]!);
+    const fo = await folderOf(owner.mailboxId);
+    const folders = async (s: Session) => ((await call(s, "GET", "folders")).body.items as { id: string }[]).map((f) => f.id);
+    expect(await folders(b)).toEqual([fb]);
+    expect(await folders(owner)).toEqual([fo]);
+    expect(await folders(c)).toEqual([]);
+    expect((await call(owner, "GET", `folders?mailboxId=${ids[0]}`)).status).toBe(404);
+    expect((await call(b, "PATCH", `mailboxes/${owner.mailboxId}`, { displayName: "x" })).status).toBe(404);
+    expect((await call(c, "PATCH", `mailboxes/${ids[0]}`, { password: mailEnv.password })).status).toBe(404);
+
+    // The owner still signs in to the owner's account; B's attachment stays.
+    const again = await raw("POST", "/api/v1/auth/sign-in", { "Content-Type": "application/json", "X-Forwarded-For": freshIp() }, JSON.stringify({ email: ownerRow.address, password: mailEnv.password }));
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ userId: owner.userId, mailboxId: owner.mailboxId, created: false });
+    expect(await t.t.db.selectFrom("mailboxes").select("id").where("id", "in", ids).execute()).toHaveLength(2);
+  });
+
+  it("ADR-037: the owner can sign in although the address was attached elsewhere first", async () => {
+    const b = await signIn();
+    const email = fresh("first-elsewhere");
+    expect((await add(b, { email, password: mailEnv.password })).status).toBe(201);
+    const owner = await raw("POST", "/api/v1/auth/sign-in", { "Content-Type": "application/json", "X-Forwarded-For": freshIp() }, JSON.stringify({ email, password: mailEnv.password }));
+    expect(owner.status).toBe(200);
+    expect(owner.body).toMatchObject({ created: true });
+    const row = await t.t.db.selectFrom("mailboxes").select(["user_id", "is_primary"]).where("id", "=", String(owner.body.mailboxId)).executeTakeFirstOrThrow();
+    expect(row).toEqual({ user_id: owner.body.userId, is_primary: true });
+    expect(await t.t.db.selectFrom("mailboxes").select("id").where("user_id", "=", b.userId).execute()).toHaveLength(2);
   });
 
   it("a refused SMTP AUTH or a refused IMAP login is the same generic error; nothing is stored", async () => {

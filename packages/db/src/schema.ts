@@ -409,6 +409,8 @@ export interface MailboxesTable {
   status: Generated<MailboxStatus>;
   /** On a manual server: the address is unique per user only (TASK-007b), not per tenant. */
   manual: Generated<boolean>;
+  /** The account's sign-in mailbox (mirrors users.primary_mailbox_id); unique per tenant and address (TASK-007c). */
+  is_primary: Generated<boolean>;
   created_at: CreatedAt;
   updated_at: Timestamp;
 }
@@ -747,6 +749,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "created_at",
     "updated_at",
     "manual",
+    "is_primary",
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],
