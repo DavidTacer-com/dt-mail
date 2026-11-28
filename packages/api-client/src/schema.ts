@@ -238,11 +238,27 @@ export interface paths {
         };
         get: operations["AccountController_mailboxes"];
         put?: never;
-        post?: never;
+        post: operations["MailboxesController_add"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mailboxes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["MailboxesController_update"];
         trace?: never;
     };
     "/api/v1/me": {
@@ -409,6 +425,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AddMailboxDto: {
+            displayName?: string | null;
+            /** @example ana@example.com */
+            email: string;
+            /** @description Only for an address without a preconfigured server (after 400 `server`/`unknown_server`) */
+            manual?: components["schemas"]["ManualServerDto"];
+            /** @description The mailbox password (or an app password) */
+            password: string;
+        };
         AddrDto: {
             address: string;
             /** @description Display name; null when the header had none */
@@ -597,6 +622,8 @@ export interface components {
             displayName: string | null;
             /** Format: uuid */
             id: string;
+            /** @description The mailbox the account signs in with; it cannot be removed */
+            isPrimary: boolean;
             /** Format: date-time */
             lastSyncedAt: string | null;
             /**
@@ -607,6 +634,34 @@ export interface components {
         };
         MailboxListDto: {
             items: components["schemas"]["MailboxDto"][];
+        };
+        ManualImapDto: {
+            /**
+             * @description Host name (no IP literal); must resolve to public addresses only
+             * @example imap.example.com
+             */
+            host: string;
+            /** @enum {integer} */
+            port: 993 | 143;
+            /** @enum {string} */
+            tls: "tls" | "starttls";
+        };
+        ManualServerDto: {
+            imap: components["schemas"]["ManualImapDto"];
+            smtp: components["schemas"]["ManualSmtpDto"];
+            /** @description IMAP/SMTP login name; default: the address */
+            username?: string;
+        };
+        ManualSmtpDto: {
+            /**
+             * @description Host name (no IP literal); must resolve to public addresses only
+             * @example imap.example.com
+             */
+            host: string;
+            /** @enum {integer} */
+            port: 465 | 587 | 25;
+            /** @enum {string} */
+            tls: "tls" | "starttls";
         };
         MeDto: {
             /** @description CSRF token of this cookie session (null for other auth) */
@@ -866,6 +921,12 @@ export interface components {
             expiresAt: string;
             /** @description Opaque; send it with action `restore` to undo exactly this action (single use) */
             token: string;
+        };
+        UpdateMailboxDto: {
+            /** @description null clears it */
+            displayName?: string | null;
+            /** @description New mailbox password; checked against the server, then stored; resumes a paused mailbox */
+            password?: string;
         };
         UploadDto: {
             filename: string;
@@ -2017,6 +2078,213 @@ export interface operations {
             };
             /** @description internal */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    MailboxesController_add: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddMailboxDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailboxDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    MailboxesController_update: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMailboxDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailboxDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

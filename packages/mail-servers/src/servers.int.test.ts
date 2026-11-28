@@ -20,10 +20,10 @@ afterAll(async () => {
   await t.drop();
 });
 
-async function addProfile(db: Kysely<Database>, tenantId: string, name: string, matches: { kind: "domain" | "mx"; value: string }[], status: "active" | "disabled" = "active") {
+async function addProfile(db: Kysely<Database>, tenantId: string, name: string, matches: { kind: "domain" | "mx"; value: string }[], status: "active" | "disabled" = "active", kind: "preconfigured" | "manual" = "preconfigured") {
   const { id } = await db
     .insertInto("mail_servers")
-    .values({ tenant_id: tenantId, name, imap_host: `imap.${name}`, imap_port: 993, imap_tls: "implicit", smtp_host: `smtp.${name}`, smtp_port: 465, smtp_tls: "implicit", status })
+    .values({ tenant_id: tenantId, name, kind, imap_host: `imap.${name}`, imap_port: 993, imap_tls: "implicit", smtp_host: `smtp.${name}`, smtp_port: 465, smtp_tls: "implicit", status })
     .returning("id")
     .executeTakeFirstOrThrow();
   for (const m of matches) await db.insertInto("mail_server_matches").values({ tenant_id: tenantId, mail_server_id: id, ...m }).execute();
@@ -48,6 +48,7 @@ describe("seed", () => {
       id: DATAVALLIS_SERVER_ID,
       tenantId: DEFAULT_TENANT_ID,
       name: "mail.datavallis.com",
+      kind: "preconfigured",
       imap: { host: "mail.datavallis.com", port: 993, tls: "implicit" },
       smtp: { host: "mail.datavallis.com", port: 465, tls: "implicit" },
     });
@@ -113,6 +114,14 @@ describe("resolveServerProfile", () => {
     const viaMx = dns({ "hosted.example": [{ exchange: "mail.datavallis.com", priority: 10 }] });
     expect(await resolveServerProfile(t.db, { tenantId: otherTenant, address: "a@hosted.example" }, viaMx)).toEqual({ kind: "none", reason: "no_profile" });
     expect(await getServerProfile(t.db, { id: DATAVALLIS_SERVER_ID, tenantId: otherTenant })).toBeUndefined();
+  });
+
+  it("a manual server (TASK-007b) never answers for a domain or MX host, even with a match row", async () => {
+    const id = await addProfile(t.db, T, "manual.test", [{ kind: "domain", value: "squat.example" }, { kind: "mx", value: "mx.squat.example" }], "active", "manual");
+    expect(await resolveServerProfile(t.db, { tenantId: T, address: "a@squat.example" }, dns({}))).toEqual({ kind: "none", reason: "no_profile" });
+    expect(await resolveServerProfile(t.db, { tenantId: T, address: "a@other-squat.example" }, dns({ "other-squat.example": [{ exchange: "mx.squat.example", priority: 1 }] }))).toEqual({ kind: "none", reason: "no_profile" });
+    // Still readable by id: the worker connects its mailbox through it.
+    expect(await getServerProfile(t.db, { id, tenantId: T })).toMatchObject({ id, kind: "manual" });
   });
 });
 
@@ -187,7 +196,7 @@ describe("connection probe (local Dovecot; never a real server)", () => {
   it("probeServerProfile runs both", async () => {
     const ca = await localCa();
     const r = await probeServerProfile(
-      { id: "x", tenantId: "t", name: "local", imap: { host: "localhost", port: 1993, tls: "implicit" }, smtp: { host: "localhost", port: mailEnv.submissionPort, tls: "starttls" } },
+      { id: "x", tenantId: "t", name: "local", kind: "preconfigured", imap: { host: "localhost", port: 1993, tls: "implicit" }, smtp: { host: "localhost", port: mailEnv.submissionPort, tls: "starttls" } },
       { ...opts, ca },
     );
     expect([r.imap.ok, r.smtp.ok]).toEqual([true, true]);

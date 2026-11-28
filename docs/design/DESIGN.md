@@ -100,6 +100,11 @@ closes, focus returns), radio groups for preferences, `lang` follows the locale.
 ## Logo
 `apps/web/app/_components/BrandMark.tsx`. UI sizes use the original grid snapped to pixels (blocks 6×5 px, 1 px seams, 23 px
 tall) at whole-number scales with `shape-rendering: crispEdges`. The Owner's vectors are in `docs/design/logo/`.
+Favicon and app icons (`apps/web/scripts/icons.mjs`, generated files committed): each size on its own pixel grid —
+16 px blocks 2×2 with 1 px seams (the D–T seam dropped: their blocks never share a row), 32 px 4×4, 48 px and the
+tiles the UI grid (6×5, ×3 for 180/192, ×8 for 512). `icon.svg` (16 px grid) is ink on light tabs and light ink on
+dark tabs (`prefers-color-scheme`); the `.ico` 32/48, `apple-icon.png` and the manifest icons sit on an opaque paper
+tile; green only on the DT block. Tab check: `docs/tasks/favicon/`.
 
 ## Evidence and assumptions
 - Observed: two independent design-review rounds on the style tiles (BRIEF.md §10); Playwright screenshots in

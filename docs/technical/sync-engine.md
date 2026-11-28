@@ -151,7 +151,7 @@ its longest statement went from 0.79 s (the folder delete) to 0.30 s (TASK-012d 
 `apps/worker/src/main.ts` starts, when `PGHOST` and `DT_VAULT_KEYS_FILE` are set (prod compose: both), the **sync
 runner** (`runner/sync-runner.ts`, off with `DT_SYNC=off`) and stream A's **mail job runner** (`jobs/runner.ts`), both
 on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault password).
-- **Ownership** (`runner/lease.ts`): every 20 s the runner renews its `mailbox_leases` (60 s) and takes unowned or
+- **Ownership** (`runner/lease.ts`): every 5 s (20 s before TASK-007b, ADR-035) the runner renews its `mailbox_leases` (60 s) and takes unowned or
   expired leases of active mailboxes, up to 100 per process. A lease lost to another worker stops that mailbox here;
   `stop()` releases all (Ctrl-C, SIGTERM); a killed worker's mailboxes move after 60 s (tested with two runners).
 - **Per owned mailbox** a loop. Work runs in steps, each under `withMailbox` (one task per mailbox in this process).

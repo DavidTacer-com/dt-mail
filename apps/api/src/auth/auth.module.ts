@@ -9,6 +9,7 @@ import { IMAP_LOGIN, imapLogin } from "./imap-login.js";
 import { PRINCIPAL_SOURCE } from "./principal.js";
 import { cookiePrincipalSource } from "./sessions.js";
 import { defaultMxLookup, MX_LOOKUP, SignInService } from "./sign-in.service.js";
+import { SMTP_LOGIN, smtpLogin } from "./smtp-login.js";
 
 @Module({
   controllers: [AuthController],
@@ -16,10 +17,12 @@ import { defaultMxLookup, MX_LOOKUP, SignInService } from "./sign-in.service.js"
     { provide: TenantResolver, useFactory: (db: Kysely<Database>) => new TenantResolver(db), inject: [DB] },
     { provide: PRINCIPAL_SOURCE, useFactory: cookiePrincipalSource, inject: [DB, TenantResolver] },
     { provide: IMAP_LOGIN, useValue: imapLogin },
+    { provide: SMTP_LOGIN, useValue: smtpLogin },
     { provide: MX_LOOKUP, useFactory: defaultMxLookup },
     SignInService,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
-  exports: [TenantResolver],
+  // The mailbox endpoints (TASK-007b) check passwords with the same functions and DNS as sign-in.
+  exports: [TenantResolver, IMAP_LOGIN, SMTP_LOGIN, MX_LOOKUP],
 })
 export class AuthModule {}

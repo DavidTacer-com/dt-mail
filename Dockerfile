@@ -66,6 +66,7 @@ CMD ["node", "dist/main.js"]
 FROM runtime AS web
 COPY --from=build /repo/apps/web/.next/standalone /app
 COPY --from=build /repo/apps/web/.next/static /app/apps/web/.next/static
+COPY --from=build /repo/apps/web/public /app/apps/web/public
 ENV PORT=3000 \
     HOSTNAME=0.0.0.0
 EXPOSE 3000

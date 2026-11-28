@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ImapFlow } from "imapflow";
 import { createTransport } from "nodemailer";
 import { enqueueMailJob, LOCAL_UID_BASE, sql, type Database, type Kysely, type MailAddressInput, type Transaction } from "@dt-mail/db";
-import { type Endpoint, getServerProfile } from "@dt-mail/mail-servers";
+import { type Endpoint, getServerProfile, pinProfile, type PinOptions, ServerNotAllowedError } from "@dt-mail/mail-servers";
 import { buildMessage } from "@dt-mail/mime";
 import type { MailboxAccount } from "../mailbox/account.js";
 import { DraftTooLargeError, MAX_DRAFT_BYTES } from "./drafts.js";
@@ -96,7 +96,8 @@ export const nodemailerSubmit: SmtpSubmit = async (s) => {
     secure: s.endpoint.tls === "implicit",
     requireTLS: s.endpoint.tls === "starttls",
     ignoreTLS: s.endpoint.tls === "none",
-    tls: { minVersion: "TLSv1.2" },
+    tls: { minVersion: "TLSv1.2", ...(s.endpoint.servername ? { servername: s.endpoint.servername } : {}) },
+    ...(s.endpoint.servername ? { servername: s.endpoint.servername } : {}),
     auth: { user: s.username, pass: s.password },
     logger: false,
     debug: false,
@@ -203,6 +204,8 @@ async function markSent(trx: Transaction<Database>, outboxId: string, code: stri
 export interface SendDeps {
   db: Kysely<Database>;
   submit: SmtpSubmit;
+  /** DNS and address rules for manual servers (tests replace them). */
+  pin?: PinOptions;
 }
 
 /** Runs one `outbox.send` job for `account` (the job's mailbox) on an open IMAP connection. */
@@ -289,8 +292,13 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
   // 3. Submit at most once.
   let partial: string | null = null;
   if (!started.smtp_accepted_at) {
-    const profile = await getServerProfile(db, { id: mailbox.mail_server_id, tenantId: account.tenantId });
-    if (!profile) throw new SmtpTemporaryError("server profile unavailable");
+    const stored = await getServerProfile(db, { id: mailbox.mail_server_id, tenantId: account.tenantId });
+    if (!stored) throw new SmtpTemporaryError("server profile unavailable");
+    // A manual server (TASK-007b): checked again and connected by its checked address; nothing was submitted yet.
+    const profile = await pinProfile(stored, deps.pin).catch((error: unknown) => {
+      if (error instanceof ServerNotAllowedError) throw error.issue === "unresolvable" ? new SmtpTemporaryError("smtp server unresolvable") : new SmtpRejectedError("smtp server not allowed");
+      throw error;
+    });
     await whileSending(db, outboxId, { submit_started_at: sql`now()` });
     let result: SmtpResult;
     try {

@@ -34,6 +34,7 @@ export const openImapPart: OpenPart = async (endpoint, username, password, ref) 
     port: endpoint.port,
     secure: endpoint.tls === "implicit",
     ...(endpoint.tls === "implicit" ? {} : { doSTARTTLS: endpoint.tls === "starttls" }),
+    ...(endpoint.servername ? { servername: endpoint.servername } : {}),
     auth: { user: username, pass: password },
     logger: false,
     connectionTimeout: 15_000,
