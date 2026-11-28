@@ -81,7 +81,12 @@ function ListPane({ view, mailboxId, openId, scopePending }: { view: View; mailb
           <span className="flex basis-full items-center gap-2 text-sm text-muted">
             <MailboxMarker marker={mailbox.marker} />
             <span className="truncate">{mailbox.address}</span>
-            {mailbox.syncState === "syncing" && <span className="shrink-0">· {t("shell.mailboxSyncing")}</span>}
+            {mailbox.syncState === "syncing" && (
+              <>
+                <span aria-hidden>·</span>
+                <span className="shrink-0">{t("shell.mailboxSyncing")}</span>
+              </>
+            )}
             {list.length > 1 && (
               <Link href={`/mail/${view}`} className="ml-auto shrink-0 font-semibold text-ink underline underline-offset-4">
                 {t("list.allMailboxes")}

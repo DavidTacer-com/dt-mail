@@ -17,13 +17,14 @@ import { Preferences } from "./Preferences";
 const TOTAL_VIEWS: ReadonlySet<View> = new Set(["drafts"]);
 
 /**
- * When the mailboxes last synced. A mailbox that is syncing or failing says so in the switcher, by name, so the footer
- * never repeats it: it only speaks for the mailboxes that are in sync.
+ * When the mailboxes last synced. A mailbox that is syncing or failing says so in the switcher, by name; the footer
+ * then says nothing.
  */
 function SyncStatus({ mailboxes: all }: { mailboxes: Mailbox[] }) {
   const { t, locale } = useT();
-  const mailboxes = all.filter((m) => m.syncState === "ok");
-  if (!mailboxes.length) return null;
+  // Only when every mailbox is in sync: a global "synced" next to a syncing or failing mailbox would contradict it.
+  if (!all.length || all.some((m) => m.syncState !== "ok")) return null;
+  const mailboxes = all;
   const oldest = mailboxes.map((m) => m.lastSyncedAt).filter((x): x is string => !!x).sort()[0];
   return oldest ? <span>{t("shell.synced", { time: relativeTime(locale, oldest) })}</span> : null;
 }

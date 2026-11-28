@@ -153,6 +153,7 @@ test.describe("a mailbox whose password the server refused", () => {
     await expect(side.getByText("Potrebno je novo geslo")).toHaveCount(1);
     await expect(side.getByText("Sinhronizacija ni uspela")).toHaveCount(0);
     await expect(side.getByText(/^Sinhronizacija/)).toHaveCount(1);
+    await expect(side.getByText(/^Sinhronizirano/)).toHaveCount(0);
   });
 });
 

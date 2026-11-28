@@ -48,9 +48,9 @@ None.
 
 ## Test results (real outputs, this session, 2026-11-28)
 - `pnpm lint` exit 0; `pnpm typecheck` exit 0; `pnpm api:check` "openapi.json and src/schema.ts are current".
-- `pnpm test`: Test Files 46 passed, Tests 417 passed.
+- `pnpm test`: Test Files 46 passed, Tests 419 passed (after review fixes).
 - `pnpm test:int` (Docker, `env:up` + `env:seed`): Test Files 36 passed, Tests 328 passed.
-- `pnpm build` exit 0; `pnpm test:e2e`: 165 passed, 65 skipped (layout-specific and screenshot tests), 0 failed.
+- `pnpm build` exit 0; `pnpm test:e2e` (after review round 3 fixes): 165 passed, 65 skipped (layout-specific and screenshot tests), 0 failed.
 
 ## Deliberate breaks
 1. Composer ignores `init.mailboxId` (always the default identity) and the sidebar folder links drop `?mailbox=`:
@@ -65,6 +65,29 @@ None.
 
 ## Docs updated
 `docs/technical/web.md` §Multiple mailboxes, `docs/design/DESIGN.md` §Components, spec `TASK-033-multi-mailbox.md`.
+
+## Review round 1 (code, fresh context): no must-fix, 9 nits
+Fixed: one-mailbox test waits for the switcher first; row label asserted exactly and its colour compared with the
+switcher; marker order unit test; unknown mailbox keeps `?thread=`; links keep the asked scope while `/mailboxes`
+loads (data still only for a confirmed mailbox); a single mailbox is marked current; `/folders` queries recorded and the
+unknown id asserted absent. Kept: optimistic counts in a mailbox scope (documented); en "All inboxes" (spec wording).
+
+## Design review (independent reviewer per round, screenshots only)
+- Round 1 — FAIL: dark markers pastel and one yellow-green beside the unread lime; All inboxes scope not stated in the
+  header; switcher not aligned with the folder column; two red messages for one failing mailbox; row label merged into
+  the snippet; rows < 44 px; folder and mailbox used the same selected pill; missing evidence. All fixed: muted dark
+  palette + unit test "every marker hue ≥ 40° from the brand lime" (deliberate break: `#B5C26C` → "hue 69°: expected
+  16.8 to be ≥ 40", restored → 11 passed), scope line under the title, 20 px marker column, ink bar for the mailbox
+  scope, `min-h-11`, label 600 chipInk, footer no longer repeats a failure, more captures.
+- Round 2 — FAIL (4 Medium): state line wrapped on desktop, squares centred on two-line rows, dusty rose in dark,
+  footer repeated "syncing". Fixed: rows as a grid (square and count on the address line), state on one line, clay,
+  footer quiet while a mailbox has its own state.
+- Round 3 — **FAIL** (3 Medium): slot 8 still rose-like in dark (too close to danger) and berry in light; footer
+  "Sinhronizirano" shown next to a syncing/failing mailbox; uneven spacing around "·" in the scoped header. Fixed after
+  the round (slot 8 → umber `#7A5236` / `#C4946A`, hue 25°/28°; footer only when every mailbox is in sync; separate dot
+  with even gaps) and recaptured, **not re-reviewed** (the skill allows three rounds). The reviewer wrote that with these
+  three fixed it would pass. Remaining note from my own look: dark ochre (info) and umber (prodaja) are close in hue;
+  the labels tell them apart.
 
 ## Open questions / risks
 - More than 8 mailboxes share colours (labels still differ).
