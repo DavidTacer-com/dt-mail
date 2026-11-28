@@ -1,6 +1,38 @@
 {
   "components": {
     "schemas": {
+      "AddMailboxDto": {
+        "properties": {
+          "displayName": {
+            "maxLength": 200,
+            "nullable": true,
+            "type": "string"
+          },
+          "email": {
+            "example": "ana@example.com",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "manual": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ManualServerDto"
+              }
+            ],
+            "description": "Only for an address without a preconfigured server (after 400 `server`/`unknown_server`)"
+          },
+          "password": {
+            "description": "The mailbox password (or an app password)",
+            "maxLength": 1024,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ],
+        "type": "object"
+      },
       "AddrDto": {
         "properties": {
           "address": {
@@ -661,6 +693,10 @@
             "format": "uuid",
             "type": "string"
           },
+          "isPrimary": {
+            "description": "The mailbox the account signs in with; it cannot be removed",
+            "type": "boolean"
+          },
           "lastSyncedAt": {
             "format": "date-time",
             "nullable": true,
@@ -681,7 +717,8 @@
           "address",
           "displayName",
           "syncState",
-          "lastSyncedAt"
+          "lastSyncedAt",
+          "isPrimary"
         ],
         "type": "object"
       },
@@ -696,6 +733,87 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "ManualImapDto": {
+        "properties": {
+          "host": {
+            "description": "Host name (no IP literal); must resolve to public addresses only",
+            "example": "imap.example.com",
+            "maxLength": 253,
+            "type": "string"
+          },
+          "port": {
+            "enum": [
+              993,
+              143
+            ],
+            "type": "integer"
+          },
+          "tls": {
+            "enum": [
+              "tls",
+              "starttls"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "tls",
+          "port"
+        ],
+        "type": "object"
+      },
+      "ManualServerDto": {
+        "properties": {
+          "imap": {
+            "$ref": "#/components/schemas/ManualImapDto"
+          },
+          "smtp": {
+            "$ref": "#/components/schemas/ManualSmtpDto"
+          },
+          "username": {
+            "description": "IMAP/SMTP login name; default: the address",
+            "maxLength": 254,
+            "type": "string"
+          }
+        },
+        "required": [
+          "imap",
+          "smtp"
+        ],
+        "type": "object"
+      },
+      "ManualSmtpDto": {
+        "properties": {
+          "host": {
+            "description": "Host name (no IP literal); must resolve to public addresses only",
+            "example": "imap.example.com",
+            "maxLength": 253,
+            "type": "string"
+          },
+          "port": {
+            "enum": [
+              465,
+              587,
+              25
+            ],
+            "type": "integer"
+          },
+          "tls": {
+            "enum": [
+              "tls",
+              "starttls"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "tls",
+          "port"
         ],
         "type": "object"
       },
@@ -1545,6 +1663,22 @@
           "token",
           "expiresAt"
         ],
+        "type": "object"
+      },
+      "UpdateMailboxDto": {
+        "properties": {
+          "displayName": {
+            "description": "null clears it",
+            "maxLength": 200,
+            "nullable": true,
+            "type": "string"
+          },
+          "password": {
+            "description": "New mailbox password; checked against the server, then stored; resumes a paused mailbox",
+            "maxLength": 1024,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "UploadDto": {
@@ -3105,6 +3239,285 @@
               }
             },
             "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      },
+      "post": {
+        "operationId": "MailboxesController_add",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddMailboxDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailboxDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/mailboxes/{id}": {
+      "patch": {
+        "operationId": "MailboxesController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMailboxDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailboxDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unavailable"
           }
         },
         "security": [

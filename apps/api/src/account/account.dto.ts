@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { IsOptional, Matches } from "class-validator";
+import { Type } from "class-transformer";
+import { IsIn, IsInt, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf, ValidateNested } from "class-validator";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -10,6 +11,103 @@ export class MailboxDto {
   @ApiProperty({ type: String, enum: ["ok", "syncing", "error"], description: "error: the server refused the stored password (sign in again); syncing: the inbox has not finished its first sync" })
   syncState!: "ok" | "syncing" | "error";
   @ApiProperty({ type: String, format: "date-time", nullable: true }) lastSyncedAt!: string | null;
+  @ApiProperty({ type: Boolean, description: "The mailbox the account signs in with; it cannot be removed" }) isPrimary!: boolean;
+}
+
+/** TLS of a manual server: `tls` from the first byte (993, 465), `starttls` upgrade required (143, 587, 25). */
+export const MANUAL_TLS = ["tls", "starttls"] as const;
+export type ManualTls = (typeof MANUAL_TLS)[number];
+
+class ManualEndpointDto {
+  @ApiProperty({ type: String, maxLength: 253, example: "imap.example.com", description: "Host name (no IP literal); must resolve to public addresses only" })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(253)
+  host!: string;
+
+  @ApiProperty({ type: String, enum: MANUAL_TLS })
+  @IsIn(MANUAL_TLS)
+  tls!: ManualTls;
+}
+
+export class ManualImapDto extends ManualEndpointDto {
+  @ApiProperty({ type: "integer", enum: [993, 143] })
+  @IsInt()
+  @IsIn([993, 143])
+  port!: number;
+}
+
+export class ManualSmtpDto extends ManualEndpointDto {
+  @ApiProperty({ type: "integer", enum: [465, 587, 25] })
+  @IsInt()
+  @IsIn([465, 587, 25])
+  port!: number;
+}
+
+export class ManualServerDto {
+  @ApiProperty({ type: () => ManualImapDto })
+  @ValidateNested()
+  @Type(() => ManualImapDto)
+  imap!: ManualImapDto;
+
+  @ApiProperty({ type: () => ManualSmtpDto })
+  @ValidateNested()
+  @Type(() => ManualSmtpDto)
+  smtp!: ManualSmtpDto;
+
+  @ApiPropertyOptional({ type: String, maxLength: 254, description: "IMAP/SMTP login name; default: the address" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(254)
+  username?: string;
+}
+
+export class AddMailboxDto {
+  @ApiProperty({ type: String, maxLength: 254, example: "ana@example.com" })
+  @IsString()
+  @MinLength(3)
+  @MaxLength(254)
+  email!: string;
+
+  @ApiProperty({ type: String, maxLength: 1024, description: "The mailbox password (or an app password)" })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(1024)
+  password!: string;
+
+  @ApiPropertyOptional({ type: String, maxLength: 200, nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  displayName?: string | null;
+
+  @ApiPropertyOptional({ type: () => ManualServerDto, description: "Only for an address without a preconfigured server (after 400 `server`/`unknown_server`)" })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ManualServerDto)
+  manual?: ManualServerDto;
+}
+
+export class UpdateMailboxDto {
+  @ApiPropertyOptional({ type: String, maxLength: 200, nullable: true, description: "null clears it" })
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsString()
+  @MaxLength(200)
+  displayName?: string | null;
+
+  @ApiPropertyOptional({ type: String, maxLength: 1024, description: "New mailbox password; checked against the server, then stored; resumes a paused mailbox" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(1024)
+  password?: string;
+}
+
+export class MailboxIdParam {
+  @ApiProperty({ type: String, format: "uuid" })
+  @Matches(UUID)
+  id!: string;
 }
 
 export class MailboxListDto {

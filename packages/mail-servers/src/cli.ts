@@ -23,7 +23,7 @@ async function main(): Promise<void> {
   const db = createDb({ max: 1 });
   try {
     if (command.cmd === "list") {
-      const rows = await db.selectFrom("mail_servers").select([...PROFILE_COLUMNS, "status"]).where("tenant_id", "=", DEFAULT_TENANT_ID).orderBy("name").execute();
+      const rows = await db.selectFrom("mail_servers").select([...PROFILE_COLUMNS, "status"]).where("tenant_id", "=", DEFAULT_TENANT_ID).where("kind", "=", "preconfigured").orderBy("name").execute();
       const matches = await db.selectFrom("mail_server_matches").select(["kind", "value", "mail_server_id"]).where("tenant_id", "=", DEFAULT_TENANT_ID).orderBy("value").execute();
       if (rows.length === 0) line("no profiles");
       for (const r of rows) {
@@ -40,7 +40,7 @@ async function main(): Promise<void> {
         process.exitCode = 1;
       }
     } else {
-      const row = await db.selectFrom("mail_servers").select([...PROFILE_COLUMNS]).where("tenant_id", "=", DEFAULT_TENANT_ID).where("name", "=", command.name).executeTakeFirst();
+      const row = await db.selectFrom("mail_servers").select([...PROFILE_COLUMNS]).where("tenant_id", "=", DEFAULT_TENANT_ID).where("kind", "=", "preconfigured").where("name", "=", command.name).executeTakeFirst();
       if (!row) throw new UsageError(`no profile named ${command.name}`);
       const p = profileOf(row);
       const r = await probeServerProfile(p);

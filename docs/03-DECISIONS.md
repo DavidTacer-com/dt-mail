@@ -618,3 +618,28 @@ on a dark surface. Newsletters on phones read smaller (scaled, as in mail apps; 
 rebuilds the frame (rare). Viewport and container units (`vh`, `dvh`, `vmax`, `cqh` …) would grow with the frame up
 to the cap, so the sanitiser drops declarations that use them (fix/mail-html-viewport-units); bodies stored before keep
 them until they are fetched again. Supersedes ADR-028's "mail is shown on a light page in both themes".
+
+## ADR-035 — Further mailboxes: manual servers per mailbox, hosted addresses unique per tenant, pinned connections, 5 s lease tick
+Date: 2026-11-28 · Status: Accepted (agent, within ADR-004/005/012) · Refines: ADR-029 (tick interval)
+
+Context: TASK-007b lets a signed-in user attach further mailboxes, on preconfigured servers or, for other domains, with
+settings the user types (ADR-005). `mailboxes.address` was unique per tenant, so manual settings would let anyone
+"own" another person's address (their own IMAP server accepts any password) and block the real owner's sign-in or add.
+A user-typed host is an SSRF vector for the api and for the worker, which connects to it for as long as the mailbox
+exists. The worker took new mailboxes on its 20 s lease tick.
+Decision:
+- Manual settings are a `mail_servers` row of `kind = 'manual'` for one mailbox; it never matches a domain or MX host.
+  An address with a preconfigured profile can only be added through that profile.
+- Addresses on preconfigured servers stay unique per tenant (sign-in identities); addresses on manual servers are
+  unique per user only (`mailboxes.manual`). Sign-in ignores manual mailboxes. Another account's hosted address
+  answers like a wrong password, after the same IMAP and SMTP checks.
+- Manual servers: ports IMAP 993/143, SMTP 465/587/25, TLS required, every resolved address public. The api and the
+  worker check on every connection and connect to the checked address with the host name as TLS server name
+  (`pinProfile`), so DNS rebinding cannot redirect a connection. Names are stored, never addresses.
+- Adding a mailbox shares sign-in's failure counters per address and per IP and adds 10 per user per 15 minutes.
+- The worker's lease tick is 5 s (renewal + acquisition, two short statements), so a new or resumed mailbox starts
+  syncing within seconds.
+Consequences: The same address can exist in several accounts when it is on manual servers (each sees only its own
+server's mail). A manual host that later resolves to a private address stops syncing without notice to the user
+(sync backoff; a UI state for it is future work). Four times more lease statements per worker (negligible). Removing a
+mailbox (and its manual server row) is TASK-023.

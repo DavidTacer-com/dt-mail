@@ -17,6 +17,8 @@ export const imapLogin: ImapLogin = async (endpoint, username, password) => {
     port: endpoint.port,
     secure: endpoint.tls === "implicit",
     ...(endpoint.tls === "implicit" ? {} : { doSTARTTLS: endpoint.tls === "starttls" }),
+    // A pinned manual server (TASK-007b): connect to the checked address, check the certificate against the name.
+    ...(endpoint.servername ? { servername: endpoint.servername } : {}),
     auth: { user: username, pass: password },
     logger: false,
     connectionTimeout: 15_000,

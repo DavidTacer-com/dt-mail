@@ -1,0 +1,324 @@
+import { randomUUID } from "node:crypto";
+import { Inject, Injectable } from "@nestjs/common";
+import { recordChange, sql, type Database, type Kysely, type TlsMode, type Transaction } from "@dt-mail/db";
+import {
+  getServerProfile,
+  isPublicAddress,
+  normalizeAddress,
+  normalizeHost,
+  pinProfile,
+  resolveServerProfile,
+  ServerNotAllowedError,
+  systemHostLookup,
+  type Endpoint,
+  type HostLookup,
+  type MxLookup,
+  type ServerProfile,
+} from "@dt-mail/mail-servers";
+import { replaceCredential, storeCredential } from "@dt-mail/vault";
+import { IMAP_LOGIN, type ImapLogin } from "../auth/imap-login.js";
+import type { Principal } from "../auth/principal.js";
+import { ipKey, SignInRateLimit, type RateKeys, type Reservation } from "../auth/rate-limit.js";
+import { MX_LOOKUP } from "../auth/sign-in.service.js";
+import { SMTP_LOGIN, type SmtpLogin } from "../auth/smtp-login.js";
+import { VAULT, type VaultRef } from "../auth/vault.provider.js";
+import { ApiException, type ErrorDetail } from "../common/errors.js";
+import { DB } from "../db/db.module.js";
+import type { AddMailboxDto, MailboxDto, ManualServerDto, ManualTls, UpdateMailboxDto } from "./account.dto.js";
+
+// TASK-007b: further mailboxes of an account (ADR-004, ADR-005, ADR-012, ADR-035). Adding one tests a mailbox password,
+// exactly like sign-in, so it shares sign-in's limiter rows (per address and IP) and adds a per-user key; every
+// credential failure, and an address that belongs to another account, answers with one generic error. Addresses and
+// passwords are never logged.
+
+/** DNS and address rules for manual servers; tests replace them (fake DNS, the local test server). */
+export const SERVER_GUARD = Symbol("SERVER_GUARD");
+export interface ServerGuard {
+  lookup: HostLookup;
+  allowed: (ip: string) => boolean;
+}
+export const defaultServerGuard = (): ServerGuard => ({ lookup: systemHostLookup, allowed: isPublicAddress });
+
+/** More would outgrow what one worker process owns (100 mailboxes) for a handful of users. */
+export const MAX_MAILBOXES_PER_USER = 20;
+
+const invalid = (field: string, issue: string, message = "Request validation failed") => new ApiException("validation_failed", message, [{ field, issue }]);
+/** Wrong password, refused SMTP AUTH, or an address of another account: one answer, nothing to tell them apart. */
+const CREDENTIALS = () => invalid("password", "invalid_credentials", "Could not sign in to the mailbox");
+const unavailable = (details: ErrorDetail[]) => new ApiException("unavailable", "Mail server unavailable", details);
+const tlsMode = (t: ManualTls): TlsMode => (t === "tls" ? "implicit" : "starttls");
+const isUniqueViolation = (e: unknown, constraint?: string) => (e as { code?: unknown }).code === "23505" && (!constraint || (e as { constraint?: unknown }).constraint === constraint);
+
+/** The user's mailboxes as GET /mailboxes shows them (`id`: only that one). */
+export async function mailboxDtos(db: Kysely<Database>, p: Principal, id?: string): Promise<MailboxDto[]> {
+  let q = db
+    .selectFrom("mailboxes as m")
+    .innerJoin("users as u", "u.id", "m.user_id")
+    .leftJoin("folders as f", (j) => j.onRef("f.mailbox_id", "=", "m.id").on("f.missing_since", "is", null).on("f.selectable", "=", true))
+    .select([
+      "m.id",
+      "m.address",
+      "m.display_name",
+      "m.status",
+      "m.created_at",
+      sql<boolean>`m.id = u.primary_mailbox_id`.as("is_primary"),
+      sql<Date | null>`max(f.last_synced_at)`.as("last_synced_at"),
+      sql<boolean>`bool_or(f.special_use = 'inbox' and f.initial_synced_at is not null)`.as("inbox_ready"),
+    ])
+    .where("m.tenant_id", "=", p.tenantId)
+    .where("m.user_id", "=", p.userId)
+    .groupBy(["m.id", "m.address", "m.display_name", "m.status", "m.created_at", "u.primary_mailbox_id"])
+    .orderBy("m.created_at")
+    .orderBy("m.id");
+  if (id) q = q.where("m.id", "=", id);
+  const rows = await q.execute();
+  return rows.map((r) => ({
+    id: r.id,
+    address: r.address,
+    displayName: r.display_name,
+    // By the inbox only: one folder that keeps failing, or a new one, must not keep the whole mailbox "syncing".
+    syncState: r.status === "auth_failed" ? "error" : r.inbox_ready ? "ok" : "syncing",
+    lastSyncedAt: r.last_synced_at ? new Date(r.last_synced_at).toISOString() : null,
+    isPrimary: r.is_primary === true,
+  }));
+}
+
+interface Target {
+  profile: ServerProfile;
+  /** Endpoints as they are connected (manual: the checked address with the host as servername). */
+  pinned: ServerProfile;
+  manual: boolean;
+  address: string;
+  username: string;
+}
+
+@Injectable()
+export class MailboxesService {
+  private readonly limits: SignInRateLimit;
+
+  constructor(
+    @Inject(DB) private readonly db: Kysely<Database>,
+    @Inject(VAULT) private readonly vault: VaultRef,
+    @Inject(IMAP_LOGIN) private readonly imapLogin: ImapLogin,
+    @Inject(SMTP_LOGIN) private readonly smtpLogin: SmtpLogin,
+    @Inject(MX_LOOKUP) private readonly mx: MxLookup,
+    @Inject(SERVER_GUARD) private readonly guard: ServerGuard,
+  ) {
+    this.limits = new SignInRateLimit(db);
+  }
+
+  async add(p: Principal, input: AddMailboxDto, ip: string): Promise<MailboxDto> {
+    const normalized = normalizeAddress(input.email);
+    if (!normalized) throw invalid("email", "invalid");
+    const lower = normalized.address.toLowerCase();
+    // The caller's own data, no password tested: answered before the limiter.
+    const own = await this.db.selectFrom("mailboxes").select(["id"]).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
+    if (await this.ownsAddress(this.db, p, lower)) throw new ApiException("conflict", "Mailbox already added", [{ field: "email", issue: "already_added" }]);
+    if (own.length >= MAX_MAILBOXES_PER_USER) throw invalid("email", "too_many_mailboxes");
+
+    const keys: RateKeys = { address: lower, ip: ipKey(ip), user: p.userId };
+    const reservation = await this.reserve(p.tenantId, keys);
+    // Exits that tested no password give the attempt back; a refused password keeps it.
+    const giveBack = async (error: ApiException): Promise<never> => {
+      await this.limits.release(reservation.ids);
+      throw error;
+    };
+
+    const target = await this.target(p, input).catch((e: unknown) => (e instanceof ApiException ? giveBack(e) : Promise.reject(e)));
+    const check = await this.checkPassword(target.pinned, target.username, input.password);
+    if (check !== "ok") {
+      if (check === "invalid") throw CREDENTIALS();
+      return giveBack(unavailable([check]));
+    }
+    const vault = this.vaultOr503();
+    if (!vault) return giveBack(unavailable([{ field: "server", issue: "credential_store" }]));
+
+    let mailboxId: string;
+    try {
+      mailboxId = await this.db.transaction().execute(async (trx) => {
+        // Same lock as sign-in's first sign-in of this address: the two cannot both create a mailbox for it.
+        await sql`select pg_advisory_xact_lock(hashtextextended(${`signin:${p.tenantId}:${lower}`}, 0))`.execute(trx);
+        if (await this.ownsAddress(trx, p, lower)) throw new ApiException("conflict", "Mailbox already added", [{ field: "email", issue: "already_added" }]);
+        if (!target.manual) {
+          // A hosted address is one account's (a sign-in identity): another account's → the generic answer, after the
+          // same server checks as any other attempt (no timing difference), and the attempt keeps counting.
+          const taken = await trx.selectFrom("mailboxes").select("id").where("tenant_id", "=", p.tenantId).where(sql`lower(address)`, "=", lower).where("manual", "=", false).executeTakeFirst();
+          if (taken) throw CREDENTIALS();
+        }
+        let serverId = target.profile.id;
+        if (target.manual) {
+          serverId = (
+            await trx
+              .insertInto("mail_servers")
+              .values({
+                tenant_id: p.tenantId,
+                name: `manual-${randomUUID()}`,
+                kind: "manual",
+                imap_host: target.profile.imap.host,
+                imap_port: target.profile.imap.port,
+                imap_tls: target.profile.imap.tls,
+                smtp_host: target.profile.smtp.host,
+                smtp_port: target.profile.smtp.port,
+                smtp_tls: target.profile.smtp.tls,
+              })
+              .returning("id")
+              .executeTakeFirstOrThrow()
+          ).id;
+        }
+        const credentialId = await storeCredential(trx, vault, { tenantId: p.tenantId, userId: p.userId, purpose: "mailbox_password", secret: input.password });
+        const id = (
+          await trx
+            .insertInto("mailboxes")
+            .values({
+              tenant_id: p.tenantId,
+              user_id: p.userId,
+              address: target.address,
+              mail_server_id: serverId,
+              username: target.username,
+              credential_id: credentialId,
+              display_name: input.displayName?.trim() || null,
+              manual: target.manual,
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow()
+        ).id;
+        await trx.insertInto("audit_log").values({ tenant_id: p.tenantId, user_id: p.userId, action: "mailbox.created", target: `mailbox:${id}` }).execute();
+        await recordChange(trx, { tenantId: p.tenantId, userId: p.userId, entity: "mailbox", entityId: id, op: "upsert" });
+        return id;
+      });
+    } catch (error) {
+      // The unique indexes are the last word under concurrency. Their messages name the address: never passed on.
+      if (isUniqueViolation(error, "mailboxes_user_address")) throw new ApiException("conflict", "Mailbox already added", [{ field: "email", issue: "already_added" }]);
+      if (isUniqueViolation(error)) throw CREDENTIALS();
+      throw error;
+    }
+    await this.limits.succeeded(p.tenantId, keys, reservation.ids);
+    return (await mailboxDtos(this.db, p, mailboxId))[0]!;
+  }
+
+  async update(p: Principal, id: string, input: UpdateMailboxDto, ip: string): Promise<MailboxDto> {
+    if (input.displayName === undefined && input.password === undefined) throw invalid("body", "empty");
+    const row = await this.db
+      .selectFrom("mailboxes")
+      .select(["id", "address", "username", "mail_server_id", "credential_id"])
+      .where("id", "=", id)
+      .where("tenant_id", "=", p.tenantId)
+      .where("user_id", "=", p.userId)
+      .executeTakeFirst();
+    if (!row) throw new ApiException("not_found", "Mailbox not found");
+
+    let password: { keys: RateKeys; reservation: Reservation; vault: NonNullable<ReturnType<MailboxesService["vaultOr503"]>> } | undefined;
+    if (input.password !== undefined) {
+      const keys: RateKeys = { address: row.address.toLowerCase(), ip: ipKey(ip), user: p.userId };
+      const reservation = await this.reserve(p.tenantId, keys);
+      const giveBack = async (error: ApiException): Promise<never> => {
+        await this.limits.release(reservation.ids);
+        throw error;
+      };
+      const stored = await getServerProfile(this.db, { id: row.mail_server_id, tenantId: p.tenantId });
+      if (!stored) return giveBack(unavailable([{ field: "server", issue: "unreachable" }]));
+      let pinned: ServerProfile;
+      try {
+        pinned = await pinProfile(stored, this.guard);
+      } catch (error) {
+        if (error instanceof ServerNotAllowedError) return giveBack(invalid(`server.${error.endpoint}`, error.issue));
+        throw error;
+      }
+      const check = await this.checkPassword(pinned, row.username, input.password);
+      if (check === "invalid") throw CREDENTIALS();
+      if (check !== "ok") return giveBack(unavailable([check]));
+      const vault = this.vaultOr503();
+      if (!vault) return giveBack(unavailable([{ field: "server", issue: "credential_store" }]));
+      password = { keys, reservation, vault };
+    }
+
+    await this.db.transaction().execute(async (trx) => {
+      const locked = await trx.selectFrom("mailboxes").select("id").where("id", "=", id).where("user_id", "=", p.userId).forUpdate().executeTakeFirst();
+      if (!locked) throw new ApiException("not_found", "Mailbox not found");
+      if (password) await replaceCredential(trx, password.vault, { id: row.credential_id, tenantId: p.tenantId, userId: p.userId }, input.password!);
+      await trx
+        .updateTable("mailboxes")
+        .set({
+          updated_at: sql`now()`,
+          ...(input.displayName !== undefined ? { display_name: input.displayName?.trim() || null } : {}),
+          // The server took this password: a mailbox paused for a refused one syncs again (the worker takes it, ADR-029).
+          ...(password ? { status: "active" as const } : {}),
+        })
+        .where("id", "=", id)
+        .execute();
+      await trx.insertInto("audit_log").values({ tenant_id: p.tenantId, user_id: p.userId, action: password ? "mailbox.password_replaced" : "mailbox.updated", target: `mailbox:${id}` }).execute();
+      await recordChange(trx, { tenantId: p.tenantId, userId: p.userId, entity: "mailbox", entityId: id, op: "upsert" });
+    });
+    if (password) await this.limits.succeeded(p.tenantId, password.keys, password.reservation.ids);
+    return (await mailboxDtos(this.db, p, id))[0]!;
+  }
+
+  private ownsAddress(db: Kysely<Database> | Transaction<Database>, p: Principal, lower: string): Promise<boolean> {
+    return db
+      .selectFrom("mailboxes")
+      .select("id")
+      .where("tenant_id", "=", p.tenantId)
+      .where("user_id", "=", p.userId)
+      .where(sql`lower(address)`, "=", lower)
+      .executeTakeFirst()
+      .then((r) => !!r);
+  }
+
+  private async reserve(tenantId: string, keys: RateKeys): Promise<Reservation> {
+    const r = await this.limits.reserve(tenantId, keys);
+    if (r.retryAfter > 0) throw Object.assign(new ApiException("rate_limited", "Too many attempts"), { retryAfter: r.retryAfter });
+    return r;
+  }
+
+  /** The server for the address: its preconfigured profile, or the manual settings when there is none. */
+  private async target(p: Principal, input: AddMailboxDto): Promise<Target> {
+    const resolution = await resolveServerProfile(this.db, { tenantId: p.tenantId, address: input.email }, this.mx);
+    if (resolution.kind === "dns_error") throw unavailable([{ field: "server", issue: "dns" }]);
+    if (resolution.kind === "found") {
+      // A hosted address only through its own server: settings of one's own would let anyone claim it.
+      if (input.manual) throw invalid("manual", "known_server");
+      return { profile: resolution.profile, pinned: resolution.profile, manual: false, address: resolution.address, username: resolution.address };
+    }
+    if (resolution.reason === "invalid_address") throw invalid("email", "invalid");
+    if (!input.manual) throw invalid("server", "unknown_server", "No preconfigured server for this address");
+    const address = normalizeAddress(input.email)!.address;
+    const profile = await this.manualProfile(p, input.manual);
+    let pinned: ServerProfile;
+    try {
+      pinned = await pinProfile(profile, this.guard);
+    } catch (error) {
+      if (error instanceof ServerNotAllowedError) throw invalid(`manual.${error.endpoint}.host`, error.issue);
+      throw error;
+    }
+    return { profile, pinned, manual: true, address, username: input.manual.username ?? address };
+  }
+
+  private async manualProfile(p: Principal, m: ManualServerDto): Promise<ServerProfile> {
+    const endpoint = (which: "imap" | "smtp"): Endpoint => {
+      const host = normalizeHost(m[which].host);
+      if (!host) throw invalid(`manual.${which}.host`, "invalid");
+      return { host, port: m[which].port, tls: tlsMode(m[which].tls) };
+    };
+    return { id: "", tenantId: p.tenantId, name: "manual", kind: "manual", imap: endpoint("imap"), smtp: endpoint("smtp") };
+  }
+
+  /** IMAP login, then SMTP AUTH (the mailbox must be able to send). */
+  private async checkPassword(server: ServerProfile, username: string, password: string): Promise<"ok" | "invalid" | ErrorDetail> {
+    const imap = await this.imapLogin(server.imap, username, password);
+    if (imap === "invalid_credentials") return "invalid";
+    if (imap === "unavailable") return { field: "imap", issue: "unreachable" };
+    const smtp = await this.smtpLogin(server.smtp, username, password);
+    if (smtp === "invalid_credentials") return "invalid";
+    if (smtp === "unavailable") return { field: "smtp", issue: "unreachable" };
+    return "ok";
+  }
+
+  private vaultOr503() {
+    try {
+      return this.vault.get();
+    } catch {
+      process.stderr.write(`${JSON.stringify({ msg: "vault not available", where: "mailboxes" })}\n`);
+      return undefined;
+    }
+  }
+}
