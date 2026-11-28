@@ -94,6 +94,7 @@ export function useThreadAction(view: View) {
     onSettled: () => {
       // Other views (and this one, after an undo or a failure) catch up with the server.
       void queryClient.invalidateQueries({ queryKey: ["views"] });
+      void queryClient.invalidateQueries({ queryKey: ["folders"] });
       void queryClient.invalidateQueries({ queryKey: ["threads"] });
       void queryClient.invalidateQueries({ queryKey: ["thread"] });
     },
@@ -117,6 +118,7 @@ export function useThreadAction(view: View) {
       toast.show({ message: t(error instanceof ApiError && error.status === 404 ? "toast.undoExpired" : "toast.failed"), error: true });
     } finally {
       void queryClient.invalidateQueries({ queryKey: ["views"] });
+      void queryClient.invalidateQueries({ queryKey: ["folders"] });
       void queryClient.invalidateQueries({ queryKey: ["threads"] });
       void queryClient.invalidateQueries({ queryKey: ["thread"] });
     }

@@ -29,14 +29,25 @@ describe("mail look (TASK-016b)", () => {
     expect(hasOwnColours(`<span style="font-family: 'Arial', sans-serif; color: #333">x</span>`)).toBe(true);
     expect(hasOwnColours("<p>color: red; bgcolor=x</p>")).toBe(false); // text, not markup
   });
-  it("paints uncoloured mail in the app theme and coloured mail on light paper, never inverted", () => {
+  it("paints uncoloured mail in the app theme; coloured mail on light paper in the light theme or when asked", () => {
     const dark = mailSrcdoc("<p>x</p>", "https://o", mailLook(false, "dark"));
     expect(dark).toContain("color-scheme: dark");
     expect(dark).toContain("background: #1D1C18; color: #ECE7DC");
-    const paper = mailSrcdoc("<p>x</p>", "https://o", mailLook(true, "dark"));
+    expect(mailLook(true, "light").mode).toBe("paper");
+    expect(mailLook(false, "dark", {}, true).mode).toBe("theme"); // nothing to keep original
+    const paper = mailSrcdoc("<p>x</p>", "https://o", mailLook(true, "dark", {}, true));
     expect(paper).toContain("color-scheme: light");
     expect(paper).toContain(`background: ${PAPER.background}; color: ${PAPER.ink}`);
     expect(paper).not.toMatch(/invert|filter/);
+  });
+  it("adapts coloured mail in the dark theme (TASK-016c): app surface, dark scheme, no CSS filters", () => {
+    const look = mailLook(true, "dark");
+    expect(look.mode).toBe("adapted");
+    const doc = mailSrcdoc("<p>x</p>", "https://o", look);
+    expect(doc).toContain("color-scheme: dark");
+    expect(doc).toContain("background: #1D1C18; color: #ECE7DC");
+    expect(doc).not.toMatch(/invert|filter|max-width: 31em/);
+    expect(doc).not.toMatch(/^img \{ background/m); // images are judged one by one, not all backed
   });
   it("uses the live theme colours but lets only plain hex values into the frame's CSS", () => {
     expect(mailLook(false, "light", { surface: " #ffffff ", ink: "#000" })).toMatchObject({ background: "#ffffff", ink: "#000" });
@@ -66,6 +77,6 @@ describe("fit and type (TASK-016b design review)", () => {
     expect(doc).toContain(face);
     expect(doc).toMatch(/#dt-mail \{[^}]*max-width: 31em/);
     expect(mailSrcdoc("x", "https://o", mailLook(false, "light"), "</style><img src=x>")).not.toContain("</style><img");
-    expect(mailSrcdoc("x", "https://o", mailLook(true, "dark"))).not.toMatch(/#dt-mail \{[^}]*max-width/);
+    expect(mailSrcdoc("x", "https://o", mailLook(true, "dark", {}, true))).not.toMatch(/#dt-mail \{[^}]*max-width/);
   });
 });

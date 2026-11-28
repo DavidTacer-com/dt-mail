@@ -290,6 +290,7 @@ export interface CredentialsTable {
 export type TlsMode = "implicit" | "starttls" | "none";
 export type MailServerStatus = "active" | "disabled";
 export type MailServerMatchKind = "domain" | "mx";
+export type MailServerKind = "preconfigured" | "manual";
 
 export interface MailServersTable {
   id: Generated<string>;
@@ -303,6 +304,8 @@ export interface MailServersTable {
   smtp_port: number;
   smtp_tls: TlsMode;
   status: Generated<MailServerStatus>;
+  /** `manual`: settings a user typed for one mailbox (TASK-007b); never matched by domain or MX. */
+  kind: Generated<MailServerKind>;
   created_at: CreatedAt;
   updated_at: Timestamp;
 }
@@ -404,6 +407,10 @@ export interface MailboxesTable {
   credential_id: string;
   display_name: string | null;
   status: Generated<MailboxStatus>;
+  /** On a manual server: the address is unique per user only (TASK-007b), not per tenant. */
+  manual: Generated<boolean>;
+  /** The account's sign-in mailbox (mirrors users.primary_mailbox_id); unique per tenant and address (TASK-007c). */
+  is_primary: Generated<boolean>;
   created_at: CreatedAt;
   updated_at: Timestamp;
 }
@@ -422,7 +429,7 @@ export interface DevicesTable {
 export interface AuthAttemptsTable {
   id: Generated<string>;
   tenant_id: string;
-  scope: "address" | "ip";
+  scope: "address" | "ip" | "user";
   /** SHA-256 of the normalized address or the client IP (never stored themselves). */
   key_hash: Buffer;
   at: CreatedAt;
@@ -708,6 +715,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "status",
     "created_at",
     "updated_at",
+    "kind",
   ],
   mail_server_matches: ["tenant_id", "kind", "value", "mail_server_id"],
   mailbox_leases: ["mailbox_id", "tenant_id", "owner", "acquired_at", "expires_at"],
@@ -740,6 +748,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "status",
     "created_at",
     "updated_at",
+    "manual",
+    "is_primary",
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],

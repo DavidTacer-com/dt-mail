@@ -75,11 +75,17 @@ No uppercase micro labels, no monospace outside code.
 ## Components
 - Compose: ink button with pencil icon; mobile: floating "Novo".
 - Sidebar nav: icon + label + count (unread bold; drafts total in muted). Active: selected background, bold.
-- Mailboxes: small square marker + address (no initials chips).
+- Mailboxes (TASK-033): small square marker in the mailbox's own colour (`tokens.marker`, 8 earthy hues per theme,
+  ≥ 3:1 on every list surface, never lime or danger red) + address; "Vsi nabiralniki" uses a 2×2 block of the first
+  four colours. In All inboxes the row's snippet line starts with the square + a short label; colour is never the only
+  signal (label text, accessible "Nabiralnik <address>").
 - Preferences: segmented controls for theme (system/light/dark) and language (SL/EN) at the sidebar foot.
 - Message body (TASK-016b, ADR-034): no card around it, in the 560 px message column. Mail without its own colours reads
-  like our text (app theme, Literata, 31 em); mail with its own colours keeps them on light paper, a wider layout scaled
-  to fit, never inverted. Wide tables scroll by themselves with an edge shadow.
+  like our text (app theme, Literata, 31 em); mail with its own colours keeps them on light paper in the light theme, a
+  wider layout scaled to fit. In the dark theme (TASK-016c, ADR-036) its colours are adapted like Outlook's dark mode:
+  white and light grey grounds become our surface, dark text our ink, buttons keep their fill, links their hue (text ≥ 6:1 where possible, never below 4.5:1), images untouched (a dark transparent logo sits on a soft ink tile);
+  a sun/moon icon button at the end of the message header shows the original colours (on paper). Boxes whose text
+  touches their edge get 12/16 px inner padding. Wide tables scroll by themselves with an edge shadow.
 - Image-blocking notice (TASK-016): notice background, ink underlined action at the right.
 - Focus: 2 px ink outline, offset 2 px, everywhere.
 
@@ -97,6 +103,11 @@ closes, focus returns), radio groups for preferences, `lang` follows the locale.
 ## Logo
 `apps/web/app/_components/BrandMark.tsx`. UI sizes use the original grid snapped to pixels (blocks 6×5 px, 1 px seams, 23 px
 tall) at whole-number scales with `shape-rendering: crispEdges`. The Owner's vectors are in `docs/design/logo/`.
+Favicon and app icons (`apps/web/scripts/icons.mjs`, generated files committed): each size on its own pixel grid —
+16 px blocks 2×2 with 1 px seams (the D–T seam dropped: their blocks never share a row), 32 px 4×4, 48 px and the
+tiles the UI grid (6×5, ×3 for 180/192, ×8 for 512). `icon.svg` (16 px grid) is ink on light tabs and light ink on
+dark tabs (`prefers-color-scheme`); the `.ico` 32/48, `apple-icon.png` and the manifest icons sit on an opaque paper
+tile; green only on the DT block. Tab check: `docs/tasks/favicon/`.
 
 ## Evidence and assumptions
 - Observed: two independent design-review rounds on the style tiles (BRIEF.md §10); Playwright screenshots in

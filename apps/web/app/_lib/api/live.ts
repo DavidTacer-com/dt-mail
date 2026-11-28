@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type Draft, type MailApi, type SendResult, type Upload } from "./types";
+import { ApiError, type ActionResult, type Draft, type Mailbox, type MailApi, type SendResult, type Upload } from "./types";
 
 /**
  * MailApi over the generated client. Same origin as the web app (Caddy routes /api/* in prod; `next dev` rewrites
@@ -24,7 +24,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
    * Mutations: CSRF token, an Idempotency-Key (a retried request is replayed, not applied twice), and the error format.
    * Plain fetch, so thread actions (not yet in the generated client) and multipart uploads share one path.
    */
-  async function send<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, key: string = crypto.randomUUID(), onResponse?: (r: Response) => void): Promise<T> {
+  async function send<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown, key: string = crypto.randomUUID(), onResponse?: (r: Response) => void): Promise<T> {
     const headers: Record<string, string> = { accept: "application/json" };
     if (!csrfToken) await api.me(); // the token is only known after /me (e.g. after a reload)
     if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
@@ -56,6 +56,11 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     async viewCounts() {
       return (await unwrap(client.GET("/api/v1/views"))).items;
     },
+    async folders(mailboxId) {
+      return (await unwrap(client.GET("/api/v1/folders", { params: { query: { mailboxId } } }))).items;
+    },
+    addMailbox: (input, key) => send<Mailbox>("POST", "/api/v1/mailboxes", input, key),
+    updateMailbox: (id, input) => send<Mailbox>("PATCH", `/api/v1/mailboxes/${encodeURIComponent(id)}`, input),
     async signIn(email, password) {
       const result = await unwrap(client.POST("/api/v1/auth/sign-in", { body: { email, password } }));
       csrfToken = result.csrfToken;

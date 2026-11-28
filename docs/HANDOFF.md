@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-27 13:30 CET
+# Handoff — state as of 2026-11-28 13:00 CET
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -140,6 +140,12 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
   composer (ADR-030, TipTap), #61 TASK-013-1 flag write-back (0018, ADR-031), #62 TASK-018b send + undo (ADR-032), #63
   TASK-013-2 move write-back (0019, ADR-033), #64 TASK-015b server-token undo, #65 TASK-032 stack E2E, #66 smoke check
   follows the `/` redirect. Beta scope complete on dev.
+- 2026-11-28 (Owner feedback on the beta): merged — #70 TASK-012c folder discovery right after the app's own APPEND,
+  #71 TASK-016b native-looking message body, #72 70k-purge test flake (chunked purge, jit off), #73 vh height filter;
+  released in #74 (prod e2f664f). Then #75 favicon and app icons, #76 TASK-007b further mailboxes with manual servers
+  and SSRF guard (0020, ADR-035), #77 TASK-033-1 mailbox switcher and All inboxes cues, #78 TASK-016c Outlook-like dark
+  rendering of HTML mail (ADR-036), #79 TASK-007c shared addresses: sign-in always works (0021, ADR-037, Owner
+  2026-11-28), #80 TASK-033-2 add-mailbox dialog and new password.
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
@@ -159,19 +165,22 @@ Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAut
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-**Beta live on prod since 2026-11-28** (release PR #68, merge eb78d05, *Deploy prod* run 46120022737: migrations
-0002–0019 applied, smoke OK). Owner checks: `dt-vault status` → 1 key, then 1 credential after his first sign-in;
-sign-in, sync, reading, flags, moves, drafts and sending work on his real mailbox (worker log: all mail jobs `done`
-on the first attempt). Owner feedback, in progress: message body looks like an embedded iframe widget (stream C3,
-TASK-016b, `session_01VKnrU6EDH57ZFbcqpASVr4`); a draft appeared in Drafts only ~6 min later because the mailbox had
-no Drafts folder and folder discovery runs every few minutes (stream B3, TASK-012c + the 70k-purge test flake,
-`session_01VKnrU55kkYNDjEfALD1Te1`). Next release: those two fixes.
+**Beta live on prod since 2026-11-28** (release PR #68, eb78d05). Second release #74 (e2f664f): drafts show at once,
+native-looking message body. Release candidate on dev 918677f (#75–#80): several mailboxes per account with a
+switcher and All inboxes, add-mailbox dialog, Outlook-like dark mode for HTML mail, favicon, shared addresses
+(ADR-037). Release checks on 918677f (all passed): stack E2E 7/7; local prod-compose upgrade from prod e2f664f (migrations
+0020–0021), rollback to e2f664f and forward again, all services healthy. Before that release the Owner runs `select count(*) from users where primary_mailbox_id is null` on prod
+(expected 0; TASK-007c feedback).
+Open from TASK-007c (Owner to decide): whoever knows a mailbox password can attach it to another account without
+the owner knowing; after a password change that attachment pauses but keeps its cache. Proposal: purge paused
+attachments' caches after a grace period; later, notify the primary owner.
 Then: rollback and restore drills (TASK-003 open items); 70k-purge integration test flake (statement timeout in
 `refreshThreads` under load, seen twice) needs a small fix task; after the beta: TASK-017 realtime push, TASK-020
 search, TASK-022 PWA, AI (TASK-026+).
 Next time the deploy hook changes for another reason: start postgres with `up -d --wait --no-recreate postgres` before
 `run --no-deps migrate` (TASK-004b feedback).
-Latest TASK number: 032 (spec files TASK-001…019, 030, 030a, 030c, 031, 032). Latest ADR: ADR-033. Latest migration: 0019.
+Latest TASK number: 033 (spec files TASK-001…019, 030, 030a, 030c, 031, 032, 033, plus 007b/007c, 012c, 016b/016c).
+Latest ADR: ADR-037. Latest migration: 0021.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.

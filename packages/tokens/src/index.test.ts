@@ -8,6 +8,15 @@ function luminance(hex: string): number {
   });
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
 }
+/** HSL hue in degrees. */
+function hue(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  if (!d) return NaN;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
 function contrast(a: string, b: string): number {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi! + 0.05) / (lo! + 0.05);
@@ -35,11 +44,38 @@ describe("tokens", () => {
     for (const bg of [c.paper, c.surface]) expect(contrast(c.field, bg), `${c.field} on ${bg}`).toBeGreaterThanOrEqual(3);
   });
 
+  it.each(["light", "dark"] as const)("%s: mailbox markers meet 3:1 on every list surface", (theme) => {
+    const c = tokens.color[theme];
+    expect(tokens.marker[theme]).toHaveLength(tokens.marker.light.length);
+    for (const m of tokens.marker[theme])
+      for (const bg of [c.paper, c.surface, c.hover, c.selected]) expect(contrast(m, bg), `${m} on ${bg}`).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(["light", "dark"] as const)("%s: no mailbox marker can be mistaken for the unread lime", (theme) => {
+    const brand = hue(tokens.color[theme].brand);
+    for (const m of tokens.marker[theme]) {
+      const h = hue(m);
+      const distance = Math.min(Math.abs(h - brand), 360 - Math.abs(h - brand));
+      expect(distance, `${m} hue ${h.toFixed(0)}°`).toBeGreaterThanOrEqual(40);
+    }
+  });
+
+  it.each(["light", "dark"] as const)("%s: every two mailbox markers can be told apart", (theme) => {
+    const m = tokens.marker[theme];
+    for (let i = 0; i < m.length; i++)
+      for (let j = i + 1; j < m.length; j++) {
+        const d = Math.abs(hue(m[i]!) - hue(m[j]!));
+        const apart = Math.min(d, 360 - d) >= 30 || contrast(m[i]!, m[j]!) >= 1.4;
+        expect(apart, `${m[i]} vs ${m[j]}: ${Math.min(d, 360 - d).toFixed(0)}°, ${contrast(m[i]!, m[j]!).toFixed(2)}:1`).toBe(true);
+      }
+  });
+
   it("emits kebab-case CSS variables", () => {
     const vars = cssVariables("dark");
     expect(vars["--dt-color-chip-ink"]).toBe("#CFC9BC");
     expect(vars["--dt-font-read"]).toContain("Literata");
     expect(cssText("light")).toContain("--dt-color-paper: #F3EFE6;");
+    expect(vars["--dt-marker-0"]).toBe(tokens.marker.dark[0]);
   });
 
   it("applies valid tenant overrides and drops everything else", () => {

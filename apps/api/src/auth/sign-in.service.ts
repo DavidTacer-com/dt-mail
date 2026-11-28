@@ -99,6 +99,25 @@ export class SignInService {
     }
     await this.limits.succeeded(tenantId, keys, reservation.ids);
 
+    try {
+      return await this.createOrEnter(input, tenantId, address, profile, resolution, vault);
+    } catch (error) {
+      // The primary-address index: the two primary markers out of step (only a manual fix could cause it). Never a 500
+      // whose message names the address.
+      if ((error as { code?: unknown; constraint?: unknown }).code === "23505" && (error as { constraint?: unknown }).constraint === "mailboxes_tenant_primary_address") throw INVALID();
+      throw error;
+    }
+  }
+
+  /** Enters the address's account (replacing its credential) or creates the account with it as primary. */
+  private async createOrEnter(
+    input: SignInInput,
+    tenantId: string,
+    address: string,
+    profile: { id: string },
+    resolution: { address: string },
+    vault: ReturnType<VaultRef["get"]>,
+  ): Promise<SignInResult> {
     const out = await this.db.transaction().execute(async (trx) => {
       // Lock the address's mailbox row (or its absence, via the unique index) against a concurrent first sign-in.
       await sql`select pg_advisory_xact_lock(hashtextextended(${`signin:${tenantId}:${address}`}, 0))`.execute(trx);
@@ -120,7 +139,7 @@ export class SignInService {
         mailboxId = (
           await trx
             .insertInto("mailboxes")
-            .values({ tenant_id: tenantId, user_id: userId, address: resolution.address, mail_server_id: profile.id, username: resolution.address, credential_id: credentialId })
+            .values({ tenant_id: tenantId, user_id: userId, address: resolution.address, mail_server_id: profile.id, username: resolution.address, credential_id: credentialId, is_primary: true })
             .returning("id")
             .executeTakeFirstOrThrow()
         ).id;
@@ -149,6 +168,12 @@ export class SignInService {
       .select(["m.id", "m.user_id", "m.credential_id", "m.username", "m.mail_server_id", "u.status as user_status", "u.primary_mailbox_id"])
       .where("m.tenant_id", "=", tenantId)
       .where(sql`lower(m.address)`, "=", address)
+      // Only an account's primary mailbox is a sign-in identity. The same address attached by other accounts as a
+      // further mailbox (or on a manual server) does not stop a sign-in: without a primary for it, sign-in creates the
+      // account (ADR-037, Owner 2026-11-28: "sign-in always works").
+      // Both markers: the unique index is on is_primary, the account link on primary_mailbox_id (review TASK-007c).
+      .where("m.is_primary", "=", true)
+      .whereRef("u.primary_mailbox_id", "=", "m.id")
       .executeTakeFirst();
   }
 

@@ -5,6 +5,7 @@ import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
 import { ApiErrors, ApiException } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
+import { mailboxDtos } from "./mailboxes.service.js";
 import { FolderListDto, FolderQueryDto, IdentityListDto, MailboxListDto, VIEWS, ViewListDto, type View } from "./account.dto.js";
 
 /** Account data for the web shell (TASK-030): mailboxes, folders with counts, unified views, sender identities. */
@@ -19,33 +20,7 @@ export class AccountController {
   @ApiOkResponse({ type: MailboxListDto })
   @ApiErrors("unauthenticated")
   async mailboxes(@CurrentPrincipal() p: Principal): Promise<MailboxListDto> {
-    const rows = await this.db
-      .selectFrom("mailboxes as m")
-      .leftJoin("folders as f", (j) => j.onRef("f.mailbox_id", "=", "m.id").on("f.missing_since", "is", null).on("f.selectable", "=", true))
-      .select([
-        "m.id",
-        "m.address",
-        "m.display_name",
-        "m.status",
-        "m.created_at",
-        sql<Date | null>`max(f.last_synced_at)`.as("last_synced_at"),
-        sql<boolean>`bool_or(f.special_use = 'inbox' and f.initial_synced_at is not null)`.as("inbox_ready"),
-      ])
-      .where("m.tenant_id", "=", p.tenantId)
-      .where("m.user_id", "=", p.userId)
-      .groupBy(["m.id", "m.address", "m.display_name", "m.status", "m.created_at"])
-      .orderBy("m.created_at")
-      .execute();
-    return {
-      items: rows.map((r) => ({
-        id: r.id,
-        address: r.address,
-        displayName: r.display_name,
-        // By the inbox only: one folder that keeps failing, or a new one, must not keep the whole mailbox "syncing".
-        syncState: r.status === "auth_failed" ? "error" : r.inbox_ready ? "ok" : "syncing",
-        lastSyncedAt: r.last_synced_at ? new Date(r.last_synced_at).toISOString() : null,
-      })),
-    };
+    return { items: await mailboxDtos(this.db, p) };
   }
 
   @Get("folders")

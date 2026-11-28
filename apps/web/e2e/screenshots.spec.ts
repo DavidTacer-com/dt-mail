@@ -1,6 +1,6 @@
 import { test } from "@playwright/test";
 import { mockApi } from "./mock-api";
-import { newsletter, PLAIN_LONG, WIDE_TABLE } from "./mail-bodies";
+import { BRIGHT, FLUSH, newsletter, PLAIN_LONG, RECEIPT, WIDE_TABLE } from "./mail-bodies";
 
 /** Proof screenshots for docs/tasks (run with SCREENSHOTS=1); skipped in CI. */
 test.skip(!process.env.SCREENSHOTS, "set SCREENSHOTS=1 to write proof screenshots");
@@ -92,11 +92,14 @@ for (const scheme of ["light", "dark"] as const) {
     await page.screenshot({ path: `${dir}-failed.png` });
   });
 
-  // TASK-016b: message bodies (SHOT_TAG=before|after keeps both sets side by side).
+  // TASK-016b / TASK-016c: message bodies (SHOT_TAG=before|after keeps both sets side by side).
   for (const [kind, html] of [
     ["newsletter", (images: "blocked" | "shown", origin: string) => newsletter(origin, { images })],
     ["plain", PLAIN_LONG],
     ["wide-table", WIDE_TABLE],
+    ["receipt", RECEIPT],
+    ["flush", FLUSH],
+    ["bright", BRIGHT],
   ] as const) {
     test(`body ${kind} ${scheme}`, async ({ page }, info) => {
       await page.emulateMedia({ colorScheme: scheme });
@@ -104,10 +107,88 @@ for (const scheme of ["light", "dark"] as const) {
       await page.goto("/mail/inbox");
       await page.getByRole("list", { name: "Prejeto" }).getByRole("link").first().click();
       const frame = page.frameLocator('iframe[title^="Vsebina sporočila"]');
-      await frame.locator("body").getByText(/Pozdravljeni|Pisarna Plus/).first().waitFor();
+      await frame.locator("body").getByText(/Pozdravljeni|Pisarna Plus|Hvala za naročilo|Jesenska/).first().waitFor();
       await page.waitForTimeout(400);
       await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({ path: `../../docs/tasks/TASK-016b/${info.project.name}-${scheme}-${kind}-${process.env.SHOT_TAG ?? "after"}.png` });
+      await page.screenshot({ path: `../../docs/tasks/TASK-016c/${info.project.name}-${scheme}-${kind}-${process.env.SHOT_TAG ?? "after"}.png` });
+      const toggle = page.getByRole("button", { name: "Prikaži v izvirnih barvah" });
+      if (scheme === "dark" && (await toggle.count())) {
+        await toggle.click();
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: `../../docs/tasks/TASK-016c/${info.project.name}-${scheme}-${kind}-original.png` });
+        await toggle.click(); // forget the sender again for the next shots
+      }
     });
   }
+
+  test(`mailboxes ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page, { mailboxes: (b) => b.map((m, i) => (i === 2 ? { ...m, syncState: "error" } : i === 1 ? { ...m, syncState: "syncing" } : m)) });
+    await page.goto("/mail/inbox");
+    const list = page.getByRole("list", { name: "Prejeto" });
+    await list.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const dir = "../../docs/tasks/TASK-033";
+    const openSecond = async () => {
+      await list.getByRole("link").nth(1).click();
+      await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Odgovori", exact: true }).waitFor();
+      await page.waitForLoadState("networkidle");
+    };
+    if (info.project.name === "desktop") {
+      await openSecond();
+      await page.mouse.move(700, 880);
+      await page.screenshot({ path: `${dir}/desktop-${scheme}-all-inboxes.png` });
+      await page.locator("aside").getByRole("link", { name: /^eva@zgled-studio\.si/ }).click();
+      await page.getByRole("region", { name: "Prejeto" }).locator("header").getByText("eva@zgled-studio.si").waitFor();
+      await page.mouse.move(700, 880);
+      await page.screenshot({ path: `${dir}/desktop-${scheme}-one-mailbox.png` });
+    } else {
+      await page.screenshot({ path: `${dir}/mobile-${scheme}-all-inboxes.png` });
+      await page.getByRole("button", { name: "Meni" }).click();
+      const drawer = page.getByRole("dialog");
+      await drawer.waitFor();
+      await page.screenshot({ path: `${dir}/mobile-${scheme}-drawer.png` });
+      await drawer.getByRole("link", { name: /^eva@zgled-studio\.si/ }).click();
+      await page.getByRole("region", { name: "Prejeto" }).locator("header").getByText("eva@zgled-studio.si").waitFor();
+      await page.screenshot({ path: `${dir}/mobile-${scheme}-one-mailbox.png` });
+      await openSecond();
+      await page.screenshot({ path: `${dir}/mobile-${scheme}-thread.png` });
+    }
+  });
+
+
+  test(`add mailbox ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page, { mailboxes: (b) => b.map((m, i) => (i === 2 ? { ...m, syncState: "error" } : m)) });
+    await page.goto("/mail/inbox");
+    await page.getByRole("list", { name: "Prejeto" }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const dir = "../../docs/tasks/TASK-033";
+    const p = info.project.name;
+    const side = async () => {
+      if (p === "mobile") {
+        await page.getByRole("button", { name: "Meni" }).click();
+        return page.getByRole("dialog", { name: "Meni" });
+      }
+      return page.locator("aside");
+    };
+    await (await side()).getByRole("button", { name: "Dodaj nabiralnik" }).click();
+    const d = page.getByRole("dialog", { name: "Dodaj nabiralnik" });
+    await d.getByLabel("E-naslov").fill("ana@primer.si");
+    await d.getByLabel("Geslo nabiralnika").fill("napacno-geslo");
+    await d.getByRole("button", { name: "Dodaj", exact: true }).click();
+    await d.getByRole("alert").filter({ hasText: /\S/ }).waitFor();
+    await page.screenshot({ path: `${dir}/${p}-${scheme}-add-error.png` });
+    await d.getByLabel("E-naslov").fill("eva@domena.si");
+    await d.getByRole("button", { name: "Dodaj", exact: true }).click();
+    await d.getByRole("heading", { name: "Podatki strežnika" }).waitFor();
+    await d.getByRole("group", { name: "Dohodna pošta (IMAP)" }).getByLabel("Strežnik").fill("localhost");
+    await d.getByRole("button", { name: "Dodaj", exact: true }).click();
+    await d.getByRole("alert").filter({ hasText: /\S/ }).waitFor();
+    await page.screenshot({ path: `${dir}/${p}-${scheme}-add-servers.png` });
+    await page.keyboard.press("Escape");
+    await (await side()).getByRole("button", { name: /^Vnesi novo geslo/ }).click();
+    await page.getByRole("dialog", { name: "Novo geslo za nabiralnik" }).waitFor();
+    await page.screenshot({ path: `${dir}/${p}-${scheme}-new-password.png` });
+  });
 }

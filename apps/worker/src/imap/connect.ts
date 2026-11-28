@@ -35,6 +35,8 @@ export async function connectMailbox(account: MailboxAccount, options: ConnectOp
     secure: account.imap.tls === "implicit",
     // `starttls`: refuse a server that does not offer STARTTLS; `none`: plain text (local Dovecot only).
     ...(account.imap.tls === "implicit" ? {} : { doSTARTTLS: account.imap.tls === "starttls" }),
+    // A manual server is connected by its checked address; the certificate is still checked against its name.
+    ...(account.imap.servername ? { servername: account.imap.servername } : {}),
     auth: { user: account.username, pass: account.password },
     logger: false,
     connectionTimeout: timeout,

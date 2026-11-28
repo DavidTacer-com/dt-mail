@@ -31,7 +31,7 @@ export default defineConfig({
     { command: `node ${root}/apps/worker/dist/main.js`, env, wait: { stdout: /sync runner started/ }, reuseExistingServer: false, timeout: 60_000 },
     {
       command:
-        "rm -rf .next/standalone/apps/web/.next/static && cp -r .next/static .next/standalone/apps/web/.next/static && PORT=3100 HOSTNAME=127.0.0.1 node .next/standalone/apps/web/server.js",
+        "rm -rf .next/standalone/apps/web/.next/static && cp -r .next/static .next/standalone/apps/web/.next/static && rm -rf .next/standalone/apps/web/public && cp -r public .next/standalone/apps/web/public && PORT=3100 HOSTNAME=127.0.0.1 node .next/standalone/apps/web/server.js",
       url: "http://127.0.0.1:3100/healthz",
       reuseExistingServer: false,
       timeout: 60_000,

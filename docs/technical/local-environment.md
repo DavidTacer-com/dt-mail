@@ -87,7 +87,7 @@ export DT_VAULT_KEYS_FILE=$PWD/infra/local/vault/vault-keys
 DT_API_ORIGIN=http://localhost:3001 pnpm --filter @dt-mail/web dev
 ```
 Open `http://localhost:3000` and sign in as `alice@dt-mail.test` with the test password (`DT_TEST_MAIL_PASSWORD`,
-default `dtmail-local`). The first sign-in creates the user and mailbox; the worker takes the mailbox within ~20 s (lease
+default `dtmail-local`). The first sign-in creates the user and mailbox; the worker takes the mailbox within ~5 s (lease
 tick), syncs folders, envelopes and bodies, and keeps INBOX in IDLE. A change from a second client (`pnpm env:list`,
 Thunderbird on `localhost:1143`, or a script) shows up within about a second. Measured in this recipe: sign-in →
 `GET /api/v1/threads` lists alice's 5 inbox threads; an APPEND by a second IMAP client is in the list **700 ms** later.
@@ -114,8 +114,10 @@ api answer ≥ 500 or a request to the remote image host): sign in as alice, the
 appended by a second IMAP client is synced (listed after a reload: no live push before TASK-017), opens sandboxed with
 remote images blocked and its script inert; star and mark unread reach Dovecot (read back by a second client) and are
 put back; archive moves the message to Archive on Dovecot and undo by the server's token moves it back; a reply is sent, Mailpit receives it with `In-Reply-To`, the Sent copy appears; a send undone in the window
-never reaches Mailpit, and the reopened draft sent again does.
-Measured 2026-11-27 in a cloud session: 6 tests in about 80 s, about 92 s with the stack set-up (without the build).
+never reaches Mailpit, and the reopened draft sent again does; last (it changes alice's account), alice adds bob's
+mailbox through "Dodaj nabiralnik" (TASK-033-2), All inboxes lists a message only bob has with bob's mailbox cue next
+to alice's threads, and a reply from it is sent from bob (Mailpit `From`, bob's Sent, not alice's).
+Measured 2026-11-28 in a cloud session: 7 tests in about 84 s (1.4 min), the stack set-up and build on top.
 Not in CI: it needs the full build and every service for a minute of browser time on top of the `e2e` job and depends
 on the worker's timing (IDLE, lease, job ticks); run it before each release and after changes to sync, send or sign-in.
 

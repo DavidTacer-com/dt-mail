@@ -8,7 +8,9 @@ import { staysInView, type ThreadAction, type ThreadSummary, type View } from ".
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { actionsFor, quickMove, useThreadAction } from "../_lib/thread-actions";
+import { useMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
 import { Icon, type IconName } from "./Icon";
+import { MailboxMarker } from "./MailboxMarker";
 
 const ACTION_ICON: Record<ThreadAction, IconName> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", markRead: "opened",
@@ -28,8 +30,10 @@ function focusAfterRemoval(li: HTMLElement | null) {
   requestAnimationFrame(() => (next?.querySelector<HTMLElement>("input") ?? document.getElementById("list-title"))?.focus());
 }
 
-function Row({ th, selected, selecting, onToggle, view, href, open }: {
+function Row({ th, selected, selecting, onToggle, view, href, open, mailbox }: {
   th: ThreadSummary;
+  /** In All inboxes with more than one mailbox: which one the thread belongs to. */
+  mailbox: MailboxInfo | undefined;
   selected: boolean;
   selecting: boolean;
   onToggle: () => void;
@@ -84,7 +88,16 @@ function Row({ th, selected, selecting, onToggle, view, href, open }: {
           </time>
         </p>
         <p className={`truncate ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}>{subjectOf(th, t)}</p>
-        <p className="truncate text-[14.5px] text-muted">{th.snippet ?? ""}</p>
+        <p className="flex min-w-0 items-baseline gap-2.5 text-[14.5px] text-muted">
+          {mailbox && (
+            <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 self-center text-[13px] font-semibold text-chip-ink" title={mailbox.address}>
+              <MailboxMarker marker={mailbox.marker} className="size-2" />
+              <span aria-hidden data-mailbox-label className="truncate">{mailbox.label}</span>
+              <span className="sr-only">{t("list.inMailbox", { address: mailbox.address })}</span>
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate">{th.snippet ?? ""}</span>
+        </p>
       </Link>
       {/* Quick actions on hover or keyboard focus (desktop), over the snippet's end; the time stays visible. */}
       <div className="absolute right-3 bottom-1 hidden items-center group-focus-within:flex group-hover:flex max-md:!hidden">
@@ -172,6 +185,8 @@ export function ThreadList({ view, mailboxId, barSlot, openId }: { view: View; m
     getNextPageParam: (last) => last.nextCursor,
   });
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
+  const { list: mailboxes, byId } = useMailboxes();
+  const cues = !mailboxId && mailboxes.length > 1;
 
   // Threads that left the list (an action, a refetch) leave the selection too.
   useEffect(() => {
@@ -216,7 +231,7 @@ export function ThreadList({ view, mailboxId, barSlot, openId }: { view: View; m
       {current.size > 0 && barSlot && createPortal(<BulkBar view={view} items={items} selected={current} setSelected={setSelected} />, barSlot)}
       <ul aria-label={t(`view.${view}`)} className="border-b border-line">
         {items.map((th) => (
-          <Row key={th.id} th={th} view={view} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
+          <Row key={th.id} th={th} mailbox={cues ? byId.get(th.mailboxId) : undefined} view={view} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
         ))}
       </ul>
       <div ref={sentinel} />

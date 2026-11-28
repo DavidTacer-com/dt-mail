@@ -112,7 +112,8 @@ address's earlier failures. Wrong password, unknown server, non-address and refu
 `Invalid email or password`. A successful sign-in sets `auth_failed` mailboxes back to `active` (ADR-012).
 Existing accounts: an address that already has a mailbox signs in only (a) through that mailbox's own server profile
 (a forged MX answer pointing at another configured server cannot replace its password), (b) with the stored login
-name, (c) if it is the user's primary mailbox, (d) while the user is `active`. Suspended users' sessions stop working
+name, (c) if it is the user's primary mailbox, (d) while the user is `active`. An address that is only other
+accounts' further mailbox is no existing account: its first sign-in creates one (ADR-037, "sign-in always works"). Suspended users' sessions stop working
 too.
 
 Cookie: `__Host-dt_session=<32 random bytes, base64url>; Path=/; Max-Age=90 days; HttpOnly; Secure; SameSite=Lax`.
@@ -144,7 +145,9 @@ All need a principal and filter by tenant and user (`apps/api/src/account/`).
 | Endpoint | Response |
 |---|---|
 | `GET /api/v1/me` | adds `user: { id, name, email, locale }` (name and email of the primary mailbox) and `tenant: { id, name, theme: { logoUrl, tokens } }`; earlier fields stay |
-| `GET /api/v1/mailboxes` | `{ items: [{ id, address, displayName, syncState: ok \| syncing \| error, lastSyncedAt }] }` — `error` = the server refused the stored password; `syncing` = the inbox has not finished its first sync (other folders do not hold it back) |
+| `GET /api/v1/mailboxes` | `{ items: [{ id, address, displayName, syncState: ok \| syncing \| error, lastSyncedAt, isPrimary }] }` — `error` = the server refused the stored password (fix with `PATCH … { password }`); `syncing` = the inbox has not finished its first sync (other folders do not hold it back); `isPrimary` = the sign-in mailbox |
+| `POST /api/v1/mailboxes` | TASK-007b: `{ email, password, displayName?, manual?: { imap: { host, port: 993\|143, tls: tls\|starttls }, smtp: { host, port: 465\|587\|25, tls }, username? } }` → 201 the new `MailboxDto`. 400 `validation_failed` details: `server`/`unknown_server` (send `manual`), `manual`/`known_server`, `manual.<imap\|smtp>.host`/`not_allowed\|unresolvable\|invalid`, `password`/`invalid_credentials`; an address other accounts also hold is accepted (ADR-037), `email`/`invalid\|too_many_mailboxes`; 409 `email`/`already_added`; 429 + `Retry-After`; 503 `server`/`dns`, `imap\|smtp`/`unreachable`. Rules: `accounts.md` |
+| `PATCH /api/v1/mailboxes/:id` | `{ displayName?, password? }` (at least one) → 200 `MailboxDto`; a password is checked by IMAP login + SMTP AUTH, stored, and resumes an `auth_failed` mailbox; 404 for another user's id; same 400/429/503 as above |
 | `GET /api/v1/folders?mailboxId=` | `{ items: [{ id, mailboxId, name, path, parentPath, specialUse, unreadCount, totalCount }] }`, selectable and present folders only; another user's `mailboxId` → 404 |
 | `GET /api/v1/views` | `{ items: [{ view: inbox \| starred \| drafts \| sent \| archive \| trash \| junk, unreadCount, totalCount }] }` over all the user's mailboxes |
 | `GET /api/v1/identities` | `{ items: [{ mailboxId, address, displayName, signatureHtml, isDefault }] }` (`signatureHtml` null until TASK-018) |

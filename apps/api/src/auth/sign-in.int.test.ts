@@ -161,7 +161,7 @@ describe("POST /api/v1/auth/sign-in", () => {
     expect((await signIn(email, mailEnv.password, { headers: { Origin: `http://${host}`, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json; charset=utf-8" } })).status).toBe(200);
   });
 
-  it("an existing account cannot be entered through another server, a secondary mailbox or a suspended user", async () => {
+  it("an existing account cannot be entered through another server, a secondary mailbox or a suspended user (a secondary's address gets its own account)", async () => {
     // A mailbox of the fixture domain that belongs to another server profile (as after a forged MX answer).
     const elsewhere = freshAddress("elsewhere");
     const { id: other } = await t.t.db
@@ -170,7 +170,7 @@ describe("POST /api/v1/auth/sign-in", () => {
       .returning("id")
       .executeTakeFirstOrThrow();
     const mailbox = await createTestMailbox(t.t.db, { address: elsewhere });
-    await t.t.db.updateTable("mailboxes").set({ mail_server_id: other }).where("id", "=", mailbox).execute();
+    await t.t.db.updateTable("mailboxes").set({ mail_server_id: other, is_primary: true }).where("id", "=", mailbox).execute();
     const ownerOf = (await t.t.db.selectFrom("mailboxes").select("user_id").where("id", "=", mailbox).executeTakeFirstOrThrow()).user_id;
     await t.t.db.updateTable("users").set({ primary_mailbox_id: mailbox }).where("id", "=", ownerOf).execute();
     const credBefore = (await t.t.db.selectFrom("credentials as c").innerJoin("mailboxes as m", "m.credential_id", "c.id").select("c.ciphertext").where("m.id", "=", mailbox).executeTakeFirstOrThrow()).ciphertext;
@@ -180,8 +180,15 @@ describe("POST /api/v1/auth/sign-in", () => {
 
     const secondary = freshAddress("secondary");
     const first = await signIn(secondary);
+    // Now only a further mailbox of that account: signing in with the address creates its own account (ADR-037) and
+    // leaves the first account and its mailbox untouched.
     await t.t.db.updateTable("users").set({ primary_mailbox_id: null }).where("id", "=", String(first.body.userId)).execute();
-    expect((await signIn(secondary)).status).toBe(401);
+    await t.t.db.updateTable("mailboxes").set({ is_primary: false }).where("id", "=", String(first.body.mailboxId)).execute();
+    const again = await signIn(secondary);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ created: true });
+    expect(again.body.userId).not.toBe(first.body.userId);
+    expect((await t.t.db.selectFrom("mailboxes").select("user_id").where("id", "=", String(first.body.mailboxId)).executeTakeFirstOrThrow()).user_id).toBe(first.body.userId);
 
     const suspended = freshAddress("suspended");
     const s1 = await signIn(suspended);

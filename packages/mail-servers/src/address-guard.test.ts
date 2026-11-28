@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPublicAddress, mappedIpv4 } from "./ssrf.js";
+import { isPublicAddress, mappedIpv4 } from "./address-guard.js";
 
 describe("isPublicAddress", () => {
   it.each([

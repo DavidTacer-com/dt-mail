@@ -1,6 +1,6 @@
-import { DraftStore, fixtureBody, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "./fixtures";
+import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
-import type { MailApi } from "./types";
+import type { Mailbox, MailApi } from "./types";
 
 export interface FakeOptions {
   /** Artificial latency in ms (default 0). */
@@ -28,6 +28,11 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
       }, delay),
     );
   const store = new ThreadStore(now());
+  const boxes = new MailboxStore(fixtureMailboxes(now()));
+  const mailboxResult = (r: Mailbox | FixtureError): Mailbox => {
+    if ("status" in r) throw new ApiError(r.status, r.code, r.details);
+    return r;
+  };
   const drafts = new DraftStore(now, fixtureMe.mailboxes[0]!.id);
   const check = <T>(result: T | "not_found" | "conflict" | "sending" | "sent"): T => {
     if (result === "not_found") throw new ApiError(404, "not_found");
@@ -38,8 +43,11 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
   const me = tenantTokens ? { ...fixtureMe, tenant: { ...fixtureMe.tenant, theme: { logoUrl: null, tokens: tenantTokens } } } : fixtureMe;
   return {
     me: () => respond(() => me),
-    mailboxes: () => respond(() => fixtureMailboxes(now())),
+    mailboxes: () => respond(() => boxes.list()),
+    addMailbox: (input) => respond(() => mailboxResult(boxes.add(input))),
+    updateMailbox: (id, input) => respond(() => mailboxResult(boxes.update(id, input))),
     viewCounts: () => respond(() => fixtureViews),
+    folders: (mailboxId) => respond(() => fixtureFolders(mailboxId, store)),
     signIn: () => respond(() => ({ userId: me.userId, mailboxId: me.mailboxes[0]!.id, created: false, csrfToken: me.csrfToken ?? "" })),
     signOut: () => respond(() => undefined),
     threads: (query) => respond(() => store.list(query)),
@@ -64,7 +72,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         }
       }),
     restoreThreads: (token) => respond(() => check(store.restore(token))),
-    identities: () => respond(() => fixtureIdentities(now())),
+    identities: () => respond(() => fixtureIdentities(now(), boxes.mailboxes)),
     draft: (id) => respond(() => check(drafts.get(id))),
     createDraft: (input) => respond(() => drafts.create(input)),
     updateDraft: (id, input) => respond(() => check(drafts.update(id, input))),

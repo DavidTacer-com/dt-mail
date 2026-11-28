@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
-import type { View } from "../_lib/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Mailbox, View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { useRequireSession } from "../_lib/auth";
@@ -12,6 +12,9 @@ import { DtMark } from "./BrandMark";
 import { Icon } from "./Icon";
 import { ComposeDock, useComposerCoversPage, useOpenCompose } from "./Composer";
 import { Sidebar } from "./Sidebar";
+import { AllMarker, MailboxMarker } from "./MailboxMarker";
+import { MailboxDialog } from "./MailboxDialog";
+import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
 import { SendTracker } from "./SendTracker";
@@ -56,14 +59,16 @@ function Drawer({ view, mailboxId }: { view: View; mailboxId: string | undefined
   );
 }
 
-function ListPane({ view, mailboxId, openId }: { view: View; mailboxId: string | undefined; openId: string | undefined }) {
+/** `scopePending`: a mailbox is asked for but the mailbox list is not loaded yet (it may not be the user's). */
+function ListPane({ view, mailboxId, openId, scopePending }: { view: View; mailboxId: string | undefined; openId: string | undefined; scopePending: boolean }) {
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
-  const mailboxes = useQuery({ queryKey: ["mailboxes"], queryFn: () => api.mailboxes() });
-  const unread = counts.data?.find((c) => c.view === view)?.unreadCount ?? 0;
+  const { query: mailboxes, byId, list } = useMailboxes();
+  const scoped = useMailboxCounts(mailboxId && byId.has(mailboxId) ? [mailboxId] : []);
+  const unread = ((mailboxId ? scoped.get(mailboxId) : counts.data) ?? []).find((c) => c.view === view)?.unreadCount ?? 0;
   const failed = counts.isError || mailboxes.isError;
-  const mailbox = mailboxes.data?.find((m) => m.id === mailboxId);
+  const mailbox = mailboxId ? byId.get(mailboxId) : undefined;
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
   return (
     <section aria-labelledby="list-title" className={`min-h-0 flex-col bg-surface md:border-r md:border-line ${openId ? "hidden xl:flex" : "flex"}`}>
@@ -71,15 +76,31 @@ function ListPane({ view, mailboxId, openId }: { view: View; mailboxId: string |
       <div className="relative">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 pt-4 pb-3 md:px-5 md:pt-2.5">
         <h1 id="list-title" tabIndex={-1} className="font-read text-[26px] font-semibold outline-none">{t(`view.${view}`)}</h1>
-        {!mailboxId && unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>}
-        {mailboxId && (
+        {unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>}
+        {/* The scope, always under the title (also on phones, where the switcher is in the drawer). */}
+        {mailbox ? (
           <span className="flex basis-full items-center gap-2 text-sm text-muted">
-            <span aria-hidden className="size-2.5 bg-ink dark:bg-muted" />
-            <span className="truncate">{mailbox?.address}</span>
-            <Link href={`/mail/${view}`} className="ml-auto font-semibold text-ink underline underline-offset-4">
-              {t("list.allMailboxes")}
-            </Link>
+            <MailboxMarker marker={mailbox.marker} />
+            <span className="truncate">{mailbox.address}</span>
+            {mailbox.syncState === "syncing" && (
+              <>
+                <span aria-hidden>·</span>
+                <span className="shrink-0">{t("shell.mailboxSyncing")}</span>
+              </>
+            )}
+            {list.length > 1 && (
+              <Link href={`/mail/${view}`} className="ml-auto shrink-0 font-semibold text-ink underline underline-offset-4">
+                {t("list.allMailboxes")}
+              </Link>
+            )}
           </span>
+        ) : (
+          list.length > 1 && (
+            <span className="flex basis-full items-center gap-2 text-sm text-muted">
+              <AllMarker markers={list.map((m) => m.marker)} />
+              <span className="truncate">{t("list.allMailboxes")}</span>
+            </span>
+          )
         )}
       </header>
       {/* The bulk bar covers the header while a selection exists (portal from ThreadList); empty otherwise. */}
@@ -100,7 +121,11 @@ function ListPane({ view, mailboxId, openId }: { view: View; mailboxId: string |
           </button>
         </div>
       )}
-      <ThreadList key={`${view}-${mailboxId ?? "all"}`} view={view} mailboxId={mailboxId} barSlot={barSlot} openId={openId} />
+      {scopePending ? (
+        <p className="border-t border-line px-5 py-6 text-muted">{t("list.loading")}</p>
+      ) : (
+        <ThreadList key={`${view}-${mailboxId ?? "all"}`} view={view} mailboxId={mailboxId} barSlot={barSlot} openId={openId} />
+      )}
     </section>
   );
 }
@@ -122,6 +147,22 @@ function ReadingPane({ view, openId, onClose }: { view: View; openId: string | u
   );
 }
 
+/**
+ * A mailbox that finishes its first sync (or resumes after a new password) brings its mail: lists and counts are
+ * refetched then. Until live push (TASK-017) the mailbox list is polled while one is syncing (`useMailboxes`).
+ */
+function useSyncFinished(mailboxes: Mailbox[] | undefined) {
+  const queryClient = useQueryClient();
+  const syncing = useRef(new Set<string>());
+  useEffect(() => {
+    if (!mailboxes) return;
+    const now = new Set(mailboxes.filter((m) => m.syncState === "syncing").map((m) => m.id));
+    const finished = [...syncing.current].some((id) => !now.has(id));
+    syncing.current = now;
+    if (finished) for (const key of ["threads", "views", "folders", "identities"]) void queryClient.invalidateQueries({ queryKey: [key] });
+  }, [mailboxes, queryClient]);
+}
+
 export function MailShell({ view }: { view: View }) {
   const { t } = useT();
   const { drawerOpen, setDrawerOpen } = useUi();
@@ -129,9 +170,19 @@ export function MailShell({ view }: { view: View }) {
   // A full-screen (phone) or expanded composer is modal: the page behind it cannot be reached.
   const covered = useComposerCoversPage();
   const params = useSearchParams();
-  const mailboxId = params.get("mailbox") ?? undefined;
+  const asked = params.get("mailbox") ?? undefined;
   const openId = params.get("thread") ?? undefined;
   const router = useRouter();
+  const { query: mailboxes } = useMailboxes();
+  // A mailbox that is not (or no longer) the user's: back to All inboxes instead of a list that cannot load.
+  const unknownMailbox = !!asked && !!mailboxes.data && !mailboxes.data.some((m) => m.id === asked);
+  useSyncFinished(mailboxes.data);
+  const scopePending = !!asked && !mailboxes.data;
+  // Links and Back keep the asked scope while it is pending; data is only requested once it is confirmed.
+  const mailboxId = unknownMailbox ? undefined : asked;
+  useEffect(() => {
+    if (unknownMailbox) router.replace(`/mail/${view}${openId ? `?${new URLSearchParams({ thread: openId })}` : ""}`);
+  }, [unknownMailbox, router, view, openId]);
   // Replace, not push: browser Back after closing must not reopen the conversation.
   const closeThread = () => {
     const q = mailboxId ? `?${new URLSearchParams({ mailbox: mailboxId })}` : "";
@@ -155,18 +206,19 @@ export function MailShell({ view }: { view: View }) {
           <Sidebar current={view} mailboxId={mailboxId} />
         </aside>
         <main id="main" tabIndex={-1} className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
-          <ListPane view={view} mailboxId={mailboxId} openId={openId} />
+          <ListPane view={view} mailboxId={mailboxId} openId={openId} scopePending={scopePending} />
           <ReadingPane view={view} openId={openId} onClose={closeThread} />
         </main>
       </div>
       <Drawer view={view} mailboxId={mailboxId} />
+      <MailboxDialog />
       <ComposeDock />
       <Toaster />
       <SendTracker />
       <button
         type="button"
         inert={drawerOpen || covered}
-        onClick={() => openCompose({})}
+        onClick={() => openCompose(mailboxId ? { init: { mailboxId } } : {})}
         className="fixed right-4 bottom-5 z-10 flex items-center gap-2.5 rounded-control bg-ink px-5 py-4 font-bold text-inverse shadow-lg md:hidden"
       >
         <Icon name="compose" />
