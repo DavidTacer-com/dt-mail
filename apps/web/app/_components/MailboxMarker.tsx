@@ -14,7 +14,8 @@ export function AllMarker({ markers }: { markers: number[] }) {
   const cells = [...new Set(markers)];
   for (let i = 0; cells.length < 4 && i < tokens.marker.light.length; i++) if (!cells.includes(i)) cells.push(i);
   return (
-    <span aria-hidden className="grid size-3 shrink-0 grid-cols-2 gap-px">
+    // Whole pixels: 6 px cells, 1 px seam (13 px), like the DT mark's grid.
+    <span aria-hidden className="grid size-[13px] shrink-0 grid-cols-[6px_6px] grid-rows-[6px_6px] gap-px">
       {cells.slice(0, 4).map((m) => (
         <span key={m} style={{ background: markerVar(m) }} />
       ))}

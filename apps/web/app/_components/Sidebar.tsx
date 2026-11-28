@@ -234,7 +234,9 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
 
       <Mailboxes current={current} mailboxId={mailboxId} onNavigate={onNavigate} />
 
-      <div className="mt-auto flex flex-col gap-3 px-3 pt-4 text-sm text-muted">
+      {/* The foot stays in view at the bottom; the nav and the mailboxes scroll under it when they are long, fading out
+          above it so it is clear that there is more. */}
+      <div className="sticky bottom-0 z-10 -mx-3.5 mt-auto -mb-6 flex flex-col gap-3 bg-paper px-[26px] pt-4 pb-6 text-sm text-muted before:pointer-events-none before:absolute before:inset-x-0 before:-top-8 before:h-8 before:bg-gradient-to-t before:from-paper before:to-transparent">
         {mailboxes.data && <SyncStatus mailboxes={mailboxes.data} />}
         <Preferences />
         <Account />

@@ -8,7 +8,9 @@ import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
 import { waitUnit } from "../_lib/send";
 import { addMailboxInput, mailboxOutcome, manualDefaults, tlsForPort, type MailboxField, type MailboxOutcome, type ManualFields } from "../_lib/add-mailbox";
+import { useMailboxes } from "../_lib/use-mailboxes";
 import { Icon } from "./Icon";
+import { MailboxMarker } from "./MailboxMarker";
 
 /** Which mailbox dialog is open: adding one, or a new password for a mailbox the server refused (TASK-033-2). */
 type Open = { kind: "add" } | { kind: "password"; mailbox: Pick<Mailbox, "id" | "address"> } | null;
@@ -145,8 +147,9 @@ function ServerFields({ side, m, set, errorField, errorId, errorText }: { side: 
   const port = side === "imap" ? m.imapPort : m.smtpPort;
   const tls = side === "imap" ? m.imapTls : m.smtpTls;
   return (
-    <fieldset className="flex flex-col gap-3 border-t border-line pt-4">
-      <legend className="float-left mb-1 w-full font-semibold">{t(side === "imap" ? "mailbox.add.imap" : "mailbox.add.smtp")}</legend>
+    <fieldset className="flex flex-col gap-3 border-t border-line pt-6">
+      {/* A level above the field labels, still Source Sans (the step title is the one serif heading). */}
+      <legend className="float-left mb-1 w-full text-[17px] font-bold">{t(side === "imap" ? "mailbox.add.imap" : "mailbox.add.smtp")}</legend>
       <Field
         label={t("mailbox.add.host")}
         name={host}
@@ -362,6 +365,7 @@ function PasswordForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbox
   const alive = useAlive();
   const form = useRef<HTMLFormElement>(null);
   const [error, setError] = useState<ErrorOutcome | null>(null);
+  const { byId } = useMailboxes();
   useFocusError(form, error);
 
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -401,6 +405,10 @@ function PasswordForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbox
           </>
         }
       >
+        <p className="flex items-center gap-2 font-semibold">
+          <MailboxMarker marker={byId.get(mailbox.id)?.marker ?? 0} />
+          {mailbox.address}
+        </p>
         <p className="text-muted">{t("mailbox.password.intro", { address: mailbox.address })}</p>
         <PasswordInput label={t("mailbox.add.password")} hint={t("mailbox.add.passwordHint")} error={error?.field === "password"} errorId={errorId} errorText={error?.field === "password" ? message : null} autoFocus />
         <ErrorLine id={`${errorId}-form`} text={error?.field === "password" ? null : message} />
@@ -443,8 +451,10 @@ function Frame({ title, titleRef, close, busy, actions, children }: { title: str
       </header>
       <div ref={body} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pt-4 pb-5 md:px-6">
         {children}
+        {/* Scroll cue in both themes: the body fades into the footer while more of it is below. */}
+        <div aria-hidden className={`pointer-events-none sticky bottom-[-1.25rem] -mx-6 -mt-12 h-12 shrink-0 bg-gradient-to-t from-surface to-transparent transition-opacity ${more ? "opacity-100" : "opacity-0"}`} />
       </div>
-      <div className={`flex justify-end gap-2 border-t border-line bg-surface px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6 ${more ? "shadow-[0_-12px_16px_-12px_rgb(0_0_0/0.28)]" : ""}`}>
+      <div className={`flex justify-end gap-2 border-t border-line bg-surface px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-6 ${more ? "shadow-[0_-12px_16px_-12px_rgb(0_0_0/0.28)] dark:shadow-[0_-12px_18px_-10px_rgb(0_0_0/0.9)]" : ""}`}>
         {actions}
       </div>
     </>
