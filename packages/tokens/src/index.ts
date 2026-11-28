@@ -63,7 +63,7 @@ export const tokens = {
    */
   marker: {
     light: ["#B0502C", "#1F6F6B", "#3D52A0", "#7E3F80", "#55606E", "#8A6210", "#2F6C9A", "#8C4A5C"],
-    dark: ["#D08A6C", "#7DB5AE", "#A3AEDB", "#C29AC4", "#A3AEBD", "#CFA866", "#8DB0CE", "#C99AA6"],
+    dark: ["#D08A6C", "#7DB5AE", "#A3AEDB", "#C29AC4", "#A3AEBD", "#CFA866", "#8DB0CE", "#B48E84"],
   } satisfies Record<Theme, readonly string[]>,
   font: {
     ui: '"Source Sans 3", system-ui, sans-serif',

@@ -17,8 +17,6 @@
   "shell.theme.dark": "Dark",
   "shell.language": "Language",
   "shell.synced": "Synced {time}",
-  "shell.syncing": "Syncing …",
-  "shell.syncError": "Sync failed",
   "shell.loadError": "Could not load data.",
   "shell.retry": "Try again",
   "view.inbox": "Inbox",

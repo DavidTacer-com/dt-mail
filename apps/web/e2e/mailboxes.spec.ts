@@ -152,6 +152,7 @@ test.describe("a mailbox whose password the server refused", () => {
     // One message for one problem: the footer does not repeat the failure without a name.
     await expect(side.getByText("Potrebno je novo geslo")).toHaveCount(1);
     await expect(side.getByText("Sinhronizacija ni uspela")).toHaveCount(0);
+    await expect(side.getByText(/^Sinhronizacija/)).toHaveCount(1);
   });
 });
 

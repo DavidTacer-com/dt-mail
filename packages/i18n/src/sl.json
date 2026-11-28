@@ -17,8 +17,6 @@
   "shell.theme.dark": "Temna",
   "shell.language": "Jezik",
   "shell.synced": "Sinhronizirano {time}",
-  "shell.syncing": "Sinhronizacija poteka …",
-  "shell.syncError": "Sinhronizacija ni uspela",
   "shell.loadError": "Podatkov ni bilo mogoče naložiti.",
   "shell.retry": "Poskusi znova",
   "view.inbox": "Prejeto",

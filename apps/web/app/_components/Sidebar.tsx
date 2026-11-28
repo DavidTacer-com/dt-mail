@@ -16,12 +16,14 @@ import { Preferences } from "./Preferences";
 /** Views whose number is a total, not an unread count. */
 const TOTAL_VIEWS: ReadonlySet<View> = new Set(["drafts"]);
 
-/** Sync of the working mailboxes; a mailbox that fails says so in the switcher, by name, not here a second time. */
+/**
+ * When the mailboxes last synced. A mailbox that is syncing or failing says so in the switcher, by name, so the footer
+ * never repeats it: it only speaks for the mailboxes that are in sync.
+ */
 function SyncStatus({ mailboxes: all }: { mailboxes: Mailbox[] }) {
   const { t, locale } = useT();
-  const mailboxes = all.filter((m) => m.syncState !== "error");
+  const mailboxes = all.filter((m) => m.syncState === "ok");
   if (!mailboxes.length) return null;
-  if (mailboxes.some((m) => m.syncState === "syncing")) return <span>{t("shell.syncing")}</span>;
   const oldest = mailboxes.map((m) => m.lastSyncedAt).filter((x): x is string => !!x).sort()[0];
   return oldest ? <span>{t("shell.synced", { time: relativeTime(locale, oldest) })}</span> : null;
 }
@@ -96,7 +98,7 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
   const unified = counts.data?.find((c) => c.view === "inbox")?.unreadCount ?? 0;
   const nav = onNavigate ? { onClick: onNavigate } : {};
   // The folder is the page (selected fill); the mailbox is the scope: bold with the ink bar the rows use, no fill.
-  const item = "flex min-h-11 items-center gap-3 rounded-control px-3 py-2 hover:bg-hover aria-[current=true]:font-bold aria-[current=true]:shadow-[inset_3px_0_0_var(--dt-color-ink)]";
+  const item = "min-h-11 items-center gap-x-3 rounded-control px-3 py-2 hover:bg-hover aria-[current=true]:font-bold aria-[current=true]:shadow-[inset_3px_0_0_var(--dt-color-ink)]";
   // Squares sit in the folder icons' 20 px column, so every label starts on one edge.
   const slot = "flex w-5 shrink-0 justify-center";
   return (
@@ -107,7 +109,7 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
       <ul className="flex flex-col gap-0.5">
         {list.length > 1 && (
           <li>
-            <Link href={scopeHref(current)} {...nav} aria-current={!mailboxId ? "true" : undefined} className={item}>
+            <Link href={scopeHref(current)} {...nav} aria-current={!mailboxId ? "true" : undefined} className={`${item} flex`}>
               <span className={slot}>
                 <AllMarker markers={list.map((m) => m.marker)} />
               </span>
@@ -120,21 +122,20 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
           const unread = perMailbox.get(m.id)?.find((c) => c.view === "inbox")?.unreadCount ?? 0;
           return (
             <li key={m.id}>
-              <Link href={scopeHref(current, m.id)} {...nav} aria-current={m.id === mailboxId || (list.length === 1 && !mailboxId) ? "true" : undefined} title={m.displayName ?? undefined} className={item}>
+              {/* Grid: square, address and count on the first line; the state runs under address and count. */}
+              <Link href={scopeHref(current, m.id)} {...nav} aria-current={m.id === mailboxId || (list.length === 1 && !mailboxId) ? "true" : undefined} title={m.displayName ?? undefined} className={`${item} grid grid-cols-[20px_minmax(0,1fr)_auto] gap-y-0.5`}>
                 <span className={slot}>
                   <MailboxMarker marker={m.marker} />
                 </span>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-sm">{m.address}</span>
-                  {m.syncState === "syncing" && <span className="text-[13px] font-normal text-muted">{t("shell.mailboxSyncing")}</span>}
-                  {m.syncState === "error" && (
-                    <span className="flex items-center gap-1 text-[13px] font-semibold text-danger">
-                      <Icon name="alert" size={14} />
-                      {t("shell.mailboxNeedsPassword")}
-                    </span>
-                  )}
-                </span>
+                <span className="truncate text-sm">{m.address}</span>
                 <Unread n={unread} />
+                {m.syncState === "syncing" && <span className="col-span-2 col-start-2 text-[13px] font-normal text-muted">{t("shell.mailboxSyncing")}</span>}
+                {m.syncState === "error" && (
+                  <span className="col-span-2 col-start-2 flex items-center gap-1 text-[13px] font-semibold whitespace-nowrap text-danger">
+                    <Icon name="alert" size={14} />
+                    {t("shell.mailboxNeedsPassword")}
+                  </span>
+                )}
               </Link>
             </li>
           );
