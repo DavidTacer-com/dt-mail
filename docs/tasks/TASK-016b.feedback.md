@@ -44,7 +44,17 @@ None.
 - `SCREENSHOTS=1 SHOT_TAG=after pnpm --filter @dt-mail/web exec playwright test screenshots -g body --trace off`
 
 ## Test results (real outputs, counts)
-See "Final checks" below (filled from the final run on the PR head).
+Run on 7decd64 (code as in the PR; later commits are docs only):
+```
+pnpm lint      → exit 0
+pnpm typecheck → exit 0
+pnpm test      → exit 0 (web: 54 unit tests in _lib, mail-frame.test.ts 8)
+pnpm build     → exit 0
+pnpm api:check → openapi.json and src/schema.ts are current
+pnpm test:int  → Test Files 35 passed (35), Tests 323 passed (323)
+pnpm test:e2e  → 148 passed, 60 skipped (layout-specific and opt-in screenshot specs)
+mail-body.spec.ts --repeat-each 5 → 55 passed (before the clipping/cap tests were added)
+```
 
 ## Deliberate breaks (what was broken → failing output → restored → passing output)
 1. ResizeObserver and image listener removed (measure on load only) → `✘ height follows the content when the width
