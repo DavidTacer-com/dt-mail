@@ -1,0 +1,240 @@
+"use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import Link from "next/link";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { listDate } from "@dt-mail/core";
+import { staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
+import { useApi } from "../_lib/api-context";
+import { useT } from "../_lib/i18n";
+import { actionsFor, quickMove, useThreadAction } from "../_lib/thread-actions";
+import { Icon, type IconName } from "./Icon";
+
+const ACTION_ICON: Record<ThreadAction, IconName> = {
+  archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", markRead: "opened",
+  markUnread: "read", star: "starred", unstar: "starred", spam: "junk", notSpam: "inbox",
+};
+
+const subjectOf = (th: ThreadSummary, t: (k: "list.noSubject") => string) => th.subject?.trim() || t("list.noSubject");
+
+function sender(th: ThreadSummary): string {
+  const names = th.participants.map((p) => p.name ?? p.address);
+  return names.join(", ") || "—";
+}
+
+/** After a row leaves the list, keyboard focus goes to its neighbour (or the list title), never to <body>. */
+function focusAfterRemoval(li: HTMLElement | null) {
+  const next = (li?.nextElementSibling ?? li?.previousElementSibling) as HTMLElement | null;
+  requestAnimationFrame(() => (next?.querySelector<HTMLElement>("input") ?? document.getElementById("list-title"))?.focus());
+}
+
+function Row({ th, selected, selecting, onToggle, view, href, open }: {
+  th: ThreadSummary;
+  selected: boolean;
+  selecting: boolean;
+  onToggle: () => void;
+  view: View;
+  href: string;
+  open: boolean;
+}) {
+  const { t, locale } = useT();
+  const act = useThreadAction(view);
+  const unread = th.unreadCount > 0;
+  const quick: ThreadAction[] = [quickMove(view), unread ? "markRead" : "markUnread"];
+  const showBox = selected || selecting;
+  return (
+    <li
+      data-selected={selected || undefined}
+      data-unread={unread || undefined}
+      data-thread-id={th.id}
+      data-open={open || undefined}
+      className="group relative grid grid-cols-[40px_1fr] border-t border-line pr-4 hover:bg-hover data-open:bg-selected data-open:shadow-[inset_3px_0_0_var(--dt-color-ink)] data-selected:bg-selected data-selected:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:pr-5"
+    >
+      {/* One leading slot: the unread block at rest, the checkbox on hover, focus or while selecting. The whole slot is
+          the hit area (≥ 44 px tall), so on phones a tap on the block starts a selection. */}
+      <label className="relative flex cursor-pointer justify-center pt-3.5">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={onToggle}
+          aria-label={`${t("list.select")}: ${subjectOf(th, t)}`}
+          className={`dt-check relative z-10 ${showBox ? "" : "opacity-0 focus:opacity-100 md:group-hover:opacity-100"}`}
+        />
+        {unread && (
+          <span
+            role="img"
+            aria-label={t("list.unreadMark")}
+            className={`absolute top-[18px] size-2.5 bg-brand outline outline-1 outline-ink dark:outline-0 ${showBox ? "invisible" : "group-focus-within:invisible md:group-hover:invisible"}`}
+          />
+        )}
+      </label>
+      {/* The text opens the conversation (?thread=); the checkbox slot and quick actions stay separate controls. */}
+      <Link href={href} aria-current={open || undefined} className="min-w-0 py-2 leading-snug outline-offset-[-2px]">
+        <p className="flex items-baseline gap-2">
+          <span className={`min-w-0 flex-1 truncate ${unread ? "font-bold" : ""}`}>
+            {sender(th)}
+            {th.messageCount > 1 && <span className="ml-1.5 text-sm font-normal text-muted">{th.messageCount}</span>}
+          </span>
+          <span className="flex shrink-0 items-center gap-1.5 self-center text-muted">
+            {th.flagged && <Icon name="starred" size={15} label={t("list.starred")} />}
+            {th.hasAttachments && <Icon name="clip" size={15} label={t("list.attachment")} />}
+          </span>
+          <time dateTime={th.lastMessageAt} className={`shrink-0 text-[13px] tabular-nums ${unread ? "font-bold text-ink" : "text-muted"}`}>
+            {listDate(th.lastMessageAt, new Date(), locale)}
+          </time>
+        </p>
+        <p className={`truncate ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}>{subjectOf(th, t)}</p>
+        <p className="truncate text-[14.5px] text-muted">{th.snippet ?? ""}</p>
+      </Link>
+      {/* Quick actions on hover or keyboard focus (desktop), over the snippet's end; the time stays visible. */}
+      <div className="absolute right-3 bottom-1 hidden items-center group-focus-within:flex group-hover:flex max-md:!hidden">
+        {/* The snippet fades out under the buttons instead of being cut mid-letter. */}
+        <span aria-hidden className="h-8 w-14 bg-gradient-to-r from-transparent to-hover to-70% group-data-selected:to-selected" />
+        <div className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
+        {quick.map((a) => (
+          <button
+            key={a}
+            type="button"
+            title={t(`action.${a}`)}
+            aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
+            onClick={(e) => {
+              const li = e.currentTarget.closest("li");
+              if (!staysInView(view, a)) focusAfterRemoval(li);
+              act([th.id], a);
+            }}
+            className="grid size-7 place-items-center rounded-[4px] hover:bg-hover"
+          >
+            <Icon name={ACTION_ICON[a]} size={18} />
+          </button>
+        ))}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function BulkBar({ view, items, selected, setSelected }: { view: View; items: ThreadSummary[]; selected: Set<string>; setSelected: (s: Set<string>) => void }) {
+  const { t, tn } = useT();
+  const act = useThreadAction(view);
+  const chosen = items.filter((th) => selected.has(th.id));
+  const all = chosen.length === items.length;
+  const actions = actionsFor(view, chosen.some((th) => th.unreadCount > 0), chosen.every((th) => th.flagged));
+  return (
+    <div role="toolbar" aria-label={t("list.actions")} className="flex h-full items-center gap-0.5 bg-surface pr-2 md:pr-3">
+      <span className="flex w-10 shrink-0 justify-center">
+        <input
+          type="checkbox"
+          checked={all}
+          ref={(el) => {
+            if (el) el.indeterminate = !all && chosen.length > 0;
+          }}
+          onChange={() => setSelected(all ? new Set() : new Set(items.map((th) => th.id)))}
+          aria-label={t("list.selectAll")}
+          className="dt-check"
+        />
+      </span>
+      <span className="mr-auto truncate text-sm font-semibold" aria-live="polite">
+        {tn("list.selected", chosen.length)}
+      </span>
+      {actions.map((a) => (
+        <button
+          key={a}
+          type="button"
+          title={t(`action.${a}`)}
+          aria-label={t(`action.${a}`)}
+          onClick={() => {
+            act([...selected], a);
+            setSelected(new Set());
+            requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+          }}
+          className="grid size-10 place-items-center rounded-control hover:bg-hover"
+        >
+          <Icon name={ACTION_ICON[a]} size={19} />
+        </button>
+      ))}
+      <button type="button" aria-label={t("list.clearSelection")} title={t("list.clearSelection")} onClick={() => setSelected(new Set())} className="ml-1 grid size-10 place-items-center rounded-control hover:bg-hover">
+        <Icon name="close" size={18} />
+      </button>
+    </div>
+  );
+}
+
+/** `barSlot`: where the bulk bar renders (over the list header), so selecting never moves the rows. */
+export function ThreadList({ view, mailboxId, barSlot, openId }: { view: View; mailboxId: string | undefined; barSlot: HTMLElement | null; openId: string | undefined }) {
+  const hrefFor = (id: string) => `/mail/${view}?${new URLSearchParams({ ...(mailboxId ? { mailbox: mailboxId } : {}), thread: id })}`;
+  const { t } = useT();
+  const api = useApi();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const query = useInfiniteQuery({
+    queryKey: ["threads", view, mailboxId ?? "all"],
+    queryFn: ({ pageParam }) => api.threads({ view, mailboxId, cursor: pageParam }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+  });
+  const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
+
+  // Threads that left the list (an action, a refetch) leave the selection too.
+  useEffect(() => {
+    const visible = new Set(items.map((th) => th.id));
+    setSelected((prev) => ([...prev].every((id) => visible.has(id)) ? prev : new Set([...prev].filter((id) => visible.has(id)))));
+  }, [items]);
+  const current = selected;
+
+  const sentinel = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !hasNextPage || isFetchNextPageError) return; // after a failed page, only the retry button loads more
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage();
+    }, { rootMargin: "400px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+
+  if (query.isPending) return <p className="border-t border-line px-5 py-6 text-muted">{t("list.loading")}</p>;
+  // A failed background refetch or next page keeps the rows; only a list that never loaded shows the full error.
+  if (query.isError && !query.data)
+    return (
+      <div role="alert" className="border-t border-line px-5 py-6">
+        <p className="text-danger">{t("shell.loadError")}</p>
+        <button type="button" className="mt-2 font-semibold underline underline-offset-4" onClick={() => void query.refetch()}>
+          {t("shell.retry")}
+        </button>
+      </div>
+    );
+  if (!items.length) return <p className="border-t border-line px-5 py-10 text-center text-muted">{t("list.empty")}</p>;
+
+  const toggle = (id: string) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelected(next);
+  };
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto pb-28 md:pb-6">
+      {current.size > 0 && barSlot && createPortal(<BulkBar view={view} items={items} selected={current} setSelected={setSelected} />, barSlot)}
+      <ul aria-label={t(`view.${view}`)} className="border-b border-line">
+        {items.map((th) => (
+          <Row key={th.id} th={th} view={view} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
+        ))}
+      </ul>
+      <div ref={sentinel} />
+      {isFetchNextPageError && (
+        <div role="alert" className="flex flex-wrap items-center justify-center gap-3 p-4 text-sm">
+          <span className="text-danger">{t("shell.loadError")}</span>
+          <button type="button" onClick={() => void fetchNextPage()} className="min-h-10 font-semibold underline underline-offset-4">
+            {t("shell.retry")}
+          </button>
+        </div>
+      )}
+      {hasNextPage && !isFetchNextPageError && (
+        <div className="flex justify-center p-4">
+          <button type="button" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()} className="min-h-10 rounded-control px-4 font-semibold underline underline-offset-4 disabled:opacity-60">
+            {isFetchingNextPage ? t("list.loading") : t("list.loadMore")}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

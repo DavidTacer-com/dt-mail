@@ -1,0 +1,333 @@
+import { Inject, Injectable } from "@nestjs/common";
+import {
+  applyLocalFlagChanges,
+  applyLocalMoves,
+  enqueueMailJob,
+  isLocalUid,
+  lockThreads,
+  sql,
+  type Database,
+  type FlagChange,
+  type Kysely,
+  type LocalMove,
+  type MovedLocation,
+  type UndoEntry,
+  type UndoFlagEntry,
+  type UndoMoveEntry,
+  type WritableFlag,
+} from "@dt-mail/db";
+import type { Principal } from "../auth/principal.js";
+import { ApiException } from "../common/errors.js";
+import { DB } from "../db/db.module.js";
+import type { MessageAction, ThreadAction } from "./actions.dto.js";
+import { notFound, scopeOf } from "./mail.queries.js";
+
+// Thread and message actions (TASK-013-1, ADR-031): the change is local at once (the response already shows it), the
+// IMAP write-back is a `writeback.flags` mail job of the mailbox (worker, same per-mailbox lock as the sync), and the
+// previous state is kept as a single-use undo snapshot. Moves (TASK-013-2, ADR-033) move the locations locally and
+// queue a `writeback.moves` job.
+
+export const WRITEBACK_FLAGS = "writeback.flags";
+export const WRITEBACK_MOVES = "writeback.moves";
+
+type MoveAction = Exclude<ThreadAction, FlagAction | "restore">;
+type Role = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive";
+/**
+ * Which locations of a thread a move takes (by the role of their folder; null = an ordinary folder) and where to. Sent
+ * and Drafts stay where they are except for trash (Gmail: deleting a conversation deletes your replies too; drafts
+ * belong to the composer).
+ */
+const MOVES: Record<Exclude<MoveAction, "move">, { takes: (role: string | null) => boolean; to: Role | "untrash" }> = {
+  archive: { takes: (r) => r === "inbox", to: "archive" },
+  moveToInbox: { takes: (r) => r === null || r === "archive", to: "inbox" },
+  trash: { takes: (r) => r !== "trash" && r !== "drafts", to: "trash" },
+  // Back to Inbox; what the user sent goes back to Sent.
+  untrash: { takes: (r) => r === "trash", to: "untrash" },
+  spam: { takes: (r) => r === null || r === "inbox" || r === "archive", to: "junk" },
+  notSpam: { takes: (r) => r === "junk", to: "inbox" },
+};
+const isMoveAction = (a: string): a is MoveAction => a === "move" || a in MOVES;
+
+type FlagAction = "markRead" | "markUnread" | "star" | "unstar";
+const FLAG_OF: Record<FlagAction, [WritableFlag, boolean]> = {
+  markRead: ["\\Seen", true],
+  markUnread: ["\\Seen", false],
+  star: ["\\Flagged", true],
+  unstar: ["\\Flagged", false],
+};
+const isFlagAction = (a: string): a is FlagAction => a in FLAG_OF;
+
+interface Target {
+  messageId: string;
+  threadId: string;
+  mailboxId: string;
+  receivedAt: Date;
+}
+
+export interface ActionOutcome {
+  threadIds: string[];
+  messageIds: string[];
+  undo: { token: string; expiresAt: string } | null;
+}
+
+@Injectable()
+export class MailActions {
+  constructor(@Inject(DB) private readonly db: Kysely<Database>) {}
+
+  async onThreads(p: Principal, action: ThreadAction, threadIds: string[] | undefined, undoToken: string | undefined, folderId?: string): Promise<ActionOutcome> {
+    if (action === "restore") return this.restore(p, undoToken!);
+    if (!threadIds?.length) throw new ApiException("validation_failed", "threadIds is required", [{ field: "threadIds", issue: "required" }]);
+    if (action === "move" && !folderId) throw new ApiException("validation_failed", "folderId is required for move", [{ field: "folderId", issue: "required" }]);
+    const targets = await this.messagesOf(p, { threadIds });
+    if (isMoveAction(action)) return this.applyMove(p, action, targets, folderId);
+    if (!isFlagAction(action)) throw new ApiException("validation_failed", "Unknown action", [{ field: "action", issue: "not_supported" }]);
+    // Gmail's rules: "unread" and "star" act on the latest message of the conversation, read/unstar on all of them.
+    const chosen = action === "markUnread" || action === "star" ? latestPerThread(targets) : targets;
+    return this.applyFlag(p, action, chosen, [...new Set(targets.map((t) => t.threadId))]);
+  }
+
+  async onMessages(p: Principal, action: MessageAction, messageIds: string[] | undefined, undoToken: string | undefined): Promise<ActionOutcome> {
+    if (action === "restore") return this.restore(p, undoToken!);
+    if (!messageIds?.length) throw new ApiException("validation_failed", "messageIds is required", [{ field: "messageIds", issue: "required" }]);
+    const targets = await this.messagesOf(p, { messageIds });
+    return this.applyFlag(p, action, targets, [...new Set(targets.map((t) => t.threadId))]);
+  }
+
+  /** The messages of the given threads / the given messages, all of the caller's mailboxes; any unknown id → 404. */
+  private async messagesOf(p: Principal, where: { threadIds: string[] } | { messageIds: string[] }): Promise<Target[]> {
+    const scope = await scopeOf(this.db, p);
+    const ids = "threadIds" in where ? where.threadIds : where.messageIds;
+    if (!scope.mailboxIds.length) throw notFound("threadIds" in where ? "Thread" : "Message");
+    let q = this.db
+      .selectFrom("messages as m")
+      .innerJoin("threads as t", (j) => j.onRef("t.id", "=", "m.thread_id").onRef("t.mailbox_id", "=", "m.mailbox_id"))
+      .select(["m.id", "m.thread_id", "m.mailbox_id", "m.received_at"])
+      .where("m.tenant_id", "=", p.tenantId)
+      .where("m.mailbox_id", "in", scope.mailboxIds);
+    q = "threadIds" in where ? q.where("m.thread_id", "in", ids) : q.where("m.id", "in", ids);
+    const rows = await q.execute();
+    const found = new Set(rows.map((r) => ("threadIds" in where ? r.thread_id! : r.id)));
+    if (ids.some((id) => !found.has(id))) throw notFound("threadIds" in where ? "Thread" : "Message");
+    return rows.map((r) => ({ messageId: r.id, threadId: r.thread_id!, mailboxId: r.mailbox_id, receivedAt: r.received_at }));
+  }
+
+  private async applyFlag(p: Principal, action: FlagAction, targets: Target[], threadIds: string[]): Promise<ActionOutcome> {
+    const [flag, value] = FLAG_OF[action];
+    return this.db.transaction().execute(async (trx) => {
+      const locations = targets.length
+        ? await trx
+            .selectFrom("message_locations as l")
+            .innerJoin("folders as f", "f.id", "l.folder_id")
+            .select(["l.folder_id", "l.uid", "f.mailbox_id", "f.uidvalidity"])
+            .where("l.tenant_id", "=", p.tenantId)
+            .where("l.message_id", "in", targets.map((t) => t.messageId))
+            .where("f.missing_since", "is", null)
+            .execute()
+        : [];
+      const changes: FlagChange[] = locations.map((l) => ({ folderId: l.folder_id, uid: String(l.uid), flag, value }));
+      const result = await applyLocalFlagChanges(trx, p.tenantId, changes);
+      await this.enqueue(trx, p, result.applied.map((a) => a.mailboxId));
+      const uidvalidity = new Map(locations.map((l) => [l.folder_id, l.uidvalidity ?? ""]));
+      const undo = await this.snapshot(trx, p, result.applied.map((a) => ({ folderId: a.folderId, uidvalidity: uidvalidity.get(a.folderId)!, uid: a.uid, flag: a.flag, value: a.previous })));
+      return { threadIds, messageIds: targets.map((t) => t.messageId), undo };
+    });
+  }
+
+  /**
+   * A move of whole threads: every location the action takes goes to the target folder of its mailbox, locally at once
+   * (the response shows it); the worker moves the messages on the server. A role the mailbox has no folder for → 409
+   * `conflict` and nothing changes.
+   */
+  private async applyMove(p: Principal, action: MoveAction, targets: Target[], folderId: string | undefined): Promise<ActionOutcome> {
+    const threadIds = [...new Set(targets.map((t) => t.threadId))];
+    const mailboxIds = [...new Set(targets.map((t) => t.mailboxId))].sort();
+    return this.db.transaction().execute(async (trx) => {
+      const folders = await trx
+        .selectFrom("folders")
+        .select(["id", "mailbox_id", "special_use", "selectable"])
+        .where("tenant_id", "=", p.tenantId)
+        .where("mailbox_id", "in", mailboxIds)
+        .where("missing_since", "is", null)
+        .execute();
+      const roleOf = new Map(folders.map((f) => [f.id, f.special_use]));
+      const byRole = (mailboxId: string, role: Role) => folders.find((f) => f.mailbox_id === mailboxId && f.special_use === role && f.selectable)?.id;
+      let explicit: { id: string; mailbox_id: string } | undefined;
+      if (action === "move") {
+        explicit = folders.find((f) => f.id === folderId && f.selectable);
+        if (!explicit) throw new ApiException("validation_failed", "Unknown folder", [{ field: "folderId", issue: "unknown" }]);
+        if (mailboxIds.some((m) => m !== explicit!.mailbox_id)) throw new ApiException("validation_failed", "Threads of another mailbox", [{ field: "folderId", issue: "other_mailbox" }]);
+      } else {
+        const want = MOVES[action].to;
+        for (const m of mailboxIds) {
+          for (const role of want === "untrash" ? (["inbox"] as const) : [want]) {
+            if (!byRole(m, role)) throw new ApiException("conflict", `The mailbox has no ${role} folder`, [{ field: "action", issue: `no_${role}_folder` }]);
+          }
+        }
+      }
+      // Thread locks of every mailbox first, in id order (the lock order of applyLocalMoves across mailboxes).
+      for (const m of mailboxIds) await lockThreads(trx, m);
+      const locations = await trx
+        .selectFrom("message_locations as l")
+        .innerJoin("messages as m", "m.id", "l.message_id")
+        .select(["l.folder_id", "l.uid", "l.message_id", "m.mailbox_id", "m.from_addrs"])
+        .where("l.tenant_id", "=", p.tenantId)
+        .where("l.message_id", "in", targets.map((t) => t.messageId))
+        .where("l.folder_id", "in", folders.map((f) => f.id))
+        .execute();
+      const scope = await scopeOf(trx, p);
+      const moves = new Map<string, LocalMove[]>();
+      for (const l of locations) {
+        const role = roleOf.get(l.folder_id) ?? null;
+        let to: string | undefined;
+        if (explicit) to = role === "sent" || role === "drafts" ? undefined : explicit.id;
+        else {
+          const rule = MOVES[action as Exclude<MoveAction, "move">];
+          if (!rule.takes(role)) continue;
+          if (rule.to === "untrash") {
+            const from = (l.from_addrs as { address?: string }[] | null)?.[0]?.address?.toLowerCase();
+            to = (from && scope.self.has(from) ? byRole(l.mailbox_id, "sent") : undefined) ?? byRole(l.mailbox_id, "inbox");
+          } else to = byRole(l.mailbox_id, rule.to);
+        }
+        if (!to || to === l.folder_id) continue;
+        moves.set(l.mailbox_id, [...(moves.get(l.mailbox_id) ?? []), { folderId: l.folder_id, uid: String(l.uid), toFolderId: to }]);
+      }
+      const moved: MovedLocation[] = [];
+      for (const m of mailboxIds) {
+        const list = moves.get(m);
+        if (!list) continue;
+        const done = await applyLocalMoves(trx, { tenantId: p.tenantId, mailboxId: m }, list);
+        if (done.length) await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: m, kind: WRITEBACK_MOVES, payload: {}, dedupeKey: `moves:${m}` });
+        moved.push(...done);
+      }
+      const undo = await this.snapshot(
+        trx,
+        p,
+        moved.map((x): UndoMoveEntry => ({ kind: "move", messageId: x.messageId, fromFolderId: x.toFolderId, toFolderId: x.fromFolderId, uid: x.uid })),
+      );
+      return { threadIds, messageIds: [...new Set(moved.map((x) => x.messageId))], undo };
+    });
+  }
+
+  /**
+   * Write-back jobs per mailbox that changed (debounced: one queued job per mailbox carries all its pending flags).
+   * After the local change, under its thread locks: no worker path holds a `mail_jobs` row or the claim lock while it
+   * waits for a thread lock (the lease-expiry revert runs after the claim transaction; review round 1), so this order
+   * cannot deadlock, and a job exists for every pending row this transaction commits.
+   */
+  private async enqueue(trx: Kysely<Database>, p: Principal, mailboxIds: string[]) {
+    for (const mailboxId of [...new Set(mailboxIds)].sort()) {
+      await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId, kind: WRITEBACK_FLAGS, payload: {}, dedupeKey: `flags:${mailboxId}` });
+    }
+  }
+
+  private async snapshot(trx: Kysely<Database>, p: Principal, entries: UndoEntry[]) {
+    if (!entries.length) return null;
+    const row = await trx
+      .insertInto("undo_snapshots")
+      .values({ tenant_id: p.tenantId, user_id: p.userId, entries: JSON.stringify(entries) })
+      .returning(["id", "expires_at"])
+      .executeTakeFirstOrThrow();
+    return { token: row.id, expiresAt: row.expires_at.toISOString() };
+  }
+
+  /** Undo: the snapshot's previous values, once, within 10 minutes, only on the caller's own locations. */
+  private async restore(p: Principal, token: string): Promise<ActionOutcome> {
+    return this.db.transaction().execute(async (trx) => {
+      const snap = await trx
+        .selectFrom("undo_snapshots")
+        .select(["id", "entries"])
+        .where("id", "=", token)
+        .where("tenant_id", "=", p.tenantId)
+        .where("user_id", "=", p.userId)
+        .where("used_at", "is", null)
+        .where("expires_at", ">", sql<Date>`now()`)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!snap) throw notFound("Undo");
+      await trx.updateTable("undo_snapshots").set({ used_at: sql<Date>`now()` }).where("id", "=", snap.id).execute();
+      const scope = await scopeOf(trx, p);
+      // Flag changes record their changes before the moves take thread locks: all thread locks first (lock order).
+      for (const m of [...scope.mailboxIds].sort()) await lockThreads(trx, m);
+      const flagEntries = snap.entries.filter((e): e is UndoFlagEntry => e.kind !== "move");
+      const moveEntries = snap.entries.filter((e): e is UndoMoveEntry => e.kind === "move");
+      // Own folders only, and only while the folder still has the snapshot's UIDVALIDITY (after a reset the UID names
+      // another message).
+      const folders = flagEntries.length && scope.mailboxIds.length
+        ? await trx
+            .selectFrom("folders")
+            .select(["id", "mailbox_id", "uidvalidity"])
+            .where("tenant_id", "=", p.tenantId)
+            .where("mailbox_id", "in", scope.mailboxIds)
+            .where("id", "in", [...new Set(flagEntries.map((e) => e.folderId))])
+            .execute()
+        : [];
+      const own = new Map(folders.map((f) => [f.id, f]));
+      const changes: FlagChange[] = flagEntries
+        .filter((e) => own.get(e.folderId)?.uidvalidity === e.uidvalidity)
+        .map((e) => ({ folderId: e.folderId, uid: e.uid, flag: e.flag, value: e.value }));
+      const result = await applyLocalFlagChanges(trx, p.tenantId, changes);
+      await this.enqueue(trx, p, result.applied.map((a) => a.mailboxId));
+      const movedBack = await this.restoreMoves(trx, p, scope.mailboxIds, moveEntries);
+      const messageIds = [...new Set([...result.messageIds, ...movedBack])];
+      const threads = messageIds.length
+        ? (await trx.selectFrom("messages").select("thread_id").distinct().where("id", "in", messageIds).where("thread_id", "is not", null).execute()).map((r) => r.thread_id!)
+        : [];
+      return { threadIds: threads, messageIds, undo: null };
+    });
+  }
+
+  /**
+   * Undo of a move: each message's location(s) in the folder the action put it in go back to where it was. Before the
+   * write-back this cancels the pending move (the worker sends nothing); after it, it is a new move. Own folders only.
+   */
+  private async restoreMoves(trx: Kysely<Database>, p: Principal, mailboxIds: string[], entries: UndoMoveEntry[]): Promise<string[]> {
+    if (!entries.length || !mailboxIds.length) return [];
+    const folders = await trx
+      .selectFrom("folders")
+      .select(["id", "mailbox_id"])
+      .where("tenant_id", "=", p.tenantId)
+      .where("mailbox_id", "in", mailboxIds)
+      .where("missing_since", "is", null)
+      .where("selectable", "=", true)
+      .where("id", "in", [...new Set(entries.flatMap((e) => [e.fromFolderId, e.toFolderId]))])
+      .execute();
+    const mailboxOf = new Map(folders.map((f) => [f.id, f.mailbox_id]));
+    const valid = entries.filter((e) => mailboxOf.has(e.fromFolderId) && mailboxOf.get(e.fromFolderId) === mailboxOf.get(e.toFolderId));
+    if (!valid.length) return [];
+    const mailboxes = [...new Set(valid.map((e) => mailboxOf.get(e.fromFolderId)!))].sort();
+    for (const m of mailboxes) await lockThreads(trx, m);
+    const locations = await trx
+      .selectFrom("message_locations")
+      .select(["folder_id", "uid", "message_id"])
+      .where("tenant_id", "=", p.tenantId)
+      .where("message_id", "in", [...new Set(valid.map((e) => e.messageId))])
+      .where("folder_id", "in", [...new Set(valid.map((e) => e.fromFolderId))])
+      .execute();
+    const out: string[] = [];
+    for (const m of mailboxes) {
+      const list: LocalMove[] = [];
+      for (const e of valid.filter((x) => mailboxOf.get(x.fromFolderId) === m)) {
+        // Exactly the copy the action moved (review round 1: not another copy that was already there): its placeholder,
+        // or, once the worker gave it its real UID, the newest location of the message in that folder (a moved message
+        // gets a UID above every older one).
+        const here = locations.filter((x) => x.message_id === e.messageId && x.folder_id === e.fromFolderId);
+        const exact = here.find((x) => String(x.uid) === e.uid);
+        const pick = exact ?? here.filter((x) => !isLocalUid(x.uid)).sort((a, b) => (BigInt(b.uid) > BigInt(a.uid) ? 1 : -1))[0];
+        if (pick) list.push({ folderId: pick.folder_id, uid: String(pick.uid), toFolderId: e.toFolderId });
+      }
+      const done = await applyLocalMoves(trx, { tenantId: p.tenantId, mailboxId: m }, list);
+      if (done.length) await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: m, kind: WRITEBACK_MOVES, payload: {}, dedupeKey: `moves:${m}` });
+      out.push(...done.map((d) => d.messageId));
+    }
+    return out;
+  }
+}
+
+function latestPerThread(targets: Target[]): Target[] {
+  const best = new Map<string, Target>();
+  for (const t of targets) {
+    const b = best.get(t.threadId);
+    if (!b || t.receivedAt > b.receivedAt || (t.receivedAt.getTime() === b.receivedAt.getTime() && t.messageId > b.messageId)) best.set(t.threadId, t);
+  }
+  return [...best.values()];
+}

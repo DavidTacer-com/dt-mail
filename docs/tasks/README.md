@@ -4,9 +4,11 @@ One task = one branch = one PR (~800 changed lines max). Order follows the lifec
 scaffold → infra + deploy skeleton → features. Each task gets its own `TASK-XXX.md` spec
 before work starts; this file is the index.
 
-Specs written: TASK-001 (`TASK-001-monorepo-scaffold.md`, status: Built), TASK-002 (`TASK-002-local-environment.md`, status: Built), TASK-003 (`TASK-003-deploy-skeleton.md`, status: Live on prod 2026-11-27; open: rollback drill, restore drill on the server), TASK-004 (`TASK-004-database-baseline.md`, status: Live on prod 2026-11-27), TASK-004b (`TASK-004b-api-foundation.md`, two PRs: 004b-1 Built, 004b-2 Planned).
+Specs written: TASK-001 (`TASK-001-monorepo-scaffold.md`, status: Built), TASK-002 (`TASK-002-local-environment.md`, status: Built), TASK-003 (`TASK-003-deploy-skeleton.md`, status: Live on prod 2026-11-27; open: rollback drill, restore drill on the server), TASK-004 (`TASK-004-database-baseline.md`, status: Live on prod 2026-11-27), TASK-004b (`TASK-004b-api-foundation.md`, two PRs: 004b-1 Live on prod 2026-11-27, 004b-2 Built (PR #30)). Stream PRs (spec in the PR, status Built on dev): TASK-005 (#33), TASK-006 (#35), TASK-007-1 web sign-in (#37), TASK-008 (#31), TASK-009 (#34), TASK-010 (#36), TASK-007-2 (#40), TASK-011 (#42), TASK-014 (#39), TASK-014b (#44), TASK-015 (#49), TASK-018-1 drafts API (#48), TASK-030 (#41 030a, #43, #45 030c), TASK-031 (#46, #47, #50), TASK-012 (#56, #59), TASK-013 (#61, #63), TASK-015b (#64), TASK-016 (#54), TASK-018 (#48, #52, #60, #62 018b), TASK-019 (#57, #58), TASK-032 stack E2E (#65). Beta scope complete on dev (2026-11-27).
 
 Status labels: Planned / Built / Live.
+
+Beta (ADR-023): streams A (004b-2, 005, 006, 007, 019), B (008–013), C (014, 015, 016, 018) in parallel.
 
 ## Phase 0 — Scaffold and skeleton
 
@@ -29,6 +31,8 @@ API conventions for all later tasks are set in TASK-004b (ADR-013).
 | TASK-007 | Sign-in with mailbox credentials | IMAP-backed sign-in, auto-provision user + primary mailbox, `devices`, cookie sessions for web and access + refresh tokens for native clients, per-device revoke, CSRF, strict rate limit, password-changed flow, tenant resolution by host | New fixture mailbox signs in with email + password only; user B cannot read user A; brute-force attempt is throttled |
 | TASK-007b | Add further mailboxes | Email + password on known servers; autodiscovery and manual override for others; SSRF guard | Second mailbox appears in unified inbox; private IPs rejected |
 
+| TASK-030 | Account and mail endpoints for the web (stream A) | `/me` with tenant theme, `/mailboxes`, `/folders` with counts and unified role counts, `/identities`, image proxy and attachment content via short-lived capability URLs (SSRF guard) | Authz tests; capability URL expires and is bound to user + message |
+| TASK-030a | Thread and message endpoints (stream B, with 011/013 if they fit) | `GET /threads` (views, unified, cursor), `GET /threads/:id`, `GET /messages/:id/body`, thread and message actions, `thread`/`message` change records | Authz tests; actions reflected on the IMAP server after write-back |
 | TASK-026 | AI gateway foundation | `ai` module, provider adapter interface, Anthropic + OpenAI-compatible + fake adapters, access resolution (off / byok / managed), key storage in the vault, `ai_settings`, `ai_usage` metering, streamed `/api/v1/ai` skeleton | Fake-provider tests; key never returned or logged; managed call over quota is refused |
 
 ## Phase 2 — Sync engine

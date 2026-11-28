@@ -1,0 +1,348 @@
+import { applyAction, inView, MOVES, type Location, type Page, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
+import type { ActionResult, Draft, DraftInput, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
+
+/** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
+export const fixtureMe: Me = {
+  userId: "00000000-0000-4000-8000-000000000001",
+  tenantId: "00000000-0000-4000-8000-0000000000aa",
+  locale: "sl",
+  csrfToken: "fixture-csrf-token",
+  mailboxes: [{ id: "00000000-0000-4000-8000-000000000101", address: "info@zgled-studio.si", status: "active", primary: true }],
+  user: { id: "00000000-0000-4000-8000-000000000001", name: "Eva Zgled", email: "info@zgled-studio.si", locale: "sl" },
+  tenant: { id: "00000000-0000-4000-8000-0000000000aa", name: "DT", theme: { logoUrl: null, tokens: {} } },
+};
+
+export function fixtureMailboxes(now: number): Mailbox[] {
+  const at = (msAgo: number) => new Date(now - msAgo).toISOString();
+  return [
+    { id: "00000000-0000-4000-8000-000000000101", address: "info@zgled-studio.si", displayName: "Zgled studio", syncState: "ok", lastSyncedAt: at(60_000) },
+    { id: "00000000-0000-4000-8000-000000000102", address: "eva@zgled-studio.si", displayName: "Eva Zgled", syncState: "ok", lastSyncedAt: at(90_000) },
+    { id: "00000000-0000-4000-8000-000000000103", address: "prodaja@primer.si", displayName: null, syncState: "ok", lastSyncedAt: at(120_000) },
+  ];
+}
+
+export const fixtureViews: ViewCount[] = [
+  { view: "inbox", unreadCount: 4, totalCount: 1284 },
+  { view: "starred", unreadCount: 0, totalCount: 12 },
+  { view: "sent", unreadCount: 0, totalCount: 640 },
+  { view: "drafts", unreadCount: 0, totalCount: 2 },
+  { view: "archive", unreadCount: 0, totalCount: 5310 },
+  { view: "junk", unreadCount: 0, totalCount: 3 },
+  { view: "trash", unreadCount: 0, totalCount: 41 },
+];
+
+interface StoredThread extends ThreadSummary {
+  location: Location;
+  sent: boolean;
+}
+
+const SAMPLES: [name: string, address: string, subject: string, snippet: string][] = [
+  ["Mojca Kranjc", "mojca@notranje-oprema.si", "Ponudba za prenovo pisarne – popravljena različica", "V prilogi je nova različica ponudbe. Sejna miza je zdaj krajša za 40 cm, zato se rok dobave skrajša."],
+  ["Računovodstvo Zgled", "racuni@zgled-racunovodstvo.si", "Obračun za oktober", "Pošiljamo obračun DDV za oktober. Prosimo za potrditev do petka."],
+  ["Tomaž Vidmar", "tomaz@klima-servis.si", "Re: Termin za servis klime", "Lahko pridem v četrtek ob desetih, če vam ustreza. Ključ pustite pri recepciji."],
+  ["Kurirska služba", "obvestila@kurir-primer.si", "Vaš paket bo dostavljen jutri", "Dostava je predvidena med 8. in 12. uro. Spremembo termina uredite v sledenju."],
+  ["Nina Golob", "nina@foto-golob.si", "Fotografije z odprtja razstave", "Tukaj je povezava do vseh fotografij. Izbrala sem dvajset najboljših za splet."],
+  ["Kolesarsko društvo", "info@kd-primer.si", "Nedeljska tura: Bled–Pokljuka", "Zbor ob 8.00 pri jezeru. Vzemite toplo jakno, zgoraj je pod ničlo."],
+  ["Ana Zupan", "ana@zupan-svetovanje.si", "Pogodba – podpisana", "V prilogi vračam podpisano pogodbo. Hvala za hitro urejanje in lep dan."],
+  ["Spletna trgovina Polica", "narocila@polica-primer.si", "Potrdilo naročila 20417", "Hvala za nakup. Naročilo pripravljamo in ga odpošljemo v dveh delovnih dneh."],
+  ["Marko Jereb", "marko@jereb.si", "Kosilo naslednji teden?", "V sredo ali četrtek sem v mestu. Javi, kaj ti bolj paše."],
+  ["Eva Kos", "eva.kos@zgled-studio.si", "Zapisnik sestanka", "Povzetek dogovorov in naloge do naslednjega tedna so v dokumentu."],
+];
+
+/** 120 synthetic threads, newest first; the first 4 unread; spread over the three fixture mailboxes. */
+export function fixtureThreads(now: number): StoredThread[] {
+  const boxes = fixtureMailboxes(now).map((m) => m.id);
+  return Array.from({ length: 120 }, (_, i) => {
+    const [name, address, subject, snippet] = SAMPLES[i % SAMPLES.length]!;
+    const round = Math.floor(i / SAMPLES.length);
+    const location: Location = i >= 100 ? "archive" : "inbox";
+    return {
+      id: `00000000-0000-4000-8000-${String(1000 + i).padStart(12, "0")}`,
+      mailboxId: boxes[i % boxes.length]!,
+      subject: round ? `${subject} (${round + 1})` : subject,
+      snippet,
+      lastMessageAt: new Date(now - (i * 3 + 1) * 3_600_000 - i * 60_000).toISOString(),
+      messageCount: 1 + (i % 3),
+      unreadCount: i < 4 ? 1 : 0,
+      draftCount: i === 9 ? 1 : 0,
+      flagged: i % 11 === 4,
+      hasAttachments: i % 4 === 0,
+      participants: [{ name, address, isSelf: false }],
+      folderIds: [],
+      location,
+      sent: i % 13 === 7,
+    };
+  });
+}
+
+/** Stateful thread store behind the fake API and the e2e mock: same filtering, paging and actions as agreed. */
+export class ThreadStore {
+  readonly threads: StoredThread[];
+  constructor(now: number) {
+    this.threads = fixtureThreads(now);
+  }
+  list({ view, mailboxId, unread, cursor, limit = 50 }: ThreadQuery): Page<ThreadSummary> {
+    const all = this.threads
+      .filter((t) => inView(view, t) && (!mailboxId || t.mailboxId === mailboxId) && (!unread || t.unreadCount > 0))
+      .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt) || b.id.localeCompare(a.id));
+    // Keyset, as the contract (api.md §Pagination): the cursor is the last row's (lastMessageAt, id).
+    const after = cursor ? (JSON.parse(atob(cursor)) as { at: string; id: string }) : null;
+    const rest = after ? all.filter((t) => t.lastMessageAt < after.at || (t.lastMessageAt === after.at && t.id < after.id)) : all;
+    const page = rest.slice(0, limit);
+    const last = page.at(-1);
+    const nextCursor = rest.length > limit && last ? btoa(JSON.stringify({ at: last.lastMessageAt, id: last.id })) : null;
+    return { items: page.map(strip), nextCursor };
+  }
+  detail(id: string): ThreadDetail | null {
+    const t = this.threads.find((x) => x.id === id);
+    return t ? fixtureDetail(t) : null;
+  }
+  message(id: string): MessageMeta | null {
+    for (const t of this.threads) {
+      const m = fixtureDetail(t).messages.find((x) => x.id === id);
+      if (m) return m;
+    }
+    return null;
+  }
+  /** Undo snapshots (ADR-031): token → the earlier value of each field the action changed; single use. */
+  readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> }[]>();
+  private undoSeq = 0;
+  /** `POST /threads/actions` as the api answers it: the new state and an undo token when something changed. */
+  perform(threadIds: string[], action: ThreadAction, now = Date.now()): ActionResult {
+    const before = threadIds.map((id) => this.threads.find((t) => t.id === id)).filter((t): t is StoredThread => !!t).map((t) => ({ ...t }));
+    const items = this.act(threadIds, action);
+    const changed = before.flatMap((b) => {
+      const after = this.threads.find((t) => t.id === b.id)!;
+      const fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> = {};
+      if (after.location !== b.location) fields.location = b.location;
+      if (after.unreadCount !== b.unreadCount) fields.unreadCount = b.unreadCount;
+      if (after.flagged !== b.flagged) fields.flagged = b.flagged;
+      return Object.keys(fields).length ? [{ id: b.id, fields }] : [];
+    });
+    if (!changed.length) return { items, undo: null };
+    const token = `undo-${++this.undoSeq}`;
+    this.snapshots.set(token, changed);
+    return { items, undo: { token, expiresAt: new Date(now + 600_000).toISOString() } };
+  }
+  /** `action: "restore"`: puts back only the fields the token's action changed; unknown or used → not found. */
+  restore(token: string): ThreadSummary[] | "not_found" {
+    const snapshot = this.snapshots.get(token);
+    if (!snapshot) return "not_found";
+    this.snapshots.delete(token);
+    return snapshot.map(({ id, fields }) => {
+      const t = this.threads.find((x) => x.id === id)!;
+      Object.assign(t, fields);
+      return strip(t);
+    });
+  }
+  act(threadIds: string[], action: ThreadAction): ThreadSummary[] {
+    const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
+    if (found.some((t) => !t)) throw new Error("not_found");
+    return (found as StoredThread[]).map((t) => {
+      Object.assign(t, applyAction(t, action));
+      const target = MOVES[action];
+      if (target) t.location = target;
+      return strip(t);
+    });
+  }
+}
+
+function strip(thread: StoredThread): ThreadSummary {
+  const summary: Partial<StoredThread> = { ...thread };
+  delete summary.location;
+  delete summary.sent;
+  return summary as ThreadSummary;
+}
+
+/** A pixel served by the e2e mock for proxied images (1×1 transparent PNG). */
+export const PIXEL_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+const ME_ADDR = { name: "Eva Zgled", address: "info@zgled-studio.si" };
+
+/** Messages of a stored thread, oldest first; the last one carries the thread's snippet. Synthetic. */
+export function fixtureDetail(t: StoredThread): ThreadDetail {
+  const from = t.participants[0]!;
+  const messages: MessageMeta[] = Array.from({ length: t.messageCount }, (_, k) => {
+    const last = k === t.messageCount - 1;
+    const draft = last && t.draftCount > 0;
+    const self = draft || (!last && k % 2 === 1);
+    const at = new Date(Date.parse(t.lastMessageAt) - (t.messageCount - 1 - k) * 86_400_000).toISOString();
+    return {
+      id: `10000000-0000-4000-8000-${t.id.slice(-8)}${String(k).padStart(4, "0")}`,
+      threadId: t.id,
+      from: self ? ME_ADDR : { name: from.name, address: from.address },
+      to: [self ? { name: from.name, address: from.address } : ME_ADDR],
+      cc: [],
+      bcc: [],
+      replyTo: [],
+      sentAt: at,
+      receivedAt: at,
+      seen: !(t.unreadCount > 0 && k >= t.messageCount - t.unreadCount),
+      flagged: last && t.flagged,
+      answered: false,
+      draft,
+      draftId: draft ? FIXTURE_DRAFT_ID : null,
+      isSelf: self,
+      snippet: draft ? "Hvala za zapisnik. Dodala bi še …" : last ? t.snippet : self ? "Hvala, se slišimo." : "Pošiljam še nekaj podrobnosti.",
+      bodyState: "fetched",
+      hasRemoteImages: last && t.id.endsWith("1000"),
+      attachments: last && t.hasAttachments
+        ? [{
+            id: `20000000-0000-4000-8000-${t.id.slice(-12)}`, filename: "Ponudba_v2.pdf", mime: "application/pdf", size: 254_000, inline: false, contentId: null,
+            downloadUrl: `/api/v1/attachments/20000000-0000-4000-8000-${t.id.slice(-12)}/content?disposition=attachment&t=fixture-token`,
+            previewUrl: null,
+          },
+          ...(t.flagged
+            ? [{
+                id: `30000000-0000-4000-8000-${t.id.slice(-12)}`, filename: "Tloris.png", mime: "image/png", size: 48_200, inline: false, contentId: null,
+                downloadUrl: `/api/v1/attachments/30000000-0000-4000-8000-${t.id.slice(-12)}/content?disposition=attachment&t=fixture-token`,
+                previewUrl: `/api/v1/attachments/30000000-0000-4000-8000-${t.id.slice(-12)}/content?disposition=inline&t=fixture-token`,
+              }]
+            : [])]
+        : [],
+    };
+  });
+  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [], messages };
+}
+
+/** Body of a fixture message: the first thread's latest message is HTML with a remote image; the rest is text. */
+export function fixtureBody(meta: MessageMeta, images: "blocked" | "shown", origin = ""): MessageBody {
+  if (!meta.hasRemoteImages)
+    return { state: "fetched", html: null, text: `Pozdravljeni,\n\n${meta.snippet ?? ""}\n\nLep pozdrav`, remoteImages: 0, truncated: false };
+  const img = images === "shown"
+    ? `<img src="${origin}/api/v1/img/fixture-token" alt="Tloris pisarne" width="120" height="80">`
+    : `<img data-dt-src="https://sledilnik.primer.si/p.png" alt="Tloris pisarne" width="120" height="80">`;
+  return {
+    state: "fetched",
+    text: null,
+    html: `<p>Pozdravljeni,</p><p>v prilogi je nova različica ponudbe. Sejna miza je zdaj krajša za 40&nbsp;cm, zato se rok dobave skrajša na tri tedne.</p><p>${img}</p><p>Podrobnosti so na <a href="https://notranje-oprema.primer.si/ponudba" target="_blank" rel="noopener noreferrer nofollow">spletni strani</a>.</p><p>Lep pozdrav,<br>Mojca</p>`,
+    remoteImages: 1,
+    truncated: false,
+  };
+}
+
+/** The draft behind the fixture thread with `draftCount: 1` (a reply in progress). */
+export const FIXTURE_DRAFT_ID = "40000000-0000-4000-8000-000000000001";
+
+export function fixtureIdentities(now: number): Identity[] {
+  return fixtureMailboxes(now).map((m, i) => ({
+    mailboxId: m.id,
+    address: m.address,
+    displayName: m.displayName,
+    isDefault: i === 0,
+    signatureHtml: i === 0 ? "<p>Eva Zgled<br>Zgled studio</p>" : null,
+  }));
+}
+
+/** In-memory drafts and uploads with the api's version rule (PUT with another version → conflict). */
+export class DraftStore {
+  readonly drafts = new Map<string, Draft>();
+  readonly uploads = new Map<string, Upload>();
+  private seq = 0;
+  constructor(private readonly now: () => number, mailboxId: string) {
+    const at = new Date(now() - 3_600_000).toISOString();
+    this.drafts.set(FIXTURE_DRAFT_ID, {
+      id: FIXTURE_DRAFT_ID, mailboxId, version: 3, replyToMessageId: null, forwardOfMessageId: null,
+      to: [{ name: "Eva Kos", address: "eva.kos@zgled-studio.si" }], cc: [], bcc: [],
+      subject: "Re: Zapisnik sestanka", html: "<p>Hvala za zapisnik. Dodala bi še …</p>", text: "Hvala za zapisnik. Dodala bi še …",
+      attachmentIds: [], attachments: [], createdAt: at, updatedAt: at,
+    });
+  }
+  private fill(base: Pick<Draft, "id" | "version" | "createdAt">, input: DraftInput): Draft {
+    const attachments = input.attachmentIds.map((id) => {
+      const u = this.uploads.get(id);
+      if (!u) throw new Error("unknown_upload");
+      return u;
+    });
+    return {
+      ...base,
+      mailboxId: input.mailboxId,
+      replyToMessageId: input.replyToMessageId ?? null,
+      forwardOfMessageId: input.forwardOfMessageId ?? null,
+      to: input.to.map((a) => ({ name: a.name ?? null, address: a.address })),
+      cc: input.cc.map((a) => ({ name: a.name ?? null, address: a.address })),
+      bcc: input.bcc.map((a) => ({ name: a.name ?? null, address: a.address })),
+      subject: input.subject, html: input.html, text: input.text,
+      attachmentIds: [...input.attachmentIds], attachments,
+      updatedAt: new Date(this.now()).toISOString(),
+    };
+  }
+  get(id: string): Draft | "not_found" {
+    return this.drafts.get(id) ?? "not_found";
+  }
+  /** Send outcomes after the undo window (TASK-019 contract): `sent`, or `failed` with an error code. */
+  sendOutcome: { state: "sent" } | { state: "failed"; errorCode: string } = { state: "sent" };
+  /** How long a due send stays `sending` before its outcome. */
+  sendingMs = 600;
+  readonly outbox = new Map<string, { id: string; draftId: string; sendAt: number; cancelled: boolean; outcome: { state: "sent" } | { state: "failed"; errorCode: string } }>();
+  /** The outbox row as the api would report it now; a sent draft is removed (the worker deletes it). */
+  outboxRow(id: string): Outbox | "not_found" {
+    const row = this.outbox.get(id);
+    if (!row) return "not_found";
+    const t = this.now();
+    const state = row.cancelled ? "cancelled" : t < row.sendAt ? "scheduled" : t < row.sendAt + this.sendingMs ? "sending" : row.outcome.state;
+    if (state === "sent") this.drafts.delete(row.draftId);
+    return {
+      id: row.id, draftId: row.draftId, state, sendAt: new Date(row.sendAt).toISOString(),
+      sentAt: state === "sent" ? new Date(row.sendAt + this.sendingMs).toISOString() : null,
+      errorCode: state === "failed" && row.outcome.state === "failed" ? row.outcome.errorCode : null,
+    };
+  }
+  /** `sending` / `sent`: the draft has an active or finished send (api: 409 with that issue). */
+  frozen(draftId: string): "sending" | "sent" | null {
+    for (const row of this.outbox.values()) {
+      if (row.draftId !== draftId) continue;
+      const r = this.outboxRow(row.id);
+      if (r !== "not_found" && (r.state === "scheduled" || r.state === "sending")) return "sending";
+      if (r !== "not_found" && r.state === "sent") return "sent";
+    }
+    return null;
+  }
+  send(draftId: string, undoSeconds: number): SendResult | "not_found" | "required" | "sending" | "sent" {
+    const draft = this.drafts.get(draftId);
+    if (!draft) return "not_found";
+    const frozen = this.frozen(draftId);
+    if (frozen) return frozen;
+    if (!draft.to.length && !draft.cc.length && !draft.bcc.length) return "required";
+    const id = `60000000-0000-4000-8000-${String(++this.seq).padStart(12, "0")}`;
+    const sendAt = this.now() + undoSeconds * 1000;
+    this.outbox.set(id, { id, draftId, sendAt, cancelled: false, outcome: this.sendOutcome });
+    return { outboxId: id, sendAt: new Date(sendAt).toISOString() };
+  }
+  /** Undo: only while scheduled and before sendAt, else the current state as the 409 issue. */
+  cancel(id: string): true | "not_found" | "expired" | "sending" | "sent" | "failed" | "cancelled" {
+    const r = this.outboxRow(id);
+    if (r === "not_found") return r;
+    if (r.state !== "scheduled") return r.state;
+    if (this.now() >= Date.parse(r.sendAt)) return "expired";
+    this.outbox.get(id)!.cancelled = true;
+    return true;
+  }
+  create(input: DraftInput): Draft {
+    const id = `40000000-0000-4000-8000-${String(100 + ++this.seq).padStart(12, "0")}`;
+    const draft = this.fill({ id, version: 1, createdAt: new Date(this.now()).toISOString() }, input);
+    this.drafts.set(id, draft);
+    return draft;
+  }
+  update(id: string, input: DraftInput & { version: number }): Draft | "not_found" | "conflict" | "sending" | "sent" {
+    const current = this.drafts.get(id);
+    if (!current) return "not_found";
+    const frozen = this.frozen(id);
+    if (frozen) return frozen;
+    if (current.version !== input.version) return "conflict";
+    const { version, ...rest } = input;
+    const draft = this.fill({ id, version: version + 1, createdAt: current.createdAt }, rest);
+    this.drafts.set(id, draft);
+    return draft;
+  }
+  remove(id: string): boolean | "sending" {
+    if (this.frozen(id) === "sending") return "sending";
+    return this.drafts.delete(id);
+  }
+  upload(filename: string, mime: string, size: number): Upload {
+    const id = `50000000-0000-4000-8000-${String(++this.seq).padStart(12, "0")}`;
+    const upload = { id, filename, mime: mime || "application/octet-stream", size };
+    this.uploads.set(id, upload);
+    return upload;
+  }
+}

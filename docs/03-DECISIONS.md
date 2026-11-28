@@ -335,3 +335,255 @@ Decision:
   replays return the stored response with `Idempotent-Replayed: true`; 5xx outcomes are not stored.
 Consequences: Five dependencies. DTO classes carry decorators (Nest style) and are the single source of the contract.
 Generated files make some PR diffs larger.
+
+## ADR-023 — Parallel streams to the beta; spec in the feature PR; PRs up to ~1500 lines
+Date: 2026-11-27 · Status: Accepted (Owner: streams, spec in PR, size, beta scope; agent: coordination rules) ·
+Supersedes: DEVELOPMENT-RULES §4 step 1 "spec first" as a separate PR, §5 / §13 PR size ~800
+
+Context: The Owner wants a first usable version sooner ("predolgo traja, niti bete še ni … daj več agentov hkrati").
+Beta scope (Owner): sign-in with the mailbox password, folder and mail sync, thread list, reading, compose and send.
+No search, AI or Web Push in the beta.
+Decision:
+- Three cloud sessions work in parallel, each a lead agent for one stream, in mode B (HANDOFF):
+  - **A — API and accounts:** TASK-004b-2 → 005 → 006 → 007, then 019 (send pipeline).
+  - **B — sync engine (worker):** 008 → 009 → 010 → 011 → 012 → 013.
+  - **C — web:** 014 → 015 → 016 → 018 (UI against the API contract, fake client until the endpoints exist).
+  The coordinating session reviews each PR in a fresh context, merges green PRs to `dev`, keeps HANDOFF and the task
+  index, and opens the release PR `dev → main` for the Owner.
+- The task spec goes into the same PR as the code (`docs/tasks/TASK-XXX-name.md` + feedback). PRs may be up to ~1500
+  changed lines (tests count; lockfile and generated files do not).
+- Shared-file rules: streams do not edit `docs/HANDOFF.md` or `docs/tasks/README.md` (the coordinator does). A new
+  migration or ADR takes the next free number on `origin/dev` **right before merge**; a stream renames its file if
+  another stream merged first, and resets its local database (`pnpm env:reset`). `apps/api/src/app.module.ts`,
+  `package.json` and the lockfile are merged from `dev`, never overwritten. Every PR is a new branch from the latest
+  `origin/dev`.
+- Cross-stream contracts: API shapes live in DTOs + the generated client (stream A owns endpoints; C uses the
+  generated types and asks A for missing ones through the coordinator); tables of mail data are owned by B, account
+  tables by A.
+Consequences: Faster to the beta; more merge conflicts in shared files and more review load on the coordinator. A
+stream that is blocked on another reports it to the coordinator instead of building a workaround.
+
+## ADR-024 — Vault key file, sealed-value format and rotation by re-wrapping
+Date: 2026-11-27 · Status: Accepted (agent, within ADR-007) · Refines: ADR-007
+
+Context: ADR-007 fixes AES-256-GCM data keys wrapped by a versioned master key supplied at runtime, and asks for a
+rotation runbook before production. TASK-005 has to fix how keys reach the processes, what a row holds and how
+rotation works, without a new dependency or a secret manager on the shared server.
+Decision:
+- Master keys come from a file named by `DT_VAULT_KEYS_FILE`: one `v<version>:<base64 of 32 bytes>` per line, the
+  highest version wraps new data keys. On prod the file is mounted read-only into api and worker (from TASK-007, with
+  the Owner's server step); it is never in the database, the repository, an image or an env var value.
+- A committed, public development key (`infra/local/vault/vault-keys`) serves local and CI; `NODE_ENV=production`
+  refuses it by SHA-256 fingerprint.
+- Row = `key_version`, `wrapped_dek` (nonce ‖ sealed DEK ‖ tag), `nonce`, `ciphertext` (sealed secret ‖ tag). The
+  secret's AAD binds it to credential id, tenant and purpose; the DEK's AAD adds the key version. Swapped or
+  relabelled rows fail to open.
+- Rotation re-wraps only the data keys (`dt-vault rotate`), one row per short transaction with `for update`; secret
+  ciphertexts are untouched. An old key line is removed only after `dt-vault status` shows no row at its version.
+- Library: `node:crypto` only (no new dependency); package `@dt-mail/vault`.
+Consequences: One file to protect and back up off-server (losing every key version loses every stored password —
+users would sign in again). Rotation is cheap and online. A compromised master key needs rotation plus replacing the
+secrets themselves (users re-enter passwords), because re-wrapping keeps the old data keys.
+
+
+## ADR-025 — Server-side HTML sanitising with sanitize-html; bodies in Postgres for the beta
+Date: 2026-11-27 · Status: Accepted (Owner: library, "sanitize-html"; agent: rules and storage) · Refines: ADR-003,
+ADR-011, ADR-016
+
+Context: TASK-010 stores message bodies. HTML mail must be cleaned before any client sees it (scripts, event handlers,
+forms, frames, tracking images). No sanitiser is in the fixed stack (ADR-003). Options shown to the Owner:
+sanitize-html, DOMPurify + jsdom, js-xss. ADR-016 deferred the local S3 stand-in to the first task that stores blobs
+(production object storage is Hetzner, ADR-003).
+Decision:
+- `sanitize-html` (allow-list) in the worker, at fetch time; only the sanitised HTML is stored. Remote images keep their
+  URL in `data-dt-src` instead of `src`; `cid:` and small `data:image` stay; links get `rel="noopener noreferrer
+  nofollow"` and `target="_blank"`, and only absolute `http`/`https`/`mailto`/`tel` URLs or `#` anchors are kept (a
+  relative URL would resolve against the app inside the iframe); `<style>` blocks are dropped (inline styles are kept
+  for a safe property list, never with `url()`). The client still renders in a sandboxed iframe (TASK-016): two layers.
+- Bodies (text and sanitised HTML) live in Postgres (`message_bodies`) for the beta. Bodies are not blobs in the sense
+  of ADR-016, so the local S3 stand-in decision moves to the task that caches attachment contents (TASK-016). Text parts
+  are capped at 1 MB encoded each and 2 MB encoded per message (`truncated`). Attachments are metadata only
+  (`attachments`, part id for on-demand IMAP fetch, `storage_key` null).
+- Only text parts are downloaded (chosen from BODYSTRUCTURE), never attachment parts (ADR-011).
+Consequences: One dependency (plus htmlparser2/postcss transitively). Email layouts relying on `<style>` blocks render
+plainer. Postgres grows with mail volume; moving bodies to object storage later is a migration of `message_bodies`.
+
+## ADR-026 — Visual identity "A · Papir" and self-hosted fonts
+Date: 2026-11-27 · Status: Accepted (Owner: direction, logo, fonts) · Refines: ADR-009
+
+Context: DT Mail had no visual identity (ADR-009). davidtacer.com could not be read from the cloud session; the Owner
+then asked for an identity of our own, "lepo berljivo, očem prijazno", keeping his DT block logo with "mail" added.
+Three directions were built as style tiles and reviewed twice by an independent reviewer (`docs/design/BRIEF.md`).
+Decision:
+- Direction **A · Papir** (`docs/design/DESIGN.md`): warm paper surfaces, Literata for reading, Source Sans 3 for the
+  UI, ink for actions and links, the DT green `#8EF503` only as the unread block and in the logo. Light and dark themes.
+- The DT mark stays as supplied; "mail" is built from the same blocks; on light surfaces the mark is drawn in ink.
+- Fonts are self-hosted from Fontsource npm packages (`@fontsource/literata`, `@fontsource/source-sans-3`, OFL): no
+  request to Google Fonts, works with a strict CSP and in the offline shell later.
+- Tenant themes override colour tokens only with validated `#rrggbb` values; only `brand` applies to the dark theme.
+- E2E with `@playwright/test`, pinned to the Playwright version preinstalled in cloud sessions.
+Consequences: Two font packages (≈ 0.3 MB of woff2 per weight across subsets, the browser loads only the subsets it
+needs). The logo is a reconstruction from a raster until the Owner supplies the vector. A tenant cannot fully restyle
+dark mode yet.
+
+## ADR-027 — Thread views by folder membership
+Date: 2026-11-27 · Status: Accepted (agent, within ADR-002 and ADR-013; endpoint shapes agreed with stream C)
+
+Context: TASK-031 serves the thread list over IMAP folders. A thread can span folders (a reply in Sent, an older message
+in Trash), IMAP has no "starred" or "drafts" view, and the shapes from stream C leave open which threads a view holds
+and what the summary counts.
+Decision:
+- A thread is in a view when one of its messages has a location there: inbox, sent, archive, trash, junk = the
+  mailbox's folder with that role (none → empty view), `folder` = the given folder. starred = a location with
+  `\Flagged` outside Trash and Junk; drafts = a location in Drafts, or with `\Draft` outside Trash and Junk. Missing
+  folders (`missing_since`) never count. Unified = the same over all the user's mailboxes.
+- The summary describes the whole thread in every view (counts, unread, flagged, snippet of the latest message),
+  subject = the first message's subject, participants = senders in order of first appearance, deduplicated by address
+  (any case), the first four; `isSelf` = one of the user's mailbox addresses.
+- Order and cursor: `last_message_at` desc, `id` desc (index of the same columns); a unified list merges one keyset
+  query per mailbox.
+- A pending body requested by a client sets `messages.body_requested_at`; the worker's body run takes requested
+  messages of any age first. No queue until TASK-012.
+Consequences: Gmail-like behaviour for the beta without labels; a thread with one message in Trash shows in Trash and
+in Inbox. Sparse views (Trash, Junk) scan the thread index until a page is full; fine for the beta, a per-folder thread
+table is the option if it is slow.
+
+## ADR-028 — Message HTML in a sandboxed srcdoc iframe with allow-same-origin and a CSP
+Date: 2026-11-27 · Status: Accepted (agent; coordinator agreed 2026-11-27) · Refines: ADR-025 · Supersedes: docs/02-ARCHITECTURE.md §7.3 "no `allow-same-origin`"
+
+Context: TASK-016 renders the server-sanitised HTML (ADR-025) in the browser. The client is the second layer: it must
+hold even if the sanitiser lets something through. The frame must also grow to its content (no inner scrollbars), which
+the parent can only measure when the frame shares its origin.
+Decision: three layers:
+1. Server: sanitise-html allow-list at fetch time (ADR-025).
+2. Sandbox: no `allow-scripts`, so nothing in the frame executes (including event handlers), even with
+   `allow-same-origin`; no forms, no top navigation.
+3. CSP inside the frame: images only from our image proxy and attachment URLs (or `data:`), fonts from our origin,
+   nothing else loads or connects.
+Plus, in the browser before the document is built (`normalizeLinks`, an inert DOMParser pass): every link gets
+`target="_blank"` and `rel="noopener noreferrer nofollow"`, `referrerpolicy` and `ping` are removed. Without it a link's
+own `target="_self"` would load a third-party page inside the frame (outside our CSP) and its own `referrerpolicy`
+would send the app URL (both found in review and covered by `mail-security.spec.ts`).
+Details:
+- The HTML goes into an iframe `srcdoc` with `sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"`:
+  no `allow-scripts` (nothing in the frame runs, so same-origin access cannot be used from inside), no `allow-forms`, no
+  top navigation. `allow-same-origin` lets the parent read the document height; popups let links open in a new tab.
+- The CSP meta: `default-src 'none'; img-src <origin>/api/v1/img/ <origin>/api/v1/attachments/ data:; font-src <origin>;
+  style-src 'unsafe-inline'; media-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`, plus
+  `x-dns-prefetch-control: off`, `<base target="_blank">` and `referrer: no-referrer`. Remote images therefore load
+  only through the signed same-origin proxy (`images=shown`).
+- Mail is shown on a light page in both themes (mail brings its own colours); text-only mail uses our reading type.
+- E2E (`mail-security.spec.ts`) feeds hostile HTML through the mock and asserts nothing runs, loads from elsewhere,
+  submits or navigates; removing the CSP or adding `allow-scripts` makes it fail.
+Consequences: Our web fonts are not available inside the frame (HTML mail without its own fonts shows Georgia). A future
+need for scripts in mail (none planned) would require a separate origin instead.
+
+## ADR-029 — Mailbox ownership by a Postgres lease, not a Redis lock
+Date: 2026-11-27 · Status: Accepted (agent) · Refines: architecture §4.1 ("Redis lock with heartbeat")
+
+Context: TASK-012-2 makes one worker own a mailbox at a time (sync loop, IDLE connection, mail jobs). Architecture §4.1
+names a Redis lock; the worker has no Redis client yet (a new dependency), while stream A's `mail_jobs` already
+coordinate workers through Postgres, and every sync writer already relies on Postgres locks.
+Decision:
+- Table `mailbox_leases` (`mailbox_id` PK, `owner` = random id per worker process, `expires_at`). A worker renews its
+  leases every 20 s for 60 s and takes unowned or expired leases of active mailboxes (one upsert; the row lock lets one
+  racer win). Stop releases them; a crashed worker's mailboxes are taken over after the expiry.
+- In the owning process, sync and mail jobs of one mailbox run one at a time (`withMailbox`); the job runner claims
+  jobs only of owned mailboxes.
+- Writers stay idempotent and take the database locks of `sync-engine.md`: a stalled process that misses a renewal
+  and resumes does double work for a moment, never damage.
+Consequences: No Redis dependency for ownership; one small table and a few statements per worker every 20 s. Takeover
+takes up to 60 s. Redis stays for pub/sub (TASK-017).
+
+## ADR-030 — Composer body editor: TipTap (ProseMirror)
+Date: 2026-11-27 · Status: Accepted (Owner approved the dependency 2026-11-27) · Relates: ADR-025, ADR-013
+
+Context: TASK-018's composer needs rich text (bold, italic, underline, lists, quotes, links) that survives paste from
+Word and the web, Slovenian input, undo and keyboard use, and produces clean HTML for the draft. The browser's own
+`contenteditable` + `execCommand` is deprecated and differs between browsers.
+Decision: TipTap 3 (`@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/core`, MIT, exact versions ≥ 2
+weeks old) in `apps/web` only. Schema limited to mail formatting: paragraphs, hard breaks, bold, italic, underline,
+bullet and ordered lists, blockquote, links (http, https, mailto; `isAllowedUri` via `safeLink`, no click-through while
+editing). No headings, code, rules, images or tables; no paid TipTap extensions or cloud. The HTML it produces is
+only a proposal: the api sanitises it again before storing (ADR-025).
+Details: TipTap's `autofocus` and `focus()` command are not used: on Android they focus the DOM before dispatching a
+transaction built earlier, which fails ("Applying a mismatched transaction"); the editor focuses with a selection
+command followed by `view.focus()`.
+Consequences: About 100 kB more JavaScript, loaded with the mail shell. Quoted HTML mail loses what the schema does not
+know (tables, images, colours) when replying or forwarding; a richer quote (kept as HTML outside the editor) can follow
+with TASK-019. Native clients need their own editor producing the same subset.
+
+## ADR-031 — User actions: local first, IMAP write-back by mail jobs, pending changes protected from the sync, undo snapshots
+Date: 2026-11-27 · Status: Accepted (agent; undo shape agreed with stream C through the coordinator) · Refines:
+architecture §4.4
+
+Context: TASK-013 lets users mark read/unread, star and (TASK-013-2) move threads. The UI must show the change at once
+(Gmail-like), IMAP stays the source of truth (ADR-002), the sync must not undo a change the worker has not written yet,
+a refused change must not stay in the cache, and stream C needs an exact undo from any view.
+Decision:
+- `POST /threads/actions` and `POST /messages/actions` change the cache in one transaction (locations, derived message
+  flags, thread aggregates, change records — the same helpers as the sync, moved to `@dt-mail/db`), record each changed
+  flag in `pending_flag_ops` (wanted value + the server's previous one) and queue one `writeback.flags` mail job per
+  mailbox (stream A's `mail_jobs`, debounced). The response shows the new state.
+- The worker's job writes every pending flag of the mailbox (`UID STORE ±FLAGS`, grouped) under the mailbox lock and
+  removes a pending row only if it did not change meanwhile. While a row exists, the sync (incremental flag updates and
+  envelope upserts) keeps the local value of that flag.
+- Revert: when the job is given up (last attempt, lease expired at the last attempt), every pending change of the
+  mailbox goes back to its previous value and the folders do one full flag diff on their next pass
+  (`folders.full_diff_requested_at`, cleared only by a pass that read that request). Changes in a folder that cannot
+  be written (missing, not selectable, another UIDVALIDITY) are reverted the same way at once, for that folder only.
+- A job that would be queued again while a queued twin (same dedupe key) exists ends `done` / `superseded`.
+- Undo: the response carries `undo: { token, expiresAt }` — an `undo_snapshots` row (10 minutes, single use, the
+  caller's only) with the previous value and the folder's UIDVALIDITY of every flag the action changed; `restore`
+  applies it as a new local change, skipping folders that are not the caller's or were reset.
+- Gmail rules for threads: mark unread and star act on the latest message, mark read and unstar on all.
+Consequences: Two small tables. The user is not yet notified when a write-back is reverted (the change records update
+the UI; a message is a follow-up). Changes made while a job is running stay pending for the next job; a revert also
+undoes changes queued after the failed job's last attempt started (rare; the user sees the server's state). A twin job
+starts with fresh attempts, so a server that keeps refusing is retried for as long as the user keeps acting (accepted:
+each run is one STORE per flag and value and folder).
+
+## ADR-032 — The undo-send window is fixed; the composer's countdown does not pause
+Date: 2026-11-27 · Status: Accepted (agent; default delay agreed with the coordinator) · Relates: TASK-018b, TASK-019
+
+Context: TASK-018b shows "Razveljavi" for 10 s after "Pošlji". Toasts in the web app pause while hovered or focused
+(WCAG 2.2.1), and the design review asked the same of the send countdown. The window is the api's `sendAt`: the
+worker starts the send then, whatever the browser shows; a paused toast would offer an undo the server then refuses.
+Decision:
+- The send countdown ends at a fixed time: 750 ms before the window, counted from the arrival of the send answer (the
+  server's `Date` header can only shorten it). Hover or focus do not extend it; the seconds are shown, and the duration
+  is read out once ("Razveljavite lahko še 9 sekund.").
+- The delay is the user's to lengthen, not the toast's: `UNDO_SECONDS` (10 s, api range 0–30) becomes a user setting
+  later (WCAG 2.2.1 "adjust"). Sending stays reversible after the window only as a new message.
+Consequences: Screen-reader and keyboard users get the duration up front and a `z` shortcut; someone who needs more
+time needs the setting, which is not built yet.
+
+## ADR-033 — Moves: local placeholder location, UID MOVE or COPY + UID EXPUNGE, cancel and revert
+Date: 2026-11-27 · Status: Accepted (agent; within ADR-002 and ADR-031) · Refines: architecture §4.4
+
+Context: TASK-013-2 moves threads (archive, trash, spam, move). The view must change at once, but the message's UID in
+the target is known only after the server has moved it (COPYUID), the sync must neither undo the local move nor read
+the message twice, a retry must never duplicate or lose mail, and the user can move again or undo before the
+write-back ran.
+Decision:
+- The location row moves: (target folder, placeholder UID ≥ 2³²). It keeps its flags and its pending flag changes
+  (`on update cascade`). `pending_moves` holds the source (folder, UID, UIDVALIDITY). Every sync query is bounded by
+  the server's UIDNEXT, so placeholders are invisible to it without new conditions; IMAP readers skip them.
+- A move of a placeholder changes the pending move's target; back to the source, the worker cancels it (no command)
+  and the location gets its old UID. Undo of a move = a move back from where the action put the message.
+- Worker job `writeback.moves`: `UID MOVE` and the UID from COPYUID; without MOVE `UID COPY` → the placeholder becomes
+  the copy → `\Deleted` + `UID EXPUNGE` (UIDPLUS required; without MOVE and UIDPLUS a move is refused for good). No
+  COPYUID: the placeholder goes and the sync reads the message as new mail of the target. A retry first finds messages
+  already in their target by Message-ID (a lost answer) and does not move or copy them again.
+- Revert (given up, or a source/target that cannot be used): the location returns to its source UID when that is
+  still valid, else the placeholder goes; both folders do a full diff. Folder purges and resets restore moves first.
+- Which locations an action takes, by folder role: see `api.md` §Thread and message actions (Gmail-like: Sent and
+  Drafts stay, except Sent for trash).
+Consequences: One table and one sequence; no change to the sync's queries. The retry search by Message-ID takes the
+newest target UID not stored locally: a copy of the same message someone else put there at the same time would be
+taken for ours (the source removal then leaves one copy, not two). Messages without a Message-ID are not searched. A message whose move had no COPYUID is
+deleted and re-created by the sync (new id) when it had no other location — rare, servers with UIDPLUS send COPYUID.
+Without COPYUID a move changed during the command is lost (the message stays in the first target). A message already
+in the target folder gets a second copy there on the server (as any IMAP client would). Attachments of a message whose
+move is not on the server yet answer 404 for those seconds.
+

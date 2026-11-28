@@ -2,6 +2,7 @@ import { Controller, Get, Header, Inject, Res } from "@nestjs/common";
 import { ApiOkResponse, ApiServiceUnavailableResponse, ApiTags } from "@nestjs/swagger";
 import { healthReport } from "@dt-mail/core";
 import type { HttpResponse } from "../common/http.js";
+import { Public } from "../auth/principal.js";
 import { ApiErrors } from "../common/errors.js";
 import { DB_PING, type DbPing } from "../db/db.module.js";
 import { HealthDto } from "./health.dto.js";
@@ -10,6 +11,7 @@ const startedAt = new Date();
 
 /** Liveness for the deploy smoke check (TASK-003) with a database check (TASK-004b). No auth. */
 @ApiTags("health")
+@Public()
 @Controller("health")
 export class HealthController {
   constructor(@Inject(DB_PING) private readonly ping: DbPing) {}

@@ -8,6 +8,9 @@
       "@dt-mail/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./test-util": {
+      "@dt-mail/source": "./src/db.test-util.ts"
     }
   },
   "scripts": {

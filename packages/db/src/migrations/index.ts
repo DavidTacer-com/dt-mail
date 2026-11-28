@@ -1,7 +1,43 @@
 import type { Migration } from "kysely/migration";
 import * as m0001 from "./0001_baseline.js";
+import * as m0002 from "./0002_idempotency_keys.js";
+import * as m0003 from "./0003_changes.js";
+import * as m0004 from "./0004_folders.js";
+import * as m0005 from "./0005_credentials.js";
+import * as m0006 from "./0006_messages.js";
+import * as m0007 from "./0007_mail_servers.js";
+import * as m0008 from "./0008_message_bodies.js";
+import * as m0009 from "./0009_accounts.js";
+import * as m0010 from "./0010_session_kinds.js";
+import * as m0011 from "./0011_threads.js";
+import * as m0012 from "./0012_thread_list.js";
+import * as m0013 from "./0013_drafts.js";
+import * as m0014 from "./0014_message_draft_id.js";
+import * as m0015 from "./0015_outbox.js";
+import * as m0016 from "./0016_send_followups.js";
+import * as m0017 from "./0017_mailbox_leases.js";
+import * as m0018 from "./0018_flag_writeback.js";
+import * as m0019 from "./0019_move_writeback.js";
 
 // Static registry (no file-system scanning, ADR-020). Add each new migration here; names sort by prefix.
 export const migrations: Readonly<Record<string, Migration>> = {
   "0001_baseline": m0001,
+  "0002_idempotency_keys": m0002,
+  "0003_changes": m0003,
+  "0004_folders": m0004,
+  "0005_credentials": m0005,
+  "0006_messages": m0006,
+  "0007_mail_servers": m0007,
+  "0008_message_bodies": m0008,
+  "0009_accounts": m0009,
+  "0010_session_kinds": m0010,
+  "0011_threads": m0011,
+  "0012_thread_list": m0012,
+  "0013_drafts": m0013,
+  "0014_message_draft_id": m0014,
+  "0015_outbox": m0015,
+  "0016_send_followups": m0016,
+  "0017_mailbox_leases": m0017,
+  "0018_flag_writeback": m0018,
+  "0019_move_writeback": m0019,
 };

@@ -1,0 +1,27 @@
+{
+  "name": "@dt-mail/vault",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "@dt-mail/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "dt-vault": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "vault": "tsx --conditions=@dt-mail/source src/cli.ts"
+  },
+  "dependencies": {
+    "@dt-mail/db": "workspace:*"
+  }
+}

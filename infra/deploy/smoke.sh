@@ -46,9 +46,16 @@ while :; do
   sleep "$interval"
 done
 
-code=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "$base/") || code=000
+# "/" redirects to the app or the sign-in page (TASK-014b): follow at most 3 redirects, stay on the same origin, end on 200.
+out=$(curl -sS -m 10 -L --max-redirs 3 -o /dev/null -w '%{http_code} %{url_effective}' "$base/") || out="000 -"
+code=${out%% *}
+final=${out#* }
+case "$final" in
+  "$base"/*) ;;
+  *) echo "smoke FAILED: $base/ ended on another origin: $final" >&2; exit 1 ;;
+esac
 if [ "$code" != "200" ]; then
-  echo "smoke FAILED: $base/ answered $code" >&2
+  echo "smoke FAILED: $base/ answered $code (after redirects, at $final)" >&2
   exit 1
 fi
 echo "smoke OK: web, api and / at $base report sha $sha"

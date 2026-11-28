@@ -1,0 +1,3 @@
+# PUBLIC local development key of the vault (TASK-005). Committed on purpose: local and CI only.
+# Production refuses it by fingerprint. Never put a real key in the repository.
+v1:eCRzrxAzyXwmEWuMsea0mgJnMjqMaqYuAr1bCHfNDrE=

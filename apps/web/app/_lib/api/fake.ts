@@ -1,0 +1,91 @@
+import { DraftStore, fixtureBody, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "./fixtures";
+import { ApiError } from "./types";
+import type { MailApi } from "./types";
+
+export interface FakeOptions {
+  /** Artificial latency in ms (default 0). */
+  delay?: number;
+  /** Make every call fail, to exercise error states. */
+  fail?: boolean;
+  now?: () => number;
+  /** Tenant colour overrides returned by me(), to exercise white-label theming. */
+  tenantTokens?: Record<string, string>;
+}
+
+/** In-memory MailApi for UI work without a backend (NEXT_PUBLIC_DT_API=fake) and unit tests. */
+export function createFakeApi(options: FakeOptions = {}): MailApi {
+  const { delay = 0, fail = false, now = Date.now, tenantTokens } = options;
+  const respond = <T>(value: () => T) =>
+    new Promise<T>((resolve, reject) =>
+      setTimeout(() => {
+        if (fail) return reject(new Error("fake api failure"));
+        // An error thrown by `value` (404, 409, …) rejects the call instead of escaping the timer.
+        try {
+          resolve(structuredClone(value()));
+        } catch (error) {
+          reject(error);
+        }
+      }, delay),
+    );
+  const store = new ThreadStore(now());
+  const drafts = new DraftStore(now, fixtureMe.mailboxes[0]!.id);
+  const check = <T>(result: T | "not_found" | "conflict" | "sending" | "sent"): T => {
+    if (result === "not_found") throw new ApiError(404, "not_found");
+    if (result === "conflict") throw new ApiError(409, "conflict", [{ field: "version", issue: "stale" }]);
+    if (result === "sending" || result === "sent") throw new ApiError(409, "conflict", [{ field: "id", issue: result as string }]);
+    return result;
+  };
+  const me = tenantTokens ? { ...fixtureMe, tenant: { ...fixtureMe.tenant, theme: { logoUrl: null, tokens: tenantTokens } } } : fixtureMe;
+  return {
+    me: () => respond(() => me),
+    mailboxes: () => respond(() => fixtureMailboxes(now())),
+    viewCounts: () => respond(() => fixtureViews),
+    signIn: () => respond(() => ({ userId: me.userId, mailboxId: me.mailboxes[0]!.id, created: false, csrfToken: me.csrfToken ?? "" })),
+    signOut: () => respond(() => undefined),
+    threads: (query) => respond(() => store.list(query)),
+    thread: (id) =>
+      respond(() => {
+        const d = store.detail(id);
+        if (!d) throw new ApiError(404, "not_found");
+        return d;
+      }),
+    messageBody: (id, images) =>
+      respond(() => {
+        const m = store.message(id);
+        if (!m) throw new ApiError(404, "not_found");
+        return fixtureBody(m, images);
+      }),
+    threadAction: (ids, action) =>
+      respond(() => {
+        try {
+          return store.perform(ids, action, now());
+        } catch {
+          throw new ApiError(404, "not_found");
+        }
+      }),
+    restoreThreads: (token) => respond(() => check(store.restore(token))),
+    identities: () => respond(() => fixtureIdentities(now())),
+    draft: (id) => respond(() => check(drafts.get(id))),
+    createDraft: (input) => respond(() => drafts.create(input)),
+    updateDraft: (id, input) => respond(() => check(drafts.update(id, input))),
+    deleteDraft: (id) =>
+      respond(() => {
+        const r = drafts.remove(id);
+        check(r === "sending" ? r : r ? true : "not_found");
+      }),
+    upload: (file) => respond(() => drafts.upload(file.name, file.type, file.size)),
+    sendDraft: (id, undoSeconds) =>
+      respond(() => {
+        const r = drafts.send(id, undoSeconds);
+        if (r === "required") throw new ApiError(400, "validation_failed", [{ field: "to", issue: "required" }]);
+        return check(r);
+      }),
+    outbox: (id) => respond(() => check(drafts.outboxRow(id))),
+    cancelSend: (id) =>
+      respond(() => {
+        const r = drafts.cancel(id);
+        if (r === "not_found") throw new ApiError(404, "not_found");
+        if (r !== true) throw new ApiError(409, "conflict", [{ field: "id", issue: r }]);
+      }),
+  };
+}

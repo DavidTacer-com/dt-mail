@@ -1,5 +1,6 @@
 # TASK-004b feedback
-Status: PARTIAL — 004b-1 merged to dev (PR #26, Built); 004b-2 (§5–§7) not started.
+Status: DONE — 004b-1 merged to dev (PR #26, live on prod); 004b-2 (§5–§7) built on
+`feat/TASK-004b-2-pagination-idempotency-sync` (stream A, ADR-023).
 
 ## Part 004b-1 — database in the api, OpenAPI, client, validation, errors
 
@@ -121,3 +122,118 @@ Integration fix after the first CI run: `vitest.int.config.ts` lacked the SSR `@
 "@dt-mail/db"`). Fixed; locally proven with every `dist/` moved away: `Tests 29 passed (29)`.
 After the review fixes: `pnpm test` 74 passed, `pnpm test:int` 30 passed, `pnpm api:check` current.
 
+
+## Part 004b-2 — pagination, idempotency, changes log and sync
+
+### Models used (part — tier — subagent yes/no)
+- Implementation, tests, docs — high — no (stream A lead).
+- Final review — high — fresh-context subagent; result in "Review round 1 (004b-2)".
+
+### Pipeline (CI duration, deploy duration, runs triggered)
+- Filled in after the PR run (see below).
+
+### What I implemented
+- Cursor codec (`common/cursor.ts`): base64url JSON `{ v: 1, ...position }`, strict per-endpoint shape with
+  `cursorField.bigint | uuid | timestamp`, ≤ 512 chars; any defect → 400 `validation_failed` `cursor`/`invalid`.
+- `PageQueryDto` (limit 1–100, default 50; cursor ≤ 512), `toPage` (limit + 1 rows), `@ApiPage(ItemDto)`.
+- Migrations `0002_idempotency_keys`, `0003_changes` (expand-only), table types + `expectedColumns`,
+  `recordChange` (per-user advisory xact lock), `deleteExpiredIdempotencyKeys`, `@dt-mail/db/test-util` export.
+- Auth skeleton: `Principal`, `PRINCIPAL_SOURCE` (nobody until TASK-007), global default-deny `AuthGuard`,
+  `@Public()` (health), `@CurrentPrincipal()`, `@ApiAuth()` (cookie or bearer in the document).
+- Global `IdempotencyInterceptor` and its OpenAPI post-processing (header + 409/422 on every mutating operation).
+- `GET /api/v1/sync` with `SyncQueryDto` (limit 1–500, default 200) and `SyncResponseDto`; generated client updated.
+
+### Files changed (path — why)
+- `apps/api/src/common/{cursor,page}.ts` (+ tests), `auth/{principal,auth.guard,auth.module}.ts` (+ test),
+  `idempotency/{idempotency.interceptor,idempotency.module}.ts` (+ unit and int tests), `sync/{sync.controller,
+  sync.dto,sync.module}.ts` (+ int test), `app.module.ts`, `openapi.ts` (+ test), `health/health.controller.ts`
+  (`@Public()`), `common/errors.test.ts` (probe is `@Public()`), `test-app.test-util.ts` (principal option),
+  `int.test-util.ts` (new).
+- `packages/db/src/{schema,index,changes,idempotency}.ts`, `migrations/{index,0002_idempotency_keys,0003_changes}.ts`,
+  `changes.int.test.ts` (new), `migrate.int.test.ts`, `cli.int.test.ts` (three migrations), `package.json`
+  (`./test-util` export, source condition only).
+- `packages/api-client/{openapi.json,src/schema.ts}` (generated).
+- Docs: `docs/technical/api.md`, `database.md`, `docs/02-ARCHITECTURE.md` §3, this file.
+
+### Deviations from the task (and why)
+1. **`response_body` is `json`, not `jsonb`.** The replay test failed with jsonb: the stored body came back as
+   `{"n":7,"at":…,"call":1}` instead of `{"call":1,"n":7,"at":…}` (jsonb reorders keys). `json` keeps the text.
+2. **Idempotency only on authenticated routes; the header is ignored on `@Public()` routes.** The spec has
+   `anonymous` until TASK-007. A shared anonymous scope lets any caller who sends the same key get another caller's
+   stored response — for sign-in (TASK-007) that is a session token. The `principal` check constraint still allows
+   `anonymous` for a later, safer anonymous scope (e.g. per device). Tested ("is ignored on public routes").
+3. **`recordChange` takes `pg_advisory_xact_lock(0x0dc4, hashtext(user_id))`** (not in the spec). With a plain identity
+   column two concurrent writers can commit seq 8 before 7; a client that read 8 would skip 7 forever. The lock makes
+   one user's commit order equal `seq` order; it opens a transaction when called outside one. Tested and broken (below).
+4. **Global default-deny guard** instead of a guard per controller: a new controller is protected unless marked
+   `@Public()`; `openapi.test.ts` requires declared security on every non-public operation.
+5. A **thrown 4xx** (e.g. validation) deletes the row like a 5xx, so a corrected retry with the same key runs; the spec
+   says "handler returns < 500 → completed", which this follows for returned responses.
+6. `seq` is returned as a decimal string (pg bigint); the cursor holds it as a string too.
+7. The hash also covers the concrete path and query (review round 1, #3); `route` still stores the template as the
+   spec says. Without it the same key on `/x/a` and `/x/b` replayed A's response and B was never changed.
+8. `in_progress` lease of 120 s (review round 1, #2; was an open risk): an abandoned claim no longer blocks the key
+   for 24 h.
+
+### New dependencies (package@version — why)
+None.
+
+### How to verify (command — expected result)
+- `pnpm test` — 89 passed; `pnpm test:int` — 54 passed; `pnpm api:check` — current.
+- `pnpm --filter @dt-mail/api dev`, `curl -i localhost:3001/api/v1/sync` — 401 `unauthenticated`.
+
+### Test results (real outputs, counts)
+2026-11-27 ~14:03 UTC, this branch (before review fixes):
+```
+pnpm lint       → eslint . --max-warnings=0 (no findings)
+pnpm typecheck  → no errors
+pnpm test       → Test Files 14 passed (14), Tests 89 passed (89)
+pnpm build      → apps/web build: Done
+pnpm api:check  → api:check: openapi.json and src/schema.ts are current
+pnpm test:int   → Test Files 9 passed (9), Tests 54 passed (54)
+```
+
+After the review fixes (2026-11-27 ~14:11 UTC): `pnpm lint` clean, `pnpm typecheck` no errors, `pnpm test`
+`Tests 89 passed (89)`, `pnpm build` Done, `pnpm api:check` current, `pnpm test:int` `Tests 56 passed (56)`.
+
+### Deliberate breaks (what was broken → failing output → restored → passing output)
+1. (drift, again for this part) optional `extra` added to `SyncResponseDto` without regenerating → `api:check: stale
+   generated files: packages/api-client/openapi.json packages/api-client/src/schema.ts — run pnpm api:generate and
+   commit them`, exit 1 → restored → `api:check: openapi.json and src/schema.ts are current`.
+3. Hash comparison skipped in the interceptor → `× the same key with another body is a reuse (422) and the handler
+   does not run`, `× the same key on another route template is a reuse (422) …`, `Tests 2 failed | 9 passed (11)` →
+   restored → `Tests 11 passed (11)`.
+4. User filter dropped from the sync query → `× returns only the caller's changes …`, `× hasMore and the next cursor
+   are exact at the limit …`, `× another user's cursor only moves within the caller's own changes`, `× a user of
+   another tenant sees only its own change …`, `Tests 4 failed | 3 passed (7)` → restored → `Tests 7 passed (7)`.
+Extra: advisory lock removed from `recordChange` → `× commit in seq order per user: a second writer waits for the open
+transaction of the first`, `Tests 1 failed | 5 passed (6)` → restored → `Tests 6 passed (6)`.
+After review: concrete path left out of the hash → `× the same key on another route, another target or another query
+is a reuse (422)`, `Tests 1 failed | 12 passed (13)`; lease check removed → `× an in_progress row older than the lease
+is abandoned: the retry runs`, `Tests 1 failed | 12 passed (13)` → restored → `Tests 13 passed (13)`.
+(Breaks 2 and 5 were shown in 004b-1.)
+
+### NOT RUN (item — reason)
+- Local prod-compose run — nothing in the compose or images changes; the two migrations run in `pnpm test:int` from
+  zero, up/down and through the CLI. The deploy runs them before `up` (ADR-021).
+- Scheduling `deleteExpiredIdempotencyKeys` — TASK-024.
+
+### Open questions / risks
+- The 120 s lease means a handler slower than 120 s can run twice on a retry. No such handler exists; revisit if the
+  send pipeline (TASK-019) does long work inside the request (it should enqueue instead).
+- Migration numbers 0002/0003 are taken now; per ADR-023 they are re-checked against `origin/dev` right before merge
+  (stream B may add migrations).
+- `recordChange` serialises writes per user for the length of the caller's transaction; sync writers (stream B) must
+  keep those transactions short.
+
+### Review round 1 (004b-2, fresh-context high-tier review, 8 findings)
+| # | Finding | Action |
+|---|---|---|
+| 1 | bug: cursor `seq` up to 19 digits passed the codec; above int8 max Postgres failed → 500 instead of 400 | fixed: `cursorField.bigint` also checks ≤ 9223372036854775807; unit (max accepted, max + 1 rejected) and sync int test (`9999999999999999999` → 400) |
+| 2 | risk: an `in_progress` row (process died, or storing the outcome threw) blocked the key for 24 h | fixed: 120 s lease, abandoned rows are claimed again; a failing completion update deletes the row. Int test + break |
+| 3 | risk: hash without concrete path/query → same key on `/x/a` then `/x/b` replayed A, B silently unchanged | fixed: path + query in the hash, `route` keeps the template; test flipped to 422 (+ query case). Break shown |
+| 4 | risk: document promised `Idempotency-Key` on public operations, where it is ignored; 400 missing | fixed: only operations with security get the header; 400 added; test with a public mutation probe |
+| 5 | nit: `limit` typed `number` in OpenAPI | fixed: `integer` |
+| 6 | nit: upper-case user id would break the principal check (500) | fixed: principal lower-cased in the interceptor |
+| 7 | nit: no cross-user lock order rule; raw inserts skip the lock | documented in `changes.ts` and `database.md` |
+| 8 | test gap: handler *returning* ≥ 500 untested | fixed: `@HttpCode(503)` probe — retry runs again, no row left |

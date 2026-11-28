@@ -74,7 +74,7 @@ Project `dt-mail`: `web`, `api`, `worker`, `migrate` (one-shot, api image, TASK-
 | Images | `${DT_IMAGE_REGISTRY:-ghcr.io/davidtacer-com}/dt-mail-<app>:${DT_IMAGE_TAG}`; `DT_IMAGE_TAG` required |
 | Published ports | web `127.0.0.1:${DT_WEB_PORT:-3200}`, api `127.0.0.1:${DT_API_PORT:-3201}`; nothing else |
 | Memory limits | web 384m, api 384m, worker 256m, migrate 128m, postgres 512m, redis 128m (`docs/SERVER.md` §B) |
-| Secrets | `.env` next to the compose file (server: `/opt/dt-mail/.env`); `DT_PG_PASSWORD` required; names in `infra/prod/env.example`. Only `api` and `postgres` receive it (web, worker and redis get no `env_file`); `migrate` and `api` get it as `PGPASSWORD` with `PGHOST=postgres`, `PGUSER`/`PGDATABASE` `dtmail` (TASK-004b) |
+| Secrets | `.env` next to the compose file (server: `/opt/dt-mail/.env`); `DT_PG_PASSWORD` required; names in `infra/prod/env.example`. Only `api` and `postgres` receive the file (web, worker and redis get no `env_file`); `migrate`, `api` and `worker` (TASK-012-2: sync and mail job runners) get it as `PGPASSWORD` with `PGHOST=postgres`, `PGUSER`/`PGDATABASE` `dtmail` (TASK-004b); `api` and `worker` mount `./secrets` read-only for `DT_VAULT_KEYS_FILE` |
 | Start order | postgres healthy → `migrate` exits 0 → api + worker (also need redis healthy) → web after api is healthy |
 | Logs | `json-file`, 10 MB × 3 per container |
 
@@ -91,6 +91,18 @@ docker compose -p dt-mail-prodtest -f infra/prod/compose.yml up -d --wait
 infra/deploy/smoke.sh http://127.0.0.1:3200 $DT_IMAGE_TAG http://127.0.0.1:3201
 docker compose -p dt-mail-prodtest -f infra/prod/compose.yml down -v
 ```
+
+### Vault key directory (TASK-007)
+`api` and `worker` mount `/opt/dt-mail/secrets` read-only at `/run/dt-secrets`; `DT_VAULT_KEYS_FILE` points at
+`vault-keys` in it. Missing file → the api runs, sign-in answers 503. Owner steps and the off-server copy:
+`vault.md` §Production. `DT_TRUST_PROXY` (optional, Express "trust proxy" syntax, default `loopback, uniquelocal`)
+decides from which peers `X-Forwarded-For` is believed for the sign-in rate limit; Caddy reaches the api over the
+Docker bridge (a private address) and replaces a client-sent `X-Forwarded-For` with the real client address (Caddy's
+default for `reverse_proxy`; keep it). The api port is published on `127.0.0.1` only, so the trusted peers are processes
+on the server itself (Caddy, host-network containers); other containers on other Docker networks cannot reach it.
+Narrow it to the bridge gateway with `DT_TRUST_PROXY=<gateway ip>` in `.env` if the server's set-up changes.
+Dovecot delays failed logins per remote IP, and every sign-in comes from the api's IP, so a burst of wrong passwords
+slows sign-in for everyone briefly; the per-address and per-IP limits keep that burst small.
 
 ## Migrations on deploy (TASK-004, ADR-020, ADR-021)
 
@@ -114,7 +126,8 @@ Migrations must stay backward compatible with the previous release (`database.md
 
 `smoke.sh <base-url> <expected-sha> [api-base-url]` polls (default 90 s, every 3 s; `SMOKE_TIMEOUT`,
 `SMOKE_INTERVAL`) until web `/healthz` and API `/api/v1/health` answer 200, `"status":"ok"` and the expected SHA,
-then requires `GET /` = 200. On timeout it prints the URL that failed and its last response and exits 1; wrong
+then requires `GET /` to end on 200 after at most 3 redirects on the same origin (`/` redirects to `/mail/inbox` since
+TASK-014b; found in the release check before the beta release, where the old strict 200 check failed with 307). On timeout it prints the URL that failed and its last response and exits 1; wrong
 usage exits 2. POSIX `sh` + `curl` + `grep` only. In prod the API base URL is the same as the web one (Caddy routes
 `/api/*`); locally pass the API port as the third argument.
 

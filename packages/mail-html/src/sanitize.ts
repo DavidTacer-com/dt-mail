@@ -1,0 +1,104 @@
+import sanitizeHtml from "sanitize-html";
+
+/**
+ * Server-side HTML sanitising of mail bodies (TASK-010, ADR-025). Allow-list only: formatting, tables, lists, links,
+ * images. Everything that can run code, submit data or load content without the user's consent is removed:
+ * scripts, event handlers, forms, frames, objects, `<style>`/`<link>`/`<meta>`, `javascript:` and other URL schemes.
+ * Remote images keep their URL in `data-dt-src` instead of `src`, so a renderer loads nothing until the user (or a
+ * per-sender rule, TASK-016) allows it, through the image proxy. `cid:` and small inline `data:image` stay.
+ * The client still renders the result in a sandboxed iframe (TASK-016); this is the first of two layers.
+ */
+
+const TAGS = [
+  "a", "abbr", "b", "bdi", "bdo", "blockquote", "br", "caption", "center", "cite", "code", "col", "colgroup", "dd",
+  "del", "dfn", "div", "dl", "dt", "em", "font", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "ins", "kbd",
+  "li", "mark", "ol", "p", "pre", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "table",
+  "tbody", "td", "tfoot", "th", "thead", "time", "tr", "tt", "u", "ul", "wbr",
+];
+
+const COMMON = ["align", "valign", "dir", "lang", "title", "width", "height", "bgcolor", "color", "border", "style"];
+
+/** CSS properties kept in `style` attributes; values that could load content (url(), expression) never match. */
+const SAFE_VALUE = /^(?!.*(url\s*\(|expression|javascript:|@import|\\))[-#%.,()/\w\s"']{0,200}$/i;
+/** `background` only as a colour (the shorthand could carry an image). */
+const COLOUR = /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\([\d\s.,%]{5,40}\)|hsla?\([\d\s.,%deg]{5,40}\))$/i;
+const STYLE_PROPS = [
+  "background-color", "border", "border-bottom", "border-collapse", "border-color", "border-left", "border-radius",
+  "border-right", "border-spacing", "border-style", "border-top", "border-width", "color", "direction", "display",
+  "font", "font-family", "font-size", "font-style", "font-variant", "font-weight", "height", "letter-spacing",
+  "line-height", "list-style-type", "margin", "margin-bottom", "margin-left", "margin-right", "margin-top",
+  "max-width", "min-width", "padding", "padding-bottom", "padding-left", "padding-right", "padding-top",
+  "text-align", "text-decoration", "text-indent", "text-transform", "vertical-align", "white-space", "width",
+  "word-break", "word-wrap",
+];
+
+const MAX_DATA_IMAGE = 100_000; // characters of a data: URL kept inline
+
+export interface SanitizedHtml {
+  html: string;
+  /** Number of remote images (moved to `data-dt-src`). */
+  remoteImages: number;
+}
+
+export interface SanitizeOptions {
+  /**
+   * `block` (default, received mail): remote image URLs move to `data-dt-src`. `keep` (the user's own composer HTML,
+   * TASK-018): they stay in `src`, so the sent message shows them; everything else is cleaned the same way.
+   */
+  remoteImages?: "block" | "keep";
+}
+
+export function sanitizeMailHtml(input: string, options: SanitizeOptions = {}): SanitizedHtml {
+  const keepRemote = options.remoteImages === "keep";
+  let remoteImages = 0;
+  const html = sanitizeHtml(input, {
+    allowedTags: TAGS,
+    // Content of these is dropped too, not only the tags.
+    nonTextTags: ["script", "style", "textarea", "option", "noscript", "title", "head", "template", "svg", "math"],
+    allowedAttributes: {
+      "*": COMMON,
+      a: [...COMMON, "href", "name", "target", "rel"],
+      img: [...COMMON, "src", "alt", "data-dt-src"],
+      td: [...COMMON, "colspan", "rowspan", "nowrap"],
+      th: [...COMMON, "colspan", "rowspan", "nowrap", "scope"],
+      table: [...COMMON, "cellpadding", "cellspacing", "summary"],
+      col: [...COMMON, "span"],
+      colgroup: [...COMMON, "span"],
+      font: [...COMMON, "face", "size"],
+      ol: [...COMMON, "start", "type"],
+      li: [...COMMON, "value"],
+      blockquote: [...COMMON, "cite"],
+      time: [...COMMON, "datetime"],
+    },
+    allowedStyles: { "*": { ...Object.fromEntries(STYLE_PROPS.map((p) => [p, [SAFE_VALUE]])), background: [COLOUR] } },
+    allowedSchemes: ["http", "https", "mailto", "tel"],
+    allowedSchemesByTag: { img: keepRemote ? ["cid", "data", "http", "https"] : ["cid", "data"] },
+    allowedSchemesAppliedToAttributes: ["href", "src", "cite"],
+    allowProtocolRelative: false,
+    disallowedTagsMode: "discard",
+    transformTags: {
+      a: (tagName, attribs) => {
+        // Only absolute links (and in-page anchors): a relative URL would resolve against the app inside the
+        // sandboxed iframe and open an app URL with the user's cookies (review round 1).
+        const { href, ...rest } = attribs;
+        const keep = href !== undefined && /^(https?:\/\/|mailto:|tel:|#)/i.test(href.trim());
+        return { tagName, attribs: { ...rest, ...(keep ? { href: href.trim() } : {}), target: "_blank", rel: "noopener noreferrer nofollow" } };
+      },
+      img: (tagName, attribs) => {
+        const src = (attribs.src ?? "").trim();
+        const { src: _drop, "data-dt-src": _forged, ...rest } = attribs;
+        void _drop;
+        void _forged;
+        if (/^https?:\/\//i.test(src)) {
+          remoteImages++;
+          return { tagName, attribs: { ...rest, [keepRemote ? "src" : "data-dt-src"]: src } };
+        }
+        if (/^cid:/i.test(src) || (/^data:image\/(png|gif|jpeg|webp);base64,/i.test(src) && src.length <= MAX_DATA_IMAGE)) {
+          return { tagName, attribs: { ...rest, src } };
+        }
+        return { tagName, attribs: rest };
+      },
+    },
+  });
+  return { html, remoteImages };
+}

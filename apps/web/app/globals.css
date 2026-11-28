@@ -1,8 +1,113 @@
 @import "tailwindcss";
 
-/* Tailwind colours map to CSS variables set from @dt-mail/tokens in layout.tsx. */
+/* `dark:` follows the app theme (data-theme on <html>), not only the system setting. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Tailwind maps to the CSS variables from @dt-mail/tokens (set per theme in layout.tsx). */
 @theme inline {
-  --color-brand: var(--dt-color-brand);
+  --color-paper: var(--dt-color-paper);
   --color-surface: var(--dt-color-surface);
-  --color-text: var(--dt-color-text);
+  --color-hover: var(--dt-color-hover);
+  --color-line: var(--dt-color-line);
+  --color-field: var(--dt-color-field);
+  --color-ink: var(--dt-color-ink);
+  --color-muted: var(--dt-color-muted);
+  --color-selected: var(--dt-color-selected);
+  --color-chip: var(--dt-color-chip);
+  --color-chip-ink: var(--dt-color-chip-ink);
+  --color-notice: var(--dt-color-notice);
+  --color-inverse: var(--dt-color-inverse);
+  --color-brand: var(--dt-color-brand);
+  --color-danger: var(--dt-color-danger);
+  --font-ui: var(--dt-font-ui);
+  --font-read: var(--dt-font-read);
+  --radius-control: var(--dt-radius-control);
+}
+
+html {
+  font-size: 100%;
+}
+body {
+  font-size: var(--dt-size-ui);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+/* One visible focus style everywhere: an ink outline, never the browser default blue. In the base layer, so a
+   utility (`outline-none` on headings that only receive focus from code) can turn it off. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--dt-color-ink);
+    outline-offset: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* Checkbox in the token colours: an outline at rest (both themes), ink when checked. */
+.dt-check {
+  appearance: none;
+  display: grid;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1.5px solid var(--dt-color-field);
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+.dt-check:checked,
+.dt-check:indeterminate {
+  border-color: var(--dt-color-ink);
+  background: var(--dt-color-ink);
+}
+.dt-check:checked::after {
+  content: "";
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid var(--dt-color-inverse);
+  border-bottom: 2px solid var(--dt-color-inverse);
+  transform: translateY(-1px) rotate(-45deg);
+}
+.dt-check:indeterminate::after {
+  content: "";
+  width: 9px;
+  height: 2px;
+  background: var(--dt-color-inverse);
+}
+
+/* Composer body (RichEditor): paragraph rhythm of the reading view, quotes as a left rule, underlined links. */
+.dt-editor > * + * {
+  margin-top: 0.7em;
+}
+.dt-editor ul,
+.dt-editor ol {
+  padding-left: 1.5em;
+}
+.dt-editor ul {
+  list-style: disc;
+}
+.dt-editor ol {
+  list-style: decimal;
+}
+.dt-editor blockquote {
+  border-left: 2px solid var(--dt-color-line);
+  padding-left: 0.9em;
+  color: var(--dt-color-muted);
+}
+.dt-editor blockquote > * + * {
+  margin-top: 0.65em;
+}
+/* The attribution line ("Od: …, datum") in the UI face, smaller: part of the quote, not of the reply. */
+.dt-editor blockquote > p:first-child {
+  font-family: var(--dt-font-ui);
+  font-size: 14.5px;
+}
+.dt-editor a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

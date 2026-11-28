@@ -1,6 +1,7 @@
 # Database — `packages/db` (TASK-004, ADR-020)
 
 Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46002728437: `dt-db: up 0001_baseline: Success`).
+`0002_idempotency_keys` and `0003_changes`: Built (TASK-004b-2), `0005_credentials`: Built (TASK-005), `0007_mail_servers`: Built (TASK-006), `0009_accounts`: Built (TASK-007), `0010_session_kinds`: Built (TASK-007-2), `0012_thread_list`: Built (TASK-031); not yet released.
 
 ## Package layout (`@dt-mail/db`)
 | File | What |
@@ -8,10 +9,11 @@ Status: **Live on prod** since 2026-11-27 (release 9e66375, *Deploy prod* run 46
 | `src/schema.ts` | Kysely table types (`Database`), row types (`Tenant`, `NewUser`, …), `expectedColumns`, `DEFAULT_TENANT_ID` |
 | `src/client.ts` | `createDb({ max?, env? })` → `Kysely<Database>` on a `pg` pool; `DbConfigError` |
 | `src/migrations/NNNN_name.ts` | One migration per file (`up`, `down`) |
+| `src/changes.ts`, `src/idempotency.ts` | `recordChange`, `deleteExpiredIdempotencyKeys` |
 | `src/migrations/index.ts` | Static registry of all migrations (no file-system scanning) |
 | `src/migrate.ts` | `migrateToLatest`, `migrateDown` (one step), `migrationStatus`; `MigrationError` |
 | `src/cli.ts`, `src/cli-args.ts` | CLI `dt-db latest \| down \| status` |
-| `src/db.test-util.ts` | Test-only helpers (throwaway database per test file); not built into `dist` |
+| `src/db.test-util.ts` | Test-only helpers (throwaway database per test file); not built into `dist`. Other workspaces import it as `@dt-mail/db/test-util` (source condition only, so tests only) |
 
 Table types are written by hand. The integration test compares `expectedColumns` with `information_schema`, so a
 migration that adds or drops a column without updating `schema.ts` fails `pnpm test:int`.
@@ -67,14 +69,150 @@ passwords (DEVELOPMENT-RULES §17).
 | `sessions` | `id`, `tenant_id`, `user_id`, `token_hash`, `user_agent`, `created_at`, `last_seen_at`, `expires_at`, `revoked_at` | FK (`tenant_id`, `user_id`) → users, cascade; `token_hash` = SHA-256 of the token, exactly 32 bytes, unique; `user_agent` ≤ 512; `expires_at > created_at` |
 | `audit_log` | `id` (bigint), `tenant_id`, `user_id`, `action`, `target`, `at` | `action` dotted (`session.created`); `target` an entity reference (`user:<uuid>`), ≤ 200; deleting a user keeps its entries with `user_id` null |
 
+## Tables (`0002_idempotency_keys`, `0003_changes`, TASK-004b-2)
+| Table | Columns | Rules |
+|---|---|---|
+| `idempotency_keys` | `tenant_id`, `principal`, `key`, `method`, `route`, `request_hash`, `state`, `response_status`, `response_body` (json), `created_at`, `expires_at` | PK (`tenant_id`, `principal`, `key`); principal `user:<uuid>` or `anonymous`; key 1–255 printable ASCII; method POST/PUT/PATCH/DELETE; hash exactly 32 bytes; `completed` needs a status 100–499; `expires_at` default `now() + 24 h`; index on `expires_at`; cascade on tenant delete. `json`, not `jsonb`: jsonb reorders keys, so a replay would differ from the first response (found by the replay test). Bodies may hold personal data: 24 h, never logged |
+| `changes` | `seq` (bigint identity), `tenant_id`, `user_id`, `entity`, `entity_id`, `op`, `at` | entity `thread`/`message`/`label`/`mailbox`; op `upsert`/`delete`; FK (`tenant_id`, `user_id`) → users, cascade; index (`user_id`, `seq`) |
+
+## Table `credentials` (`0005_credentials`, TASK-005)
+| Columns | Rules |
+|---|---|
+| `id` (chosen by the vault before sealing), `tenant_id`, `user_id`, `purpose`, `key_version`, `wrapped_dek`, `nonce`, `ciphertext`, `created_at`, `updated_at` | purpose `mailbox_password`/`ai_api_key`; `wrapped_dek` exactly 60 bytes, `nonce` 12, `ciphertext` 17–4112 (secret 1–4096 bytes + 16-byte tag); `key_version` 1–99999 (index, for rotation); FK (`tenant_id`, `user_id`) → users, cascade (null = tenant-level secret); unique (`tenant_id`, `id`) for later composite FKs from `mailboxes`. Only sealed values: written and read through `@dt-mail/vault` (`vault.md`) |
+
+## Tables `mail_servers`, `mail_server_matches` (`0007_mail_servers`, TASK-006)
+| Table | Columns | Rules |
+|---|---|---|
+| `mail_servers` | `id`, `tenant_id`, `name`, `imap_host`, `imap_port`, `imap_tls`, `smtp_host`, `smtp_port`, `smtp_tls`, `status`, `created_at`, `updated_at` | hosts lower-case DNS names ≤ 253; ports 1–65535; TLS `implicit`/`starttls`/`none`; status `active`/`disabled`; unique (`tenant_id`, `name`) and (`tenant_id`, `id`) |
+| `mail_server_matches` | `tenant_id`, `kind` (`domain`/`mx`), `value`, `mail_server_id` | PK (`tenant_id`, `kind`, `value`): one profile per domain and per MX host; FK (`tenant_id`, `mail_server_id`) → `mail_servers`, cascade |
+
+Seed (Owner, 2026-11-27): `mail.datavallis.com` for the default tenant, id `00000000-0000-4000-8000-000000000101`
+(`DATAVALLIS_SERVER_ID`), IMAP `mail.datavallis.com:993` implicit TLS, SMTP `mail.datavallis.com:465` implicit TLS, one
+match `mx:mail.datavallis.com`, no domain list. Profiles hold no secret.
+
+## Tables of `0009_accounts` (TASK-007)
+| Table | Columns | Rules |
+|---|---|---|
+| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at` | unique (`tenant_id`, `lower(address)`); status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
+| `devices` | `id`, `tenant_id`, `user_id`, `name`, `platform`, `created_at`, `last_seen_at`, `revoked_at` | platform `web`/`ios`/`android`/`macos`/`windows`/`linux`/`other`; FK to users, cascade |
+| `auth_attempts` | `id`, `tenant_id`, `scope` (`address`/`ip`), `key_hash`, `at` | failed sign-ins; `key_hash` = SHA-256, never the address or IP |
+
+Also: `sessions` gets `device_id` (FK to devices, cascade) and `max_expires_at`; foreign keys
+`users (tenant_id, primary_mailbox_id)` → mailboxes (set null), `folders` and `messages (tenant_id, mailbox_id)` →
+mailboxes (cascade). Test helper `createTestMailbox(db, { id?, tenantId?, address? })` in `@dt-mail/db/test-util`
+creates a mailbox with its user, a placeholder credential and (outside the default tenant) a profile, for tests of
+mailbox-scoped tables.
+
+`0010_session_kinds` (TASK-007-2): `sessions.kind` (`cookie` default, `access`, `refresh`) and `sessions.replaced_by`
+(FK to sessions, set null) for refresh rotation.
+
+Helpers: `recordChange(db, change)` appends a change and returns its `seq` (a string: pg returns bigint as text). Call
+it inside the transaction of the data change; given a plain `Kysely` it opens one. It first takes
+`pg_advisory_xact_lock(0x0dc4, hashtext(user_id))`, so one user's changes commit in `seq` order and a sync client
+never skips a lower `seq` that committed late (tested: a second writer waits for the first transaction). Keep those
+transactions short; record several users in ascending user id order (no deadlock); never insert into
+`changes` directly. `recordChanges(db, changes[])` (TASK-031-2) is the bulk form: the same per-user locks, taken once per user in ascending
+lock-key (`hashtext`) order, then inserts in input order in chunks of 2000; repeats of one entity + id collapse to the last op at its
+last position; call it last in the transaction. `deleteExpiredIdempotencyKeys(db)` removes rows past `expires_at`; scheduling it is TASK-024
+(open). Test helpers for other packages: `@dt-mail/db/test-util` (source condition only, never built).
+
 Escape trap: inside the `sql` template a backslash escape such as `\.` is lost (the template string is "cooked").
 Write regex classes as `[.]`, never `\.` (found in review; covered by the audit action test).
+
+## Tables (`0004_folders`, TASK-008)
+| Table | Columns | Rules |
+|---|---|---|
+| `folders` | `id`, `tenant_id`, `mailbox_id`, `path`, `name`, `parent_path`, `delimiter`, `special_use`, `special_use_source`, `subscribed`, `selectable`, `uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`, `missing_since`, `created_at`, `updated_at` | unique (`mailbox_id`, `path`); one folder per `special_use` per mailbox (partial unique index); `special_use` in inbox/drafts/sent/trash/junk/archive/all/flagged with `special_use_source` server/name, both or neither; no role when not `selectable` or `missing_since` set (missing folders are kept for a grace period, readers skip them); `delimiter` one character or null; `uidvalidity` > 0; bigint columns come back as strings; unique (`tenant_id`, `id`) |
+
+## Tables (`0006_messages`, TASK-009)
+| Table | Columns | Rules |
+|---|---|---|
+| `messages` | `id`, `tenant_id`, `mailbox_id`, `identity_key`, `message_id_hdr`, `in_reply_to`, `references` (text[]), `subject`, `from_addrs`, `to_addrs`, `cc_addrs`, `bcc_addrs`, `reply_to_addrs` (jsonb arrays of `{name, address}`), `sent_at`, `received_at`, `size`, `has_attachments`, `seen`, `flagged`, `answered`, `draft`, `thread_id`, `created_at`, `updated_at` | unique (`mailbox_id`, `identity_key`) = de-duplication; flags derived from the locations; `thread_id` set by TASK-011; index (`mailbox_id`, `received_at` desc); unique (`tenant_id`, `id`) |
+| `message_locations` | `folder_id`, `uid`, `tenant_id`, `message_id`, `modseq`, `seen`, `flagged`, `answered`, `draft`, `keywords` (text[]), `created_at`, `updated_at` | primary key (`folder_id`, `uid`); UID 1…2³²−1; FK (`tenant_id`, `folder_id`) → folders and (`tenant_id`, `message_id`) → messages, both cascade (a location can never cross tenants) |
+| `folders` (added) | `initial_sync_floor`, `initial_synced_at` | progress of the initial newest-first pass (TASK-009) |
+
+## Tables (`0008_message_bodies`, TASK-010)
+| Table | Columns | Rules |
+|---|---|---|
+| `messages` (added) | `snippet`, `body_state`, `body_error`, `body_attempts` | `body_state` pending/fetched/failed (default pending); `body_error` a short kind (≤ 100); `body_attempts` ≥ 0; snippet ≤ 300; partial index (`mailbox_id`, `received_at` desc) where pending |
+| `message_bodies` | `message_id` (PK), `tenant_id`, `text_body`, `html_body` (sanitised, ADR-025), `remote_images`, `truncated`, `fetched_at` | FK (`tenant_id`, `message_id`) → messages, cascade |
+| `attachments` | `id`, `tenant_id`, `message_id`, `part_id`, `filename`, `mime`, `size` (encoded, bigint), `content_id`, `inline`, `storage_key` | unique (`message_id`, `part_id`); `part_id` like `2` or `1.2`; `storage_key` null = fetch from IMAP on demand; FK cascade |
+
+## Tables (`0011_threads`, TASK-011)
+| Table | Columns | Rules |
+|---|---|---|
+| `threads` | `id`, `tenant_id`, `mailbox_id`, `subject_norm`, `first_message_at`, `last_message_at`, `message_count`, `unread_count`, `has_attachments`, `flagged`, `participants` (jsonb, senders latest first ≤ 10), `snippet`, `created_at`, `updated_at` | `subject_norm` ≤ 500 bytes; FK (`tenant_id`, `mailbox_id`) → mailboxes, cascade; `unread_count` ≤ `message_count`; index (`mailbox_id`, `last_message_at` desc) for the list; partial index on (`mailbox_id`, `subject_norm`, `last_message_at`) for the subject fallback; unique (`tenant_id`, `id`) |
+| `thread_refs` | `mailbox_id`, `ref_id`, `tenant_id`, `thread_id` | PK (`mailbox_id`, `ref_id`): every Message-ID a thread has seen; FK to threads, cascade |
+| `messages` (added) | FK `messages_thread_fk` (`tenant_id`, `thread_id`) → threads, on delete set null (`thread_id`) | indexes on `thread_id` and on unthreaded messages per mailbox |
+
+## `0012_thread_list` (TASK-031)
+| Table | Change |
+|---|---|
+| `threads` | index `threads_mailbox_list (mailbox_id, last_message_at desc, id desc)` = keyset order of `GET /threads`; replaces `threads_mailbox_last` |
+| `messages` | `body_requested_at` (timestamptz, null): a client opened the message while its body was pending (lazy fetch); partial index (`mailbox_id`, `body_requested_at`) where pending and requested |
+
+## `0014_message_draft_id` (TASK-031-3)
+| Table | Change |
+|---|---|
+| `messages` | `draft_id` (uuid, null): the `drafts` row of an IMAP draft copy (header `X-DT-Draft-Id`); FK `(tenant_id, draft_id) → drafts (tenant_id, id) on delete set null (draft_id)` — the column list matters: a plain `set null` would also null `tenant_id` and fail (review); partial index where not null |
+
+## `0017_mailbox_leases` (TASK-012-2, ADR-029)
+| Table | Columns | Rules |
+|---|---|---|
+| `mailbox_leases` | `mailbox_id` (PK), `tenant_id`, `owner`, `acquired_at`, `expires_at` | `owner` a random worker id (1–100 chars, nothing personal); FK (`tenant_id`, `mailbox_id`) → mailboxes, cascade; index on `owner`. Written only by the worker (`apps/worker/src/runner/lease.ts`) |
+
+## `0018_flag_writeback` (TASK-013-1, ADR-031)
+| Table | Columns | Rules |
+|---|---|---|
+| `pending_flag_ops` | `folder_id`, `uid`, `flag` (`\Seen`/`\Flagged`), `tenant_id`, `mailbox_id`, `message_id`, `value`, `previous`, `seq`, `created_at` | PK (`folder_id`, `uid`, `flag`); FK → `message_locations` (cascade) and mailboxes (cascade); `previous` = the server's value before the first pending change; `created_at` moves with every new value (the worker deletes only unchanged rows) |
+| `undo_snapshots` | `id`, `tenant_id`, `user_id`, `entries` (jsonb `[{ folderId, uidvalidity, uid, flag, value }]`), `created_at`, `expires_at` (+10 min), `used_at` | FK → users (cascade); ids and flags only; `restore` skips entries whose folder is not the caller's or has another UIDVALIDITY now |
+| `folders` + `full_diff_requested_at` | timestamptz, null | set by a write-back revert; the next incremental pass does a full flag diff and clears it only if unchanged since it read it |
+
+## `0019_move_writeback` (TASK-013-2, ADR-033)
+| Table | Columns | Rules |
+|---|---|---|
+| `message_locations` | `uid` check now `uid >= 1` | UIDs ≥ 2³² are placeholders of moves not yet on the server (`local_uid_seq`, `LOCAL_UID_BASE`); every reader that needs an IMAP UID skips them |
+| `pending_flag_ops` | FK → `message_locations` | now also `on update cascade`: a pending flag change follows its location through the move |
+| `pending_moves` | `id`, `tenant_id`, `mailbox_id`, `message_id`, `from_folder_id`, `from_uidvalidity`, `from_uid`, `to_folder_id`, `local_uid`, `copied_uid`, `seq`, `created_at`, `updated_at` | the location is (`to_folder_id`, `local_uid`) until the write-back; unique (`from_folder_id`, `from_uid`) and `local_uid`; `copied_uid` = COPY fallback done, only the source removal left; FKs → mailboxes, messages, both folders (cascade; a purge restores the moves first) |
+| `undo_snapshots.entries` | + `{ kind: "move", messageId, fromFolderId, toFolderId }` | entries without `kind` are flag entries |
+
+Shared mail-state helpers (`src/mail-state.ts`, moved from the worker): `lockThreads`, `refreshDerivedFlags`,
+`refreshThreads`, `threadsOf`, `recordMailChanges`, `applyLocalFlagChanges` (sync-engine.md §Write-back);
+`src/moves.ts`: `applyLocalMoves`, `restorePendingMoves`, `LOCAL_UID_BASE`, `isLocalUid`.
+
+These tables hold mail data (subjects, addresses): they are the cache of ADR-002. Nothing from them goes into logs.
+`messages.mailbox_id` gets its FK to `mailboxes` together with `folders.mailbox_id`.
+
+`folders.mailbox_id` has **no foreign key yet**: `mailboxes` is stream A's table (ADR-023). The migration that
+creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailboxes (tenant_id, id) on delete cascade`
+(column comment says the same). Writer: the sync engine (`docs/technical/sync-engine.md`).
 
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
 
+## Tables of `0013_drafts` (TASK-018)
+- `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the
+  beta like bodies, ADR-025). Per user at most 250 MB stored (checked under a per-user advisory lock). Orphans (never
+  attached, or their draft deleted/sent) are cleaned up by TASK-024.
+- `drafts`: composer working copy, owned by user and mailbox; `version` for optimistic concurrency; recipients as
+  jsonb `[{ name, address }]`; `html` sanitised before it is stored; `attachment_ids` = upload ids; `deleted_at` set by
+  DELETE until the worker has removed the IMAP copy. Reply/forward references are set null when the message goes.
+- `mail_jobs`: generic IMAP write-back jobs (`sync-engine.md` §Mail jobs). Rows are inserted with `enqueueMailJob`
+  in the transaction of the data change.
+
+## Table `outbox` (`0015_outbox`, TASK-019)
+Send requests: user, mailbox (cascade), draft (no cascade: the send history and the rate limit outlive drafts, which are
+soft-deleted), `recipients` (to + cc + bcc, for the recipient limit), `state` (`scheduled` → `sending` → `sent` / `failed`, or `cancelled`),
+`send_at` (end of the undo window), `message_id`, `submit_started_at` (`0016`, set before the SMTP submission, cleared on
+a definite refusal) and `smtp_accepted_at` (set by the worker; a retry after an accepted
+submission never submits again), `sent_at`, `last_error_code`. Unique: one `scheduled`/`sending` row per draft. Index
+`(user_id, created_at)` for the send rate limit. `0016_send_followups` adds `submit_started_at` and partial indexes on
+`drafts.reply_to_message_id` / `forward_of_message_id` (message deletes check those foreign keys).
+
 ## Tests
 - Unit (`pnpm test`): `createDb` config errors, registry names unique and sorted, CLI argument parsing.
+- Migration tests read the migration names from the registry (`Object.keys(migrations)`), so a new migration needs
+  no edits there; synthetic test migrations use `9xxx_` names.
 - Integration (`pnpm test:int`): each file creates database `dtmail_t_<random>` on the local Postgres and drops it
   afterwards. Schema equals `expectedColumns`; idempotent `latest`; `down` leaves no application table and `latest`
   rebuilds the same schema; every constraint by its SQLSTATE; cascade and set-null on user delete; concurrent runs;

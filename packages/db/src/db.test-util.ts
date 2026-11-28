@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import { createDb } from "./client.js";
-import type { Database } from "./schema.js";
+import { DEFAULT_TENANT_ID, type Database } from "./schema.js";
 
 // Test-only helpers: every test file gets its own throwaway database on the local Postgres (pnpm env:up).
 
@@ -67,4 +67,36 @@ export async function pgCode(promise: Promise<unknown>): Promise<string> {
     throw error;
   }
   throw new Error("expected the statement to fail, it succeeded");
+}
+
+/**
+ * Test-only: a mailbox row (with its user, a placeholder credential and, outside the default tenant, a server
+ * profile), so rows of mailbox-scoped tables satisfy their foreign keys. The credential is random bytes, not a sealed
+ * secret: tests that read it use @dt-mail/vault instead.
+ */
+export async function createTestMailbox(
+  db: Kysely<Database>,
+  options: { id?: string; tenantId?: string; address?: string; userId?: string } = {},
+): Promise<string> {
+  const tenantId = options.tenantId ?? DEFAULT_TENANT_ID;
+  // `userId`: a further mailbox of an existing user (unified views).
+  const user = options.userId ? { id: options.userId } : await db.insertInto("users").values({ tenant_id: tenantId }).returning("id").executeTakeFirstOrThrow();
+  let server = await db.selectFrom("mail_servers").select("id").where("tenant_id", "=", tenantId).orderBy("created_at").executeTakeFirst();
+  server ??= await db
+    .insertInto("mail_servers")
+    .values({ tenant_id: tenantId, name: `test-${randomBytes(4).toString("hex")}`, imap_host: "imap.test.example", imap_port: 993, imap_tls: "implicit", smtp_host: "smtp.test.example", smtp_port: 465, smtp_tls: "implicit" })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  const credentialId = randomUUID();
+  await db
+    .insertInto("credentials")
+    .values({ id: credentialId, tenant_id: tenantId, user_id: user.id, purpose: "mailbox_password", key_version: 1, wrapped_dek: randomBytes(60), nonce: randomBytes(12), ciphertext: randomBytes(32) })
+    .execute();
+  const address = options.address ?? `t-${randomBytes(6).toString("hex")}@test.example`;
+  const row = await db
+    .insertInto("mailboxes")
+    .values({ ...(options.id ? { id: options.id } : {}), tenant_id: tenantId, user_id: user.id, address, mail_server_id: server.id, username: address, credential_id: credentialId })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  return row.id;
 }

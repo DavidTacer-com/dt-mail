@@ -11,6 +11,6 @@
     "incremental": true,
     "plugins": [{ "name": "next" }]
   },
-  "include": ["next-env.d.ts", "app", ".next/types/**/*.ts"],
+  "include": ["next-env.d.ts", "app", "e2e", "e2e-stack", "playwright.config.ts", "playwright.stack.config.ts", ".next/types/**/*.ts"],
   "exclude": ["node_modules"]
 }

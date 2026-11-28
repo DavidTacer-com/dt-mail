@@ -1,7 +1,7 @@
 # API — `/api/v1` conventions (TASK-004b, ADR-013, ADR-022)
 
-Status: **Built** (004b-1: database, OpenAPI, client, validation, errors). 004b-2 (pagination, idempotency, sync):
-Planned.
+Status: **Built** (004b-1: database, OpenAPI, client, validation, errors — live on prod; 004b-2: pagination,
+idempotency, auth guard, sync — built, not yet released).
 
 ## Layout (`apps/api/src`)
 | Path | What |
@@ -12,8 +12,13 @@ Planned.
 | `common/error.filter.ts` | Global filter: every non-2xx body has the error format; 5xx logged as one JSON line |
 | `common/validation.ts` | Global `ValidationPipe`, class-validator errors → `details` |
 | `common/request-id.ts` | `X-Request-Id` handling |
+| `common/cursor.ts`, `common/page.ts` | Cursor codec, `PageQueryDto`, `toPage`, `@ApiPage(ItemDto)` |
+| `auth/` | `Principal`, `PRINCIPAL_SOURCE` (nobody until TASK-007), global `AuthGuard`, `@Public()`, `@CurrentPrincipal()`, `@ApiAuth()` |
+| `idempotency/` | Global `IdempotencyInterceptor` |
+| `sync/` | `GET /api/v1/sync` |
 | `openapi.ts`, `openapi-cli.ts` | Document builder, deterministic JSON, CLI used by `pnpm api:generate` |
-| `test-app.test-util.ts` | Test-only: the real app with the database faked (or real with `realDb`) |
+| `test-app.test-util.ts` | Test-only: the real app with the database faked (or real with `realDb`); `principal` option, `headerPrincipal` (`X-Test-Principal: <tenantId>/<userId>`) |
+| `int.test-util.ts` | Test-only: `createIntApp(controllers)` = real app on its own migrated throwaway database, `newUser()` |
 
 ## Rules for every endpoint
 1. A DTO class per body, query and response. **Explicit types in DTOs**: `@ApiProperty({ type: String })`,
@@ -28,6 +33,13 @@ Planned.
 4. Run `pnpm api:generate` and commit `packages/api-client/openapi.json` and `src/schema.ts`. CI runs `pnpm api:check`
    and fails when they are stale.
 5. User-owned data: every query filters by tenant and user (authorization tests per DEVELOPMENT-RULES §6.6).
+6. Every route needs a principal unless marked `@Public()` (global guard, default deny). Protected controllers carry
+   `@ApiAuth()` and `@ApiErrors("unauthenticated", …)`; `openapi.test.ts` fails for an operation without security that
+   is not in its `PUBLIC_OPERATIONS` list. Read the caller with `@CurrentPrincipal()`.
+7. Lists: `PageQueryDto` (or an own query DTO with the same cursor rules), keyset query fetching `limit + 1` rows,
+   `toPage(...)`, `@ApiPage(ItemDto)`.
+8. Mutations: nothing to do for idempotency — the interceptor and the document cover every POST/PUT/PATCH/DELETE. Return
+   the body (no `@Res()` without `passthrough`), so it can be stored and replayed.
 
 ## Validation
 Global pipe with `whitelist`, `forbidNonWhitelisted`, `transform`: unknown properties are **rejected**
@@ -73,6 +85,296 @@ response header and in every error body.
 const api = createApiClient({ baseUrl: "https://dtmail.davidtacer.com" });
 const { data, error } = await api.GET("/api/v1/health");
 ```
+
+## Auth (TASK-007, ADR-012, ADR-013)
+`AuthGuard` (`APP_GUARD`, default deny) asks `PRINCIPAL_SOURCE` for the caller (`{ tenantId, userId, sessionId }`).
+Tests override it (`createTestApp({ principal: headerPrincipal })`); `createIntApp([], { realAuth: true })` keeps the
+real one.
+
+| Endpoint | What |
+|---|---|
+| `POST /api/v1/auth/sign-in` (public) | `{ email, password, deviceName? }` → 200 `{ userId, mailboxId, created, csrfToken }` + cookie `__Host-dt_session` |
+| `POST /api/v1/auth/sign-out` | Revokes the session (CSRF header required), 204, clears the cookie |
+| `GET /api/v1/me` | `{ userId, tenantId, locale, csrfToken, mailboxes: [{ id, address, status, primary }] }` |
+| `POST /api/v1/auth/token` (public) | Native sign-in: `{ email, password, platform, deviceName? }` → `{ userId, mailboxId, deviceId, created, accessToken, accessExpiresAt, refreshToken, refreshExpiresAt }`, no cookie |
+| `POST /api/v1/auth/refresh` (public) | `{ refreshToken }` → a new pair; the old refresh token is spent |
+| `GET /api/v1/devices` | `{ items: [{ id, name, platform, createdAt, lastSeenAt, current }] }` (devices with a live token) |
+| `DELETE /api/v1/devices/:id` | Revokes the device and all its tokens (204; 404 if not the caller's) |
+
+Sign-in: JSON only and same-site (below) → tenant by `Host` → rate limit **before any DNS or IMAP work**: attempts in
+15 min, 3 per canonical address (any case), 10 per client IP (IPv6 per /64, IPv4-mapped unwrapped); hashes only, table
+`auth_attempts`; 429 `rate_limited` + `Retry-After`. Check and reservation are one step under advisory locks: the attempt
+row is written before the IMAP login, so parallel requests count while in flight (tested: 8 at once → 3 logins) →
+server profile (`mail-servers.md`) → existing mailbox rules → IMAP login → find or create user and primary mailbox,
+store or replace the password in the vault → device + session. A reserved attempt stays when the password failed,
+is given back when DNS, IMAP or the vault is unavailable (503 `unavailable`), and a success removes it and clears the
+address's earlier failures. Wrong password, unknown server, non-address and refused account all answer the same 401
+`Invalid email or password`. A successful sign-in sets `auth_failed` mailboxes back to `active` (ADR-012).
+Existing accounts: an address that already has a mailbox signs in only (a) through that mailbox's own server profile
+(a forged MX answer pointing at another configured server cannot replace its password), (b) with the stored login
+name, (c) if it is the user's primary mailbox, (d) while the user is `active`. Suspended users' sessions stop working
+too.
+
+Cookie: `__Host-dt_session=<32 random bytes, base64url>; Path=/; Max-Age=90 days; HttpOnly; Secure; SameSite=Lax`.
+The `__Host-` prefix makes browsers refuse a version with a Domain or another path, so a sibling subdomain on the shared
+server cannot plant one; when several values arrive anyway, the first valid one counts. The database keeps only its
+SHA-256. Valid 30 days from the last use (moved at most once an hour), 90 days at most (Owner,
+2026-11-27); the device must not be revoked; the session must belong to the request host's tenant.
+CSRF: mutating requests with the cookie need `X-CSRF-Token` = the `csrfToken` from sign-in or `GET /me` (derived from
+the session token, not stored); missing or wrong → 403 `forbidden`. Login CSRF (signing a browser in to the attacker's
+account): sign-in needs `Content-Type: application/json` (400 otherwise; a cross-site form cannot send it without a
+CORS preflight, and CORS is off), and `Origin` (when sent) must name the request host, `Sec-Fetch-Site: cross-site` is
+refused (403).
+Tenant: `tenants.primary_domain` = Host (port and a trailing dot stripped, lower case), else the default tenant; a
+suspended tenant's host → 403. Cached 60 s, at most 1000 hosts (oldest dropped). Client IP for limits: `X-Forwarded-For` from trusted peers only (`DT_TRUST_PROXY`, `deployment.md`).
+Native clients (TASK-007-2): `Authorization: Bearer <access token>`; no CSRF (a browser never adds the header by
+itself). A request with an `Authorization` header is judged by it alone: a cookie next to it is ignored. Access tokens
+last 15 minutes, refresh tokens 60 days from the last use (Owner, 2026-11-27), each a `sessions` row (`kind` `access` /
+`refresh`; hashed with the kind as domain, `sha256("dt-mail/<kind>/v1|<token>")`, so they never match a cookie lookup,
+also not in an older release after a rollback). Refresh rotates: the spent token stays as a revoked row with
+`replaced_by`; presenting it again revokes the whole device (theft detection, audit `device.revoked_reuse`), except
+within 30 s of the rotation while the replacement is still unused (a parallel or retried refresh after a lost
+response): then only 401. Lock order is device, then its sessions, in refresh and in every revoke (no deadlock between
+a refresh and a sign-out; tested). `POST /auth/sign-out` revokes the
+caller's device (all its tokens); `DELETE /devices/:id` does the same for any of the caller's devices. Token kinds are
+not interchangeable (tested). Sign-in rules and limits are shared with the web sign-in.
+
+## Account endpoints for the web shell (TASK-030)
+All need a principal and filter by tenant and user (`apps/api/src/account/`).
+| Endpoint | Response |
+|---|---|
+| `GET /api/v1/me` | adds `user: { id, name, email, locale }` (name and email of the primary mailbox) and `tenant: { id, name, theme: { logoUrl, tokens } }`; earlier fields stay |
+| `GET /api/v1/mailboxes` | `{ items: [{ id, address, displayName, syncState: ok \| syncing \| error, lastSyncedAt }] }` — `error` = the server refused the stored password; `syncing` = the inbox has not finished its first sync (other folders do not hold it back) |
+| `GET /api/v1/folders?mailboxId=` | `{ items: [{ id, mailboxId, name, path, parentPath, specialUse, unreadCount, totalCount }] }`, selectable and present folders only; another user's `mailboxId` → 404 |
+| `GET /api/v1/views` | `{ items: [{ view: inbox \| starred \| drafts \| sent \| archive \| trash \| junk, unreadCount, totalCount }] }` over all the user's mailboxes |
+| `GET /api/v1/identities` | `{ items: [{ mailboxId, address, displayName, signatureHtml, isDefault }] }` (`signatureHtml` null until TASK-018) |
+
+Counts are folder locations (a duplicate copy in one folder counts twice), not threads, until stream B's threads exist.
+`starred` = flagged messages with a location in a present folder outside Trash and Junk (as Gmail).
+Tenant theme: only `logoUrl` (normalized https URL or a path on this host, never `//` or `/\`; no quotes, parentheses,
+braces, semicolons, backslashes or spaces) and `tokens` (name `^[a-z][a-z0-9-]{0,63}$`, value of CSS-safe characters
+with balanced parentheses, no `url(`/`expression(`, ≤ 100 chars) leave the server; anything else in `tenants.theme`
+stays private. Clients use `logoUrl` only as `<img src>` and set tokens with `style.setProperty("--" + name, value)`,
+never by building CSS text.
+
+## Capability URLs (TASK-030a)
+Links the sandboxed mail iframe loads without a cookie: `CapabilityUrls` (`apps/api/src/capability/capability-urls.ts`,
+global `CapabilityModule`; inject it with `@Inject(CapabilityUrls)`).
+- `signImageUrl(principal, messageId, url)` → `/api/v1/img/<token>`. `messageId` a lower-case UUID; `url` absolute
+  http/https without credentials; the token carries its normalized form (`URL.href`: ASCII, percent-encoded), at most
+  2048 characters, else `TypeError`.
+- `signAttachmentUrl(principal, attachmentId, "inline" | "attachment")` →
+  `/api/v1/attachments/<uuid>/content?disposition=<d>&t=<token>` (`attachmentId` must be a UUID).
+- `verify(token, "img" | "att")` → the claims of that kind (tenant, user, target, `exp`) or null; shapes are checked.
+Token = base64url JSON claims (`v`, key version `k`, …) + `.` + HMAC-SHA256 over `dt-mail/cap/v1|<payload>`, at most 4096
+characters (one path segment), canonical encoding only. Key: HKDF (SHA-256, info `dt-mail/capability-url/v1`) of the
+vault master key — no extra secret; the active version signs, every loaded version verifies. Lifetime 1 hour. Without
+the vault key, signing throws `CapabilityUnavailableError` (render images blocked) and `verify` returns null. The vault
+is one per process (`VaultModule`, global).
+
+Consumers (the image proxy and attachment endpoints, TASK-030c) must still check: `claims.tenantId` equals the request
+host's tenant (one key signs for every tenant); the message or attachment exists and belongs to that tenant and user;
+the user is active (a token outlives sign-out by up to an hour); they serve `claims.url` / `claims.disposition`, never
+the query values; the proxy guards SSRF (private, loopback and link-local addresses, also after redirects and DNS
+rebinding) and sends `Referrer-Policy: no-referrer`. Tokens are bearer credentials in URLs: no log line may contain
+`/api/v1/img/…` or `t=` (the api logs route templates only).
+
+## Threads and messages (TASK-031, ADR-027)
+Read endpoints over the sync engine's cache (`apps/api/src/mail`). All need a principal, answer `Cache-Control:
+no-store`, and scope every query by the caller's tenant and mailboxes (`mailboxes.user_id`); another user's or an
+unknown id is 404 `not_found`, a malformed id 400.
+
+| Endpoint | What |
+|---|---|
+| `GET /api/v1/threads?view=&mailboxId=&folderId=&unread=&limit=&cursor=` | `{ items: ThreadSummary[], nextCursor }`, `lastMessageAt` desc, `id` desc; `view` default `inbox`; `folderId` only and always with `view=folder` (400 `required` / `not_allowed`); foreign `mailboxId`/`folderId` or a missing folder → 404; `unread=true\|false` |
+| `GET /api/v1/threads/:id` | `{ id, mailboxId, subject, folderIds, messages: MessageMeta[] }` oldest first |
+| `GET /api/v1/messages/:id/body?images=blocked\|shown` | `{ state, text, html, remoteImages, truncated }` |
+
+- Views (ADR-027): a thread is in a view when one of its messages is in the view's folder (role folder of each
+  mailbox, or `folderId`); starred = flagged outside Trash/Junk; drafts = in Drafts or draft-flagged outside
+  Trash/Junk. The summary is the whole thread: `subject` of the first message, `snippet` of the latest one that has one,
+  `participants` = senders in thread order, deduplicated, at most 4, `isSelf` against all the user's addresses;
+  `folderIds` without missing folders; `draftCount` = messages with `\Draft`.
+- `MessageMeta.from` = first From address (null when none); `Addr.name` null when the header had no display name;
+  `draftId` = `messages.draft_id` (TASK-031-3: set by the envelope sync from `X-DT-Draft-Id` for an existing draft of the
+  mailbox); attachments carry `downloadUrl` (`signAttachmentUrl(…, "attachment")`) and `previewUrl` (`…, "inline"`,
+  only for the types the content endpoint serves inline: `INLINE_SAFE` of `media/attachments.controller.ts`, else
+  null), both 1 h and null without the vault key; attachments in part order, inline images included (`inline`, `contentId`).
+- Body: `pending` sets `messages.body_requested_at` once (lazy fetch, picked up by the worker's body run) and returns
+  nulls; the client asks again after the message's next change record. `failed` returns nulls. HTML is the stored
+  sanitised HTML with `@dt-mail/core` `rewriteMailImages`: every `cid:` image gets `signAttachmentUrl(…, "inline")` (no
+  such part, or no vault key → `src` removed); with `images=shown` every remote image (`data-dt-src`) gets
+  `signImageUrl` — a URL the signer refuses (not http/https, over 2048 characters) or `CapabilityUnavailableError`
+  leaves that image blocked. `remoteImages` is the stored count either way. Signed URLs are bearer tokens: never log
+  responses. `cid:` matches inline image parts only (`attachments.inline`), Content-IDs compared case-insensitively,
+  the first part wins.
+- Isolation: every subquery of a thread also requires the message (and folder) to be in the thread's own mailbox — the
+  schema does not tie `messages.thread_id` to a thread of the same mailbox, so a corrupt row cannot leak another user's
+  mail (tested with a stray message in another user's and in the caller's other mailbox).
+- Unified lists run one keyset query per mailbox (each walks `threads_mailbox_list` in order) and merge them; a single
+  `mailbox_id in (…)` query sorted every thread of the user on each page (review round 1, EXPLAIN on 2 × 30k threads).
+- Known limits: the cursor carries milliseconds; it relies on `last_message_at` being written from JS dates (all
+  writers do). A requested body whose message has no location in a listed, selectable folder stays `pending` (the body
+  run cannot reach it); `body_requested_at` is not cleared after the fetch.
+
+## Thread and message actions (TASK-013-1, ADR-031)
+| Endpoint | What |
+|---|---|
+| `POST /api/v1/threads/actions` | `{ threadIds[1..500], action, folderId?, undoToken? }` → 200 `{ items: ThreadSummary[], undo: { token, expiresAt } \| null }` |
+| `POST /api/v1/messages/actions` | `{ messageIds[1..500], action, undoToken? }` → 200 `{ items: MessageMeta[], undo }` |
+- Flag actions: `markRead`, `markUnread`, `star`, `unstar`; on threads `markUnread` and `star` act on the latest
+  message, `markRead` and `unstar` on all (Gmail). `restore` undoes.
+- Move actions (threads only, TASK-013-2, ADR-033) take the thread's locations by the role of their folder:
+  | Action | Takes locations in | To |
+  |---|---|---|
+  | `archive` | Inbox | Archive |
+  | `moveToInbox` | Archive, ordinary folders | Inbox |
+  | `trash` | everything but Trash and Drafts | Trash |
+  | `untrash` | Trash | Inbox; a message from one of the user's addresses → Sent (Inbox if none) |
+  | `spam` | Inbox, Archive, ordinary folders | Junk |
+  | `notSpam` | Junk | Inbox |
+  | `move` + `folderId` | everything but Sent and Drafts | `folderId` (selectable, of the threads' mailbox) |
+  The target folder of a role is the mailbox's folder with that role; a mailbox in the request without it → 409
+  `conflict` (`action` / `no_<role>_folder`) and nothing changes. `move` without `folderId` → 400 (`required`), an
+  unknown or foreign folder → 400 (`unknown`), threads of another mailbox → 400 (`other_mailbox`). The undo of a move
+  moves back exactly the copy the action moved (its placeholder UID, or the newest location of the message in that
+folder once the worker gave it its real UID); before the write-back this cancels the IMAP move.
+- Ids: unique lower-case UUIDs; any foreign or unknown id → 404 for the whole request and nothing changes. Mutating, so
+  CSRF (cookie) and `Idempotency-Key` apply as everywhere.
+- The change is local in one transaction (locations, derived flags, thread aggregates, change records) and the response
+  shows it; the worker writes it to IMAP (`sync-engine.md` §Write-back). `undo` is null when nothing changed;
+  `{ action: "restore", undoToken }` puts back exactly the flags that action changed — once, within 10 minutes, only
+  the caller's (else 404); its response has `undo: null`.
+
+## Image proxy and attachment content (TASK-030c)
+Both are `@Public()`: the capability token is the permission (`apps/api/src/media/`). Every token failure (bad
+signature, expired, other kind, a tenant other than the request host's, a user no longer active, a message or
+attachment that is not that user's) answers the same 404 `not_found`, so a token never says why it does not work.
+
+`GET /api/v1/img/<token>` — remote image of a message:
+- Target: `claims.url` only (http/https, ports 80, 443, 8080, 8443, no credentials). SSRF guard on every hop
+  (`ssrf.ts`, `safe-fetch.ts`): the host is resolved once; **every** answer must be a public unicast address (refused:
+  private, loopback, link-local/metadata, CGNAT, multicast, reserved, documentation, IPv4-mapped/compatible, NAT64,
+  6to4, Teredo, unique-local, site-local); the connection goes to the checked address (pinned through `lookup`, an IPv4
+  answer first, so a second DNS answer — rebinding — is never used; the socket's peer is compared too, as defence in
+  depth). Redirects (301/302/303/307/308) are followed by hand, at most 3, each target checked again. A refused target
+  answers like an unreachable one (below): telling them apart would map the server's internal DNS names.
+- Upstream request: `Accept: image/…`, `Accept-Encoding: identity`, `User-Agent: DT-Mail-Image-Proxy/1`; never the
+  user's cookies, referrer, user agent or IP headers. Caps: 10 MB (declared or streamed), 5 s socket inactivity, 15 s
+  in all. Upstream error, non-200, too large, timeout → 404 `not_found` (`Image not available`).
+- The type comes from the bytes only (PNG, JPEG, GIF, WebP, BMP, ICO, AVIF); SVG, HTML and anything unrecognised →
+  404. Response headers: `Content-Type` = the sniffed type, `Cache-Control: private, max-age=3600`,
+  `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`,
+  `Referrer-Policy: no-referrer`, `Content-Disposition: inline`; upstream headers (cookies …) are never passed on.
+- At most 6 fetches per user and 32 in all at once in a process (200 / 500 waiting), beyond that 429 `rate_limited`;
+  a request whose client left is not fetched, and a running fetch is aborted when the client closes the connection.
+
+`GET /api/v1/attachments/<id>/content?disposition=&t=` — attachment bytes:
+- The path id and `disposition` must equal the token's (a mismatch is 404); the token's disposition is served.
+- Streamed from IMAP on demand (`imap-part.ts`): the mailbox's server profile and sealed credential, read-only SELECT
+  of a present folder holding the message, `UIDVALIDITY` must equal the synced value, `FETCH` of the part by
+  `attachments.part_id`, transfer encoding removed, text not converted (the file's own bytes). A connection per
+  download, at most 3 per mailbox at once (Dovecot allows 10 per user and IP), 50 waiting, beyond that 429. Message,
+  part or folder gone, stale UIDVALIDITY → 404; server unreachable or login refused → 503 `unavailable`; a mailbox in
+  `auth_failed` → 503 without a login attempt (a known-bad password retried per click could get the api's address
+  banned by the mail server).
+- `inline` only for raster images (not SVG), common audio and video, with the stored type (parameters dropped). Every
+  other type — HTML, SVG, scripts, PDF (a built-in viewer on our origin is a large attack surface and does not run
+  sandboxed), text (charset unknown) — is a download as `application/octet-stream`, even when the token says inline.
+  `Content-Disposition` with an ASCII `filename` and RFC 5987 `filename*=UTF-8''…` (control characters, quotes, `%`,
+  `/` and `\` removed or replaced; at most 255 code points, lone surrogates replaced). `nosniff`,
+  `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: no-store` (mail content stays out of the disk
+  cache), `Referrer-Policy: no-referrer`; all header values are built before the first is set. No `Content-Length`
+  (the stored size is the encoded one).
+
+## Drafts and uploads (TASK-018)
+`apps/api/src/drafts/`. All need a principal; every id is checked against the caller (tenant + user).
+| Endpoint | What |
+|---|---|
+| `GET /api/v1/drafts/:id` | `Draft` |
+| `POST /api/v1/drafts` | `{ mailboxId, replyToMessageId?, forwardOfMessageId?, to, cc, bcc: [{ name?, address }], subject, html, text, attachmentIds }` → 201 `Draft` |
+| `PUT /api/v1/drafts/:id` | same fields + `version` → `Draft` with `version + 1`; another version → 409 `conflict` (`details: [{ field: "version", issue: "stale" }]`) |
+| `DELETE /api/v1/drafts/:id` | 204 |
+| `POST /api/v1/uploads` | multipart, one field `file` → 201 `{ id, filename, mime, size }` |
+`Draft` = `{ id, mailboxId, version, replyToMessageId, forwardOfMessageId, to, cc, bcc, subject, html, text,
+attachmentIds, attachments: [{ id, filename, mime, size }], createdAt, updatedAt }`.
+- Ownership: `mailboxId`, the reply/forward message and every upload must be the caller's, else 400
+  `validation_failed` with `details: [{ field, issue: "unknown" }]`; another user's draft is 404.
+- Addresses: a plain `local@domain.tld` (Unicode allowed; no quoted local part, spaces, controls, quotes, commas,
+  angle brackets, semicolons, backslashes or brackets; a dot in the domain) — these values go into MIME headers.
+  Names: no CR/LF (400); other control characters and U+2028/2029 in names and the subject become spaces.
+- Limits: ≤ 100 recipients per list, subject ≤ 998, text ≤ 1 000 000 characters, ≤ 50 attachments of ≤ 25 MB together
+  (`details: [{ field: "attachmentIds", issue: "too_large" }]`), ≤ 500 live
+  drafts per user (`details: [{ field: "drafts", issue: "quota" }]`). HTML ≤ 2 000 000 characters in and stored (after
+  sanitising, which can grow it: `issue: "max_length"`), ≤ 30 000 tags (`issue: "too_complex"`; the sanitiser is
+  quadratic on deep unclosed nesting). JSON bodies up to 5 MB on `/api/v1/drafts` only; every other route keeps 100 KB.
+- Uploads: ≤ 25 MB (`details: [{ field: "file", issue: "too_large" }]`, also when the declared length is larger, before
+  the body is read), one file, no other fields; at most 2 uploads per user and 8 in all at once in a process (multer
+  buffers the file), beyond the queue 429; filename without path, control or bidi characters, raw UTF-8 names
+  re-decoded; type/subtype only; ≤ 250 MB stored per user (`issue: "quota"`). An `Idempotency-Key` on an upload does not
+  cover the file (the hash is taken before multer reads it): reuse a key only to retry the same file.
+- HTML is sanitised with the mail sanitiser (`@dt-mail/mail-html`, ADR-025) before it is stored; the user's own
+  remote images stay in `src` (`remoteImages: "keep"`).
+- IMAP (ADR-002): every create/update queues `draft.append` (`{ draftId, version }`, due 10 s later: autosaves within that
+  time merge into one upload) and DELETE `draft.remove`
+  (`{ draftId, mailboxId }`) in `mail_jobs`, in the same transaction, key `draft:<id>` (a queued job is merged with the
+  next one: kind and payload replaced). Moving a draft to another mailbox also queues `draft.remove` for the old one. The worker writes the Drafts folder (`sync-engine.md` §Mail jobs).
+- Drafts are not yet in `changes`/`GET /sync`.
+
+## Send (TASK-019)
+`apps/api/src/drafts/outbox.*`. All need a principal; the draft and outbox rows must be the caller's (else 404).
+| Endpoint | What |
+|---|---|
+| `POST /api/v1/drafts/:id/send` | `{ undoSeconds: 0..30 }` → 201 `{ outboxId, sendAt }` |
+| `GET /api/v1/outbox/:id` | `{ id, draftId, state: scheduled \| sending \| sent \| failed \| cancelled, sendAt, sentAt, errorCode }` |
+| `DELETE /api/v1/outbox/:id` | undo: 204 while `scheduled` and before `sendAt`; otherwise 409 `conflict` with `issue` `expired` (window over), `sending`, `sent`, `failed` or `cancelled` |
+- A send freezes the draft: `PUT`/`DELETE /drafts/:id` and a second send answer 409 (`details: [{ field: "id", issue:
+  "sending" }]`) while a send is scheduled or running; an undo unfreezes it. One active send per draft (unique index).
+  A draft whose send went out is never sent again (`issue: "sent"`; the worker deletes it after sending).
+- `undoSeconds`: a JSON integer 0–30 (no coercion: `"5"`, `""`, `true` are 400).
+- At least one recipient (`issue: "required"`), at most 100 in to + cc + bcc (`"too_many"`).
+- Rate limits per user over sliding windows (`SEND_LIMITS`): per hour 100 sends, 500 recipients, 300 requests
+  including cancelled ones; per day 500 sends, 2000 recipients, 1500 requests → 429 `rate_limited` with `Retry-After`
+  = the longest wait among the exceeded limits, computed on the database clock; checked under a per-user advisory lock.
+- The send request queues `outbox.send` in `mail_jobs` with `run_after = sendAt` in the same transaction; an undo marks
+  that job done (`cancelled`). The worker moves the row `scheduled → sending` under the row lock (TASK-019-2), so an
+  undo and a start never both succeed.
+
+## Pagination
+Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last
+page. Keyset only: `where (sort_key, id) < (…)` with an index on the same columns, never `OFFSET`.
+Cursor: base64url (no padding) of `{ "v": 1, ...position }`, decoded strictly against a per-endpoint shape
+(`decodeCursor(cursor, { seq: cursorField.bigint })`; checks `bigint`, `uuid`, `timestamp`): exactly the shape's keys,
+version 1. Anything else → 400 `validation_failed`, `details: [{ field: "cursor", issue: "invalid" }]`. The cursor is
+not a security boundary and is not signed: it carries only a position, and every query filters by tenant and user, so
+an edited cursor moves only within the caller's own rows (tested with another user's cursor).
+
+## Idempotency
+Global interceptor on POST, PUT, PATCH, DELETE of **authenticated** routes; the document declares the optional
+`Idempotency-Key` header and the 400/409/422 responses on each of them (not on public operations).
+- Key: 1–255 printable ASCII (0x20–0x7E), else 400 `validation_failed` (`field: "Idempotency-Key"`).
+- Scope: tenant + `user:<id>` (lower-cased). Request hash: SHA-256 over method, route template (`/api/v1/x/:id`,
+  also stored in `route`), the concrete path with its query, and the body as canonical JSON (keys sorted). The same key
+  on another target or query is a reuse (422), never a replay of the other target's response.
+- First request: row `in_progress`, handler runs; status < 500 → row `completed` with status and body (stored as
+  `json`, so the replay has the same key order); thrown error (also a 4xx such as validation) or 5xx → row deleted, a
+  retry runs again.
+- Repeat: same hash + completed → stored status and body, header `Idempotent-Replayed: true`, handler not run; same
+  hash + in progress → 409 `idempotency_in_progress`; other hash → 422 `idempotency_key_reuse`; expired (24 h) → row
+  replaced, handler runs. An `in_progress` row older than 120 s (`IN_PROGRESS_LEASE_SECONDS`) is abandoned (process
+  died) and claimed again; if storing the outcome fails, the row is deleted. Handlers that run longer than the lease
+  can run twice on a retry.
+- Not stored: headers set at runtime and streamed bodies (`StreamableFile`); mutating handlers return plain JSON.
+- Public routes (no principal) ignore the header: a shared anonymous scope would let one caller replay another's
+  response (a sign-in response holds a session).
+- Rows: `idempotency_keys` (`database.md`). Cleanup `deleteExpiredIdempotencyKeys` is scheduled by TASK-024 (open).
+
+## Sync
+`GET /api/v1/sync?cursor=&limit=` (auth required, `no-store`): the caller's change records with `seq` after the
+cursor, ascending; `limit` 1–500 (default 200). Response `{ changes: [{ seq, entity, entityId, op, at }], cursor,
+hasMore }`. No cursor → from the start. `cursor` is always returned: the last change's position, or the request's
+cursor when there was nothing new. `hasMore: true` → call again right away. Writers append with `recordChange` from
+`@dt-mail/db` in the transaction of the data change (stream B, TASK-017 for push).
 
 ## Health
 `GET /api/v1/health`: `select 1` with a 2 s timeout. The api's pool sets a server-side `statement_timeout` of 10 s

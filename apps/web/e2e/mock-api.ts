@@ -1,0 +1,269 @@
+import type { Page, Route } from "@playwright/test";
+import { DraftStore, fixtureBody, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
+import type { DraftInput } from "../app/_lib/api/types";
+import { MOVES, type ThreadAction } from "../app/_lib/api/threads";
+
+export interface MockOptions {
+  /** Start signed in (default true). */
+  signedIn?: boolean;
+  /** Every data call answers 500. */
+  fail?: boolean;
+  tenantTokens?: Record<string, string>;
+  /** The only password sign-in accepts (default "pravilno-geslo"). */
+  password?: string;
+  /** Sign-in answers this error instead (or the connection fails). */
+  signInError?: { status: number; code: string } | "network";
+  /** Sign-out answers 500. */
+  signOutFails?: boolean;
+  /** Thread actions answer 500 (to test rollback). */
+  actionsFail?: boolean;
+  /** Moves answer 400 `not_supported`, as the api does before TASK-013-2. */
+  movesNotSupported?: boolean;
+  /** Every thread list answers empty. */
+  noThreads?: boolean;
+  /** Pages after the first answer 503. */
+  failNextPages?: boolean;
+  /** Replace the body of every HTML message (security tests: what if the sanitiser let this through?). */
+  htmlOverride?: string;
+  /** Draft saves (POST/PUT) answer this status (e.g. 500, 400) while true; flip `state.draftsFail` to recover. */
+  draftsFail?: number;
+  /** Uploads answer 500. */
+  uploadsFail?: boolean;
+  /** The next draft write is applied but its response is lost (502), as behind a failing proxy. */
+  loseNextDraftResponse?: boolean;
+  /** POST /drafts/:id/send answers 429 with this Retry-After (seconds) while `state.sendLimited` is set. */
+  sendRateLimited?: number;
+  /** DELETE /outbox/:id answers 409 with this issue (e.g. "expired": the server's window ended first). */
+  cancelConflict?: string;
+}
+
+export interface MockState {
+  signedIn: boolean;
+  /** CSRF header seen on each sign-out. */
+  signOutCsrf: (string | null)[];
+  /** Number of GET /me requests. */
+  meCalls: number;
+  /** Address of the signed-in user (sign-in switches it, to catch data from a previous user). */
+  email: string;
+  threads: ThreadStore;
+  /** Query strings of GET /threads, in order. */
+  listQueries: URLSearchParams[];
+  /** Paths of GET /img/<token> (proxied images actually loaded). */
+  imageLoads: string[];
+  /** Bodies of POST /threads/actions, with their CSRF header. */
+  actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; csrf: string | null }[];
+  drafts: DraftStore;
+  /** Every draft write: method, id (PUT/DELETE), body, CSRF header. */
+  draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null; key: string | null }[];
+  /** Multipart uploads: filename, size, CSRF header. */
+  uploads: { filename: string; size: number; csrf: string | null }[];
+  draftsFail: number | null;
+  loseNextDraftResponse: boolean;
+  /** Send requests: draft, undo window, CSRF and Idempotency-Key headers. */
+  sends: { draftId: string; body: unknown; csrf: string | null; key: string | null }[];
+  /** DELETE /outbox/:id requests (undo). */
+  cancels: string[];
+  sendLimited: number | null;
+  /** The next send is applied but its response is lost (502); a retry with the same key is replayed. */
+  loseNextSendResponse: boolean;
+  /** Milliseconds added to the mock's clock (tests move it together with `page.clock`). */
+  skew: number;
+}
+
+const error = (route: Route, status: number, code: string) =>
+  route.fulfill({ status, json: { error: { code, message: code, requestId: "00000000-0000-4000-8000-000000000000" } } });
+/** 409 on a frozen draft or an outbox row that can no longer be undone (api.md §Send). */
+const conflict = (route: Route, issue: string) =>
+  route.fulfill({ status: 409, json: { error: { code: "conflict", message: "conflict", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "id", issue }] } } });
+
+/** Answers /api/v1 in the browser with the shared fixtures, so e2e runs the real (live) client without a backend. */
+export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
+  const clock = { skew: 0 };
+  const state: MockState = {
+    signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
+    threads: new ThreadStore(Date.now()), listQueries: [], actions: [], imageLoads: [],
+    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false,
+    loseNextDraftResponse: options.loseNextDraftResponse ?? false,
+    get skew() {
+      return clock.skew;
+    },
+    set skew(ms: number) {
+      clock.skew = ms;
+    },
+  };
+  // Idempotency as the api (api.md §Idempotency): the same key replays the stored response.
+  const replies = new Map<string, { status: number; json?: unknown }>();
+  const sendReplies = new Map<string, unknown>();
+  const password = options.password ?? "pravilno-geslo";
+  await page.route("**/api/v1/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path === "/api/v1/auth/sign-in" && req.method() === "POST") {
+      const body = req.postDataJSON() as { email: string; password: string };
+      if (options.signInError === "network") return route.abort("connectionrefused");
+      if (options.signInError) return error(route, options.signInError.status, options.signInError.code);
+      if (body.password !== password) return error(route, 401, "unauthenticated");
+      state.signedIn = true;
+      state.email = body.email;
+      return route.fulfill({ json: { userId: fixtureMe.userId, mailboxId: fixtureMe.mailboxes[0]!.id, created: false, csrfToken: fixtureMe.csrfToken } });
+    }
+    if (path === "/api/v1/me") state.meCalls++;
+    if (!state.signedIn) return error(route, 401, "unauthenticated");
+    if (path === "/api/v1/auth/sign-out" && req.method() === "POST") {
+      state.signOutCsrf.push(req.headers()["x-csrf-token"] ?? null);
+      if (options.signOutFails) return error(route, 500, "internal");
+      state.signedIn = false;
+      return route.fulfill({ status: 204 });
+    }
+    if (options.fail) return error(route, 500, "internal");
+    if (path === "/api/v1/me") {
+      const theme = { logoUrl: null, tokens: options.tenantTokens ?? {} };
+      const user = { ...fixtureMe.user, email: state.email };
+      return route.fulfill({ json: { ...fixtureMe, user, tenant: { ...fixtureMe.tenant, theme } } });
+    }
+    if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: fixtureMailboxes(Date.now()) } });
+    if (path === "/api/v1/views") {
+      // Unread counts follow the store, as the real server's do; totals stay as in the fixtures.
+      const items = fixtureViews.map((v) => ({ ...v, unreadCount: v.view === "drafts" ? 0 : state.threads.list({ view: v.view, unread: true, limit: 1000 }).items.length }));
+      return route.fulfill({ json: { items } });
+    }
+    if (path === "/api/v1/threads" && req.method() === "GET") {
+      const q = new URL(req.url()).searchParams;
+      state.listQueries.push(q);
+      if (options.noThreads) return route.fulfill({ json: { items: [], nextCursor: null } });
+      if (options.failNextPages && q.get("cursor")) return error(route, 503, "unavailable");
+      const page = state.threads.list({
+        view: q.get("view") as never,
+        mailboxId: q.get("mailboxId") ?? undefined,
+        unread: q.get("unread") === "true",
+        cursor: q.get("cursor"),
+        limit: Number(q.get("limit") ?? 50),
+      });
+      return route.fulfill({ json: page });
+    }
+    if (path.startsWith("/api/v1/attachments/") && path.endsWith("/content") && new URL(req.url()).searchParams.get("disposition") === "inline") {
+      state.imageLoads.push(path);
+      return route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(PIXEL_PNG_BASE64, "base64") });
+    }
+    if (path.startsWith("/api/v1/attachments/") && path.endsWith("/content")) {
+      return route.fulfill({ status: 200, contentType: "application/octet-stream", headers: { "content-disposition": 'attachment; filename="Ponudba_v2.pdf"' }, body: "%PDF-1.4 synthetic" });
+    }
+    if (path.startsWith("/api/v1/img/")) {
+      state.imageLoads.push(path);
+      return route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(PIXEL_PNG_BASE64, "base64") });
+    }
+    const threadMatch = path.match(/^\/api\/v1\/threads\/([0-9a-f-]{36})$/);
+    if (threadMatch && req.method() === "GET") {
+      const detail = state.threads.detail(threadMatch[1]!);
+      return detail ? route.fulfill({ json: detail }) : error(route, 404, "not_found");
+    }
+    const bodyMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/body$/);
+    if (bodyMatch) {
+      const meta = state.threads.message(bodyMatch[1]!);
+      if (!meta) return error(route, 404, "not_found");
+      const images = new URL(req.url()).searchParams.get("images") === "shown" ? "shown" : "blocked";
+      const body = fixtureBody(meta, images, new URL(req.url()).origin);
+      if (options.htmlOverride && body.html) body.html = options.htmlOverride;
+      return route.fulfill({ json: body });
+    }
+    if (path === "/api/v1/threads/actions" && req.method() === "POST") {
+      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string };
+      state.actions.push({ ...body, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (options.actionsFail) return error(route, 500, "internal");
+      if (body.action === "restore") {
+        const items = state.threads.restore(body.undoToken ?? "");
+        return items === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: { items, undo: null } });
+      }
+      if (options.movesNotSupported && MOVES[body.action])
+        return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "not_supported" }] } } });
+      try {
+        return route.fulfill({ json: state.threads.perform(body.threadIds, body.action) });
+      } catch {
+        return error(route, 404, "not_found");
+      }
+    }
+    if (path === "/api/v1/identities") return route.fulfill({ json: { items: fixtureIdentities(Date.now()) } });
+    const draftMatch = path.match(/^\/api\/v1\/drafts(?:\/([0-9a-f-]{36}))?$/);
+    if (draftMatch) {
+      const id = draftMatch[1] ?? null;
+      const method = req.method();
+      if (method === "GET" && id) {
+        const d = state.drafts.get(id);
+        return d === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: d });
+      }
+      const body = method === "DELETE" ? null : (req.postDataJSON() as DraftInput & { version?: number });
+      const key = req.headers()["idempotency-key"] ?? null;
+      state.draftWrites.push({ method, id, body, csrf: req.headers()["x-csrf-token"] ?? null, key });
+      if (method === "DELETE" && id) {
+        const r = state.drafts.remove(id);
+        return r === "sending" ? conflict(route, r) : r ? route.fulfill({ status: 204 }) : error(route, 404, "not_found");
+      }
+      if (state.draftsFail) return error(route, state.draftsFail, state.draftsFail === 400 ? "validation_failed" : "internal");
+      const seen = key ? replies.get(key) : undefined;
+      if (seen) return seen.json ? route.fulfill({ status: seen.status, json: seen.json }) : error(route, seen.status, seen.status === 409 ? "conflict" : "not_found");
+      let reply: { status: number; json?: unknown } = { status: 404 };
+      if (method === "POST" && !id) reply = { status: 201, json: state.drafts.create(body!) };
+      if (method === "PUT" && id) {
+        const r = state.drafts.update(id, body as DraftInput & { version: number });
+        if (r === "sending" || r === "sent") return conflict(route, r);
+        reply = r === "not_found" ? { status: 404 } : r === "conflict" ? { status: 409 } : { status: 200, json: r };
+      }
+      if (key) replies.set(key, reply);
+      if (state.loseNextDraftResponse) {
+        state.loseNextDraftResponse = false;
+        return error(route, 502, "unavailable");
+      }
+      return reply.json ? route.fulfill({ status: reply.status, json: reply.json }) : error(route, reply.status, reply.status === 409 ? "conflict" : "not_found");
+    }
+    const sendMatch = path.match(/^\/api\/v1\/drafts\/([0-9a-f-]{36})\/send$/);
+    if (sendMatch && req.method() === "POST") {
+      const body = req.postDataJSON() as { undoSeconds?: unknown };
+      const key = req.headers()["idempotency-key"] ?? null;
+      state.sends.push({ draftId: sendMatch[1]!, body, csrf: req.headers()["x-csrf-token"] ?? null, key });
+      const seen = key ? sendReplies.get(key) : undefined;
+      const date = { date: new Date(Date.now() + clock.skew).toUTCString() };
+      if (seen) return route.fulfill({ status: 201, headers: { ...date, "idempotent-replayed": "true" }, json: seen });
+      if (state.sendLimited !== null)
+        return route.fulfill({ status: 429, headers: { "retry-after": String(state.sendLimited) }, json: { error: { code: "rate_limited", message: "rate_limited", requestId: "00000000-0000-4000-8000-000000000000" } } });
+      const undo = body.undoSeconds;
+      if (typeof undo !== "number" || !Number.isInteger(undo) || undo < 0 || undo > 30) return error(route, 400, "validation_failed");
+      const r = state.drafts.send(sendMatch[1]!, undo);
+      if (r === "not_found") return error(route, 404, "not_found");
+      if (r === "required") return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "to", issue: "required" }] } } });
+      if (r === "sending" || r === "sent") return conflict(route, r);
+      if (key) sendReplies.set(key, r);
+      if (state.loseNextSendResponse) {
+        state.loseNextSendResponse = false;
+        return error(route, 502, "unavailable");
+      }
+      return route.fulfill({ status: 201, headers: date, json: r });
+    }
+    const outboxMatch = path.match(/^\/api\/v1\/outbox\/([0-9a-f-]{36})$/);
+    if (outboxMatch) {
+      if (req.method() === "GET") {
+        const row = state.drafts.outboxRow(outboxMatch[1]!);
+        return row === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: row });
+      }
+      if (req.method() === "DELETE") {
+        state.cancels.push(outboxMatch[1]!);
+        if (options.cancelConflict) return conflict(route, options.cancelConflict);
+        const r = state.drafts.cancel(outboxMatch[1]!);
+        if (r === "not_found") return error(route, 404, "not_found");
+        return r === true ? route.fulfill({ status: 204 }) : conflict(route, r);
+      }
+    }
+    if (path === "/api/v1/uploads" && req.method() === "POST") {
+      const raw = req.postDataBuffer() ?? Buffer.alloc(0);
+      const name = /filename="([^"]*)"/.exec(raw.toString("latin1"))?.[1] ?? "file";
+      const filename = Buffer.from(name, "latin1").toString("utf8");
+      const start = raw.indexOf("\r\n\r\n") + 4;
+      const end = raw.lastIndexOf("\r\n--");
+      const size = Math.max(0, end - start);
+      state.uploads.push({ filename, size, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (options.uploadsFail) return error(route, 500, "internal");
+      return route.fulfill({ status: 201, json: state.drafts.upload(filename, "application/pdf", size) });
+    }
+    return error(route, 404, "not_found");
+  });
+  return state;
+}

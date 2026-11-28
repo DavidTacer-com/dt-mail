@@ -1,0 +1,88 @@
+import type { components } from "@dt-mail/api-client";
+import type { Page, ThreadAction, ThreadQuery, ThreadSummary } from "./threads";
+
+/** The shell talks to /api/v1 only through `MailApi` (ADR-013); types come from the generated client. */
+export const views = ["inbox", "starred", "sent", "drafts", "archive", "junk", "trash"] as const;
+export type View = (typeof views)[number];
+
+export function isView(value: unknown): value is View {
+  return typeof value === "string" && (views as readonly string[]).includes(value);
+}
+
+type Schemas = components["schemas"];
+export type Me = Schemas["MeDto"];
+export type Mailbox = Schemas["MailboxDto"];
+export type ViewCount = Schemas["ViewDto"];
+export type SignInResult = Schemas["SignInResponseDto"];
+export type ThreadDetail = Schemas["ThreadDetailDto"];
+export type MessageMeta = Schemas["MessageMetaDto"];
+export type MessageBody = Schemas["MessageBodyDto"];
+export type AttachmentMeta = Schemas["AttachmentMetaDto"];
+export type Identity = Schemas["IdentityDto"];
+export type Draft = Schemas["DraftDto"];
+export type DraftInput = Schemas["DraftInputDto"];
+export type Upload = Schemas["UploadDto"];
+export type SendResult = Schemas["SendResultDto"];
+export type Outbox = Schemas["OutboxDto"];
+export type Undo = Schemas["UndoDto"];
+/** A thread action's answer: the threads after it and the server's undo token (null when nothing changed). */
+export interface ActionResult {
+  items: ThreadSummary[];
+  undo: Undo | null;
+}
+
+/** A failed /api/v1 call: HTTP status and the error code (`unauthenticated`, `rate_limited`, …). */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    /** `details` of a 400 (`[{ field, issue }]`), for field-level messages. */
+    readonly details: { field: string; issue: string }[] = [],
+    /** Seconds from a 429's `Retry-After` header (send limits), when the api gave one. */
+    readonly retryAfter: number | null = null,
+  ) {
+    super(`api ${status} ${code}`);
+    this.name = "ApiError";
+  }
+}
+
+export function isUnauthenticated(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
+export interface MailApi {
+  me(): Promise<Me>;
+  mailboxes(): Promise<Mailbox[]>;
+  viewCounts(): Promise<ViewCount[]>;
+  signIn(email: string, password: string): Promise<SignInResult>;
+  signOut(): Promise<void>;
+  threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;
+  threadAction(threadIds: string[], action: ThreadAction): Promise<ActionResult>;
+  /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
+  restoreThreads(undoToken: string): Promise<ThreadSummary[]>;
+  thread(id: string): Promise<ThreadDetail>;
+  messageBody(id: string, images: "blocked" | "shown"): Promise<MessageBody>;
+  identities(): Promise<Identity[]>;
+  draft(id: string): Promise<Draft>;
+  /** `idempotencyKey`: resend a request whose outcome is unknown with the same key and body (the api replays it). */
+  createDraft(input: DraftInput, idempotencyKey?: string): Promise<Draft>;
+  /** 409 `conflict` when `version` is not the stored one (saved elsewhere meanwhile). */
+  updateDraft(id: string, input: DraftInput & { version: number }, idempotencyKey?: string): Promise<Draft>;
+  deleteDraft(id: string): Promise<void>;
+  upload(file: File): Promise<Upload>;
+  /**
+   * Schedules the draft's send after `undoSeconds` (TASK-019); the draft is frozen until then. 409 `conflict` with
+   * issue `sending`/`sent`, 400 `to: required`, 429 `rate_limited` with `retryAfter`. `remainingMs`: time left until
+   * `sendAt` by the server's clock (`Date` header), when known: a replayed answer can be past its window.
+   */
+  sendDraft(id: string, undoSeconds: number, idempotencyKey?: string): Promise<SendResult & { remainingMs?: number }>;
+  outbox(id: string): Promise<Outbox>;
+  /** Undo a scheduled send; 409 `conflict` with issue `expired`, `sending`, `sent`, `failed` or `cancelled`. */
+  cancelSend(id: string): Promise<void>;
+}
+
+/** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */
+export function conflictIssue(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  return error.details.find((d) => d.field === "id")?.issue ?? null;
+}

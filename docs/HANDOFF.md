@@ -9,8 +9,17 @@ Standing permissions:
 Never: `main`/prod, servers, DNS, the mail server, secrets.
 Ask the Owner only for: keys/secrets, accounts, server actions, product decisions, prod, irreversible steps.
 
+## Parallel streams (ADR-023, Owner 2026-11-27)
+Three cloud sessions build the beta (sign-in, sync, thread list, reading, compose, send): **A** API and accounts
+(004b-2 → 005 → 006 → 007 → 019), **B** sync engine (008 → 013), **C** web (014 → 016 → 018). This coordinating
+session reviews and merges their PRs, keeps this file and `docs/tasks/README.md`, and opens release PRs `dev → main`
+(the Owner merges them). Streams: spec in the feature PR, PRs up to ~1500 lines, migration/ADR numbers taken right
+before merge, no edits to HANDOFF or the task index.
+
 ## Git and CI specifics
 - Default branch `dev` (set by the Owner 2026-11-25). `main` = production, created by the Owner at the first release.
+- Releases: the agent opens the PR `dev → main` with release checks and rollback; the Owner merges it (Owner,
+  2026-11-27: "drgič mi ti odpri PR za dev v main, jaz pa bom mergal").
 - Flow `feat/* → dev → main`. No uat (ADR-015).
 - Every PR is a new branch from the latest `origin/dev`; never reuse or re-push a merged branch.
 - Branches are deleted after merge to `dev`: GitHub "Automatically delete head branches" is on (Owner,
@@ -98,6 +107,39 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 - 2026-11-27: TASK-004b-1 built (database in the api, health 503, OpenAPI + generated client with `api:check` in CI,
   validation, error format). Found and fixed: pg pool idle errors crashed the api when Postgres restarted. Proof in
   `docs/tasks/TASK-004b.feedback.md`. PR #26 merged (CI 3 min 25 s; one review round, 4 findings fixed).
+- 2026-11-27: Owner merged `dev → main` (8ddb7c5); *Deploy prod* run 46009637958 green, `dt-db: nothing to do`, smoke
+  OK. TASK-004b-1 live on prod. Owner chose parallel streams to the beta (ADR-023).
+- 2026-11-27: streams A, B, C started as cloud sessions. Stream A: PR #30 TASK-004b-2 merged (cursor pagination,
+  `Idempotency-Key` with 120 s lease, `changes` + `GET /api/v1/sync`, default-deny `AuthGuard` with `@Public()`;
+  migrations 0002, 0003; `idempotency_keys.response_body` is `json`, not `jsonb`, to keep key order on replay).
+  Every write to `changes` goes through `recordChange` (per-user advisory lock).
+- 2026-11-27 (streams): merged to dev — #31 TASK-008 folders (0004), #33 TASK-005 vault `@dt-mail/vault` (0005, ADR-024),
+  #34 TASK-009 envelopes (0006), #35 TASK-006 server profiles `@dt-mail/mail-servers` (0007), #36 TASK-010 bodies
+  (0008, ADR-025: new dependency `sanitize-html`, Owner-approved; bodies stay in Postgres for the beta, object storage
+  decided with attachment caching), #37 TASK-007-1 web sign-in (0009: mailboxes, devices, auth_attempts; FKs
+  folders/messages → mailboxes; mailbox-scoped test rows via `createTestMailbox`). Next free: migration 0010, ADR-026.
+- Endpoint ownership adjusted (coordinator, within ADR-023): stream B builds the thread/message read and action
+  endpoints over its tables (TASK-030a); stream A builds account endpoints, image proxy and attachment content
+  (TASK-030). Web endpoint shapes: stream C's request, routed 2026-11-27.
+- 2026-11-27 (streams, cont.): merged — #39 TASK-014 design system + shell (ADR-026, direction "A · Papir" chosen by
+  the Owner; deps Fontsource Literata/Source Sans 3, TanStack Query, Zustand, Playwright; CI job `e2e`), #40 TASK-007-2
+  native tokens + devices (0010), #41 TASK-030a capability URL signer, #42 TASK-011 threading (0011), #43 TASK-030
+  part b (/me theme, /mailboxes, /folders, /views, /identities), #44 TASK-014b live shell + sign-in screen, #45
+  TASK-030c image proxy (SSRF guard) + attachment content, #46 TASK-031-1 thread/message read endpoints (0012,
+  ADR-027), #47 TASK-031-2 change records from sync, #48 TASK-018-1 drafts/uploads API + `mail_jobs` outbox (0013),
+  #49 TASK-015 thread list, #50 TASK-031-3 messages.draft_id + signed attachment URLs (0014).
+  Next free: migration 0015, ADR-028.
+- Stream sessions (all finished 2026-11-27): A, A2 `session_01VKnrU5MkSNGz8mepTfH54Y`, B, B2
+  `session_01VKnrU6bb9wAKSdetyD6nAZ`, C, C2 `session_01VKnrU3z99KkTCGGLuMaem2`. New work starts new sessions. Agreed contracts: drafts APPEND via `mail_jobs`
+  (A2 owns table + draft consumers, B2 reuses it for write-back); undo = server snapshot + `restore` action with an
+  opaque 10-min token (TASK-013); message HTML iframe with `allow-same-origin` but no scripts (C writes the ADR,
+  superseding architecture §7.3).
+- 2026-11-27 (streams, final): merged — #52 TASK-018-2 drafts worker + `@dt-mail/mime`, #54 TASK-016 thread view
+  (ADR-028), #55 vector logo + brand `#92F90A`, #56 TASK-012-1 incremental sync, #57 TASK-019-1 send API (0015), #58
+  TASK-019-2 SMTP send (0016), #59 TASK-012-2 sync runner + IDLE + worker DB env on prod (0017, ADR-029), #60 TASK-018
+  composer (ADR-030, TipTap), #61 TASK-013-1 flag write-back (0018, ADR-031), #62 TASK-018b send + undo (ADR-032), #63
+  TASK-013-2 move write-back (0019, ADR-033), #64 TASK-015b server-token undo, #65 TASK-032 stack E2E, #66 smoke check
+  follows the `/` redirect. Beta scope complete on dev.
 
 ## Owner's open actions
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
@@ -107,17 +149,27 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 4. Done 2026-11-27: new deploy hook installed (B.4.2, checksums equal, Compose v5.1.4); release PR #23 merged.
 5. Done 2026-11-27: server install (B.4.1–B.4.7), GitHub environment `prod`, branch `main`, first deploy.
 
+6. Done 2026-11-27: vault key created on the server and copied to the password manager. Open: after the first release
+   with TASK-007, run `dt-vault status` (command in `docs/technical/vault.md` §Production, with
+   `DT_IMAGE_TAG=$(cat DEPLOYED_SHA) … -p dt-mail`); the agent asks for it in the release PR.
+7. Send the original DT logo as a vector (SVG/AI/PDF) to stream C; the app uses a reconstruction from the raster.
+
 ## Parked ideas
 Snooze, undo-send UI, scheduled send, Sieve filters, white-label switch-on, OAuth mailboxes,
 contacts, background AI agents, Stripe billing for the AI plan, desktop app, Expo app.
 
 ## Next
-TASK-004b-2 (pagination, idempotency, `changes` + `GET /sync`), spec `docs/tasks/TASK-004b-api-foundation.md` §5–§7.
+**Beta release.** Everything in the beta scope (ADR-023) is merged on `dev`. Release checks done by the coordinator on
+2026-11-27 (f305b11): `STACK_E2E_RESET=1 pnpm test:e2e:stack` 6/6 green; local prod-compose upgrade from the current
+prod release 8ddb7c5 applied migrations 0002–0019, api/web/worker healthy, `dt-vault status` OK, rollback to 8ddb7c5
+and forward again both clean. The smoke check needed a fix for the new `/` redirect (#66). Release PR `dev → main`:
+see below; after the deploy the Owner runs `dt-vault status` and signs in with his mailbox (first real sync).
+Then: rollback and restore drills (TASK-003 open items); 70k-purge integration test flake (statement timeout in
+`refreshThreads` under load, seen twice) needs a small fix task; after the beta: TASK-017 realtime push, TASK-020
+search, TASK-022 PWA, AI (TASK-026+).
 Next time the deploy hook changes for another reason: start postgres with `up -d --wait --no-recreate postgres` before
-`run --no-deps migrate`, so a stopped or fresh stack deploys without the manual step (TASK-004b feedback). Open acceptance items of TASK-003, now possible: rollback drill (Owner dispatches *Deploy prod*
-on `main` with `sha` = 1f65221…, then again with 9e66375…; the old compose has no `migrate`, so this also proves the
-skip path of ADR-021 on prod) and a restore drill on the server.
-Latest TASK number: 029 (spec files: TASK-001 to TASK-004b). Latest ADR: ADR-022.
+`run --no-deps migrate` (TASK-004b feedback).
+Latest TASK number: 032 (spec files TASK-001…019, 030, 030a, 030c, 031, 032). Latest ADR: ADR-033. Latest migration: 0019.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.
