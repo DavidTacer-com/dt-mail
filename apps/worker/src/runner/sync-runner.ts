@@ -9,6 +9,7 @@ import { connectMailbox, isRefusedPassword } from "../imap/connect.js";
 import { MailboxNotFoundError, type MailboxAccount, type MailboxDirectory } from "../mailbox/account.js";
 import type { Log } from "../worker.js";
 import { acquireLeases, LEASE_TTL_MS, releaseLeases, renewLeases } from "./lease.js";
+import { syncOwnWritesSafely } from "./own-writes.js";
 
 // The sync runner (TASK-012-2, architecture §4.1–§4.3): owns mailboxes through leases and runs, per owned mailbox,
 // folder discovery, the initial pass, incremental passes (on a timer and right after an IDLE event on INBOX) and body
@@ -49,6 +50,11 @@ export interface SyncRunner {
   wake(mailboxId: string): void;
   /** A task of this process works on the mailbox right now (the job runner then claims other mailboxes' jobs). */
   busy(mailboxId: string): boolean;
+  /**
+   * TASK-012c: brings folders a mail job just wrote into (APPEND, move target) into the cache: discovery when one is not
+   * known, then their initial or incremental pass. The caller holds the mailbox lock (`withMailbox`). Never throws.
+   */
+  syncWrites(mailboxId: string, paths: string[], created?: string[]): Promise<void>;
   /** `release: false` simulates a crash (leases stay until they expire). */
   stop(options?: { release?: boolean }): Promise<void>;
 }
@@ -94,6 +100,11 @@ class MailboxLoop {
   wake(): void {
     this.dirty = true;
     this.wakeUp?.();
+  }
+
+  /** A discovery ran outside the cycle (TASK-012c): the next one is due an interval later. */
+  discoveredAt(at: number): void {
+    this.lastDiscovery = at;
   }
 
   async stop(): Promise<void> {
@@ -310,6 +321,17 @@ class Runner implements SyncRunner {
 
   busy(mailboxId: string): boolean {
     return this.chains.has(mailboxId);
+  }
+
+  async syncWrites(mailboxId: string, paths: string[], created: string[] = []): Promise<void> {
+    // Only for a mailbox this process still owns: after a lost lease the new owner's sync takes it from here.
+    if (this.stopped || !this.loops.has(mailboxId)) return;
+    const deps = { db: this.deps.db, directory: this.deps.directory, log: this.deps.log, ...(this.opts.connect ? { connect: this.opts.connect } : {}) };
+    const r = await syncOwnWritesSafely(deps, mailboxId, paths, created);
+    const loop = this.loops.get(mailboxId);
+    if (r?.discovered) loop?.discoveredAt(Date.now());
+    // A target left to the cycle (new but not created by us, initial pass running) or a folder reset: the cycle now.
+    if (r?.deferred || r?.resets) loop?.wake();
   }
 
   async drop(mailboxId: string): Promise<void> {

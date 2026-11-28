@@ -9,6 +9,8 @@ import { threadMessages } from "../threads/assign.js";
 import { beginFolderPass, finishFolderPass, storeEnvelopeBatch } from "./store.js";
 
 export const DEFAULT_BATCH_SIZE = 500;
+/** Matches no folder (an empty `in ()` list is not valid SQL). */
+export const NO_FOLDER = "00000000-0000-0000-0000-000000000000";
 /** 16 parameters per message row; PostgreSQL allows 65 535 per statement. */
 export const MAX_BATCH_SIZE = 1000;
 
@@ -31,6 +33,8 @@ export interface EnvelopeSyncOptions {
   batchSize?: number;
   /** Called after each committed batch (progress; tests use it to stop a run mid-way). */
   onBatch?: (info: BatchInfo) => void | Promise<void>;
+  /** Only these folders (of the mailbox, still incomplete); default all (TASK-012c: a folder our own APPEND created). */
+  folderIds?: readonly string[];
 }
 
 export interface EnvelopeSyncResult {
@@ -102,6 +106,7 @@ export async function syncEnvelopes(
         .where("selectable", "=", true)
         .where("missing_since", "is", null)
         .where("initial_synced_at", "is", null)
+        .$if(options.folderIds !== undefined, (q) => q.where("id", "in", options.folderIds!.length ? [...options.folderIds!] : [NO_FOLDER]))
         .execute()
     ).sort((a, b) => rank(a.special_use) - rank(b.special_use) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 

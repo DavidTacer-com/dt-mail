@@ -9,6 +9,7 @@ import { MoveUnsupportedError, revertPendingMoves, runMoveWriteback, WRITEBACK_M
 import { revertPendingFlags, runFlagWriteback, WRITEBACK_FLAGS } from "./writeback.js";
 import { ClaimLostError, finishFailedSend, nodemailerSubmit, NotDueError, runSendJob, SendInvalidError, SmtpAuthError, SmtpRejectedError, SmtpUnknownError, type SmtpSubmit } from "./send.js";
 import { claimNextJob, completeJob, deferJob, heartbeat, retryOrFail, type ClaimedJob } from "./queue.js";
+import { recordWriteTargets } from "./targets.js";
 
 /** A paused or unavailable mailbox is looked at again after this; attempts are not counted meanwhile. */
 export const DEFER_MS = 5 * 60_000;
@@ -30,7 +31,16 @@ export interface RunnerDeps {
    * run under the same per-mailbox lock as the sync, so a job and a sync step never work on one mailbox at the same time
    * and the job runner never waits behind a long sync of one mailbox (review round 1).
    */
-  scope?: { owned(): string[]; busy(mailboxId: string): boolean; withMailbox<T>(mailboxId: string, fn: () => Promise<T>): Promise<T> };
+  scope?: {
+    owned(): string[];
+    busy(mailboxId: string): boolean;
+    withMailbox<T>(mailboxId: string, fn: () => Promise<T>): Promise<T>;
+    /**
+     * TASK-012c: called after a job that wrote into folders (APPEND, MOVE/COPY target), still under the mailbox lock and
+     * after the job's connection is closed: brings those folders into the cache now. Never throws.
+     */
+    syncWrites?(mailboxId: string, paths: string[], created: string[]): Promise<void>;
+  };
   /** SMTP submission (tests may replace it); default nodemailer. */
   submit?: SmtpSubmit;
   /** IMAP connection (tests may hide capabilities); default `connectMailbox`. */
@@ -87,6 +97,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
     log({ msg: "mail job not run", jobId: job.id, kind: job.kind, code, outcome });
     return;
   }
+  const targets = recordWriteTargets(client);
   const beat = setInterval(() => void heartbeat(db, job).catch(() => undefined), HEARTBEAT_MS);
   try {
     const result =
@@ -128,6 +139,8 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
   } finally {
     clearInterval(beat);
     await client.logout().catch(() => client.close());
+    // Whatever the outcome: a message that reached the server (a send whose later step failed, too) shows up now.
+    if (targets.paths.size && deps.scope?.syncWrites) await deps.scope.syncWrites(job.mailboxId, [...targets.paths], [...targets.created]);
   }
 }
 

@@ -219,7 +219,20 @@ const emptyResult = (): IncrementalFolderResult => ({ reset: false, newMessages:
  * for all of them, then phase B (flags, expunges, advance). One failing folder does not stop the others (a folder that
  * failed phase A skips phase B); a dead connection ends the run. Threads follow each committed step.
  */
-export async function syncMailboxIncremental(deps: EnvelopeSyncDeps, mailboxId: string, options: { batchSize?: number } = {}): Promise<IncrementalSyncResult> {
+export async function syncMailboxIncremental(
+  deps: EnvelopeSyncDeps,
+  mailboxId: string,
+  options: {
+    batchSize?: number;
+    /**
+     * TASK-012c (right after our own write): phase B (flags, expunges, advance) only for these folders. Phase A (new mail)
+     * still runs for every folder first, so a message another client moved out of one of them gets its new location
+     * before the old one goes and keeps its row. The other folders do not advance: their next pass stores the same new
+     * mail again (upserts, no change). Default: phase B for all.
+     */
+    changesIn?: readonly string[];
+  } = {},
+): Promise<IncrementalSyncResult> {
   const started = Date.now();
   const result: IncrementalSyncResult = {
     folders: 0,
@@ -263,14 +276,15 @@ export async function syncMailboxIncremental(deps: EnvelopeSyncDeps, mailboxId: 
       const folder: FolderState = { id: f.id, path: f.path, uidvalidity: f.uidvalidity, uidnext: f.uidnext, highestmodseq: f.highestmodseq, fullDiffRequested: f.full_diff };
       const r = emptyResult();
       try {
-        states.push({ folder, snap: await storeNewMail(deps.db, client, account, folder, r, { ...options, touched: thread }), r, failed: false });
+        states.push({ folder, snap: await storeNewMail(deps.db, client, account, folder, r, { ...(options.batchSize !== undefined ? { batchSize: options.batchSize } : {}), touched: thread }), r, failed: false });
       } catch (error) {
         fail(f.id, error);
         states.push({ folder, snap: null, r, failed: true });
       }
     }
+    const changesIn = options.changesIn ? new Set(options.changesIn) : null;
     for (const s of states) {
-      if (s.snap) {
+      if (s.snap && (!changesIn || changesIn.has(s.folder.id))) {
         try {
           await applyServerChanges(deps.db, client, account, s.folder, s.snap, s.r);
         } catch (error) {
