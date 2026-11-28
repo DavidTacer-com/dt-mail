@@ -55,6 +55,11 @@ const probe = (page: Page) =>
       paneScroll: pane.scrollWidth - pane.clientWidth,
       pageScroll: document.documentElement.scrollWidth - window.innerWidth,
       imagesDone: [...doc.images].every((i) => i.complete),
+      zoom: Number(root.style.zoom || 1),
+      // Bottom of the lowest element, in the frame's coordinates (unscrolled): the frame must reach it.
+      lowest: Math.max(...[...root.querySelectorAll("*")].map((e) => e.getBoundingClientRect().bottom + root.scrollTop + doc.documentElement.scrollTop)),
+      wrapperScrolled: root.scrollTop,
+      literata: [...doc.fonts].some((f) => f.family.replace(/"/g, "") === "Literata" && f.status === "loaded"),
       blockedShown: [...doc.querySelectorAll("img[data-dt-src]")].some((i) => i.getBoundingClientRect().height > 0),
       look: f.dataset.look,
     };
@@ -77,6 +82,11 @@ test("a long mail grows the frame to its content: no inner scrollbar, no card, n
   expect(m.overflowY).toBe("hidden");
   expect([m.border, m.radius, m.shadow]).toEqual(["0px", "0px", "none"]);
   expect(m.blockedShown).toBe(false); // the blocked hero leaves no broken-image box
+  // The 600 px layout is scaled to the message column instead of being cut off.
+  expect(m.zoom).toBeLessThan(1);
+  expect(m.zoom).toBeGreaterThanOrEqual(0.5);
+  expect(m.tableScroll.every((x) => x <= 0)).toBe(true);
+  expect(m.rootScroll).toBeLessThanOrEqual(0);
   expect(m.paneScroll).toBeLessThanOrEqual(0);
   expect(m.pageScroll).toBeLessThanOrEqual(0);
   // The end of the mail is reached by scrolling the thread pane.
@@ -116,6 +126,7 @@ test("uncoloured mail reads in the app theme; mail with its own colours keeps th
   let m = await metrics(page);
   expect(m.look).toBe("theme");
   expect([m.background, m.color]).toEqual(["rgb(29, 28, 24)", "rgb(236, 231, 220)"]); // dark surface + ink
+  await expect.poll(async () => (await metrics(page)).literata).toBe(true); // our reading face, self-hosted
   expect(m.innerScroll).toBeLessThanOrEqual(0);
 
   await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -143,4 +154,28 @@ test("a wide table scrolls sideways by itself; the text and the page stay put", 
   expect(m.pageScroll).toBeLessThanOrEqual(0);
   expect(Math.abs(m.frameHeight - m.contentHeight)).toBeLessThanOrEqual(1);
   expect(m.innerScroll).toBeLessThanOrEqual(0);
+});
+
+for (const [name, html] of [
+  ["a fixed height", `<div style="height: 40px">${PLAIN_LONG}</div><p>Konec sporočila.</p>`],
+  ["a negative margin", `<div style="margin-bottom: -3000px">${PLAIN_LONG}</div><p>Konec sporočila.</p>`],
+  ["a fixed height on paper", `<div style="height: 40px; color: #222222">${PLAIN_LONG}</div><p>Konec sporočila.</p>`],
+] as const) {
+  test(`text after ${name} is not cut off`, async ({ page }) => {
+    await open(page, { htmlOverride: html }, "Pozdravljeni");
+    await expect.poll(async () => {
+      const m = await metrics(page);
+      return m.frameHeight >= m.lowest - 1 && m.wrapperScrolled === 0;
+    }).toBe(true);
+    expect((await metrics(page)).innerScroll).toBeLessThanOrEqual(0);
+  });
+}
+
+test("a pathological mail stops at the cap and only then scrolls inside", async ({ page, isMobile }) => {
+  test.skip(isMobile, "layout-independent");
+  await open(page, { htmlOverride: `<div style="height: 30000px">Pozdravljeni</div><p>Konec sporočila.</p>` }, "Pozdravljeni");
+  await expect.poll(async () => (await metrics(page)).frameHeight).toBe(20_000);
+  const m = await metrics(page);
+  expect(m.overflowY).toBe("auto");
+  expect(m.innerScroll).toBeGreaterThan(0);
 });

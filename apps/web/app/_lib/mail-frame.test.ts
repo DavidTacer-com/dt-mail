@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasOwnColours, mailLook, mailSrcdoc, PAPER } from "./mail-frame";
+import { fitScale, hasOwnColours, MIN_FIT, mailLook, mailSrcdoc, PAPER } from "./mail-frame";
 
 describe("mailSrcdoc", () => {
   const doc = mailSrcdoc("<p>Živjo</p>", "https://dtmail.example");
@@ -50,5 +50,22 @@ describe("mail look (TASK-016b)", () => {
     expect(doc).toMatch(/#dt-mail \{[^}]*overflow-x: auto/);
     // A blocked image stays hidden even when the mail styles it `display: block` inline.
     expect(doc).toContain("img[data-dt-src] { display: none !important; }");
+  });
+});
+
+describe("fit and type (TASK-016b design review)", () => {
+  it("scales a fixed layout wider than the column, never below MIN_FIT", () => {
+    expect(fitScale(500, 560)).toBe(1);
+    expect(fitScale(561, 560)).toBe(1); // within a pixel
+    expect(fitScale(600, 372)).toBe(0.62);
+    expect(fitScale(1200, 372)).toBe(MIN_FIT);
+  });
+  it("sets uncoloured mail in our reading measure and takes only our @font-face rules", () => {
+    const face = '@font-face { font-family: Literata; src: url("https://o/_next/static/media/l.woff2"); font-weight: 400; }';
+    const doc = mailSrcdoc("<p>x</p>", "https://o", mailLook(false, "light"), face);
+    expect(doc).toContain(face);
+    expect(doc).toMatch(/#dt-mail \{[^}]*max-width: 31em/);
+    expect(mailSrcdoc("x", "https://o", mailLook(false, "light"), "</style><img src=x>")).not.toContain("</style><img");
+    expect(mailSrcdoc("x", "https://o", mailLook(true, "dark"))).not.toMatch(/#dt-mail \{[^}]*max-width/);
   });
 });
