@@ -298,7 +298,8 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
 - **HTML view**: the HTML parts and any plain parts next to them (a list footer in `multipart/mixed`) in document
   order, plain ones as escaped `<div style="white-space:pre-wrap">`, so no text is missing from the view.
 - **HTML**: sanitised before storage (ADR-025): allow-listed tags/attributes, safe inline style properties without
-  `url()` (`background` as a colour only), absolute `http`/`https`/`mailto`/`tel` links and `#` anchors with
+  `url()` or viewport/container units (`vh`, `vw`, `vmin`, `vmax`, `dvh`, `cqh` …; ADR-034) (`background` as a colour
+  only), absolute `http`/`https`/`mailto`/`tel` links and `#` anchors with
   `rel="noopener noreferrer nofollow"` (relative links lose their `href`), remote images moved to
   `data-dt-src` and counted in `remote_images`, `cid:` and small `data:image` kept. Scripts, handlers, forms, frames,
   objects, `<style>`, `<meta>`, SVG are removed.

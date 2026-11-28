@@ -615,5 +615,6 @@ Decision (sandbox, CSP and link handling of ADR-028 unchanged):
 - Only plain hex colours from the parent reach the frame's CSS; font rules only with same-origin URLs and no `<`.
 Consequences: Mixed mail (a sender colours one word) shows on paper in dark mode, the safe side: dark text never lands
 on a dark surface. Newsletters on phones read smaller (scaled, as in mail apps; pinch-zoom works). A theme switch
-rebuilds the frame (rare). Height in `vh` units grows with the frame up to the cap (the sanitiser allows `vh`; a
-sanitiser fix belongs to `@dt-mail/mail-html`). Supersedes ADR-028's "mail is shown on a light page in both themes".
+rebuilds the frame (rare). Viewport and container units (`vh`, `dvh`, `vmax`, `cqh` …) would grow with the frame up
+to the cap, so the sanitiser drops declarations that use them (fix/mail-html-viewport-units); bodies stored before keep
+them until they are fetched again. Supersedes ADR-028's "mail is shown on a light page in both themes".
