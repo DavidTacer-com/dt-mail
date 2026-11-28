@@ -13,10 +13,12 @@ logging in.
 | File | What |
 |---|---|
 | `src/domain.ts` | `normalizeAddress(address)` → `{ local, domain, address }` (local part as typed, ≤ 64 bytes, whole ≤ 254), `domainOfAddress`, `normalizeHost(host)`: lower case, IDN → punycode, trailing dot dropped, ≥ 2 labels, ≤ 253 chars; rejects (never rewrites) zero-width/soft-hyphen/full-width input and IP literals |
-| `src/profiles.ts` | `ServerProfile`, `getServerProfile(db, { id, tenantId })`, `profilesMatching(...)` (active profiles of the tenant only) |
+| `src/profiles.ts` | `ServerProfile` (`kind` `preconfigured`/`manual`), `getServerProfile(db, { id, tenantId })`, `profilesMatching(...)` (active preconfigured profiles of the tenant only), `pinProfile(profile, { lookup?, allowed? })`: a manual profile checked (ports, TLS, public addresses) and returned with the checked address as `host` and the name as `servername`; throws `ServerNotAllowedError` (TASK-007b) |
+| `src/address-guard.ts` | `isPublicAddress`, `mappedIpv4` (moved from the image proxy, which re-exports them), `MANUAL_PORTS`, `checkPublicHost(host, lookup?, allowed?)` |
+| `src/smtp-login.ts` | `smtpLogin(endpoint, user, password)` → `ok` / `invalid_credentials` / `unavailable`: EHLO, STARTTLS, AUTH, no mail; a server without AUTH is `unavailable` |
 | `src/resolve.ts` | `resolveServerProfile(db, { tenantId, address }, lookupMx?)` → `found` (`via: domain \| mx`, canonical `address`) / `none` (`invalid_address \| no_profile`) / `dns_error` (`code`); `systemMxLookup` (3 s, 2 tries; NODATA/NXDOMAIN = no MX); `orderedMxHosts` |
 | `src/probe.ts` | `probeImap`, `probeSmtp`, `probeServerProfile` → `{ ok, tls, capabilities, error?: { kind: network \| tls \| protocol \| refused_plaintext, code } }` |
-| `src/cli.ts` | `dt-servers list \| resolve <domain> \| probe <profile name>` (default tenant) |
+| `src/cli.ts` | `dt-servers list \| resolve <domain> \| probe <profile name>` (default tenant, preconfigured profiles only) |
 
 ## Resolution rules
 - `none/invalid_address`: not an address with a valid domain; no DNS query is made.

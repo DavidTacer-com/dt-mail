@@ -268,3 +268,20 @@ describe("sync runner against Dovecot", () => {
     expect(r.busy("m1")).toBe(false);
   });
 });
+
+describe("pickup of a new mailbox (TASK-007b)", () => {
+  it("a mailbox added while the runner runs is owned and synced within the default 5 s lease tick", async () => {
+    const user = freshUser("added");
+    const account = testAccount(user);
+    // The default tick: no leaseTickMs.
+    const r = startSyncRunner({ db: t.db, directory: new StaticMailboxDirectory([account]), log: () => undefined }, { pollMs: 60_000, bodyRequestMs: 200 });
+    runners.push(r);
+    await new Promise((res) => setTimeout(res, 300)); // the first tick (at start) has passed
+    const added = Date.now();
+    await createTestMailbox(t.db, { id: account.mailboxId, tenantId: account.tenantId });
+    await until("lease", async () => r.owned().includes(account.mailboxId), 6_000);
+    const tookMs = Date.now() - added;
+    await until("inbox synced", async () => (await t.db.selectFrom("folders").select("initial_synced_at").where("mailbox_id", "=", account.mailboxId).where("special_use", "=", "inbox").executeTakeFirst())?.initial_synced_at, 15_000);
+    expect(tookMs).toBeLessThanOrEqual(5_500);
+  });
+});

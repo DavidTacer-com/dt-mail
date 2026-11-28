@@ -149,6 +149,9 @@ export class SignInService {
       .select(["m.id", "m.user_id", "m.credential_id", "m.username", "m.mail_server_id", "u.status as user_status", "u.primary_mailbox_id"])
       .where("m.tenant_id", "=", tenantId)
       .where(sql`lower(m.address)`, "=", address)
+      // A mailbox on a server a user typed in is never a sign-in identity (TASK-007b; such addresses are unique per
+      // user only).
+      .where("m.manual", "=", false)
       .executeTakeFirst();
   }
 

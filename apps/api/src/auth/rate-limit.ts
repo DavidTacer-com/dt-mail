@@ -7,10 +7,12 @@ import { sql, type Database, type Kysely } from "@dt-mail/db";
 // locks), so parallel requests count against the limit while they are still in flight.
 
 export const RATE_WINDOW_MS = 15 * 60_000;
-export const RATE_LIMITS = { address: 3, ip: 10 } as const;
+// TASK-007b: adding a mailbox counts its failures per address and per IP in the same rows as sign-in (both test a
+// mailbox password), and per DT Mail user: 10 per 15 minutes.
+export const RATE_LIMITS = { address: 3, ip: 10, user: 10 } as const;
 
 export type RateScope = keyof typeof RATE_LIMITS;
-export type RateKeys = Record<RateScope, string>;
+export type RateKeys = Partial<Record<RateScope, string>>;
 
 /** Keys are hashed: neither the address nor the IP is stored. */
 export const rateKey = (scope: RateScope, value: string): Buffer => createHash("sha256").update(`dt-mail/rate/v1|${scope}|${value}`).digest();
@@ -39,9 +41,10 @@ export class SignInRateLimit {
   /** Counts recent attempts (failed and in flight) per key; under the limit, reserves one attempt per key. */
   async reserve(tenantId: string, keys: RateKeys): Promise<Reservation> {
     return this.db.transaction().execute(async (trx) => {
-      const scopes = (Object.keys(keys) as RateScope[]).sort();
+      const scopes = (Object.keys(keys) as RateScope[]).filter((s) => keys[s] !== undefined).sort();
+      const key = (scope: RateScope) => rateKey(scope, keys[scope]!);
       for (const scope of scopes) {
-        await sql`select pg_advisory_xact_lock(hashtextextended(${`rate:${tenantId}:${scope}:${rateKey(scope, keys[scope]).toString("hex")}`}, 0))`.execute(trx);
+        await sql`select pg_advisory_xact_lock(hashtextextended(${`rate:${tenantId}:${scope}:${key(scope).toString("hex")}`}, 0))`.execute(trx);
       }
       let wait = 0;
       for (const scope of scopes) {
@@ -50,7 +53,7 @@ export class SignInRateLimit {
           .select("at")
           .where("tenant_id", "=", tenantId)
           .where("scope", "=", scope)
-          .where("key_hash", "=", rateKey(scope, keys[scope]))
+          .where("key_hash", "=", key(scope))
           .where("at", ">", sql<Date>`now() - make_interval(secs => ${RATE_WINDOW_MS / 1000})`)
           .orderBy("at", "desc")
           .limit(RATE_LIMITS[scope])
@@ -63,7 +66,7 @@ export class SignInRateLimit {
       if (wait > 0) return { retryAfter: wait, ids: [] };
       const inserted = await trx
         .insertInto("auth_attempts")
-        .values(scopes.map((scope) => ({ tenant_id: tenantId, scope, key_hash: rateKey(scope, keys[scope]) })))
+        .values(scopes.map((scope) => ({ tenant_id: tenantId, scope, key_hash: key(scope) })))
         .returning("id")
         .execute();
       return { retryAfter: 0, ids: inserted.map((r) => r.id) };
@@ -78,6 +81,7 @@ export class SignInRateLimit {
   /** After a successful sign-in: the attempt does not count, and the address's earlier failures are cleared. */
   async succeeded(tenantId: string, keys: RateKeys, ids: string[]): Promise<void> {
     await this.release(ids);
+    if (keys.address === undefined) return;
     await this.db
       .deleteFrom("auth_attempts")
       .where("tenant_id", "=", tenantId)
