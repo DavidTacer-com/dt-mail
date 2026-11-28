@@ -120,7 +120,7 @@ test("height follows the content when the width changes", async ({ page, isMobil
   }).toBe(true);
 });
 
-test("uncoloured mail reads in the app theme; mail with its own colours keeps them on light paper", async ({ page }) => {
+test("uncoloured mail reads in the app theme; mail with its own colours is adapted in the dark (TASK-016c)", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await open(page, { htmlOverride: PLAIN_LONG }, "Pozdravljeni");
   let m = await metrics(page);
@@ -131,7 +131,15 @@ test("uncoloured mail reads in the app theme; mail with its own colours keeps th
 
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await open(page, { htmlOverride: (images, origin) => newsletter(origin, { images }) }, "Pisarna Plus");
+  await expect.poll(async () => (await metrics(page)).look).toBe("adapted");
   m = await metrics(page);
+  expect([m.background, m.color]).toEqual(["rgb(29, 28, 24)", "rgb(236, 231, 220)"]); // no light paper block
+});
+
+test("mail with its own colours keeps them on light paper in the light theme", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await open(page, { htmlOverride: (images, origin) => newsletter(origin, { images }) }, "Pisarna Plus");
+  const m = await metrics(page);
   expect(m.look).toBe("paper");
   expect([m.background, m.color]).toEqual(["rgb(251, 249, 244)", "rgb(30, 28, 23)"]); // light paper + ink, 14.8:1
 });

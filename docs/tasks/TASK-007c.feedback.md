@@ -14,8 +14,8 @@ Local runs; CI on the PR. No deploy.
 - Sign-in looks only at the address's primary mailbox (`is_primary` and `users.primary_mailbox_id`), creates the
   account when there is none, sets `is_primary` on new primaries; the primary index's unique violation maps to the
   generic sign-in error (never a 500 naming the address).
-- `POST /mailboxes`: no check of other accounts any more (ADR-036).
-- Docs: `accounts.md`, `api.md`, `database.md`, ADR-036.
+- `POST /mailboxes`: no check of other accounts any more (ADR-037).
+- Docs: `accounts.md`, `api.md`, `database.md`, ADR-037.
 
 ## Files changed
 - `packages/db/src/migrations/0021_shared_addresses.ts`, `migrations/index.ts`, `schema.ts` — migration.
@@ -43,10 +43,10 @@ None.
 ## Security review (fresh context) — outcome
 1. MEDIUM (design consequence): anyone who knows a mailbox password can attach it silently; after a password change
    the attachment pauses but keeps its cache → **open, for the Owner**: notify the owner / show "also attached
-   elsewhere", purge or lock a paused attachment's cache. Recorded in ADR-036.
+   elsewhere", purge or lock a paused attachment's cache. Recorded in ADR-037.
 2. LOW: `is_primary` / `primary_mailbox_id` divergence → fixed (sign-in requires both; violation → generic error).
 3. LOW: many attachments of one login can exhaust a server's per-login connection limit → open (cap per login later),
-   recorded in ADR-036 and `accounts.md`.
+   recorded in ADR-037 and `accounts.md`.
 4. LOW, pre-existing: failed adds burn an address's sign-in budget → unchanged (same as sign-in itself).
 5. NIT: users with `primary_mailbox_id` null get no primary → before the release run
    `select count(*) from users where primary_mailbox_id is null` (expected 0; asked in the release PR).
@@ -55,7 +55,7 @@ None.
 CI (runs on the PR).
 
 ## Open questions / risks
-Finding 1 (Owner). Migration 0021 / ADR-036 numbers to re-check before merge.
+Finding 1 (Owner). Migration 0021 / ADR-037 numbers to re-check before merge.
 
 ## Suggested commit message
 fix(api): an address can be one account's primary and others' further mailbox (TASK-007c)

@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 
-// TASK-007c (ADR-036, Owner 2026-11-28: "sign-in always works"): an address may be one account's primary (sign-in)
+// TASK-007c (ADR-037, Owner 2026-11-28: "sign-in always works"): an address may be one account's primary (sign-in)
 // mailbox and other accounts' further mailboxes at the same time. Only primaries stay unique per tenant;
 // `mailboxes_user_address` (0020) keeps one row per address per user. `is_primary` mirrors users.primary_mailbox_id
 // (set once, when sign-in creates the account) so the database can enforce it. Small table: plain index builds.

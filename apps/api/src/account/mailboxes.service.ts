@@ -29,7 +29,7 @@ import type { AddMailboxDto, MailboxDto, ManualServerDto, ManualTls, UpdateMailb
 // TASK-007b: further mailboxes of an account (ADR-004, ADR-005, ADR-012, ADR-035). Adding one tests a mailbox password,
 // exactly like sign-in, so it shares sign-in's limiter rows (per address and IP) and adds a per-user key; every
 // credential failure answers with one generic error; an address another account also holds is no special case
-// (ADR-036), so there is nothing to probe. Addresses and
+// (ADR-037), so there is nothing to probe. Addresses and
 // passwords are never logged.
 
 /** DNS and address rules for manual servers; tests replace them (fake DNS, the local test server). */
@@ -147,7 +147,7 @@ export class MailboxesService {
         // Same lock as sign-in's first sign-in of this address: the two cannot both create a mailbox for it.
         await sql`select pg_advisory_xact_lock(hashtextextended(${`signin:${p.tenantId}:${lower}`}, 0))`.execute(trx);
         if (await this.ownsAddress(trx, p, lower)) throw new ApiException("conflict", "Mailbox already added", [{ field: "email", issue: "already_added" }]);
-        // Another account may hold the same address (as its primary or a further mailbox): allowed (ADR-036, Owner
+        // Another account may hold the same address (as its primary or a further mailbox): allowed (ADR-037, Owner
         // 2026-11-28). Whoever knows the password may attach it; each row syncs on its own and sees only its own data.
         let serverId = target.profile.id;
         if (target.manual) {

@@ -13,7 +13,7 @@ to another DT Mail user; that user keeps the attachment (both know the password)
 - Sign-in considers only primary mailboxes; `POST /mailboxes` drops the "address belongs to another account" refusal
   (still no oracle).
 - Worker: two mailbox rows for the same IMAP account (two leases, two connections) — verify and note.
-- Authz / data separation tests between the two users. ADR-036.
+- Authz / data separation tests between the two users. ADR-037.
 
 ## Tests
 - Integration (api): primary + two further attachments of one address in three accounts; separate credentials,
@@ -29,4 +29,4 @@ None new.
 
 ## Acceptance criteria
 - Behaviour above, tested; `pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm api:check && pnpm test:int` green;
-  docs and ADR-036 written.
+  docs and ADR-037 written.

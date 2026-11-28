@@ -177,7 +177,7 @@ describe("POST /api/v1/mailboxes", () => {
     expect(signIn2.body.userId).not.toBe(s.userId);
   });
 
-  it("ADR-036: an address can be one account's primary and other accounts' further mailbox; data stays separate", async () => {
+  it("ADR-037: an address can be one account's primary and other accounts' further mailbox; data stays separate", async () => {
     const owner = await signIn();
     const ownerRow = await t.t.db.selectFrom("mailboxes").selectAll().where("id", "=", owner.mailboxId).executeTakeFirstOrThrow();
     const before = await t.t.db.selectFrom("credentials").selectAll().where("id", "=", ownerRow.credential_id).executeTakeFirstOrThrow();
@@ -218,7 +218,7 @@ describe("POST /api/v1/mailboxes", () => {
     expect(await t.t.db.selectFrom("mailboxes").select("id").where("id", "in", ids).execute()).toHaveLength(2);
   });
 
-  it("ADR-036: the owner can sign in although the address was attached elsewhere first", async () => {
+  it("ADR-037: the owner can sign in although the address was attached elsewhere first", async () => {
     const b = await signIn();
     const email = fresh("first-elsewhere");
     expect((await add(b, { email, password: mailEnv.password })).status).toBe(201);

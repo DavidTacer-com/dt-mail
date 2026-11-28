@@ -286,7 +286,7 @@ describe("pickup of a new mailbox (TASK-007b)", () => {
   });
 });
 
-describe("one IMAP account in two DT Mail accounts (ADR-036)", () => {
+describe("one IMAP account in two DT Mail accounts (ADR-037)", () => {
   it("two mailbox rows on the same server login are owned and synced separately, each with its own messages", async () => {
     const user = freshUser("shared");
     const c = await connectImap(user);

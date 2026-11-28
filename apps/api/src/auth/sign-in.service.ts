@@ -170,7 +170,7 @@ export class SignInService {
       .where(sql`lower(m.address)`, "=", address)
       // Only an account's primary mailbox is a sign-in identity. The same address attached by other accounts as a
       // further mailbox (or on a manual server) does not stop a sign-in: without a primary for it, sign-in creates the
-      // account (ADR-036, Owner 2026-11-28: "sign-in always works").
+      // account (ADR-037, Owner 2026-11-28: "sign-in always works").
       // Both markers: the unique index is on is_primary, the account link on primary_mailbox_id (review TASK-007c).
       .where("m.is_primary", "=", true)
       .whereRef("u.primary_mailbox_id", "=", "m.id")

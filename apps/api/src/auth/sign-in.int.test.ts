@@ -180,7 +180,7 @@ describe("POST /api/v1/auth/sign-in", () => {
 
     const secondary = freshAddress("secondary");
     const first = await signIn(secondary);
-    // Now only a further mailbox of that account: signing in with the address creates its own account (ADR-036) and
+    // Now only a further mailbox of that account: signing in with the address creates its own account (ADR-037) and
     // leaves the first account and its mailbox untouched.
     await t.t.db.updateTable("users").set({ primary_mailbox_id: null }).where("id", "=", String(first.body.userId)).execute();
     await t.t.db.updateTable("mailboxes").set({ is_primary: false }).where("id", "=", String(first.body.mailboxId)).execute();
