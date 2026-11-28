@@ -127,8 +127,8 @@ unknown id asserted absent. Kept: optimistic counts in a mailbox scope (document
 
 ## Test results (real outputs, this session, 2026-11-28)
 - `pnpm lint` exit 0; `pnpm typecheck` exit 0; `pnpm api:check` "current"; `pnpm build` exit 0.
-- `pnpm test`: Tests 442 passed (incl. 23 in `add-mailbox.test.ts`).
-- `pnpm test:e2e`: 185 passed, 0 failed (`add-mailbox.spec.ts` 18: 9 per layout).
+- `pnpm test`: Tests 457 passed after the review fixes (442 before).
+- `pnpm test:e2e`: 214 passed, 0 failed after the review fixes (185 before; `add-mailbox.spec.ts` 10 per layout).
 - `STACK_E2E_RESET=1 pnpm test:e2e:stack`: 7 passed (1.4 m), incl. "bob's mailbox added as a second mailbox …" (17.1 s).
 
 ## Deliberate breaks
@@ -136,6 +136,33 @@ unknown id asserted absent. Kept: optimistic counts in a mailbox scope (document
    host errors, wrong password on the server step), 6 passed. Restored → 18 passed.
 2. Composer ignores `init.mailboxId` → stack test "bob's mailbox …" failed: `Expected substring: "bob@dt-mail.test"`,
    `Received string: "alice@dt-mail.test"` (the From of the reply). Restored → passes in the full stack run above.
+
+3. Focus effect removed (`useFocusError`) → `add-mailbox.spec.ts` desktop: 5 failed (`toBeFocused`), 5 passed. Restored
+   → full e2e 214 passed.
+4. Old ochre/clay pair put back in the marker palette → "every two mailbox markers can be told apart": `#793D23 vs
+   #7A5236: 7°, 1.23:1: expected false to be true`. Restored → 13 passed.
+
+## Review round 1 (code, fresh context): 4 must-fix, 8 nits
+- Fixed: `manual`/`known_server` and `manual.username`/`known_server` mean the typed host or login name is a known
+  provider's (not "the address is known after all") → a message on that field, the server step keeps its values (the
+  resend loop is gone); focus moves in an effect after the render that shows the field (a hidden field could not take
+  focus), an address error returns to the first step; `Field`/`Select` use `htmlFor` with message and hint outside the
+  label (description, not name); the answer of an add is put into the mailbox list before refetching, so a first sync
+  that ends early is still followed; one `Idempotency-Key` per request body (a SHA-256 digest is compared, never the
+  password), 409 refetches the list; new-password wording (`passwordRefused`, `serverNotAllowed`, `otherPassword`);
+  answers after the dialog closed are ignored and `busy` resets; `autoComplete="new-password"`; selects have names;
+  Slovenian wording of three strings; local-environment doc says 7 tests; tests for focus, Back + resubmit, keys.
+- Kept: focus after close goes to the body when its opener is gone (the new-password button after success, the
+  drawer on phones); the 503 `tls` branch stays (in the A3 contract message, harmless if never sent).
+
+## Design review (independent reviewer per round, screenshots only)
+- Round 1 — FAIL (2 High, 5 Medium): ochre and clay indistinguishable; phone dialogs were stretched desktop modals;
+  sidebar foot cut at 1440×900; curved current bar; three serif headings on the server step; no scroll cue; the 2×2
+  icon repeated colours. Fixed: new palette (neighbouring hues alternate a darker and a lighter step) and a unit test
+  over all 28 pairs per theme (≥ 30° hue or ≥ 1.4:1 apart); `Frame` (close button, top left on phones, the step as the
+  one Literata title, scrolling body, actions pinned with a shadow while more is below, safe-area padding); sidebar
+  bottom padding + e2e that the foot is reachable with ≥ 16 px; straight bar (`rounded-l-none`); group heads in Source
+  Sans; `AllMarker` fills up with unused palette colours. Port stays a select (the api accepts only those ports).
 
 ## NOT RUN
 - `pnpm test:int`: no api, worker or db change in this part (CI runs it).
