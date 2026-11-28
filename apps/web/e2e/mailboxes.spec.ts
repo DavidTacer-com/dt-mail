@@ -156,6 +156,17 @@ test.describe("a mailbox whose password the server refused", () => {
     await expect(side.getByText(/^Sinhronizirano/)).toHaveCount(0);
   });
 
+  test("with both state lines the whole switcher is in view without scrolling (desktop sidebar, phone drawer)", async ({ page, isMobile }) => {
+    await page.goto("/mail/inbox");
+    const side = await sidebar(page, isMobile);
+    const nav = switcher(side);
+    const viewport = page.viewportSize()!;
+    for (const target of [nav.getByText("Potrebno je novo geslo"), nav.getByRole("button", { name: /^Vnesi novo geslo/ }), nav.getByRole("button", { name: "Dodaj nabiralnik" })]) {
+      const box = (await target.boundingBox())!;
+      expect(box.y + box.height, await target.innerText()).toBeLessThanOrEqual(viewport.height);
+    }
+  });
+
   test("the sidebar's foot stays reachable with both state lines (desktop 1440×900)", async ({ page, isMobile }) => {
     test.skip(isMobile, "desktop sidebar");
     await page.goto("/mail/inbox");

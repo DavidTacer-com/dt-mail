@@ -219,7 +219,8 @@ test.describe("a mailbox whose password the server refused", () => {
     await page.getByRole("heading", { level: 1 }).waitFor();
     await switcher(await sidebar(page, isMobile)).getByRole("button", { name: "Vnesi novo geslo: prodaja@primer.si" }).click();
     const d = page.getByRole("dialog", { name: "Novo geslo za nabiralnik" });
-    await expect(d).toContainText("Strežnik je zavrnil shranjeno geslo za prodaja@primer.si.");
+    await expect(d).toContainText("prodaja@primer.si");
+    await expect(d).toContainText("Strežnik je zavrnil shranjeno geslo.");
     const password = d.getByLabel("Geslo nabiralnika");
     await expect(password).toBeFocused();
     await password.fill("napacno-geslo");

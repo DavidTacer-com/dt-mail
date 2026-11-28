@@ -242,7 +242,7 @@
   "mailbox.add.usernameHint": "Leave empty if it is the email address.",
   "mailbox.add.done": "{address} was added. Syncing.",
   "mailbox.password.title": "New mailbox password",
-  "mailbox.password.intro": "The server refused the stored password for {address}. Enter the current password; syncing then resumes.",
+  "mailbox.password.intro": "The server refused the stored password. Enter the current password; syncing then resumes.",
   "mailbox.password.action": "Enter new password",
   "mailbox.password.submit": "Save password",
   "mailbox.password.done": "Password saved. Syncing {address} resumes.",

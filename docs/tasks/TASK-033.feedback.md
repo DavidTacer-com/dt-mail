@@ -164,5 +164,20 @@ unknown id asserted absent. Kept: optimistic counts in a mailbox scope (document
   bottom padding + e2e that the foot is reachable with ≥ 16 px; straight bar (`rounded-l-none`); group heads in Source
   Sans; `AllMarker` fills up with unused palette colours. Port stays a select (the api accepts only those ports).
 
+- Round 2 — FAIL (5 Medium): group heads like field labels, scroll cue invisible in dark, sidebar foot read as
+  clipped, 2×2 cells unequal, new-password dialog without the mailbox's square. Fixed: group heads 17 px bold with more
+  space, a body fade into the footer plus a darker dark-theme shadow, 13 px block of 6 px cells and 1 px seams, square
+  + address under the title.
+- Round 3 — **FAIL** (2 High, 2 Medium): my round-2 sidebar fix (a pinned foot with a fade) hid "+ Dodaj nabiralnik" on
+  desktop and cut prodaja's state line in the phone drawer; the selects used the browser's chevron; the current mailbox
+  read weaker than the current folder. Fixed after the round, **not re-reviewed** (three rounds): the foot is no
+  longer pinned and the switcher is tighter (section gap 16 px, mailbox rows 40 px on desktop and 44 px in the drawer,
+  "Vnesi novo geslo" closer to its state line), an e2e checks that the needs-password state, "Vnesi novo geslo" and
+  "Dodaj nabiralnik" are in view without scrolling in both layouts (deliberate break: 76 px more padding at the top →
+  mobile `Expected: <= 839, Received: 841.375`; restored → passes); the app's line chevron on the selects; the current
+  mailbox gets the selected fill as well as its bar; the new-password text no longer repeats the address.
+- Final local checks after round 3 fixes: lint 0, typecheck 0, `pnpm test` 457 passed, `api:check` current, build 0,
+  `pnpm test:e2e` 216 passed, 0 failed.
+
 ## NOT RUN
 - `pnpm test:int`: no api, worker or db change in this part (CI runs it).

@@ -89,21 +89,27 @@ function Select<T extends string | number>({ label, name, value, options, onChan
   return (
     <Labelled label={label} error={error} errorId={errorId} errorText={errorText}>
       {({ id, describedBy }) => (
-        <select
-          id={id}
-          name={name}
-          value={String(value)}
-          aria-invalid={error || undefined}
-          aria-describedby={describedBy}
-          onChange={(e) => onChange(options.find((o) => String(o.value) === e.target.value)!.value)}
-          className={field}
-        >
-          {options.map((o) => (
-            <option key={String(o.value)} value={String(o.value)}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+        <div className="relative">
+          <select
+            id={id}
+            name={name}
+            value={String(value)}
+            aria-invalid={error || undefined}
+            aria-describedby={describedBy}
+            onChange={(e) => onChange(options.find((o) => String(o.value) === e.target.value)!.value)}
+            className={`${field} appearance-none pr-10`}
+          >
+            {options.map((o) => (
+              <option key={String(o.value)} value={String(o.value)}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          {/* The app's own line chevron instead of the browser's. */}
+          <span aria-hidden className="pointer-events-none absolute top-1/2 right-3 mt-0.5 -translate-y-1/2 text-ink">
+            <Icon name="chevron" size={18} />
+          </span>
+        </div>
       )}
     </Labelled>
   );
@@ -409,7 +415,7 @@ function PasswordForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbox
           <MailboxMarker marker={byId.get(mailbox.id)?.marker ?? 0} />
           {mailbox.address}
         </p>
-        <p className="text-muted">{t("mailbox.password.intro", { address: mailbox.address })}</p>
+        <p className="text-muted">{t("mailbox.password.intro")}</p>
         <PasswordInput label={t("mailbox.add.password")} hint={t("mailbox.add.passwordHint")} error={error?.field === "password"} errorId={errorId} errorText={error?.field === "password" ? message : null} autoFocus />
         <ErrorLine id={`${errorId}-form`} text={error?.field === "password" ? null : message} />
       </Frame>

@@ -101,7 +101,7 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
   const nav = onNavigate ? { onClick: onNavigate } : {};
   const showDialog = useMailboxDialog((s) => s.show);
   // The folder is the page (selected fill); the mailbox is the scope: bold with the ink bar the rows use, no fill.
-  const item = "min-h-11 items-center gap-x-3 rounded-control px-3 py-2 hover:bg-hover aria-[current=true]:rounded-l-none aria-[current=true]:font-bold aria-[current=true]:shadow-[inset_3px_0_0_var(--dt-color-ink)]";
+  const item = "min-h-11 items-center gap-x-3 rounded-control px-3 py-1.5 hover:bg-hover aria-[current=true]:rounded-l-none aria-[current=true]:bg-selected aria-[current=true]:font-bold aria-[current=true]:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:min-h-10";
   // Squares sit in the folder icons' 20 px column, so every label starts on one edge.
   const slot = "flex w-5 shrink-0 justify-center";
   return (
@@ -149,7 +149,7 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
                     showDialog({ kind: "password", mailbox: { id: m.id, address: m.address } });
                   }}
                   aria-label={`${t("mailbox.password.action")}: ${m.address}`}
-                  className="-mt-1 mb-1 ml-[44px] min-h-9 text-sm font-semibold text-ink underline underline-offset-4"
+                  className="-mt-1.5 ml-[44px] min-h-8 text-sm font-semibold text-ink underline underline-offset-4 max-md:min-h-11"
                 >
                   {t("mailbox.password.action")}
                 </button>
@@ -190,7 +190,7 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
   const countOf = (v: View) => counts?.find((c) => c.view === v);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto bg-paper px-3.5 pt-5 pb-6 text-ink">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto bg-paper px-3.5 pt-5 pb-6 text-ink">
       <div className="px-2.5 pt-1">
         <Lockup />
       </div>
@@ -234,9 +234,7 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
 
       <Mailboxes current={current} mailboxId={mailboxId} onNavigate={onNavigate} />
 
-      {/* The foot stays in view at the bottom; the nav and the mailboxes scroll under it when they are long, fading out
-          above it so it is clear that there is more. */}
-      <div className="sticky bottom-0 z-10 -mx-3.5 mt-auto -mb-6 flex flex-col gap-3 bg-paper px-[26px] pt-4 pb-6 text-sm text-muted before:pointer-events-none before:absolute before:inset-x-0 before:-top-8 before:h-8 before:bg-gradient-to-t before:from-paper before:to-transparent">
+      <div className="mt-auto flex flex-col gap-3 px-3 pt-3 text-sm text-muted">
         {mailboxes.data && <SyncStatus mailboxes={mailboxes.data} />}
         <Preferences />
         <Account />

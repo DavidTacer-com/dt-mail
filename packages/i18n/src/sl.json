@@ -242,7 +242,7 @@
   "mailbox.add.usernameHint": "Pustite prazno, če je enako e-naslovu.",
   "mailbox.add.done": "Nabiralnik {address} je dodan. Sinhronizacija poteka.",
   "mailbox.password.title": "Novo geslo za nabiralnik",
-  "mailbox.password.intro": "Strežnik je zavrnil shranjeno geslo za {address}. Vpišite trenutno geslo; sinhronizacija se nato nadaljuje.",
+  "mailbox.password.intro": "Strežnik je zavrnil shranjeno geslo. Vpišite trenutno geslo; sinhronizacija se nato nadaljuje.",
   "mailbox.password.action": "Vnesi novo geslo",
   "mailbox.password.submit": "Shrani geslo",
   "mailbox.password.done": "Geslo je shranjeno. Sinhronizacija za {address} se nadaljuje.",
