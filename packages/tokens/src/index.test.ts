@@ -8,6 +8,15 @@ function luminance(hex: string): number {
   });
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
 }
+/** HSL hue in degrees. */
+function hue(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  if (!d) return NaN;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
 function contrast(a: string, b: string): number {
   const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (hi! + 0.05) / (lo! + 0.05);
@@ -40,6 +49,15 @@ describe("tokens", () => {
     expect(tokens.marker[theme]).toHaveLength(tokens.marker.light.length);
     for (const m of tokens.marker[theme])
       for (const bg of [c.paper, c.surface, c.hover, c.selected]) expect(contrast(m, bg), `${m} on ${bg}`).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(["light", "dark"] as const)("%s: no mailbox marker can be mistaken for the unread lime", (theme) => {
+    const brand = hue(tokens.color[theme].brand);
+    for (const m of tokens.marker[theme]) {
+      const h = hue(m);
+      const distance = Math.min(Math.abs(h - brand), 360 - Math.abs(h - brand));
+      expect(distance, `${m} hue ${h.toFixed(0)}°`).toBeGreaterThanOrEqual(40);
+    }
   });
 
   it("emits kebab-case CSS variables", () => {

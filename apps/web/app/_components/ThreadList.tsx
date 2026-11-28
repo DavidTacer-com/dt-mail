@@ -88,11 +88,11 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox }: {
           </time>
         </p>
         <p className={`truncate ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}>{subjectOf(th, t)}</p>
-        <p className="flex min-w-0 items-baseline gap-2 text-[14.5px] text-muted">
+        <p className="flex min-w-0 items-baseline gap-2.5 text-[14.5px] text-muted">
           {mailbox && (
-            <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 self-center text-[13px] text-chip-ink" title={mailbox.address}>
+            <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 self-center text-[13px] font-semibold text-chip-ink" title={mailbox.address}>
               <MailboxMarker marker={mailbox.marker} className="size-2" />
-              <span aria-hidden className="truncate">{mailbox.label}</span>
+              <span aria-hidden data-mailbox-label className="truncate">{mailbox.label}</span>
               <span className="sr-only">{t("list.inMailbox", { address: mailbox.address })}</span>
             </span>
           )}

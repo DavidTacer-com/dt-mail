@@ -16,9 +16,11 @@ import { Preferences } from "./Preferences";
 /** Views whose number is a total, not an unread count. */
 const TOTAL_VIEWS: ReadonlySet<View> = new Set(["drafts"]);
 
-function SyncStatus({ mailboxes }: { mailboxes: Mailbox[] }) {
+/** Sync of the working mailboxes; a mailbox that fails says so in the switcher, by name, not here a second time. */
+function SyncStatus({ mailboxes: all }: { mailboxes: Mailbox[] }) {
   const { t, locale } = useT();
-  if (mailboxes.some((m) => m.syncState === "error")) return <span className="text-danger">{t("shell.syncError")}</span>;
+  const mailboxes = all.filter((m) => m.syncState !== "error");
+  if (!mailboxes.length) return null;
   if (mailboxes.some((m) => m.syncState === "syncing")) return <span>{t("shell.syncing")}</span>;
   const oldest = mailboxes.map((m) => m.lastSyncedAt).filter((x): x is string => !!x).sort()[0];
   return oldest ? <span>{t("shell.synced", { time: relativeTime(locale, oldest) })}</span> : null;
@@ -93,7 +95,10 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
   const perMailbox = useMailboxCounts(list.map((m) => m.id));
   const unified = counts.data?.find((c) => c.view === "inbox")?.unreadCount ?? 0;
   const nav = onNavigate ? { onClick: onNavigate } : {};
-  const item = "flex items-center gap-3 rounded-control px-3 py-2 hover:bg-hover aria-[current=true]:bg-selected aria-[current=true]:font-bold";
+  // The folder is the page (selected fill); the mailbox is the scope: bold with the ink bar the rows use, no fill.
+  const item = "flex min-h-11 items-center gap-3 rounded-control px-3 py-2 hover:bg-hover aria-[current=true]:font-bold aria-[current=true]:shadow-[inset_3px_0_0_var(--dt-color-ink)]";
+  // Squares sit in the folder icons' 20 px column, so every label starts on one edge.
+  const slot = "flex w-5 shrink-0 justify-center";
   return (
     <nav aria-labelledby="mailboxes-h">
       <h2 id="mailboxes-h" className="mb-1.5 px-3 text-sm font-semibold text-muted">
@@ -103,7 +108,9 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
         {list.length > 1 && (
           <li>
             <Link href={scopeHref(current)} {...nav} aria-current={!mailboxId ? "true" : undefined} className={item}>
-              <AllMarker markers={list.map((m) => m.marker)} />
+              <span className={slot}>
+                <AllMarker markers={list.map((m) => m.marker)} />
+              </span>
               <span className="min-w-0 flex-1 truncate">{t("shell.allMailboxes")}</span>
               <Unread n={unified} />
             </Link>
@@ -113,12 +120,19 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
           const unread = perMailbox.get(m.id)?.find((c) => c.view === "inbox")?.unreadCount ?? 0;
           return (
             <li key={m.id}>
-              <Link href={scopeHref(current, m.id)} {...nav} aria-current={m.id === mailboxId ? "true" : undefined} title={m.displayName ?? undefined} className={item}>
-                <MailboxMarker marker={m.marker} />
+              <Link href={scopeHref(current, m.id)} {...nav} aria-current={m.id === mailboxId || (list.length === 1 && !mailboxId) ? "true" : undefined} title={m.displayName ?? undefined} className={item}>
+                <span className={slot}>
+                  <MailboxMarker marker={m.marker} />
+                </span>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-sm">{m.address}</span>
                   {m.syncState === "syncing" && <span className="text-[13px] font-normal text-muted">{t("shell.mailboxSyncing")}</span>}
-                  {m.syncState === "error" && <span className="text-[13px] font-semibold text-danger">{t("shell.mailboxNeedsPassword")}</span>}
+                  {m.syncState === "error" && (
+                    <span className="flex items-center gap-1 text-[13px] font-semibold text-danger">
+                      <Icon name="alert" size={14} />
+                      {t("shell.mailboxNeedsPassword")}
+                    </span>
+                  )}
                 </span>
                 <Unread n={unread} />
               </Link>
@@ -135,8 +149,9 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
   const api = useApi();
   const openCompose = useOpenCompose();
   const unified = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
-  const scoped = useMailboxCounts(mailboxId ? [mailboxId] : []);
-  const { query: mailboxes } = useMailboxes();
+  const { query: mailboxes, byId } = useMailboxes();
+  // Counts only for a mailbox the list confirmed (the scope may still be pending, or not the user's).
+  const scoped = useMailboxCounts(mailboxId && byId.has(mailboxId) ? [mailboxId] : []);
   // One mailbox has no starred count (starred is not a folder): no number rather than the unified one.
   const counts = mailboxId ? scoped.get(mailboxId) : unified.data;
   const countOf = (v: View) => counts?.find((c) => c.view === v);

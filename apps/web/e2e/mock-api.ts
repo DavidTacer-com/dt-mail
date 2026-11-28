@@ -50,6 +50,8 @@ export interface MockState {
   /** Address of the signed-in user (sign-in switches it, to catch data from a previous user). */
   email: string;
   threads: ThreadStore;
+  /** `mailboxId` of each GET /folders, in order (null = all). */
+  folderQueries: (string | null)[];
   /** Query strings of GET /threads, in order. */
   listQueries: URLSearchParams[];
   /** Paths of GET /img/<token> (proxied images actually loaded). */
@@ -85,7 +87,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const clock = { skew: 0 };
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
-    threads: new ThreadStore(Date.now()), listQueries: [], actions: [], imageLoads: [],
+    threads: new ThreadStore(Date.now()), listQueries: [], folderQueries: [], actions: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     get skew() {
@@ -129,6 +131,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: mailboxes } });
     if (path === "/api/v1/folders") {
       const id = new URL(req.url()).searchParams.get("mailboxId");
+      state.folderQueries.push(id);
       if (id && !mailboxes.some((m) => m.id === id)) return error(route, 404, "not_found");
       return route.fulfill({ json: { items: (id ? [id] : mailboxes.map((m) => m.id)).flatMap((m) => fixtureFolders(m, state.threads)) } });
     }

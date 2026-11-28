@@ -9,6 +9,11 @@ describe("markerIndexes", () => {
     const a = markerIndexes([box(1)]).get(box(1).id);
     expect(markerIndexes([box(1), box(2)]).get(box(1).id)).toBe(a);
     expect(markerIndexes([box(1)])).toEqual(markerIndexes([box(1)]));
+    // Without a clash the order of the list does not matter.
+    const [x, y] = [markerIndexes([box(1)]).get(box(1).id), markerIndexes([box(2)]).get(box(2).id)];
+    expect(x).not.toBe(y); // these two ids do not clash
+    expect(markerIndexes([box(2), box(1)]).get(box(1).id)).toBe(x);
+    expect(markerIndexes([box(2), box(1)]).get(box(2).id)).toBe(y);
   });
 
   it("never repeats a colour up to the palette size, then wraps", () => {

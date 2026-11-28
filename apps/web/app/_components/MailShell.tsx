@@ -12,7 +12,7 @@ import { DtMark } from "./BrandMark";
 import { Icon } from "./Icon";
 import { ComposeDock, useComposerCoversPage, useOpenCompose } from "./Composer";
 import { Sidebar } from "./Sidebar";
-import { MailboxMarker } from "./MailboxMarker";
+import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
@@ -63,8 +63,8 @@ function ListPane({ view, mailboxId, openId, scopePending }: { view: View; mailb
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
-  const { query: mailboxes, byId } = useMailboxes();
-  const scoped = useMailboxCounts(mailboxId ? [mailboxId] : []);
+  const { query: mailboxes, byId, list } = useMailboxes();
+  const scoped = useMailboxCounts(mailboxId && byId.has(mailboxId) ? [mailboxId] : []);
   const unread = ((mailboxId ? scoped.get(mailboxId) : counts.data) ?? []).find((c) => c.view === view)?.unreadCount ?? 0;
   const failed = counts.isError || mailboxes.isError;
   const mailbox = mailboxId ? byId.get(mailboxId) : undefined;
@@ -76,16 +76,24 @@ function ListPane({ view, mailboxId, openId, scopePending }: { view: View; mailb
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 pt-4 pb-3 md:px-5 md:pt-2.5">
         <h1 id="list-title" tabIndex={-1} className="font-read text-[26px] font-semibold outline-none">{t(`view.${view}`)}</h1>
         {unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>}
-        {mailbox && (
+        {/* The scope, always under the title (also on phones, where the switcher is in the drawer). */}
+        {mailbox ? (
           <span className="flex basis-full items-center gap-2 text-sm text-muted">
             <MailboxMarker marker={mailbox.marker} />
             <span className="truncate">{mailbox.address}</span>
-            {mailboxes.data && mailboxes.data.length > 1 && (
+            {list.length > 1 && (
               <Link href={`/mail/${view}`} className="ml-auto shrink-0 font-semibold text-ink underline underline-offset-4">
                 {t("list.allMailboxes")}
               </Link>
             )}
           </span>
+        ) : (
+          list.length > 1 && (
+            <span className="flex basis-full items-center gap-2 text-sm text-muted">
+              <AllMarker markers={list.map((m) => m.marker)} />
+              <span className="truncate">{t("list.allMailboxes")}</span>
+            </span>
+          )
         )}
       </header>
       {/* The bulk bar covers the header while a selection exists (portal from ThreadList); empty otherwise. */}
@@ -146,10 +154,11 @@ export function MailShell({ view }: { view: View }) {
   // A mailbox that is not (or no longer) the user's: back to All inboxes instead of a list that cannot load.
   const unknownMailbox = !!asked && !!mailboxes.data && !mailboxes.data.some((m) => m.id === asked);
   const scopePending = !!asked && !mailboxes.data;
-  const mailboxId = unknownMailbox || scopePending ? undefined : asked;
+  // Links and Back keep the asked scope while it is pending; data is only requested once it is confirmed.
+  const mailboxId = unknownMailbox ? undefined : asked;
   useEffect(() => {
-    if (unknownMailbox) router.replace(`/mail/${view}`);
-  }, [unknownMailbox, router, view]);
+    if (unknownMailbox) router.replace(`/mail/${view}${openId ? `?${new URLSearchParams({ thread: openId })}` : ""}`);
+  }, [unknownMailbox, router, view, openId]);
   // Replace, not push: browser Back after closing must not reopen the conversation.
   const closeThread = () => {
     const q = mailboxId ? `?${new URLSearchParams({ mailbox: mailboxId })}` : "";

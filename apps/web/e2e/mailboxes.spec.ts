@@ -80,23 +80,35 @@ test("the switcher works with the keyboard", async ({ page, isMobile }) => {
   await expect(page.getByRole("region", { name: "Prejeto" }).locator("header")).toContainText("prodaja@primer.si");
 });
 
-test("in All inboxes each row says which mailbox it is in", async ({ page }) => {
+test("in All inboxes each row says which mailbox it is in", async ({ page, isMobile }) => {
   await page.goto("/mail/inbox");
+  // The scope is stated under the title, also on a phone where the switcher is in the drawer.
+  await expect(page.getByRole("region", { name: "Prejeto" }).locator("header")).toContainText("Vsi nabiralniki");
+  const label = (i: number) => rows(page).nth(i).locator("[data-mailbox-label]");
+  await expect(label(0)).toHaveText("info");
+  await expect(label(1)).toHaveText("eva");
+  await expect(label(2)).toHaveText("prodaja");
   await expect(rows(page).nth(0).getByText("Nabiralnik info@zgled-studio.si")).toBeAttached();
-  await expect(rows(page).nth(0)).toContainText("info");
   await expect(rows(page).nth(1).getByText("Nabiralnik eva@zgled-studio.si")).toBeAttached();
   await expect(rows(page).nth(2).getByText("Nabiralnik prodaja@primer.si")).toBeAttached();
   // Each mailbox has its own colour, the same in the row and in the switcher.
-  const colour = (i: number) => rows(page).nth(i).locator("[style]").first().evaluate((el) => getComputedStyle(el).backgroundColor);
-  const [a, b, c] = [await colour(0), await colour(1), await colour(2)];
+  const bg = (l: import("@playwright/test").Locator) => l.locator("[style]").first().evaluate((el) => getComputedStyle(el).backgroundColor);
+  const [a, b, c] = [await bg(rows(page).nth(0)), await bg(rows(page).nth(1)), await bg(rows(page).nth(2))];
   expect(new Set([a, b, c]).size).toBe(3);
+  const nav = switcher(await sidebar(page, isMobile));
+  expect(await bg(nav.getByRole("link", { name: /^eva@zgled-studio\.si/ }))).toBe(b);
 });
 
-test("an unknown mailbox in the address goes back to All inboxes", async ({ page, api }) => {
-  await page.goto("/mail/archive?mailbox=00000000-0000-4000-8000-000000000999");
-  await expect(page).toHaveURL(/\/mail\/archive$/);
-  await expect(rows(page, "Arhiv").first()).toBeVisible();
-  expect(api.listQueries.every((q) => q.get("mailboxId") !== "00000000-0000-4000-8000-000000000999")).toBe(true);
+test("an unknown mailbox in the address goes back to All inboxes, keeping the open conversation", async ({ page, api }) => {
+  const unknown = "00000000-0000-4000-8000-000000000999";
+  const thread = api.threads.threads[100]!.id; // an archived fixture thread
+  await page.goto(`/mail/archive?mailbox=${unknown}&thread=${thread}`);
+  await expect(page).toHaveURL(new RegExp(`/mail/archive\\?thread=${thread}$`));
+  // The conversation stays open (on a phone it takes the list's place).
+  await expect(page.getByRole("region", { name: "Pogovor" }).getByRole("heading", { level: 2 })).toBeVisible();
+  // Nothing was asked for the unknown mailbox (no 404 from the api).
+  expect(api.listQueries.every((q) => q.get("mailboxId") !== unknown)).toBe(true);
+  expect(api.folderQueries).not.toContain(unknown);
 });
 
 test("a reply in All inboxes is sent from the thread's mailbox; the sender can be changed", async ({ page, api }) => {
@@ -133,9 +145,13 @@ test.describe("a mailbox whose password the server refused", () => {
   test.use({ mockOptions: { mailboxes: (b) => b.map((m) => (m.id === PRODAJA ? { ...m, syncState: "error" } : m.id === EVA ? { ...m, syncState: "syncing" } : m)) } });
   test("shows that it needs a new password, and one still syncing says so", async ({ page, isMobile }) => {
     await page.goto("/mail/inbox");
-    const nav = switcher(await sidebar(page, isMobile));
+    const side = await sidebar(page, isMobile);
+    const nav = switcher(side);
     await expect(nav.getByRole("link", { name: /^prodaja@primer\.si/ })).toContainText("Potrebno je novo geslo");
     await expect(nav.getByRole("link", { name: /^eva@zgled-studio\.si/ })).toContainText("Sinhronizacija …");
+    // One message for one problem: the footer does not repeat the failure without a name.
+    await expect(side.getByText("Potrebno je novo geslo")).toHaveCount(1);
+    await expect(side.getByText("Sinhronizacija ni uspela")).toHaveCount(0);
   });
 });
 
@@ -143,10 +159,13 @@ test.describe("one mailbox", () => {
   test.use({ mockOptions: { mailboxes: (b) => b.slice(0, 1) } });
   test("has no All inboxes entry and no mailbox cues", async ({ page, isMobile }) => {
     await page.goto("/mail/inbox");
+    const nav = switcher(await sidebar(page, isMobile));
+    // The mailbox list has loaded (cues would show by now), then: no cue, no All inboxes, the one mailbox is current.
+    await expect(nav.getByRole("link")).toHaveCount(1);
+    await expect(nav.getByRole("link")).toHaveAttribute("aria-current", "true");
     await expect(rows(page).first()).toBeVisible();
     await expect(page.getByText(/^Nabiralnik /)).toHaveCount(0);
-    const nav = switcher(await sidebar(page, isMobile));
-    await expect(nav.getByRole("link")).toHaveCount(1);
+    await expect(page.locator("[data-mailbox-label]")).toHaveCount(0);
     await expect(nav.getByRole("link", { name: /^Vsi nabiralniki/ })).toHaveCount(0);
   });
 });
