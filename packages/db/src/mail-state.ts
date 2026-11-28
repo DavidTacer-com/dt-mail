@@ -24,6 +24,12 @@ export const lockThreads = (trx: Kysely<Database>, mailboxId: string) =>
  */
 export async function refreshDerivedFlags(trx: Kysely<Database>, messageIds: readonly string[]): Promise<string[]> {
   if (!messageIds.length) return [];
+  // In chunks: a purge or reset of a folder whose messages also live elsewhere refreshes all of them (review round 1).
+  if (messageIds.length > FLAG_CHUNK) {
+    const out: string[] = [];
+    for (let i = 0; i < messageIds.length; i += FLAG_CHUNK) out.push(...(await refreshDerivedFlags(trx, messageIds.slice(i, i + FLAG_CHUNK))));
+    return out;
+  }
   const rows = await sql<{ id: string }>`
     update messages m set
       seen = agg.seen, flagged = agg.flagged, answered = agg.answered, draft = agg.draft, updated_at = now()
@@ -37,6 +43,11 @@ export async function refreshDerivedFlags(trx: Kysely<Database>, messageIds: rea
     returning m.id`.execute(trx);
   return rows.rows.map((r) => r.id);
 }
+
+/** Threads refreshed or deleted per statement (`refreshThreads`). */
+const THREAD_CHUNK = 500;
+/** Messages whose derived flags are recomputed per statement (`refreshDerivedFlags`). */
+const FLAG_CHUNK = 5000;
 
 /** Threads whose list columns were recomputed, and threads deleted because no message was left. */
 export interface ThreadRefresh {
@@ -52,36 +63,60 @@ export interface ThreadRefresh {
 export async function refreshThreads(trx: Kysely<Database>, mailbox: MailboxRef, threadIds: readonly string[]): Promise<ThreadRefresh> {
   if (!threadIds.length) return { upserted: [], deleted: [] };
   const ids = [...new Set(threadIds)];
-  const updated = await sql<{ id: string }>`
-    update threads t set
-      message_count = agg.c,
-      unread_count = agg.u,
-      first_message_at = agg.f,
-      last_message_at = agg.l,
-      has_attachments = agg.att,
-      flagged = agg.fl,
-      snippet = (select m.snippet from messages m where m.thread_id = t.id and m.snippet is not null
-                 order by m.received_at desc, m.id limit 1),
-      participants = coalesce((
-        select jsonb_agg(p.addr order by p.last desc) from (
-          select addr, last from (
-            select distinct on (lower(e.addr->>'address')) e.addr as addr, m.received_at as last
-            from messages m, jsonb_array_elements(m.from_addrs) as e(addr)
-            where m.thread_id = t.id
-            order by lower(e.addr->>'address'), m.received_at desc
-          ) d order by last desc limit 10
-        ) p), '[]'::jsonb),
-      updated_at = now()
-    from (
-      select thread_id, count(*)::int as c, (count(*) filter (where not seen))::int as u,
-             min(received_at) as f, max(received_at) as l, bool_or(has_attachments) as att, bool_or(flagged) as fl
-      from messages where thread_id = any(${ids}::uuid[]) group by thread_id
-    ) agg
-    where t.id = agg.thread_id and t.mailbox_id = ${mailbox.mailboxId}
-    returning t.id`.execute(trx);
-  const deleted = await sql<{ id: string }>`delete from threads t where t.id = any(${ids}::uuid[]) and t.mailbox_id = ${mailbox.mailboxId}
-    and not exists (select 1 from messages m where m.thread_id = t.id) returning t.id`.execute(trx);
-  return { upserted: updated.rows.map((r) => r.id), deleted: deleted.rows.map((r) => r.id) };
+  // Emptied threads first: a purge or reset that empties every thread then runs no aggregate update at all (TASK-012-1
+  // flake: the update over 70 threads whose 70 000 messages were just deleted took 0.4 s, all of it JIT compilation).
+  // In chunks too: each deleted thread fires the `messages.thread_id` and `thread_refs` key actions (review round 1: a purge
+  // of single-message threads deletes as many threads as messages).
+  const deleted: string[] = [];
+  for (let i = 0; i < ids.length; i += THREAD_CHUNK) {
+    const r = await sql<{ id: string }>`delete from threads t where t.id = any(${ids.slice(i, i + THREAD_CHUNK)}::uuid[]) and t.mailbox_id = ${mailbox.mailboxId}
+      and not exists (select 1 from messages m where m.thread_id = t.id) returning t.id`.execute(trx);
+    deleted.push(...r.rows.map((x) => x.id));
+  }
+  const gone = new Set(deleted);
+  const rest = ids.filter((id) => !gone.has(id));
+  const upserted: string[] = [];
+  if (!rest.length) return { upserted, deleted };
+  // The planner estimates this statement from table statistics, which still count rows deleted earlier in the same
+  // transaction, and the per-thread subqueries (participants over jsonb_array_elements) make the estimate large: above
+  // jit_above_cost Postgres compiles it with LLVM first — pure CPU, 0.4 s idle, seconds under load, for a statement that
+  // touches a few rows. JIT stays off for it (restored afterwards; the caller's transaction is otherwise unchanged), and
+  // the threads go in chunks so one statement stays short however many threads a step touches.
+  const previous = (await sql<{ jit: string }>`select current_setting('jit') as jit`.execute(trx)).rows[0]!.jit;
+  await sql`select set_config('jit', 'off', true)`.execute(trx);
+  for (let i = 0; i < rest.length; i += THREAD_CHUNK) {
+    const chunk = rest.slice(i, i + THREAD_CHUNK);
+    const updated = await sql<{ id: string }>`
+      update threads t set
+        message_count = agg.c,
+        unread_count = agg.u,
+        first_message_at = agg.f,
+        last_message_at = agg.l,
+        has_attachments = agg.att,
+        flagged = agg.fl,
+        snippet = (select m.snippet from messages m where m.thread_id = t.id and m.snippet is not null
+                   order by m.received_at desc, m.id limit 1),
+        participants = coalesce((
+          select jsonb_agg(p.addr order by p.last desc) from (
+            select addr, last from (
+              select distinct on (lower(e.addr->>'address')) e.addr as addr, m.received_at as last
+              from messages m, jsonb_array_elements(m.from_addrs) as e(addr)
+              where m.thread_id = t.id
+              order by lower(e.addr->>'address'), m.received_at desc
+            ) d order by last desc limit 10
+          ) p), '[]'::jsonb),
+        updated_at = now()
+      from (
+        select thread_id, count(*)::int as c, (count(*) filter (where not seen))::int as u,
+               min(received_at) as f, max(received_at) as l, bool_or(has_attachments) as att, bool_or(flagged) as fl
+        from messages where thread_id = any(${chunk}::uuid[]) group by thread_id
+      ) agg
+      where t.id = agg.thread_id and t.mailbox_id = ${mailbox.mailboxId}
+      returning t.id`.execute(trx);
+    upserted.push(...updated.rows.map((r) => r.id));
+  }
+  await sql`select set_config('jit', ${previous}, true)`.execute(trx);
+  return { upserted, deleted };
 }
 
 /** Threads of the given messages (for callers that change messages and then refresh). One array parameter. */
