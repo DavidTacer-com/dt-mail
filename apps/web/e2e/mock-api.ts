@@ -24,7 +24,9 @@ export interface MockOptions {
   /** Pages after the first answer 503. */
   failNextPages?: boolean;
   /** Replace the body of every HTML message (security tests: what if the sanitiser let this through?). */
-  htmlOverride?: string;
+  htmlOverride?: string | ((images: "blocked" | "shown", origin: string) => string);
+  /** Proxied images answer after this many milliseconds (to test sizing after late image loads). */
+  imageDelayMs?: number;
   /** Draft saves (POST/PUT) answer this status (e.g. 500, 400) while true; flip `state.draftsFail` to recover. */
   draftsFail?: number;
   /** Uploads answer 500. */
@@ -150,6 +152,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
     if (path.startsWith("/api/v1/img/")) {
       state.imageLoads.push(path);
+      if (options.imageDelayMs) await new Promise((r) => setTimeout(r, options.imageDelayMs));
       return route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(PIXEL_PNG_BASE64, "base64") });
     }
     const threadMatch = path.match(/^\/api\/v1\/threads\/([0-9a-f-]{36})$/);
@@ -163,7 +166,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (!meta) return error(route, 404, "not_found");
       const images = new URL(req.url()).searchParams.get("images") === "shown" ? "shown" : "blocked";
       const body = fixtureBody(meta, images, new URL(req.url()).origin);
-      if (options.htmlOverride && body.html) body.html = options.htmlOverride;
+      const override = options.htmlOverride;
+      if (override && body.html) body.html = typeof override === "string" ? override : override(images, new URL(req.url()).origin);
       return route.fulfill({ json: body });
     }
     if (path === "/api/v1/threads/actions" && req.method() === "POST") {

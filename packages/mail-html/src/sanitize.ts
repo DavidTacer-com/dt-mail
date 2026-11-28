@@ -18,8 +18,14 @@ const TAGS = [
 
 const COMMON = ["align", "valign", "dir", "lang", "title", "width", "height", "bgcolor", "color", "border", "style"];
 
-/** CSS properties kept in `style` attributes; values that could load content (url(), expression) never match. */
-const SAFE_VALUE = /^(?!.*(url\s*\(|expression|javascript:|@import|\\))[-#%.,()/\w\s"']{0,200}$/i;
+/**
+ * CSS properties kept in `style` attributes; values that could load content (url(), expression) never match. Nor do
+ * viewport units (vh, vw, vmin, vmax and their d/s/l and inline/block forms) or container units (which fall back to
+ * the viewport): mail is shown in a frame sized to its content (ADR-034), where `height: 100vh` grows with the frame
+ * on every measure until the height cap.
+ */
+const VIEWPORT_UNIT = String.raw`\d\s*(?:[dsl]?v(?:h|w|i|b|min|max)|cq(?:h|w|i|b|min|max))\b`;
+const SAFE_VALUE = new RegExp(String.raw`^(?!.*(url\s*\(|expression|javascript:|@import|\\|${VIEWPORT_UNIT}))[-#%.,()/\w\s"']{0,200}$`, "i");
 /** `background` only as a colour (the shorthand could carry an image). */
 const COLOUR = /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\([\d\s.,%]{5,40}\)|hsla?\([\d\s.,%deg]{5,40}\))$/i;
 const STYLE_PROPS = [

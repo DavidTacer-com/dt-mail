@@ -27,6 +27,9 @@ No S3 stand-in yet (ADR-016).
 
 - `listen = *` (IPv4 only; some sandboxes have no IPv6 inside containers and Dovecot then refuses to start).
 - Special-use folders auto-created and subscribed: Drafts, Sent, Trash, Junk, Archive.
+  Users of the domain `nodrafts.dt-mail.test` get no Drafts folder (userdb field in `infra/local/dovecot/dt-mail.conf`,
+  TASK-012c): a mailbox without Drafts, as on servers that create role folders only on demand. A CREATE of `Drafts` there
+  still gets `\Drafts` from the config.
 - Submission relays to `mailpit:1025`; nothing can reach a real recipient.
 - Capabilities seen at login (2026-11-25): `IDLE CONDSTORE QRESYNC MOVE UIDPLUS SPECIAL-USE LIST-STATUS ESEARCH`
   plus `SORT THREAD=REFERENCES BINARY NOTIFY UTF8=ACCEPT COMPRESS=DEFLATE` and others. The integration test asserts

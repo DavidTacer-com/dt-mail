@@ -134,9 +134,18 @@ connecting without `ENABLE QRESYNC` and hiding the capabilities). Measured local
 INBOX: 90 ms with QRESYNC, 457 ms in full-diff mode (single-phase version; phase B adds one SELECT per folder). Scheduled by the sync
 runner (§Running the engine).
 Removal of many locations (folder purge, UIDVALIDITY reset, `removeLocations`) deletes orphans only among the affected
-messages, in statements of 5000 (`ORPHAN_CHUNK`): each deleted message fires five foreign-key checks, and one
-70 000-row delete took 4.3 s idle and passed the 10 s statement timeout under load. The threads to refresh come from the
-same read as the affected messages (no second join). The 70 000-message purge test runs with a 3 s statement budget.
+messages, in statements of 2000 (`ORPHAN_CHUNK`; 5000 took 0.29–0.46 s each, 2000 take 0.16–0.20 s): each deleted
+message fires six foreign-key checks, and one 70 000-row delete took 4.3 s idle and passed the 10 s statement timeout
+under load. Derived flags of messages that keep other locations are recomputed 5000 per statement (`FLAG_CHUNK`). The threads to refresh come from the
+same read as the affected messages (no second join). `detachFolders` deletes the folders' locations in statements of
+5000 messages (`LOCATION_CHUNK`) before the folder rows: the cascade of a 70 000-location folder in one statement (a
+`pending_flag_ops` key check per row) took 0.7 s idle. `refreshThreads` (`@dt-mail/db`) deletes emptied threads first and
+updates only the threads that still have messages, both 500 per statement (`THREAD_CHUNK`), with `jit` off for the update
+statements (restored after): its planner estimate comes from statistics that still count the rows deleted earlier in the
+same transaction, and above `jit_above_cost` Postgres compiled the statement with LLVM first — 0.4 s of pure CPU for an
+update of zero rows in the purge (EXPLAIN ANALYZE: Inlining 52 ms, Optimization 195 ms, Emission 149 ms), seconds under
+load (the purge test flake). The 70 000-message purge test runs with a 3 s statement budget; under the same heavy local load
+its longest statement went from 0.79 s (the folder delete) to 0.30 s (TASK-012d feedback).
 
 ## Running the engine (TASK-012-2, ADR-029)
 `apps/worker/src/main.ts` starts, when `PGHOST` and `DT_VAULT_KEYS_FILE` are set (prod compose: both), the **sync
@@ -171,6 +180,44 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
 - **Received HTML budget**: before sanitising, HTML is cut before its 30 001st tag (`MAX_HTML_TAGS`, body `truncated`);
   sanitize-html is quadratic in unclosed nesting (160 000 nested `<b>` ≈ 10 s, stream A), capped it stays below 3 s
   (tested).
+
+## Own writes show up at once (TASK-012c)
+First prod use: the mailbox had no Drafts folder; `draft.append` created it at 07:40:10, but the sync only learned of
+the folder at the next discovery (10 min interval), so the draft reached the Drafts view about 6 minutes late.
+- The job runner wraps each job's IMAP client (`jobs/targets.ts`, `recordWriteTargets`): every successful `append`,
+  `messageMove`, `messageCopy` or `messageDelete` (the selected folder) records its folder path — the draft copy and the
+  removal of older or sent drafts, the Sent copy of `outbox.send`, move targets of `writeback.moves`, and any later
+  write path of a job without further changes — and a `mailboxCreate` that really created a folder records it as
+  created. Refused (`false`) or thrown commands record nothing.
+- After the job (whatever its outcome: a send whose later step failed still has its Sent copy on the server), its
+  connection closed, **still under the mailbox lock**, the runner calls the sync runner's `syncWrites`
+  (`runner/own-writes.ts`, `syncOwnWrites`):
+  1. a target that is not a known, live, selectable folder → folder discovery now (the 10-minute timer restarts);
+  2. the initial pass of a target **the job created** (it holds only our message); a target that is new to the cache
+     but existed on the server, or whose initial pass is running, may be large: it is left to the cycle, which is woken
+     (`deferred`) — never an unbounded pass on the job runner that serves every mailbox (review round 1);
+  3. one incremental pass: **new mail of every folder first** (phase A), then flags and expunges of the target folders
+     only (`changesIn` of `syncMailboxIncremental`; the other folders do not advance and store the same new mail again
+     on their next pass, an upsert without change). A message another client moved out of a target meanwhile thus gets
+     its new location before the old one goes and keeps its row (review round 1: phase B of the target alone would
+     have deleted and re-created it). A draft's older copy goes in the same pass.
+  The change records reach `GET /api/v1/sync` at once. Failures are logged (`own writes sync failed`, codes only) and
+  never change the job's outcome; the next cycle catches up. A folder found reset wakes the cycle.
+- Only for mailboxes this process owns (`scope` = the sync runner). With `DT_SYNC=off` there is no follow-up.
+- Measured (integration test, local Dovecot): a draft in a mailbox without Drafts is in `GET /threads?view=drafts`
+  220–550 ms after its job was queued (the folder created by the APPEND); the next version replaces it in 210–510 ms;
+  a Sent copy is in `view=sent` in ~330 ms. Cost per job: up to three short IMAP sessions (discovery only when a
+  target is unknown) and one EXAMINE per folder for phase A; on a server without CONDSTORE the target's phase B is a
+  full flag diff of that folder, as in every cycle.
+- Log: `{"msg":"own writes synced","mailboxId":"…","discovered":true,"initial":1,"incremental":1,"deferred":0,"resets":0,"unknown":0,"ms":…}`.
+- **Creating a missing role folder** (drafts: `findDraftsFolder`, Sent: `sentFolder` in `jobs/send.ts`): a plain
+  `CREATE Drafts` / `CREATE Sent` (+ SUBSCRIBE, imapflow's `mailboxCreate`), never with `USE (\Drafts)`: imapflow
+  2.12's `mailboxCreate` has no special-use argument and the local Dovecot 2.4.2 does not advertise CREATE-SPECIAL-USE
+  (RFC 6154 §3), so that path could not be tested against the IMAP container. The role then comes from the server's
+  LIST: servers that configure special-use per name (Dovecot `mailbox Drafts { special_use = \Drafts }`, the local
+  `nodrafts.dt-mail.test` users) return `\Drafts` (`special_use_source = server`); others are matched by name at
+  discovery (`name`, imapflow's table; the top-level `Drafts`/`Sent` always matches). Open: CREATE-SPECIAL-USE where
+  advertised, once a test server offers it.
 
 ## Write-back of user actions (TASK-013-1, ADR-031)
 - The api changes the cache at once (`applyLocalFlagChanges` in `@dt-mail/db`: locations, derived flags, threads,
@@ -251,7 +298,8 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
 - **HTML view**: the HTML parts and any plain parts next to them (a list footer in `multipart/mixed`) in document
   order, plain ones as escaped `<div style="white-space:pre-wrap">`, so no text is missing from the view.
 - **HTML**: sanitised before storage (ADR-025): allow-listed tags/attributes, safe inline style properties without
-  `url()` (`background` as a colour only), absolute `http`/`https`/`mailto`/`tel` links and `#` anchors with
+  `url()` or viewport/container units (`vh`, `vw`, `vmin`, `vmax`, `dvh`, `cqh` …; ADR-034) (`background` as a colour
+  only), absolute `http`/`https`/`mailto`/`tel` links and `#` anchors with
   `rel="noopener noreferrer nofollow"` (relative links lose their `href`), remote images moved to
   `data-dt-src` and counted in `remote_images`, `cid:` and small `data:image` kept. Scripts, handlers, forms, frames,
   objects, `<style>`, `<meta>`, SVG are removed.
@@ -366,7 +414,7 @@ Drafts (`jobs/drafts.ts`):
 - Delete: `UID EXPUNGE` of exactly those UIDs with UIDPLUS; without it only `\Deleted` is set (a plain EXPUNGE would also
   remove other `\Deleted` messages the user left there).
 - Folder: synced `drafts` special-use folder, else the server's `\Drafts`, else a selectable folder named `Drafts`, else
-  (append only) created at the path the server reports and subscribed.
+  (append only) created at the path the server reports and subscribed. How a created folder gets its role and reaches the cache within seconds: §Own writes.
 
 ## Change records (TASK-031-2)
 Every change a client can see becomes a record for `GET /api/v1/sync` (`changes`, ADR-013), written by
@@ -429,7 +477,7 @@ user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17;
   `envelopes/incremental.int.test.ts` (each in QRESYNC, CONDSTORE and full mode: new mail, flags and keywords added and removed,
   adjacent expunges, move keeps the row, no-op; UIDVALIDITY reset; failing SEARCH; crash before advance; VANISHED after
   a crashed pass; HIGHESTMODSEQ going backwards), `changes.int.test.ts` (records of an initial sync, a no-op run, a flag-changing batch and the same batch again, bodies,
-  failures and retries, unthreaded messages, UIDVALIDITY reset, merge, folders missing and purged). The 10k mailbox is loaded with `bulkImportInbox`
+  failures and retries, unthreaded messages, UIDVALIDITY reset, merge, folders missing and purged), `runner/own-writes.int.test.ts` (TASK-012c: the worker as `main.ts` wires it plus the real api app on the same database; a draft into a mailbox without Drafts and a Sent copy in `GET /api/v1/threads` within 6 s, the new version replacing the old, a message moved out of the target by another client keeping its row, the code without the follow-up as a control). The 10k mailbox is loaded with `bulkImportInbox`
   (`packages/test-mail`, `doveadm import` in the container) in about a second. Each test uses a fresh Dovecot user
   (static passdb: any user on `dt-mail.test` logs in with the shared test password), so tests never see each other's
   folders and do not depend on `pnpm env:seed`. A server without SPECIAL-USE is simulated by deleting the capability

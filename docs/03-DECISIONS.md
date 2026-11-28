@@ -472,7 +472,7 @@ Details:
   style-src 'unsafe-inline'; media-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`, plus
   `x-dns-prefetch-control: off`, `<base target="_blank">` and `referrer: no-referrer`. Remote images therefore load
   only through the signed same-origin proxy (`images=shown`).
-- Mail is shown on a light page in both themes (mail brings its own colours); text-only mail uses our reading type.
+- ~~Mail is shown on a light page in both themes~~ (superseded by ADR-034: app theme for mail without colours, light paper for mail with its own); text-only mail uses our reading type.
 - E2E (`mail-security.spec.ts`) feeds hostile HTML through the mock and asserts nothing runs, loads from elsewhere,
   submits or navigates; removing the CSP or adding `allow-scripts` makes it fail.
 Consequences: Our web fonts are not available inside the frame (HTML mail without its own fonts shows Georgia). A future
@@ -587,3 +587,34 @@ Without COPYUID a move changed during the command is lost (the message stays in 
 in the target folder gets a second copy there on the server (as any IMAP client would). Attachments of a message whose
 move is not on the server yet answer 404 for those seconds.
 
+## ADR-034 — Message bodies render as part of the message: content height, app theme for uncoloured mail, paper for coloured mail
+Date: 2026-11-28 · Status: Accepted (agent; Owner feedback after first real use) · Refines: ADR-028
+
+Context: After the first real use (dark theme, desktop) the Owner said the HTML body "looks like an embedded iframe
+widget, not like a mail UI": a light bordered card with its own inner scrollbar. Cause of the scrollbar: the frame was
+at most 560 px wide, so a usual 600 px newsletter table overflowed sideways, and the horizontal scrollbar then forced a
+vertical one. ADR-028's rule "mail is shown on a light page in both themes" also put plain mail on a light card in dark
+mode.
+Decision (sandbox, CSP and link handling of ADR-028 unchanged):
+- The frame has no border, radius or shadow and sits in the message's 560 px column. Its content is in one wrapper
+  (`#dt-mail`; mail cannot style it: the sanitiser keeps no `<style>`, `class` or `id`, ADR-025). The parent sizes the
+  frame to the wrapper (ResizeObserver on it plus a capturing image `load` listener), so it grows and shrinks with
+  content, images and width; a mail's own fixed `height` or negative margins cannot cut text off (the wrapper is grown
+  to its scroll height). The thread pane is the only scroller. Above 20 000 px the frame is capped and only then
+  scrolls inside.
+- Mail that sets no colours (no `bgcolor`/`color` attribute, no inline `color`/`background` style; read from the parsed
+  elements) renders in the app's live `surface` and `ink` (dark in dark mode), in Literata 17 px / 1.65 at most 31 em,
+  like plain-text mail. Our self-hosted Literata `@font-face` rules are copied into the frame with absolute same-origin
+  URLs (the CSP already allows fonts from our origin). In dark mode images get a light backing, so a transparent dark
+  logo stays visible.
+- Mail that sets any colour keeps all of them on light paper (`surface`/`ink` of the light theme, 14.8:1) in the same
+  column, with no extra band. A fixed layout wider than the column (newsletters: 600 px tables) is scaled to fit with
+  CSS `zoom`, not below 50 %; below that it scrolls sideways. Mail colours are never inverted or rewritten.
+- Every outermost table that does not float is wrapped in its own sideways scroller (`prepareMailHtml`) with an edge
+  shadow and a thin scrollbar as the cue; the page and the pane never scroll sideways.
+- Only plain hex colours from the parent reach the frame's CSS; font rules only with same-origin URLs and no `<`.
+Consequences: Mixed mail (a sender colours one word) shows on paper in dark mode, the safe side: dark text never lands
+on a dark surface. Newsletters on phones read smaller (scaled, as in mail apps; pinch-zoom works). A theme switch
+rebuilds the frame (rare). Viewport and container units (`vh`, `dvh`, `vmax`, `cqh` …) would grow with the frame up
+to the cap, so the sanitiser drops declarations that use them (fix/mail-html-viewport-units); bodies stored before keep
+them until they are fetched again. Supersedes ADR-028's "mail is shown on a light page in both themes".
