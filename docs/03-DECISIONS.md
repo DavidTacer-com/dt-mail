@@ -472,7 +472,7 @@ Details:
   style-src 'unsafe-inline'; media-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`, plus
   `x-dns-prefetch-control: off`, `<base target="_blank">` and `referrer: no-referrer`. Remote images therefore load
   only through the signed same-origin proxy (`images=shown`).
-- Mail is shown on a light page in both themes (mail brings its own colours); text-only mail uses our reading type.
+- ~~Mail is shown on a light page in both themes~~ (superseded by ADR-034: app theme for mail without colours, light paper for mail with its own); text-only mail uses our reading type.
 - E2E (`mail-security.spec.ts`) feeds hostile HTML through the mock and asserts nothing runs, loads from elsewhere,
   submits or navigates; removing the CSP or adding `allow-scripts` makes it fail.
 Consequences: Our web fonts are not available inside the frame (HTML mail without its own fonts shows Georgia). A future
@@ -586,4 +586,31 @@ deleted and re-created by the sync (new id) when it had no other location — ra
 Without COPYUID a move changed during the command is lost (the message stays in the first target). A message already
 in the target folder gets a second copy there on the server (as any IMAP client would). Attachments of a message whose
 move is not on the server yet answer 404 for those seconds.
+
+## ADR-034 — Message bodies render as part of the message: content height, app theme for uncoloured mail, paper for coloured mail
+Date: 2026-11-28 · Status: Accepted (agent; Owner feedback after first real use) · Refines: ADR-028
+
+Context: After the first real use (dark theme, desktop) the Owner said the HTML body "looks like an embedded iframe
+widget, not like a mail UI": a light bordered card with its own inner scrollbar. Cause of the scrollbar: the frame was
+at most 560 px wide, so a usual 600 px newsletter table overflowed sideways, and the horizontal scrollbar then forced a
+vertical one. ADR-028's rule "mail is shown on a light page in both themes" also put plain mail on a light card in dark
+mode.
+Decision (sandbox, CSP and link handling of ADR-028 unchanged):
+- The frame has no border, radius or shadow and spans the message width. Its content sits in one wrapper
+  (`#dt-mail`, mail cannot style it: no `<style>` blocks survive the sanitiser, ADR-025); the parent sizes the frame to
+  the wrapper (ResizeObserver on it plus a capturing image `load` listener), so it grows and shrinks with content,
+  images and width. The thread pane is the only scroller. Above 20 000 px (pathological mail) the frame is capped and
+  only then scrolls inside.
+- Mail that sets no colours (no `bgcolor`/`color` attribute, no inline `color`/`background` style; `hasOwnColours`)
+  renders in the app's live `surface` and `ink` (dark in dark mode), in a 560 px reading column like plain-text mail.
+- Mail that sets any colour keeps all of them on light paper (`surface`/`ink` of the light theme, 14.8:1) across the
+  message width, with 20 px room in the dark theme (none in the light theme, where paper is the app surface). Mail
+  colours are never inverted or rewritten.
+- Every outermost table is wrapped in its own sideways scroller (`prepareMailHtml`), so a wide table scrolls by
+  itself; the page and the pane never scroll sideways.
+- Only plain hex colours from the parent reach the frame's CSS.
+Consequences: Mixed mail (a sender colours one word) shows on paper in dark mode, the safe side: dark text never lands
+on a dark surface. Fixed-width newsletter tables nested in other tables do not shrink on phones; they scroll sideways
+inside the paper. A theme switch rebuilds the frame (rare). Supersedes ADR-028's "mail is shown on a light page in both
+themes" line.
 

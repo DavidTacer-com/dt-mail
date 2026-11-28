@@ -1,5 +1,6 @@
 import { test } from "@playwright/test";
 import { mockApi } from "./mock-api";
+import { newsletter, PLAIN_LONG, WIDE_TABLE } from "./mail-bodies";
 
 /** Proof screenshots for docs/tasks (run with SCREENSHOTS=1); skipped in CI. */
 test.skip(!process.env.SCREENSHOTS, "set SCREENSHOTS=1 to write proof screenshots");
@@ -90,4 +91,23 @@ for (const scheme of ["light", "dark"] as const) {
     await page.getByRole("button", { name: "Odpri osnutek" }).waitFor();
     await page.screenshot({ path: `${dir}-failed.png` });
   });
+
+  // TASK-016b: message bodies (SHOT_TAG=before|after keeps both sets side by side).
+  for (const [kind, html] of [
+    ["newsletter", (images: "blocked" | "shown", origin: string) => newsletter(origin, { images })],
+    ["plain", PLAIN_LONG],
+    ["wide-table", WIDE_TABLE],
+  ] as const) {
+    test(`body ${kind} ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page, { htmlOverride: html });
+      await page.goto("/mail/inbox");
+      await page.getByRole("list", { name: "Prejeto" }).getByRole("link").first().click();
+      const frame = page.frameLocator('iframe[title^="Vsebina sporočila"]');
+      await frame.locator("body").getByText(/Pozdravljeni|Pisarna Plus/).first().waitFor();
+      await page.waitForTimeout(400);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: `../../docs/tasks/TASK-016b/${info.project.name}-${scheme}-${kind}-${process.env.SHOT_TAG ?? "after"}.png` });
+    });
+  }
 }
