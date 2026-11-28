@@ -47,6 +47,8 @@ const invalid = (field: string, issue: string, message = "Request validation fai
 const CREDENTIALS = () => invalid("password", "invalid_credentials", "Could not sign in to the mailbox");
 const unavailable = (details: ErrorDetail[]) => new ApiException("unavailable", "Mail server unavailable", details);
 const tlsMode = (t: ManualTls): TlsMode => (t === "tls" ? "implicit" : "starttls");
+/** Limiter key of a manual attempt: login name at the IMAP host (as typed, lower case). */
+const manualIdentity = (m: ManualServerDto, address: string) => `manual|${(m.username ?? address).toLowerCase()}|${m.imap.host.trim().toLowerCase()}`;
 const isUniqueViolation = (e: unknown, constraint?: string) => (e as { code?: unknown }).code === "23505" && (!constraint || (e as { constraint?: unknown }).constraint === constraint);
 
 /** The user's mailboxes as GET /mailboxes shows them (`id`: only that one). */
@@ -116,7 +118,9 @@ export class MailboxesService {
     if (await this.ownsAddress(this.db, p, lower)) throw new ApiException("conflict", "Mailbox already added", [{ field: "email", issue: "already_added" }]);
     if (own.length >= MAX_MAILBOXES_PER_USER) throw invalid("email", "too_many_mailboxes");
 
-    const keys: RateKeys = { address: lower, ip: ipKey(ip), user: p.userId };
+    // The address key is the identity the password is tested for: on a manual server the login name at that host, so
+    // guesses at one login cannot be spread over many typed addresses (TASK-007b review).
+    const keys: RateKeys = { address: input.manual ? manualIdentity(input.manual, normalized.address) : lower, ip: ipKey(ip), user: p.userId };
     const reservation = await this.reserve(p.tenantId, keys);
     // Exits that tested no password give the attempt back; a refused password keeps it.
     const giveBack = async (error: ApiException): Promise<never> => {
@@ -128,6 +132,9 @@ export class MailboxesService {
     const check = await this.checkPassword(target.pinned, target.username, input.password);
     if (check !== "ok") {
       if (check === "invalid") throw CREDENTIALS();
+      // IMAP already took the password: the attempt keeps counting, so an unreachable SMTP server cannot turn this
+      // into an uncounted password test.
+      if (check.field === "smtp") throw unavailable([check]);
       return giveBack(unavailable([check]));
     }
     const vault = this.vaultOr503();
@@ -192,7 +199,8 @@ export class MailboxesService {
       if (isUniqueViolation(error)) throw CREDENTIALS();
       throw error;
     }
-    await this.limits.succeeded(p.tenantId, keys, reservation.ids);
+    // A manual success proves nothing about the typed address (any server can accept): its failures stay.
+    await this.limits.succeeded(p.tenantId, target.manual ? {} : keys, reservation.ids);
     return (await mailboxDtos(this.db, p, mailboxId))[0]!;
   }
 
@@ -226,6 +234,7 @@ export class MailboxesService {
       }
       const check = await this.checkPassword(pinned, row.username, input.password);
       if (check === "invalid") throw CREDENTIALS();
+      if (check !== "ok" && check.field === "smtp") throw unavailable([check]);
       if (check !== "ok") return giveBack(unavailable([check]));
       const vault = this.vaultOr503();
       if (!vault) return giveBack(unavailable([{ field: "server", issue: "credential_store" }]));
@@ -282,7 +291,25 @@ export class MailboxesService {
     if (resolution.reason === "invalid_address") throw invalid("email", "invalid");
     if (!input.manual) throw invalid("server", "unknown_server", "No preconfigured server for this address");
     const address = normalizeAddress(input.email)!.address;
+    const username = input.manual.username ?? address;
+    // Manual settings never reach a hosted mailbox: not with a login name of a hosted domain, not through a
+    // preconfigured server's host. Otherwise a hosted mailbox could be attached (and its password guessed) around
+    // the profile rules.
+    if (username.includes("@")) {
+      const own = await resolveServerProfile(this.db, { tenantId: p.tenantId, address: username }, this.mx);
+      if (own.kind === "found") throw invalid("manual.username", "known_server");
+      if (own.kind === "dns_error") throw unavailable([{ field: "server", issue: "dns" }]);
+    }
     const profile = await this.manualProfile(p, input.manual);
+    const hosts = [profile.imap.host, profile.smtp.host];
+    const hosted = await this.db
+      .selectFrom("mail_servers")
+      .select("id")
+      .where("tenant_id", "=", p.tenantId)
+      .where("kind", "=", "preconfigured")
+      .where((eb) => eb.or([eb("imap_host", "in", hosts), eb("smtp_host", "in", hosts)]))
+      .executeTakeFirst();
+    if (hosted) throw invalid("manual", "known_server");
     let pinned: ServerProfile;
     try {
       pinned = await pinProfile(profile, this.guard);
@@ -290,7 +317,7 @@ export class MailboxesService {
       if (error instanceof ServerNotAllowedError) throw invalid(`manual.${error.endpoint}.host`, error.issue);
       throw error;
     }
-    return { profile, pinned, manual: true, address, username: input.manual.username ?? address };
+    return { profile, pinned, manual: true, address, username };
   }
 
   private async manualProfile(p: Principal, m: ManualServerDto): Promise<ServerProfile> {

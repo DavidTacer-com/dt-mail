@@ -14,6 +14,9 @@ describe("idempotency helpers", () => {
     // Same template, other target or query: another request.
     expect(requestHash("POST", "/t/:id", "/t/a", {}).equals(requestHash("POST", "/t/:id", "/t/b", {}))).toBe(false);
     expect(requestHash("POST", "/t", "/t?x=1", {}).equals(requestHash("POST", "/t", "/t?x=2", {}))).toBe(false);
+    // Passwords never enter the stored hash (TASK-007b): equal hashes for different passwords, at any depth.
+    expect(requestHash("POST", "/m", "/m", { email: "a", password: "one" }).equals(requestHash("POST", "/m", "/m", { email: "a", password: "two" }))).toBe(true);
+    expect(requestHash("POST", "/m", "/m", { x: [{ password: "one" }] }).equals(requestHash("POST", "/m", "/m", { x: [{ password: "two" }] }))).toBe(true);
   });
 
   it("accepts keys of 1 and 255 printable ASCII characters only", () => {

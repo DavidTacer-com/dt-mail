@@ -21,10 +21,15 @@ Status: **Built**. Code: `apps/api/src/account/mailboxes.service.ts`, `mailboxes
 1. Address normalized (400 `email`/`invalid`); the caller's own duplicate → 409 `email`/`already_added`; at most
    20 mailboxes per user (400 `email`/`too_many_mailboxes`).
 2. Limiter (`auth/rate-limit.ts`, before any DNS or server work): failed attempts in 15 min, **3 per address and
-   10 per client IP — the same rows as sign-in** (both test a mailbox password), plus **10 per user**. 429 +
-   `Retry-After`. A refused password keeps the attempt; exits that test no password give it back (unknown server,
-   invalid manual settings, DNS or server unreachable, vault missing); success clears the address's failures.
-3. Server: profile, or manual settings (only when there is no profile) → SSRF guard (below).
+   10 per client IP — the same rows as sign-in** (both test a mailbox password), plus **10 per user**. For manual
+   settings the "address" key is the login name at the IMAP host (`manual|<username>|<host>`), so guesses at one login
+   cannot be spread over many typed addresses. 429 + `Retry-After`. A refused password keeps the attempt, and so does
+   an unreachable SMTP server after IMAP accepted the password; exits that test no password give it back (unknown
+   server, invalid manual settings, DNS or IMAP unreachable, vault missing). A success on a preconfigured server clears
+   the address's failures; a manual success clears nothing (any server can accept).
+3. Server: profile, or manual settings (only when there is no profile) → SSRF guard (below). Manual settings never
+   reach a hosted mailbox: a login name whose domain has a profile → `manual.username`/`known_server`, a host that is a
+   preconfigured server's host → `manual`/`known_server`.
 4. IMAP login, then SMTP AUTH (the mailbox must be able to send). Either refused → 400 `password`/`invalid_credentials`
    ("Could not sign in to the mailbox"). Server not answering → 503 `imap|smtp`/`unreachable`.
 5. In one transaction under the same advisory lock as a first sign-in of that address: an address on a preconfigured
@@ -56,9 +61,20 @@ is TASK-023.
 - Pinning: the api and the worker connect to the checked address with the host name as TLS `servername` (SNI and
   certificate check), so a second DNS answer between check and connect (rebinding) cannot redirect the connection.
   The worker checks again on every connection (`DbMailboxDirectory.get` for sync and mail jobs, `runSendJob` for SMTP)
-  because DNS may change after the mailbox was added; a host that now resolves privately is not connected (sync backs
+  and the api for attachment downloads (`media/attachments.controller.ts`), because DNS may change after the mailbox
+  was added; a host that now resolves privately is not connected (sync backs
   off; a send fails `smtp_rejected`, or retries while the name does not resolve).
 - The names are stored, never the resolved addresses.
+
+## Idempotency
+`Idempotency-Key` works as everywhere (ADR-022), but `password` values are left out of the stored request hash, so the
+`idempotency_keys` table holds no unsalted hash over a password.
+
+## Known risk (open)
+Someone who knows a hosted mailbox's password (shared, phished) can attach it as a further mailbox of their account
+before its owner signs in to DT Mail; the owner's sign-in is then refused (the address belongs to that account) and
+only removing the mailbox frees it. Fixing it needs moving or removing another account's mailbox (TASK-023 or a
+product decision); see TASK-007b feedback.
 
 ## Logging
 Never the address, login name, password, host a user typed, or a server's response text; errors leave as code +

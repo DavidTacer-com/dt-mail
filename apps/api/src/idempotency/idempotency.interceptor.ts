@@ -29,7 +29,20 @@ export function canonicalJson(value: unknown): string {
 
 /** Over method, route template, concrete path with query, and canonical body: another target is another request. */
 export function requestHash(method: string, route: string, url: string, body: unknown): Buffer {
-  return createHash("sha256").update(`${method}\n${route}\n${url}\n${canonicalJson(body)}`).digest();
+  return createHash("sha256").update(`${method}\n${route}\n${url}\n${canonicalJson(withoutSecrets(body))}`).digest();
+}
+
+/**
+ * `password` values left out of the stored hash (TASK-007b review): an unsalted hash over a body with a mailbox password
+ * would let a database reader test guesses offline. A reuse of the same key with another password replays the stored
+ * response, as for any request the same caller already made.
+ */
+function withoutSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutSecrets);
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, k === "password" ? "[secret]" : withoutSecrets(v)]));
+  }
+  return value;
 }
 
 /** An `in_progress` row older than this is abandoned (its process died) and is claimed again. */

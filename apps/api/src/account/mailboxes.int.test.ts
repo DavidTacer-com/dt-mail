@@ -37,6 +37,7 @@ const seen: { imap: Endpoint[]; smtp: Endpoint[] } = { imap: [], smtp: [] };
 const fakeImap: ImapLogin = async (endpoint, user, password) => {
   seen.imap.push(endpoint);
   if (password === "imap-down") return "unavailable";
+  if (password === "smtp-down") return "ok";
   if (endpoint.servername) return password === "manual-ok" || password === "smtp-wrong" ? "ok" : "invalid_credentials";
   if (password === mailEnv.password) return imapLogin(endpoint, user, password);
   return "invalid_credentials";
@@ -44,6 +45,7 @@ const fakeImap: ImapLogin = async (endpoint, user, password) => {
 const fakeSmtp: SmtpLogin = async (endpoint, user, password) => {
   seen.smtp.push(endpoint);
   if (password === "smtp-wrong") return "invalid_credentials";
+  if (password === "smtp-down") return "unavailable";
   if (endpoint.servername) return password === "manual-ok" ? "ok" : "invalid_credentials";
   if (password === mailEnv.password) return smtpLogin(endpoint, user, password);
   return "invalid_credentials";
@@ -309,6 +311,37 @@ describe("POST /api/v1/mailboxes", () => {
     expect(second.headers["idempotent-replayed"]).toBe("true");
     expect(second.body).toEqual(first.body);
     expect(await t.t.db.selectFrom("mailboxes").select("id").where("user_id", "=", s.userId).execute()).toHaveLength(2);
+  });
+});
+
+describe("review fixes", () => {
+  it("manual settings cannot reach a hosted mailbox: hosted login name or a preconfigured server's host", async () => {
+    await t.t.db.insertInto("mail_servers").values({ tenant_id: DEFAULT_TENANT_ID, name: "hosted elsewhere", imap_host: "imap.hosted.example", imap_port: 993, imap_tls: "implicit", smtp_host: "smtp.hosted.example", smtp_port: 465, smtp_tls: "implicit" }).execute();
+    MANUAL_DNS["imap.hosted.example"] = ["8.8.8.8"];
+    const s = await signIn();
+    const byName = await add(s, { email: fresh("x", "own-server.example"), password: "manual-ok", manual: manual({ username: fresh("victim") }) });
+    expect(issue(byName)).toEqual({ field: "manual.username", issue: "known_server" });
+    const byHost = await add(s, { email: fresh("x", "own-server.example"), password: "manual-ok", manual: manual({ imap: { host: "imap.hosted.example", port: 993, tls: "tls" } }) });
+    expect(issue(byHost)).toEqual({ field: "manual", issue: "known_server" });
+  });
+
+  it("manual attempts are limited per login name at the host, whatever address is typed; a manual success clears nothing", async () => {
+    const s = await signIn();
+    for (let i = 0; i < 3; i++) {
+      const r = await add({ ...s, ip: freshIp() }, { email: fresh(`spread${i}`, "own-server.example"), password: "bad", manual: manual({ username: "target.login" }) });
+      expect(r.status).toBe(400);
+    }
+    const limited = await add({ ...s, ip: freshIp() }, { email: fresh("spread3", "own-server.example"), password: "manual-ok", manual: manual({ username: "TARGET.login" }) });
+    expect(limited.status).toBe(429);
+  });
+
+  it("IMAP accepted but SMTP unreachable: 503 and the attempt still counts", async () => {
+    const s = await signIn();
+    const before = await attempts();
+    const r = await add(s, { email: fresh("smtpdown"), password: "smtp-down" });
+    expect(r.status).toBe(503);
+    expect(issue(r)).toEqual({ field: "smtp", issue: "unreachable" });
+    expect(await attempts()).toBe(before + 3);
   });
 });
 
