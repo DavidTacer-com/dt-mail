@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { tokens } from "@dt-mail/tokens";
-import { adaptBackground, adaptBorder, adaptText, chroma, COMFORT_CONTRAST, contrast, css, fromOklab, luminance, MIN_CONTRAST, over, parseColour, type Rgba, toOklab } from "./mail-colours";
+import { adaptBackground, adaptBorder, adaptText, COMFORT_CONTRAST, contrast, css, fromOklab, luminance, MIN_CONTRAST, over, parseColour, type Rgba, toOklab } from "./mail-colours";
 
 const c = (v: string) => parseColour(v)!;
 const dark = { surface: c(tokens.color.dark.surface), ink: c(tokens.color.dark.ink) };
