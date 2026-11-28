@@ -72,7 +72,7 @@ function Attachments({ items }: { items: AttachmentMeta[] }) {
 function TextBody({ text }: { text: string }) {
   const paragraphs = text.replace(/\r\n/g, "\n").split(/\n\s*\n+/).filter((p) => p.trim());
   return (
-    <div className="max-w-[35em] font-read text-[17px] leading-[1.65] [overflow-wrap:anywhere]">
+    <div className="max-w-[31em] font-read text-[17px] leading-[1.65] [overflow-wrap:anywhere]">
       {paragraphs.map((p, i) => (
         <p key={i} className="mb-[0.8em] whitespace-pre-line last:mb-0">
           {p}

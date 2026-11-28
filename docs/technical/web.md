@@ -77,9 +77,12 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   sender, recipients, date; body `["body", id, images]` (`GET /messages/:id/body`), polled every 4 s while `pending`
   (until the sync feed, TASK-017); failed and truncated states; non-inline attachments as download links (signed `downloadUrl`, 1 h), image
   thumbnails and a "Predogled" link (signed `previewUrl`, new tab, no opener); disabled when the server cannot sign.
-- `MailFrame.tsx` + `_lib/mail-frame.ts` (ADR-028): links normalised (`normalizeLinks`), srcdoc iframe, sandbox without
-  scripts or forms, CSP meta (images only from `/api/v1/img/` and `/api/v1/attachments/`), height from the body
-  (ResizeObserver, capped at 20 000 px), 24 px page padding, frame at most 560 px wide (≈ 66 characters per line). Messages open at opening time
+- `MailFrame.tsx` + `_lib/mail-frame.ts` (ADR-028, ADR-034): `prepareMailHtml` normalises links, wraps outermost tables
+  in their own sideways scroller and detects the mail's own colours; srcdoc iframe, sandbox without scripts or forms,
+  CSP meta (images only from `/api/v1/img/` and `/api/v1/attachments/`). No border; 560 px column; the frame is as tall
+  as the `#dt-mail` wrapper (ResizeObserver + image loads, wrapper grown to its scroll height, capped at 20 000 px, only
+  then inner scroll). Look (`mailLook`): mail without colours in the app's surface/ink, Literata (`appFontFaces` copies
+  our `@font-face` rules), 31 em; mail with colours on light paper, wider fixed layouts scaled to fit (`fitScale`, ≥ 0.5). Messages open at opening time
   stay open after mark-read; focus goes to the subject (h2); closing replaces the history entry. "Prikaži slike" asks for
   `images=shown`: remote images then load through the signed same-origin proxy.
 
@@ -166,7 +169,7 @@ the defaults.
   bulk archive + undo with server state, optimistic counts, Junk undo target, `z` undo, read state, rollback on 500,
   failed next page, select all, mailbox filter, quick action with focus, empty view. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
-  (`mail-security.spec.ts`): hostile HTML neutralised. Send (`send.spec.ts`, `page.clock` moved together with the mock's
+  (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required
   and invalid recipients, Ctrl+Enter and a replayed lost answer, locked draft, inline reply undo. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
   header, an outside `next` ignored.

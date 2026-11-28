@@ -77,6 +77,9 @@ No uppercase micro labels, no monospace outside code.
 - Sidebar nav: icon + label + count (unread bold; drafts total in muted). Active: selected background, bold.
 - Mailboxes: small square marker + address (no initials chips).
 - Preferences: segmented controls for theme (system/light/dark) and language (SL/EN) at the sidebar foot.
+- Message body (TASK-016b, ADR-034): no card around it, in the 560 px message column. Mail without its own colours reads
+  like our text (app theme, Literata, 31 em); mail with its own colours keeps them on light paper, a wider layout scaled
+  to fit, never inverted. Wide tables scroll by themselves with an edge shadow.
 - Image-blocking notice (TASK-016): notice background, ink underlined action at the right.
 - Focus: 2 px ink outline, offset 2 px, everywhere.
 
