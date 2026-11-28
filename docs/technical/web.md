@@ -82,7 +82,16 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   CSP meta (images only from `/api/v1/img/` and `/api/v1/attachments/`). No border; 560 px column; the frame is as tall
   as the `#dt-mail` wrapper (ResizeObserver + image loads, wrapper grown to its scroll height, capped at 20 000 px, only
   then inner scroll). Look (`mailLook`): mail without colours in the app's surface/ink, Literata (`appFontFaces` copies
-  our `@font-face` rules), 31 em; mail with colours on light paper, wider fixed layouts scaled to fit (`fitScale`, ≥ 0.5). Messages open at opening time
+  our `@font-face` rules), 31 em; mail with colours on light paper in the light theme, wider fixed layouts scaled to fit
+  (`fitScale`, ≥ 0.5). Dark theme (TASK-016c, ADR-035): mail with colours is `adapted` — `_lib/mail-adapt.ts`
+  `adaptMailDocument` reads the frame's computed colours from the parent and writes remapped ones (`_lib/mail-colours.ts`:
+  OKLab, near-white greys → app surface, dark text → light, fills and hues kept, text ≥ 6:1 where possible and never
+  below 4.5:1 against its new ground), `imageNeedsBacking`
+  puts a vanishing transparent logo on a soft ink tile, `padFlushBlocks` pads boxes whose text touches their edge. The frame
+  is `visibility: hidden` from a srcdoc change until that document is prepared (no light flash); `data-look` is
+  `theme | paper | adapted`. The header's sun/moon toggle ("Prikaži v izvirnih barvah", `aria-pressed`, dark theme and
+  coloured mail only) switches that message to the original on paper; `_lib/colour-pref.ts` remembers it per sender.
+  Messages open at opening time
   stay open after mark-read; focus goes to the subject (h2); closing replaces the history entry. "Prikaži slike" asks for
   `images=shown`: remote images then load through the signed same-origin proxy.
 
@@ -156,8 +165,8 @@ Strings live in `@dt-mail/i18n` (`sl.json`, `en.json`, same keys enforced by a t
 locale (`/me`) → `sl`. The static HTML is rendered in `sl`; an `en` choice switches after hydration.
 
 ## Storage
-`localStorage` keys `dt.theme`, `dt.locale` only, every access in try/catch: private mode or blocked storage keeps
-the defaults.
+`localStorage` keys `dt.theme`, `dt.locale` and `dt.mailColours` (TASK-016c: hashes of senders shown in original
+colours, no addresses, at most 500), every access in try/catch: private mode or blocked storage keeps the defaults.
 
 ## Tests
 - Unit (Vitest, `pnpm test`): `app/**/*.test.ts` — fake API shapes, relative time, theme resolution, tenant CSS.
@@ -169,7 +178,7 @@ the defaults.
   bulk archive + undo with server state, optimistic counts, Junk undo target, `z` undo, read state, rollback on 500,
   failed next page, select all, mailbox filter, quick action with focus, empty view. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
-  (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Send (`send.spec.ts`, `page.clock` moved together with the mock's
+  (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Dark mail (`mail-dark.spec.ts`): adapted transactional fixtures with every text ≥ 4.5:1 against its computed ground, no frame in which an unadapted coloured mail is visible (rAF sampler), logo backing, re-adaptation after "Prikaži slike" and a theme switch, the toggle with per-sender memory across a reload, padding of flush boxes. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required
   and invalid recipients, Ctrl+Enter and a replayed lost answer, locked draft, inline reply undo. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
   header, an outside `next` ignored.

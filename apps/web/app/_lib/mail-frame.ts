@@ -1,12 +1,13 @@
 import { tokens } from "@dt-mail/tokens";
 
 /**
- * How a message body is painted (TASK-016b). `theme`: mail that sets no colours of its own reads like the rest of the
+ * How a message body is painted. `theme` (TASK-016b): mail that sets no colours of its own reads like the rest of the
  * app, in the app's surface and ink (dark in dark mode). `paper`: mail that brings its own colours keeps them, on a calm
- * light paper across the message width; we never invert or rewrite a sender's colours.
+ * light paper (light theme, or "original colours" in the dark theme). `adapted` (TASK-016c, ADR-035): in the dark theme
+ * the mail's own colours are remapped to dark surfaces and light text by `adaptMailDocument`, on the app's surface.
  */
 export interface MailLook {
-  mode: "theme" | "paper";
+  mode: "theme" | "paper" | "adapted";
   /** The app theme the reader is in (decides the paper's breathing room and the frame's colour scheme). */
   theme: "light" | "dark";
   background: string;
@@ -63,10 +64,19 @@ export function appFontFaces(sheets: Iterable<CSSStyleSheet>, origin: string, fa
   return out.join("\n");
 }
 
-export function mailLook(ownColours: boolean, theme: "light" | "dark", current: { surface?: string; ink?: string } = {}): MailLook {
-  if (ownColours) return { mode: "paper", theme, ...PAPER };
+/**
+ * The look of a body: uncoloured mail follows the theme; mail with its own colours is adapted in the dark theme unless
+ * the reader asked for the original colours (`original`), and on light paper otherwise.
+ */
+export function mailLook(
+  ownColours: boolean,
+  theme: "light" | "dark",
+  current: { surface?: string; ink?: string } = {},
+  original = false,
+): MailLook {
+  if (ownColours && (theme === "light" || original)) return { mode: "paper", theme, ...PAPER };
   const t = tokens.color[theme];
-  return { mode: "theme", theme, background: hex(current.surface, t.surface), ink: hex(current.ink, t.ink) };
+  return { mode: ownColours ? "adapted" : "theme", theme, background: hex(current.surface, t.surface), ink: hex(current.ink, t.ink) };
 }
 
 /** A colour attribute (`bgcolor`, `<font color>`) inside a tag. Text content cannot match: its `<` is escaped. */
@@ -107,12 +117,13 @@ export function mailSrcdoc(html: string, origin: string, look: MailLook = mailLo
   const background = hex(look.background, PAPER.background);
   const ink = hex(look.ink, PAPER.ink);
   const scheme = look.mode === "paper" ? "light" : look.theme;
+  const dark = look.mode !== "paper" && look.theme === "dark";
   // Theme mode reads like our text (DESIGN.md: 17 px / 1.65, at most 31 em ≈ 65 characters). Paper keeps the mail's own
   // layout and fills the message column; a layout wider than the column is scaled to fit by the parent (MailFrame).
   const root = look.mode === "theme" ? "max-width: 31em;" : "";
   // Only @font-face rules for our own self-hosted files (built by `appFontFaces`); nothing that could close the style.
   const fonts = /<|\\/.test(fontCss) ? "" : fontCss;
-  const shadow = look.mode === "theme" ? `color-mix(in srgb, ${ink} 35%, transparent)` : "rgba(30, 28, 23, 0.3)";
+  const shadow = dark || look.mode === "theme" ? `color-mix(in srgb, ${ink} 35%, transparent)` : "rgba(30, 28, 23, 0.3)";
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta http-equiv="x-dns-prefetch-control" content="off">

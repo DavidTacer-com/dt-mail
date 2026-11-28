@@ -609,7 +609,9 @@ Decision (sandbox, CSP and link handling of ADR-028 unchanged):
   logo stays visible.
 - Mail that sets any colour keeps all of them on light paper (`surface`/`ink` of the light theme, 14.8:1) in the same
   column, with no extra band. A fixed layout wider than the column (newsletters: 600 px tables) is scaled to fit with
-  CSS `zoom`, not below 50 %; below that it scrolls sideways. Mail colours are never inverted or rewritten.
+  CSS `zoom`, not below 50 %; below that it scrolls sideways. ~~Mail colours are never inverted or rewritten.~~
+  (Superseded by ADR-035 for the dark theme: colours are adapted there, light paper stays for the light theme and for
+  "original colours".)
 - Every outermost table that does not float is wrapped in its own sideways scroller (`prepareMailHtml`) with an edge
   shadow and a thin scrollbar as the cue; the page and the pane never scroll sideways.
 - Only plain hex colours from the parent reach the frame's CSS; font rules only with same-origin URLs and no `<`.
@@ -618,3 +620,52 @@ on a dark surface. Newsletters on phones read smaller (scaled, as in mail apps; 
 rebuilds the frame (rare). Viewport and container units (`vh`, `dvh`, `vmax`, `cqh` …) would grow with the frame up
 to the cap, so the sanitiser drops declarations that use them (fix/mail-html-viewport-units); bodies stored before keep
 them until they are fetched again. Supersedes ADR-028's "mail is shown on a light page in both themes".
+
+## ADR-035 — Dark theme adapts the colours of HTML mail (perceptual remap), with a per-message "original colours" toggle
+Date: 2026-11-28 · Status: Accepted (agent; Owner feedback after TASK-016b) · Supersedes: ADR-034's "mail colours are
+never inverted or rewritten" for the dark theme · Refines: ADR-028, ADR-034
+
+Context: After TASK-016b the Owner, in the dark theme on desktop, still saw HTML mail with its own colours as a light
+"paper" block that "looks like an iframe", and one sender's text flush against the block's left edge. He compared it
+with Outlook for Mac in dark mode, where the same mail blends in: light grounds dark, dark text light, coloured links and
+buttons keep their hue with readable contrast, images untouched, and a per-message sun icon shows the original colours.
+The light theme already looked right.
+
+Decision (sandbox, CSP and link handling of ADR-028 unchanged; no new dependency):
+- Looks: mail without colours → app theme (ADR-034); mail with colours → light paper in the light theme, **adapted** in
+  the dark theme, light paper again when the reader asks for the original colours.
+- The adaptation runs in the parent on the frame's live document (`allow-same-origin`, no scripts in the frame):
+  `adaptMailDocument` reads every element's computed `background-color`, `color` and border colours first (which also
+  covers `bgcolor`, `<font color>`, inherited and named colours), works out new colours in document order and writes
+  them as inline `!important` declarations (one style recalculation). The frame stays `visibility: hidden` from the
+  moment its srcdoc changes until its document is prepared, so the light version never flashes; it is re-run for every
+  new document (show images, theme switch, toggle). A walk that throws falls back to the original on paper.
+- Model (`mail-colours.ts`, OKLab/OKLCH, about 250 lines, no library): backgrounds above lightness 0.5 turn dark —
+  near-white greys (chroma < 0.015, lightness ≥ 0.85: the mail's page and card) become exactly the app's `surface`, so
+  the mail merges with the reading pane; other neutral and pastel grounds are inverted and compressed just above the
+  surface, keeping their tint (info boxes stay visible); strongly coloured fills (buttons, bands) and dark or
+  transparent backgrounds stay as they are. Text below lightness 0.5 turns light (black and near-black land on the
+  app's `ink`, dark greys a little below), light text stays, near-neutral text takes the ink's tint; then lightness
+  moves with the hue kept until the text reaches 6:1 against the new background actually behind it, or WCAG AA (4.5:1,
+  checked on the rounded RGB value) where 6:1 cannot be reached — away from the background first, else the other way,
+  else white or black. Light grey borders become the app's `line`; a light grey outline around a box whose ground merged
+  with what is behind it takes the ground's colour (the card frame disappears, nothing moves); dark borders turn light.
+  Gamut mapping lowers chroma only.
+- Images are never recoloured. An image with transparent pixels whose visible pixels are too close to the new ground
+  (contrast < 3, read from a 64 px canvas copy; images are same-origin or `data:`) sits on a soft tile in the app's
+  `ink` colour (6 px padding, 4 px radius). Background images cannot occur (the sanitiser keeps `background` only as a
+  colour); an element with one would keep its ground and its text would be fixed against it.
+- Padding: a wide block (≥ 50 % of the body) whose background is visibly different from what is behind it (contrast ≥
+  1.02) and whose first text starts within 6 px of its edge gets 12/16 px inner padding; light paper inside the dark app
+  counts as such a box, padded only when the mail's own boxes did not already move the text in (no second band).
+  Adapted mail whose ground became the app's surface needs none and stays aligned with the header.
+- Toggle: a sun/moon button in the message header, only in the dark theme and only for mail with its own colours,
+  `aria-pressed`, label "Prikaži v izvirnih barvah" / "Show original colours". The choice is remembered per sender in
+  localStorage `dt.mailColours` as a list of 32-bit FNV-1a hashes of the lower-cased address (no addresses stored), at
+  most 500, best effort (try/catch).
+Consequences: Dark mode reads like the rest of the app for most mail, with AA text everywhere we can compute. Limits:
+colours inside images (text baked into a banner) are untouched; a designer's exact brand shades change in the dark (the
+toggle shows them); `box-shadow`, `outline` and `text-decoration` colours are not remapped; a mail that relies on light
+text over a light background image (not possible after sanitising today) would be fixed toward dark text. The walk costs
+one computed-style read per element (a few ms for usual mail) per document.
+

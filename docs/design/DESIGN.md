@@ -78,8 +78,11 @@ No uppercase micro labels, no monospace outside code.
 - Mailboxes: small square marker + address (no initials chips).
 - Preferences: segmented controls for theme (system/light/dark) and language (SL/EN) at the sidebar foot.
 - Message body (TASK-016b, ADR-034): no card around it, in the 560 px message column. Mail without its own colours reads
-  like our text (app theme, Literata, 31 em); mail with its own colours keeps them on light paper, a wider layout scaled
-  to fit, never inverted. Wide tables scroll by themselves with an edge shadow.
+  like our text (app theme, Literata, 31 em); mail with its own colours keeps them on light paper in the light theme, a
+  wider layout scaled to fit. In the dark theme (TASK-016c, ADR-035) its colours are adapted like Outlook's dark mode:
+  white and light grey grounds become our surface, dark text our ink, buttons keep their fill, links their hue (text ≥ 6:1 where possible, never below 4.5:1), images untouched (a dark transparent logo sits on a soft ink tile);
+  a sun/moon icon button at the end of the message header shows the original colours (on paper). Boxes whose text
+  touches their edge get 12/16 px inner padding. Wide tables scroll by themselves with an edge shadow.
 - Image-blocking notice (TASK-016): notice background, ink underlined action at the right.
 - Focus: 2 px ink outline, offset 2 px, everywhere.
 

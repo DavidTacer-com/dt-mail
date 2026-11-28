@@ -100,6 +100,7 @@
   "read.bodyFailed": "Vsebine ni bilo mogoče prenesti s strežnika.",
   "read.truncated": "Sporočilo je zelo dolgo, prikazan je le začetek.",
   "read.attachments": "Priponke",
+  "read.colours.original": "Prikaži v izvirnih barvah",
   "read.frameTitle": "Vsebina sporočila od {name}",
   "read.messages.one": "{count} sporočilo",
   "read.messages.two": "{count} sporočili",
