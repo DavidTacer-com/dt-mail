@@ -1,4 +1,4 @@
-# Accounts with several mailboxes (TASK-007b, ADR-004, ADR-005, ADR-012, ADR-035)
+# Accounts with several mailboxes (TASK-007b/c, ADR-004, ADR-005, ADR-012, ADR-035, ADR-037)
 
 Status: **Built**. Code: `apps/api/src/account/mailboxes.service.ts`, `mailboxes.controller.ts`; server rules in
 `packages/mail-servers` (`address-guard.ts`, `profiles.ts` `pinProfile`, `smtp-login.ts`); worker side
@@ -6,16 +6,22 @@ Status: **Built**. Code: `apps/api/src/account/mailboxes.service.ts`, `mailboxes
 
 ## Model
 - An account (user) signs in with its **primary** mailbox (ADR-012). Further mailboxes are attached with
-  `POST /api/v1/mailboxes`; they are never sign-in identities (sign-in only looks at non-manual mailboxes and requires
-  the primary one).
+  `POST /api/v1/mailboxes`; they are never sign-in identities: sign-in looks only at primary mailboxes
+  (`users.primary_mailbox_id`), and **always works** (ADR-037, Owner 2026-11-28): an address that is only some other
+  account's further mailbox gets its own new account on its first sign-in; the other account keeps its attachment.
 - Server of a further mailbox: the address's **preconfigured** profile (domain list, then MX — exactly like sign-in),
   or, only for an address without one, **manual** settings. Manual settings are a `mail_servers` row of
   `kind = 'manual'` that belongs to that one mailbox; it never matches a domain or MX host and is not listed by
   `dt-servers`.
-- Uniqueness: an address on a preconfigured server belongs to one account per tenant (a sign-in identity); an address
-  on a manual server is unique per user only (`mailboxes.manual`, partial unique index). So nobody can block the real
-  owner of `ana@company.example` by attaching it through a server of their own, and a hosted address cannot be
-  attached through manual settings at all (400 `manual`/`known_server`).
+- Uniqueness (ADR-037): one row per address per user (`mailboxes_user_address`), and one **primary** per address
+  per tenant (`mailboxes_tenant_primary_address` on `is_primary`, which mirrors `users.primary_mailbox_id`). The same
+  address may therefore be one account's primary and any number of other accounts' further mailboxes — everyone who
+  knows the password may attach it. A hosted address cannot be attached through manual settings (400
+  `manual`/`known_server`).
+- Each row is a mailbox of its own: own credential, own lease and IMAP connection in the worker, own folders,
+  messages, threads and drafts (draft copies link only to drafts of the same row). Two accounts on one IMAP login mean
+  two connections to that server (fine at beta scale; servers with a low per-login connection limit may answer `LIMIT`,
+  which the sync treats as temporary).
 
 ## Add (`POST /mailboxes`)
 1. Address normalized (400 `email`/`invalid`); the caller's own duplicate → 409 `email`/`already_added`; at most
@@ -32,12 +38,11 @@ Status: **Built**. Code: `apps/api/src/account/mailboxes.service.ts`, `mailboxes
    preconfigured server's host → `manual`/`known_server`.
 4. IMAP login, then SMTP AUTH (the mailbox must be able to send). Either refused → 400 `password`/`invalid_credentials`
    ("Could not sign in to the mailbox"). Server not answering → 503 `imap|smtp`/`unreachable`.
-5. In one transaction under the same advisory lock as a first sign-in of that address: an address on a preconfigured
-   server that belongs to **another account → the same 400 `invalid_credentials`** (decided after the same server
-   checks, so neither body, status nor timing tells it apart; the attempt keeps counting); manual server row,
-   sealed credential (vault, ADR-007/024), mailbox, audit `mailbox.created`, change record `mailbox`/`upsert`.
-   Unique-index violations under a race map to 409 (own) or the generic error (another account); their messages,
-   which contain the address, never leave or reach a log.
+5. In one transaction under the same advisory lock as a first sign-in of that address: manual server row, sealed
+   credential (vault, ADR-007/024), mailbox (`is_primary = false`), audit `mailbox.created`, change record
+   `mailbox`/`upsert`. Whether another account holds the address plays no part (ADR-037), so there is nothing to
+   probe. A unique-index violation under a race maps to 409; its message, which contains the address, never leaves or
+   reaches a log.
 6. 201 `MailboxDto` with `syncState: syncing`. The worker's lease tick (5 s, ADR-035) takes the new mailbox; its first
    sync starts within seconds (tested: owned ≤ 5.5 s after the insert, inbox synced after). `GET /identities` lists it
    at once.
@@ -70,11 +75,9 @@ is TASK-023.
 `Idempotency-Key` works as everywhere (ADR-022), but `password` values are left out of the stored request hash, so the
 `idempotency_keys` table holds no unsalted hash over a password.
 
-## Known risk (open)
-Someone who knows a hosted mailbox's password (shared, phished) can attach it as a further mailbox of their account
-before its owner signs in to DT Mail; the owner's sign-in is then refused (the address belongs to that account) and
-only removing the mailbox frees it. Fixing it needs moving or removing another account's mailbox (TASK-023 or a
-product decision); see TASK-007b feedback.
+## Shared addresses (resolved TASK-007b review finding)
+TASK-007b let the first account to attach a hosted address block its owner's sign-in. Owner, 2026-11-28: sign-in
+always works; the earlier attachment stays (both know the password). Built in TASK-007c (ADR-037).
 
 ## Logging
 Never the address, login name, password, host a user typed, or a server's response text; errors leave as code +
