@@ -14,6 +14,9 @@ export type Me = Schemas["MeDto"];
 export type Mailbox = Schemas["MailboxDto"];
 export type ViewCount = Schemas["ViewDto"];
 export type Folder = Schemas["FolderDto"];
+export type AddMailboxInput = Schemas["AddMailboxDto"];
+export type ManualServer = Schemas["ManualServerDto"];
+export type UpdateMailboxInput = Schemas["UpdateMailboxDto"];
 export type SignInResult = Schemas["SignInResponseDto"];
 export type ThreadDetail = Schemas["ThreadDetailDto"];
 export type MessageMeta = Schemas["MessageMetaDto"];
@@ -58,6 +61,14 @@ export interface MailApi {
   viewCounts(): Promise<ViewCount[]>;
   /** One mailbox's folders with unread and total counts (per-mailbox view counts, TASK-033). */
   folders(mailboxId: string): Promise<Folder[]>;
+  /**
+   * Adds a mailbox (TASK-007b): 201 with `syncState: "syncing"`. 400 `server`/`unknown_server` → resend with `manual`;
+   * `password`/`invalid_credentials` (generic, no account oracle); 409 `email`/`already_added`; 429 with `retryAfter`;
+   * 503 `server`/`dns`, `imap|smtp`/`unreachable|tls`.
+   */
+  addMailbox(input: AddMailboxInput, idempotencyKey?: string): Promise<Mailbox>;
+  /** New password (checked against the server, resumes a paused mailbox) or display name; same errors as above. */
+  updateMailbox(id: string, input: UpdateMailboxInput): Promise<Mailbox>;
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;

@@ -213,3 +213,51 @@ test("a send undone within the window never reaches Mailpit; the reopened draft 
   await expect(toast(page)).toContainText("Sporočilo je poslano.", { timeout: 60_000 });
   await expect.poll(async () => (await mailpit(subject)).length, { timeout: 30_000 }).toBe(1);
 });
+
+// Last: it gives alice's account a second mailbox (the stack starts from empty volumes on every run).
+test("bob's mailbox added as a second mailbox: All inboxes shows both, a reply from bob's thread is sent from bob", async ({ page }) => {
+  await signIn(page);
+  await waitForThread(page, "Room booking for Thursday");
+  // A message only bob has, from a second client.
+  const subject = `For bob only ${run}`;
+  await appendToInbox(
+    BOB,
+    [`From: Carol <carol@dt-mail.test>`, `To: ${BOB}`, `Subject: ${subject}`, `Message-ID: <bob-only-${run}@dt-mail.test>`, `Date: ${new Date().toUTCString()}`, "", "Hello Bob."].join("\r\n"),
+  );
+
+  const switcher = page.locator("aside").getByRole("navigation", { name: "Nabiralniki" });
+  await switcher.getByRole("button", { name: "Dodaj nabiralnik" }).click();
+  const dialog = page.getByRole("dialog", { name: "Dodaj nabiralnik" });
+  await dialog.getByLabel("E-naslov").fill(BOB);
+  await dialog.getByLabel("Geslo nabiralnika").fill(mailEnv.password);
+  await dialog.getByRole("button", { name: "Dodaj", exact: true }).click();
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
+  await expect(switcher.getByRole("link", { name: new RegExp(`^${BOB.replace(/\./g, "\\.")}`) })).toBeVisible();
+
+  // All inboxes: alice's threads and, once the worker synced bob's inbox, bob's message with bob's mailbox cue.
+  await waitForThread(page, subject, 90_000);
+  const row = list(page).getByRole("listitem").filter({ hasText: subject }).first();
+  await expect(row.getByText(`Nabiralnik ${BOB}`)).toBeAttached();
+  await expect(list(page).getByRole("listitem").filter({ hasText: "Room booking for Thursday" }).filter({ has: page.getByText(`Nabiralnik ${ALICE}`) }).first()).toBeVisible();
+
+  await row.getByRole("link").click();
+  const reader = page.getByRole("region", { name: "Pogovor" });
+  await expect(reader).toContainText(`V nabiralniku ${BOB}`);
+  await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
+  const reply = reader.getByRole("region").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
+  await expect(reply.getByRole("combobox", { name: "Od" }).locator("option:checked")).toContainText(BOB);
+  await reply.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
+  await page.keyboard.type("Hi Carol, Bob here.");
+  await reply.getByRole("button", { name: "Pošlji" }).click();
+  await expect(toast(page)).toContainText("Sporočilo je poslano.", { timeout: 60_000 });
+
+  const replySubject = `Re: ${subject}`;
+  await expect.poll(async () => (await mailpit(replySubject)).length, { timeout: 30_000 }).toBe(1);
+  const [captured] = await mailpit(replySubject);
+  const raw = await (await fetch(`${mailEnv.mailpitUrl}/api/v1/message/${captured!.ID}/raw`)).text();
+  expect(raw).toMatch(new RegExp(`^From: .*<?${BOB.replace(/\./g, "\\.")}>?`, "m"));
+  expect(captured!.To.map((t) => t.Address)).toEqual(["carol@dt-mail.test"]);
+  // Bob's Sent folder has it, alice's does not.
+  await expect.poll(() => imapFlags(BOB, "Sent", replySubject), { timeout: 60_000 }).toContain("\\Seen");
+  expect(await imapFlags(ALICE, "Sent", replySubject)).toBeNull();
+});

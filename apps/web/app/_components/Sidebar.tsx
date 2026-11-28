@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { views, type Mailbox, type View } from "../_lib/api";
 import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
+import { useMailboxDialog } from "./MailboxDialog";
 import { useApi } from "../_lib/api-context";
 import { relativeTime, useT } from "../_lib/i18n";
 import { Lockup } from "./BrandMark";
@@ -98,8 +99,9 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
   const perMailbox = useMailboxCounts(list.map((m) => m.id));
   const unified = counts.data?.find((c) => c.view === "inbox")?.unreadCount ?? 0;
   const nav = onNavigate ? { onClick: onNavigate } : {};
+  const showDialog = useMailboxDialog((s) => s.show);
   // The folder is the page (selected fill); the mailbox is the scope: bold with the ink bar the rows use, no fill.
-  const item = "min-h-11 items-center gap-x-3 rounded-control px-3 py-2 hover:bg-hover aria-[current=true]:font-bold aria-[current=true]:shadow-[inset_3px_0_0_var(--dt-color-ink)]";
+  const item = "min-h-11 items-center gap-x-3 rounded-control px-3 py-1.5 hover:bg-hover aria-[current=true]:rounded-l-none aria-[current=true]:bg-selected aria-[current=true]:font-bold aria-[current=true]:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:min-h-10";
   // Squares sit in the folder icons' 20 px column, so every label starts on one edge.
   const slot = "flex w-5 shrink-0 justify-center";
   return (
@@ -138,9 +140,38 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
                   </span>
                 )}
               </Link>
+              {/* Not inside the link: its own control, under the state it fixes, on the text edge. */}
+              {m.syncState === "error" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNavigate?.();
+                    showDialog({ kind: "password", mailbox: { id: m.id, address: m.address } });
+                  }}
+                  aria-label={`${t("mailbox.password.action")}: ${m.address}`}
+                  className="-mt-1.5 ml-[44px] min-h-8 text-sm font-semibold text-ink underline underline-offset-4 max-md:min-h-11"
+                >
+                  {t("mailbox.password.action")}
+                </button>
+              )}
             </li>
           );
         })}
+        <li>
+          <button
+            type="button"
+            onClick={() => {
+              onNavigate?.();
+              showDialog({ kind: "add" });
+            }}
+            className={`${item} flex w-full text-left text-sm font-semibold`}
+          >
+            <span className={slot}>
+              <Icon name="plus" size={18} />
+            </span>
+            {t("mailbox.add")}
+          </button>
+        </li>
       </ul>
     </nav>
   );
@@ -159,7 +190,7 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
   const countOf = (v: View) => counts?.find((c) => c.view === v);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto bg-paper px-3.5 py-5 text-ink">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto bg-paper px-3.5 pt-5 pb-6 text-ink">
       <div className="px-2.5 pt-1">
         <Lockup />
       </div>
@@ -203,7 +234,7 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
 
       <Mailboxes current={current} mailboxId={mailboxId} onNavigate={onNavigate} />
 
-      <div className="mt-auto flex flex-col gap-3 px-3 pt-4 text-sm text-muted">
+      <div className="mt-auto flex flex-col gap-3 px-3 pt-3 text-sm text-muted">
         {mailboxes.data && <SyncStatus mailboxes={mailboxes.data} />}
         <Preferences />
         <Account />

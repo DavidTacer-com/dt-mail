@@ -1,5 +1,5 @@
 import { applyAction, inView, MOVES, type Location, type Page, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, Draft, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, AddMailboxInput, Draft, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -221,6 +221,86 @@ export function fixtureBody(meta: MessageMeta, images: "blocked" | "shown", orig
   };
 }
 
+/** An api error as data: the fake throws it as `ApiError`, the e2e mock answers it as JSON. */
+export interface FixtureError {
+  status: number;
+  code: string;
+  details: { field: string; issue: string }[];
+}
+const fail = (status: number, code: string, field: string, issue: string): FixtureError => ({ status, code, details: [{ field, issue }] });
+
+/** Domains with a preconfigured server profile in the fixtures; any other domain needs `manual`. */
+export const KNOWN_DOMAINS = ["zgled-studio.si", "primer.si"];
+/** The only password the fixture servers accept for a new mailbox or a new password. */
+export const FIXTURE_MAILBOX_PASSWORD = "pravilno-geslo";
+
+/**
+ * The user's mailboxes with the add / new-password rules of TASK-007b (api.md §Account), for the fake api and the e2e
+ * mock. A new mailbox is `syncing` and turns `ok` after `syncAfter` reads of the list (the worker's first sync).
+ */
+export class MailboxStore {
+  readonly mailboxes: Mailbox[];
+  private readonly pending = new Map<string, number>();
+  private seq = 0;
+  constructor(initial: Mailbox[], private readonly syncAfter = 2) {
+    this.mailboxes = initial.map((m) => ({ ...m }));
+  }
+  list(): Mailbox[] {
+    for (const [id, left] of this.pending) {
+      if (left > 1) this.pending.set(id, left - 1);
+      else {
+        this.pending.delete(id);
+        const m = this.mailboxes.find((x) => x.id === id);
+        if (m) Object.assign(m, { syncState: "ok", lastSyncedAt: new Date().toISOString() });
+      }
+    }
+    return this.mailboxes.map((m) => ({ ...m }));
+  }
+  private hostIssue(host: string): string | null {
+    if (host === "localhost" || host.endsWith(".local")) return "not_allowed";
+    if (/^[\d.]+$/.test(host) || host.includes(":") || !host.includes(".")) return "invalid";
+    if (host.endsWith(".invalid")) return "unresolvable";
+    return null;
+  }
+  add(input: AddMailboxInput): Mailbox | FixtureError {
+    const email = input.email.trim().toLowerCase();
+    const at = email.lastIndexOf("@");
+    if (at < 1 || at === email.length - 1) return fail(400, "validation_failed", "email", "invalid");
+    if (this.mailboxes.length >= 20) return fail(400, "validation_failed", "email", "too_many_mailboxes");
+    const known = KNOWN_DOMAINS.includes(email.slice(at + 1));
+    if (known && input.manual) return fail(400, "validation_failed", "manual", "known_server");
+    if (!known && !input.manual) return fail(400, "validation_failed", "server", "unknown_server");
+    if (input.manual) {
+      const knownHost = (h: string) => KNOWN_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
+      if (knownHost(input.manual.imap.host) || knownHost(input.manual.smtp.host)) return fail(400, "validation_failed", "manual", "known_server");
+      if (input.manual.username && KNOWN_DOMAINS.some((d) => input.manual!.username!.toLowerCase().endsWith(`@${d}`)))
+        return fail(400, "validation_failed", "manual.username", "known_server");
+      for (const side of ["imap", "smtp"] as const) {
+        const issue = this.hostIssue(input.manual[side].host);
+        if (issue) return fail(400, "validation_failed", `manual.${side}.host`, issue);
+      }
+      if (input.manual.imap.host.startsWith("nedosegljiv.")) return fail(503, "unavailable", "imap", "unreachable");
+    }
+    if (input.password !== FIXTURE_MAILBOX_PASSWORD) return fail(400, "validation_failed", "password", "invalid_credentials");
+    if (this.mailboxes.some((m) => m.address.toLowerCase() === email)) return fail(409, "conflict", "email", "already_added");
+    const id = `00000000-0000-4000-8000-${String(900 + ++this.seq).padStart(12, "0")}`;
+    const mailbox: Mailbox = { id, address: email, displayName: input.displayName ?? null, syncState: "syncing", lastSyncedAt: null, isPrimary: false };
+    this.mailboxes.push(mailbox);
+    this.pending.set(id, this.syncAfter);
+    return { ...mailbox };
+  }
+  update(id: string, input: { password?: string; displayName?: string | null }): Mailbox | FixtureError {
+    const m = this.mailboxes.find((x) => x.id === id);
+    if (!m) return fail(404, "not_found", "id", "not_found");
+    if (input.password !== undefined) {
+      if (input.password !== FIXTURE_MAILBOX_PASSWORD) return fail(400, "validation_failed", "password", "invalid_credentials");
+      Object.assign(m, { syncState: "ok", lastSyncedAt: new Date().toISOString() });
+    }
+    if (input.displayName !== undefined) m.displayName = input.displayName;
+    return { ...m };
+  }
+}
+
 /**
  * One mailbox's role folders with counts that follow the store (threads stand in for messages), as
  * `GET /folders?mailboxId` answers them; ids are stable per mailbox and role.
@@ -242,8 +322,8 @@ export function fixtureFolders(mailboxId: string, store: ThreadStore): Folder[] 
 /** The draft behind the fixture thread with `draftCount: 1` (a reply in progress). */
 export const FIXTURE_DRAFT_ID = "40000000-0000-4000-8000-000000000001";
 
-export function fixtureIdentities(now: number): Identity[] {
-  return fixtureMailboxes(now).map((m, i) => ({
+export function fixtureIdentities(now: number, mailboxes: Mailbox[] = fixtureMailboxes(now)): Identity[] {
+  return mailboxes.map((m, i) => ({
     mailboxId: m.id,
     address: m.address,
     displayName: m.displayName,

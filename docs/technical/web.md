@@ -81,6 +81,14 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   mailboxId)` builds every sidebar link, so the folders keep `?mailbox=`.
 - `MailShell`: a `?mailbox=` the user does not have is replaced by All inboxes; the list waits for `/mailboxes` first.
   The new-message buttons pass the scoped mailbox as `init.mailboxId` (the composer falls back to the default identity).
+- Adding a mailbox and a new password (TASK-033-2): `MailboxDialog.tsx`, one native modal `<dialog>` mounted in the
+  shell, opened through `useMailboxDialog` from the switcher ("Dodaj nabiralnik"; "Vnesi novo geslo" under a mailbox in
+  `syncState: error`). `_lib/add-mailbox.ts`: `mailboxOutcome` maps every `POST`/`PATCH /mailboxes` error (code +
+  details) to the server step, a resend without `manual`, or a message on a field; `addMailboxInput` builds the body;
+  `manualDefaults` / `tlsForPort` fill the server step. `MailApi.addMailbox` / `updateMailbox` (plain fetch with CSRF and
+  `Idempotency-Key`). `useMailboxes` polls `/mailboxes` every 5 s while one is syncing; `MailShell` refetches lists and
+  counts when one finishes. Fixtures: `MailboxStore` (the api's add/new-password rules; known domains `primer.si`,
+  `zgled-studio.si`; password `FIXTURE_MAILBOX_PASSWORD`) behind the fake api and the e2e mock.
 - All inboxes rows (more than one mailbox) show the mailbox square + short label before the snippet, accessible text
   "Nabiralnik <address>"; the thread view shows "V nabiralniku <address>"; the composer's From shows the colour.
 
@@ -193,7 +201,7 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   in the browser by `e2e/mock-api.ts` (same fixtures as the fake), so no backend is needed. Every test fails on a
   console or page error. Threads (`threads.spec.ts`): order and unread marks, infinite scroll without duplicates,
   bulk archive + undo with server state, optimistic counts, Junk undo target, `z` undo, read state, rollback on 500,
-  failed next page, select all, mailbox filter, quick action with focus, empty view. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
+  failed next page, select all, mailbox filter, quick action with focus, empty view. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
   (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Dark mail (`mail-dark.spec.ts`): adapted transactional fixtures with every text ≥ 4.5:1 against its computed ground, no frame in which an unadapted coloured mail is visible (rAF sampler), logo backing, re-adaptation after "Prikaži slike" and a theme switch, the toggle with per-sender memory across a reload, padding of flush boxes. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required
