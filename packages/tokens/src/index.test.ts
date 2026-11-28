@@ -60,6 +60,16 @@ describe("tokens", () => {
     }
   });
 
+  it.each(["light", "dark"] as const)("%s: every two mailbox markers can be told apart", (theme) => {
+    const m = tokens.marker[theme];
+    for (let i = 0; i < m.length; i++)
+      for (let j = i + 1; j < m.length; j++) {
+        const d = Math.abs(hue(m[i]!) - hue(m[j]!));
+        const apart = Math.min(d, 360 - d) >= 30 || contrast(m[i]!, m[j]!) >= 1.4;
+        expect(apart, `${m[i]} vs ${m[j]}: ${Math.min(d, 360 - d).toFixed(0)}°, ${contrast(m[i]!, m[j]!).toFixed(2)}:1`).toBe(true);
+      }
+  });
+
   it("emits kebab-case CSS variables", () => {
     const vars = cssVariables("dark");
     expect(vars["--dt-color-chip-ink"]).toBe("#CFC9BC");

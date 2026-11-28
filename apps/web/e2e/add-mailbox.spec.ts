@@ -99,11 +99,12 @@ test("server step errors point at the host; back keeps the address", async ({ pa
   const imapHost = dialog(page).getByRole("group", { name: "Dohodna pošta (IMAP)" }).getByLabel("Strežnik");
   await imapHost.fill("localhost");
   await submit(page);
-  await expect(alert(page)).toHaveText("Do tega strežnika se ne moremo povezati.");
+  await expect(alert(page)).toHaveText("S tem strežnikom se ne moremo povezati.");
   await expect(imapHost).toHaveAttribute("aria-invalid", "true");
   await expect(imapHost).toBeFocused();
   // The message is the field's description, next to it.
-  await expect(imapHost).toHaveAccessibleDescription("Do tega strežnika se ne moremo povezati.");
+  await expect(imapHost).toHaveAccessibleDescription("S tem strežnikom se ne moremo povezati.");
+  await expect(imapHost).toHaveAccessibleName("Strežnik"); // the message describes the field, it is not its name
   await imapHost.fill("imap.ne-obstaja.invalid");
   await submit(page);
   await expect(alert(page)).toHaveText("Tega strežnika ni mogoče najti. Preverite ime.");
@@ -116,9 +117,33 @@ test("server step errors point at the host; back keeps the address", async ({ pa
   await dialog(page).getByRole("button", { name: "Nazaj" }).click();
   await expect(dialog(page).getByLabel("E-naslov")).toHaveValue("eva@domena.si");
   await expect(alert(page)).toHaveCount(0);
+  // Forward again: the server step keeps what was typed, the password is still in the form, and it can succeed.
+  await submit(page);
+  await expect(imapHost).toHaveValue("nedosegljiv.domena.si");
+  await imapHost.fill("imap.domena.si");
+  await submit(page);
+  await expect(dialog(page)).toBeHidden();
 });
 
-test("a wrong password says so without telling whether the address exists; already added is named", async ({ page, isMobile }) => {
+test("a known provider's server or login name on the server step is refused on that field", async ({ page, isMobile }) => {
+  await openAdd(page, isMobile);
+  await fill(page, "eva@domena.si", FIXTURE_MAILBOX_PASSWORD);
+  await submit(page);
+  const imapHost = dialog(page).getByRole("group", { name: "Dohodna pošta (IMAP)" }).getByLabel("Strežnik");
+  await imapHost.fill("imap.primer.si");
+  await submit(page);
+  await expect(alert(page)).toHaveText("Ta strežnik je pri ponudniku, ki ga poznamo: naslove pri njem dodajte brez podatkov strežnika.");
+  await expect(imapHost).toBeFocused();
+  await expect(imapHost).toHaveValue("imap.primer.si"); // nothing reset
+  await imapHost.fill("imap.domena.si");
+  const username = dialog(page).getByLabel("Uporabniško ime");
+  await username.fill("ana@primer.si");
+  await submit(page);
+  await expect(alert(page)).toHaveText("To uporabniško ime je naslov pri ponudniku, ki ga poznamo. Dodajte ga kot svoj nabiralnik.");
+  await expect(username).toBeFocused();
+});
+
+test("a wrong password says so without telling whether the address exists; already added is named", async ({ page, api, isMobile }) => {
   await openAdd(page, isMobile);
   await fill(page, "ana@primer.si", "napacno-geslo");
   await submit(page);
@@ -127,6 +152,11 @@ test("a wrong password says so without telling whether the address exists; alrea
   await expect(password).toHaveAttribute("aria-invalid", "true");
   await expect(password).toBeFocused();
   await expect(dialog(page)).toBeVisible();
+  // The same request again keeps its Idempotency-Key; a changed one gets a new key.
+  await submit(page);
+  await expect(alert(page)).toHaveText("Prijava v ta nabiralnik ni uspela. Preverite naslov in geslo.");
+  const keys = api.mailboxWrites.map((w) => w.key);
+  expect(keys[1]).toBe(keys[0]);
 
   await fill(page, "eva@zgled-studio.si", FIXTURE_MAILBOX_PASSWORD);
   await submit(page);
@@ -141,11 +171,12 @@ test("a wrong password found on the server step is fixed there", async ({ page, 
   await submit(page); // then the server refuses the password
   await expect(alert(page)).toHaveText("Prijava v ta nabiralnik ni uspela. Preverite naslov in geslo.");
   const password = dialog(page).getByLabel("Geslo nabiralnika");
-  await expect(password).toBeVisible();
+  await expect(password).toBeFocused();
   await password.fill(FIXTURE_MAILBOX_PASSWORD);
   await submit(page);
   await expect(dialog(page)).toBeHidden();
   expect(api.mailboxWrites.at(-1)!.body).toMatchObject({ email: "eva@domena.si", manual: { imap: { host: "imap.domena.si" } } });
+  expect(new Set(api.mailboxWrites.map((w) => w.key)).size).toBe(api.mailboxWrites.length); // three different bodies
 });
 
 test.describe("rate limited", () => {
@@ -193,7 +224,8 @@ test.describe("a mailbox whose password the server refused", () => {
     await expect(password).toBeFocused();
     await password.fill("napacno-geslo");
     await d.getByRole("button", { name: "Shrani geslo" }).click();
-    await expect(d.getByRole("alert").filter({ hasText: /\S/ })).toHaveText("Prijava v ta nabiralnik ni uspela. Preverite naslov in geslo.");
+    await expect(d.getByRole("alert").filter({ hasText: /\S/ })).toHaveText("Strežnik je zavrnil to geslo. Preverite ga in poskusite znova.");
+    await expect(password).toBeFocused();
     await password.fill(FIXTURE_MAILBOX_PASSWORD);
     await d.getByRole("button", { name: "Shrani geslo" }).click();
     await expect(d).toBeHidden();

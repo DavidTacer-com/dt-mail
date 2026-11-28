@@ -271,6 +271,10 @@ export class MailboxStore {
     if (known && input.manual) return fail(400, "validation_failed", "manual", "known_server");
     if (!known && !input.manual) return fail(400, "validation_failed", "server", "unknown_server");
     if (input.manual) {
+      const knownHost = (h: string) => KNOWN_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
+      if (knownHost(input.manual.imap.host) || knownHost(input.manual.smtp.host)) return fail(400, "validation_failed", "manual", "known_server");
+      if (input.manual.username && KNOWN_DOMAINS.some((d) => input.manual!.username!.toLowerCase().endsWith(`@${d}`)))
+        return fail(400, "validation_failed", "manual.username", "known_server");
       for (const side of ["imap", "smtp"] as const) {
         const issue = this.hostIssue(input.manual[side].host);
         if (issue) return fail(400, "validation_failed", `manual.${side}.host`, issue);

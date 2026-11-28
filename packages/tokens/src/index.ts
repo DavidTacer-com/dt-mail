@@ -59,11 +59,12 @@ export const tokens = {
   /**
    * Mailbox markers (TASK-033): one colour per mailbox in unified lists, never the only signal (a label goes with
    * it). Muted earth hues, ≥ 3:1 against paper, surface, hover and selected (WCAG 1.4.11), every hue ≥ 40° away from
-   * the brand lime (it marks unread in the same row), no danger red; dark ones desaturated, never pastel.
+   * the brand lime (it marks unread in the same row), no danger red; dark ones desaturated, never pastel. Every pair is
+   * ≥ 30° apart in hue or ≥ 1.4:1 apart in lightness (neighbouring hues alternate a darker and a lighter step).
    */
   marker: {
-    light: ["#B0502C", "#1F6F6B", "#3D52A0", "#7E3F80", "#55606E", "#8A6210", "#2F6C9A", "#7A5236"],
-    dark: ["#D08A6C", "#7DB5AE", "#A3AEDB", "#C29AC4", "#A3AEBD", "#CFA866", "#8DB0CE", "#C4946A"],
+    light: ["#793D23", "#2D7773", "#5965B8", "#975299", "#21573E", "#886727", "#2A516E", "#A7506A"],
+    dark: ["#D8A28A", "#458C89", "#747EBB", "#A76CA9", "#7EBA9E", "#9B7D42", "#92B2C9", "#B16E82"],
   } satisfies Record<Theme, readonly string[]>,
   font: {
     ui: '"Source Sans 3", system-ui, sans-serif',

@@ -8,8 +8,8 @@ const err = (status: number, code: string, field?: string, issue?: string, retry
 describe("mailboxOutcome", () => {
   it.each([
     [err(400, "validation_failed", "server", "unknown_server"), { kind: "manual" }],
-    [err(400, "validation_failed", "manual", "known_server"), { kind: "automatic" }],
-    [err(400, "validation_failed", "manual.username", "known_server"), { kind: "automatic" }],
+    [err(400, "validation_failed", "manual", "known_server"), { kind: "error", key: "mailbox.error.knownServer", field: "imapHost" }],
+    [err(400, "validation_failed", "manual.username", "known_server"), { kind: "error", key: "mailbox.error.knownUsername", field: "username" }],
     [err(400, "validation_failed", "password", "invalid_credentials"), { kind: "error", key: "mailbox.error.credentials", field: "password" }],
     [err(400, "validation_failed", "email", "too_many_mailboxes"), { kind: "error", key: "mailbox.error.tooMany" }],
     [err(400, "validation_failed", "email", "invalid"), { kind: "error", key: "mailbox.error.email", field: "email" }],
@@ -28,6 +28,12 @@ describe("mailboxOutcome", () => {
     [new TypeError("Failed to fetch"), { kind: "error", key: "mailbox.error.network" }],
   ])("%s", (error, outcome) => {
     expect(mailboxOutcome(error)).toEqual(outcome);
+  });
+
+  it("words the new-password dialog's errors for a password, not for adding", () => {
+    expect(mailboxOutcome(err(400, "validation_failed", "password", "invalid_credentials"), "password")).toEqual({ kind: "error", key: "mailbox.error.passwordRefused", field: "password" });
+    expect(mailboxOutcome(err(400, "validation_failed", "server.imap", "not_allowed"), "password")).toEqual({ kind: "error", key: "mailbox.error.serverNotAllowed" });
+    expect(mailboxOutcome(err(500, "internal"), "password")).toEqual({ kind: "error", key: "mailbox.error.otherPassword" });
   });
 });
 

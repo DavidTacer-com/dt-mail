@@ -101,7 +101,7 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
   const nav = onNavigate ? { onClick: onNavigate } : {};
   const showDialog = useMailboxDialog((s) => s.show);
   // The folder is the page (selected fill); the mailbox is the scope: bold with the ink bar the rows use, no fill.
-  const item = "min-h-11 items-center gap-x-3 rounded-control px-3 py-2 hover:bg-hover aria-[current=true]:font-bold aria-[current=true]:shadow-[inset_3px_0_0_var(--dt-color-ink)]";
+  const item = "min-h-11 items-center gap-x-3 rounded-control px-3 py-2 hover:bg-hover aria-[current=true]:rounded-l-none aria-[current=true]:font-bold aria-[current=true]:shadow-[inset_3px_0_0_var(--dt-color-ink)]";
   // Squares sit in the folder icons' 20 px column, so every label starts on one edge.
   const slot = "flex w-5 shrink-0 justify-center";
   return (
@@ -149,7 +149,7 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
                     showDialog({ kind: "password", mailbox: { id: m.id, address: m.address } });
                   }}
                   aria-label={`${t("mailbox.password.action")}: ${m.address}`}
-                  className="mb-1 ml-[44px] min-h-9 text-sm font-semibold text-ink underline underline-offset-4"
+                  className="-mt-1 mb-1 ml-[44px] min-h-9 text-sm font-semibold text-ink underline underline-offset-4"
                 >
                   {t("mailbox.password.action")}
                 </button>
@@ -190,7 +190,7 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
   const countOf = (v: View) => counts?.find((c) => c.view === v);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto bg-paper px-3.5 py-5 text-ink">
+    <div className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto bg-paper px-3.5 pt-5 pb-6 text-ink">
       <div className="px-2.5 pt-1">
         <Lockup />
       </div>

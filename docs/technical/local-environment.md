@@ -117,7 +117,7 @@ put back; archive moves the message to Archive on Dovecot and undo by the server
 never reaches Mailpit, and the reopened draft sent again does; last (it changes alice's account), alice adds bob's
 mailbox through "Dodaj nabiralnik" (TASK-033-2), All inboxes lists a message only bob has with bob's mailbox cue next
 to alice's threads, and a reply from it is sent from bob (Mailpit `From`, bob's Sent, not alice's).
-Measured 2026-11-27 in a cloud session: 6 tests in about 80 s, about 92 s with the stack set-up (without the build).
+Measured 2026-11-28 in a cloud session: 7 tests in about 84 s (1.4 min), the stack set-up and build on top.
 Not in CI: it needs the full build and every service for a minute of browser time on top of the `e2e` job and depends
 on the worker's timing (IDLE, lease, job ticks); run it before each release and after changes to sync, send or sign-in.
 

@@ -264,5 +264,11 @@
   "mailbox.error.username": "Check the user name.",
   "mailbox.error.gone": "This mailbox no longer exists.",
   "mailbox.error.network": "Could not reach DT Mail. Try again.",
-  "mailbox.error.other": "The mailbox could not be added. Try again."
+  "mailbox.error.other": "The mailbox could not be added. Try again.",
+  "mailbox.add.close": "Close",
+  "mailbox.error.knownServer": "This server belongs to a provider we know: add addresses there without server settings.",
+  "mailbox.error.knownUsername": "This user name is an address at a provider we know. Add it as a mailbox of its own.",
+  "mailbox.error.passwordRefused": "The server refused this password. Check it and try again.",
+  "mailbox.error.serverNotAllowed": "We can no longer connect to this mailbox's server.",
+  "mailbox.error.otherPassword": "The password could not be saved. Try again."
 }

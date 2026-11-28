@@ -7,12 +7,9 @@ export type MailboxField = "email" | "password" | "imapHost" | "smtpHost" | "ima
 /**
  * What the dialog does with a failed `POST /mailboxes` or `PATCH /mailboxes/:id` (api.md §Account, TASK-007b). Branches on
  * the error code and details only (ADR-022). `manual`: the address has no known server, show the server step;
- * `automatic`: the server is known after all, leave the server step; `error`: a message, maybe on one field.
+ * `error`: a message, maybe on one field. `context`: the add dialog or the new-password dialog (other wording).
  */
-export type MailboxOutcome =
-  | { kind: "manual" }
-  | { kind: "automatic" }
-  | { kind: "error"; key: MessageKey; field?: MailboxField; retryAfter?: number | null };
+export type MailboxOutcome = { kind: "manual" } | { kind: "error"; key: MessageKey; field?: MailboxField; retryAfter?: number | null };
 
 const HOST: Record<string, MailboxField> = { "manual.imap.host": "imapHost", "manual.smtp.host": "smtpHost" };
 const HOST_ISSUE: Record<string, MessageKey> = {
@@ -21,7 +18,7 @@ const HOST_ISSUE: Record<string, MessageKey> = {
   invalid: "mailbox.error.hostInvalid",
 };
 
-export function mailboxOutcome(error: unknown): MailboxOutcome {
+export function mailboxOutcome(error: unknown, context: "add" | "password" = "add"): MailboxOutcome {
   if (!(error instanceof ApiError)) return { kind: "error", key: "mailbox.error.network" };
   const has = (field: string, issue?: string) => error.details.some((d) => d.field === field && (!issue || d.issue === issue));
   if (error.status === 429) return { kind: "error", key: "mailbox.error.rate", retryAfter: error.retryAfter };
@@ -36,8 +33,13 @@ export function mailboxOutcome(error: unknown): MailboxOutcome {
   }
   if (error.status === 400) {
     if (has("server", "unknown_server")) return { kind: "manual" };
-    if (has("manual", "known_server") || has("manual.username", "known_server")) return { kind: "automatic" };
-    if (has("password", "invalid_credentials")) return { kind: "error", key: "mailbox.error.credentials", field: "password" };
+    // A manual host that is a known provider's, or a login name at a known provider: that address is added on its own.
+    if (has("manual", "known_server")) return { kind: "error", key: "mailbox.error.knownServer", field: "imapHost" };
+    if (has("manual.username", "known_server")) return { kind: "error", key: "mailbox.error.knownUsername", field: "username" };
+    if (has("password", "invalid_credentials"))
+      return { kind: "error", key: context === "add" ? "mailbox.error.credentials" : "mailbox.error.passwordRefused", field: "password" };
+    // PATCH: the mailbox's stored server is no longer allowed (e.g. its host now resolves to a private address).
+    if (error.details.some((d) => d.field.startsWith("server."))) return { kind: "error", key: "mailbox.error.serverNotAllowed" };
     if (has("email", "too_many_mailboxes")) return { kind: "error", key: "mailbox.error.tooMany" };
     if (has("email")) return { kind: "error", key: "mailbox.error.email", field: "email" };
     for (const [field, target] of Object.entries(HOST)) {
@@ -48,7 +50,7 @@ export function mailboxOutcome(error: unknown): MailboxOutcome {
     if (has("manual.smtp.port")) return { kind: "error", key: "mailbox.error.port", field: "smtpPort" };
     if (has("manual.username")) return { kind: "error", key: "mailbox.error.username", field: "username" };
   }
-  return { kind: "error", key: "mailbox.error.other" };
+  return { kind: "error", key: context === "add" ? "mailbox.error.other" : "mailbox.error.otherPassword" };
 }
 
 /** Server step defaults: implicit TLS on the usual ports (the common case for hosted mail). */

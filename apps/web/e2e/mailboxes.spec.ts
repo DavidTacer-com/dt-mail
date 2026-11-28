@@ -155,6 +155,17 @@ test.describe("a mailbox whose password the server refused", () => {
     await expect(side.getByText(/^Sinhronizacija/)).toHaveCount(1);
     await expect(side.getByText(/^Sinhronizirano/)).toHaveCount(0);
   });
+
+  test("the sidebar's foot stays reachable with both state lines (desktop 1440×900)", async ({ page, isMobile }) => {
+    test.skip(isMobile, "desktop sidebar");
+    await page.goto("/mail/inbox");
+    const aside = page.locator("aside > div");
+    await aside.getByRole("button", { name: "Odjava" }).waitFor();
+    await aside.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    const box = (await aside.boundingBox())!;
+    const signOut = (await aside.getByRole("button", { name: "Odjava" }).boundingBox())!;
+    expect(box.y + box.height - (signOut.y + signOut.height)).toBeGreaterThanOrEqual(16);
+  });
 });
 
 test.describe("one mailbox", () => {
