@@ -1,0 +1,86 @@
+import type { MessageKey } from "@dt-mail/i18n";
+import { ApiError, type AddMailboxInput } from "./api";
+
+/** Fields of the add-mailbox and new-password forms an error can point at. */
+export type MailboxField = "email" | "password" | "imapHost" | "smtpHost" | "imapPort" | "smtpPort" | "username";
+
+/**
+ * What the dialog does with a failed `POST /mailboxes` or `PATCH /mailboxes/:id` (api.md §Account, TASK-007b). Branches on
+ * the error code and details only (ADR-022). `manual`: the address has no known server, show the server step;
+ * `automatic`: the server is known after all, leave the server step; `error`: a message, maybe on one field.
+ */
+export type MailboxOutcome =
+  | { kind: "manual" }
+  | { kind: "automatic" }
+  | { kind: "error"; key: MessageKey; field?: MailboxField; retryAfter?: number | null };
+
+const HOST: Record<string, MailboxField> = { "manual.imap.host": "imapHost", "manual.smtp.host": "smtpHost" };
+const HOST_ISSUE: Record<string, MessageKey> = {
+  not_allowed: "mailbox.error.hostNotAllowed",
+  unresolvable: "mailbox.error.hostUnresolvable",
+  invalid: "mailbox.error.hostInvalid",
+};
+
+export function mailboxOutcome(error: unknown): MailboxOutcome {
+  if (!(error instanceof ApiError)) return { kind: "error", key: "mailbox.error.network" };
+  const has = (field: string, issue?: string) => error.details.some((d) => d.field === field && (!issue || d.issue === issue));
+  if (error.status === 429) return { kind: "error", key: "mailbox.error.rate", retryAfter: error.retryAfter };
+  if (error.status === 409 && has("email", "already_added")) return { kind: "error", key: "mailbox.error.alreadyAdded", field: "email" };
+  if (error.status === 404) return { kind: "error", key: "mailbox.error.gone" };
+  if (error.status === 503) {
+    if (has("server", "dns")) return { kind: "error", key: "mailbox.error.dns" };
+    const side = has("smtp") ? "smtp" : has("imap") ? "imap" : null;
+    if (side && error.details.some((d) => d.issue === "tls")) return { kind: "error", key: "mailbox.error.tls" };
+    if (side) return { kind: "error", key: side === "imap" ? "mailbox.error.imapUnreachable" : "mailbox.error.smtpUnreachable" };
+    return { kind: "error", key: "mailbox.error.unavailable" };
+  }
+  if (error.status === 400) {
+    if (has("server", "unknown_server")) return { kind: "manual" };
+    if (has("manual", "known_server") || has("manual.username", "known_server")) return { kind: "automatic" };
+    if (has("password", "invalid_credentials")) return { kind: "error", key: "mailbox.error.credentials", field: "password" };
+    if (has("email", "too_many_mailboxes")) return { kind: "error", key: "mailbox.error.tooMany" };
+    if (has("email")) return { kind: "error", key: "mailbox.error.email", field: "email" };
+    for (const [field, target] of Object.entries(HOST)) {
+      const d = error.details.find((x) => x.field === field);
+      if (d) return { kind: "error", key: HOST_ISSUE[d.issue] ?? "mailbox.error.hostInvalid", field: target };
+    }
+    if (has("manual.imap.port")) return { kind: "error", key: "mailbox.error.port", field: "imapPort" };
+    if (has("manual.smtp.port")) return { kind: "error", key: "mailbox.error.port", field: "smtpPort" };
+    if (has("manual.username")) return { kind: "error", key: "mailbox.error.username", field: "username" };
+  }
+  return { kind: "error", key: "mailbox.error.other" };
+}
+
+/** Server step defaults: implicit TLS on the usual ports (the common case for hosted mail). */
+export interface ManualFields {
+  imapHost: string;
+  imapPort: 993 | 143;
+  imapTls: "tls" | "starttls";
+  smtpHost: string;
+  smtpPort: 465 | 587 | 25;
+  smtpTls: "tls" | "starttls";
+  username: string;
+}
+
+/** Host suggestions from the address's domain (`imap.<domain>`, `smtp.<domain>`), editable. */
+export function manualDefaults(email: string): ManualFields {
+  const domain = email.split("@")[1]?.trim().toLowerCase() ?? "";
+  return { imapHost: domain ? `imap.${domain}` : "", imapPort: 993, imapTls: "tls", smtpHost: domain ? `smtp.${domain}` : "", smtpPort: 465, smtpTls: "tls", username: "" };
+}
+
+/** The usual security for a port: 993/465 implicit TLS, 143/587/25 STARTTLS. */
+export const tlsForPort = (port: number): "tls" | "starttls" => (port === 993 || port === 465 ? "tls" : "starttls");
+
+/** The request body; `manual` only on the server step; the login name only when it differs from the address. */
+export function addMailboxInput(email: string, password: string, manual: ManualFields | null): AddMailboxInput {
+  const input: AddMailboxInput = { email: email.trim(), password };
+  if (manual) {
+    input.manual = {
+      imap: { host: manual.imapHost.trim(), port: manual.imapPort, tls: manual.imapTls },
+      smtp: { host: manual.smtpHost.trim(), port: manual.smtpPort, tls: manual.smtpTls },
+    };
+    const username = manual.username.trim();
+    if (username && username.toLowerCase() !== email.trim().toLowerCase()) input.manual.username = username;
+  }
+  return input;
+}

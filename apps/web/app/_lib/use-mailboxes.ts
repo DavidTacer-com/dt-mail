@@ -15,7 +15,12 @@ export interface MailboxInfo extends Mailbox {
 /** The user's mailboxes with their marker colour and short label (`["mailboxes"]`, shared with the sidebar). */
 export function useMailboxes() {
   const api = useApi();
-  const query = useQuery({ queryKey: ["mailboxes"], queryFn: () => api.mailboxes() });
+  // While a mailbox runs its first sync (or resumes), poll for its state: there is no live push yet (TASK-017).
+  const query = useQuery({
+    queryKey: ["mailboxes"],
+    queryFn: () => api.mailboxes(),
+    refetchInterval: (q) => (q.state.data?.some((m) => m.syncState === "syncing") ? 5_000 : false),
+  });
   const list = useMemo<MailboxInfo[]>(() => {
     const data = query.data ?? [];
     const markers = markerIndexes(data);

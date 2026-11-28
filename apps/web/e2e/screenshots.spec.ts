@@ -146,4 +146,39 @@ for (const scheme of ["light", "dark"] as const) {
     }
   });
 
+
+  test(`add mailbox ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page, { mailboxes: (b) => b.map((m, i) => (i === 2 ? { ...m, syncState: "error" } : m)) });
+    await page.goto("/mail/inbox");
+    await page.getByRole("list", { name: "Prejeto" }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const dir = "../../docs/tasks/TASK-033";
+    const p = info.project.name;
+    const side = async () => {
+      if (p === "mobile") {
+        await page.getByRole("button", { name: "Meni" }).click();
+        return page.getByRole("dialog", { name: "Meni" });
+      }
+      return page.locator("aside");
+    };
+    await (await side()).getByRole("button", { name: "Dodaj nabiralnik" }).click();
+    const d = page.getByRole("dialog", { name: "Dodaj nabiralnik" });
+    await d.getByLabel("E-naslov").fill("ana@primer.si");
+    await d.getByLabel("Geslo nabiralnika").fill("napacno-geslo");
+    await d.getByRole("button", { name: "Dodaj", exact: true }).click();
+    await d.getByRole("alert").filter({ hasText: /\S/ }).waitFor();
+    await page.screenshot({ path: `${dir}/${p}-${scheme}-add-error.png` });
+    await d.getByLabel("E-naslov").fill("eva@domena.si");
+    await d.getByRole("button", { name: "Dodaj", exact: true }).click();
+    await d.getByRole("heading", { name: "Podatki strežnika" }).waitFor();
+    await d.getByRole("group", { name: "Dohodna pošta (IMAP)" }).getByLabel("Strežnik").fill("localhost");
+    await d.getByRole("button", { name: "Dodaj", exact: true }).click();
+    await d.getByRole("alert").filter({ hasText: /\S/ }).waitFor();
+    await page.screenshot({ path: `${dir}/${p}-${scheme}-add-servers.png` });
+    await page.keyboard.press("Escape");
+    await (await side()).getByRole("button", { name: /^Vnesi novo geslo/ }).click();
+    await page.getByRole("dialog", { name: "Novo geslo za nabiralnik" }).waitFor();
+    await page.screenshot({ path: `${dir}/${p}-${scheme}-new-password.png` });
+  });
 }

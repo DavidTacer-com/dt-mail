@@ -1,5 +1,5 @@
 import type { Page, Route } from "@playwright/test";
-import { DraftStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
+import { DraftStore, MailboxStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
 import type { DraftInput, Mailbox } from "../app/_lib/api/types";
 import { MOVES, type ThreadAction } from "../app/_lib/api/threads";
 
@@ -37,6 +37,8 @@ export interface MockOptions {
   sendRateLimited?: number;
   /** Change the fixture mailboxes (e.g. one in `syncState: "error"`, or only one mailbox). */
   mailboxes?: (boxes: Mailbox[]) => Mailbox[];
+  /** POST /mailboxes and PATCH /mailboxes/:id answer this error instead (429 adds `Retry-After`), while set. */
+  mailboxWriteError?: { status: number; code: string; details?: { field: string; issue: string }[]; retryAfter?: number };
   /** DELETE /outbox/:id answers 409 with this issue (e.g. "expired": the server's window ended first). */
   cancelConflict?: string;
 }
@@ -50,6 +52,11 @@ export interface MockState {
   /** Address of the signed-in user (sign-in switches it, to catch data from a previous user). */
   email: string;
   threads: ThreadStore;
+  /** The user's mailboxes with the add / new-password rules (fixtures `MailboxStore`). */
+  mailboxes: MailboxStore;
+  /** Bodies of POST /mailboxes and PATCH /mailboxes/:id, with method, CSRF and Idempotency-Key headers. */
+  mailboxWrites: { method: string; id: string | null; body: Record<string, unknown>; csrf: string | null; key: string | null }[];
+  mailboxWriteError: MockOptions["mailboxWriteError"] | null;
   /** `mailboxId` of each GET /folders, in order (null = all). */
   folderQueries: (string | null)[];
   /** Query strings of GET /threads, in order. */
@@ -87,7 +94,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const clock = { skew: 0 };
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
-    threads: new ThreadStore(Date.now()), listQueries: [], folderQueries: [], actions: [], imageLoads: [],
+    threads: new ThreadStore(Date.now()), listQueries: [], folderQueries: [],
+    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxWriteError: options.mailboxWriteError ?? null, actions: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     get skew() {
@@ -127,8 +135,23 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const user = { ...fixtureMe.user, email: state.email };
       return route.fulfill({ json: { ...fixtureMe, user, tenant: { ...fixtureMe.tenant, theme } } });
     }
-    const mailboxes = (options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()));
-    if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: mailboxes } });
+    const mailboxMatch = path.match(/^\/api\/v1\/mailboxes(?:\/([0-9a-f-]{36}))?$/);
+    if (mailboxMatch && (req.method() === "POST" || req.method() === "PATCH")) {
+      const body = req.postDataJSON() as Record<string, unknown>;
+      state.mailboxWrites.push({ method: req.method(), id: mailboxMatch[1] ?? null, body, csrf: req.headers()["x-csrf-token"] ?? null, key: req.headers()["idempotency-key"] ?? null });
+      const forced = state.mailboxWriteError;
+      if (forced)
+        return route.fulfill({
+          status: forced.status,
+          headers: forced.retryAfter ? { "retry-after": String(forced.retryAfter) } : {},
+          json: { error: { code: forced.code, message: forced.code, requestId: "00000000-0000-4000-8000-000000000000", details: forced.details ?? [] } },
+        });
+      const r = req.method() === "POST" ? state.mailboxes.add(body as never) : state.mailboxes.update(mailboxMatch[1] ?? "", body);
+      if ("status" in r) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
+      return route.fulfill({ status: req.method() === "POST" ? 201 : 200, json: r });
+    }
+    const mailboxes = state.mailboxes.mailboxes;
+    if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: state.mailboxes.list() } });
     if (path === "/api/v1/folders") {
       const id = new URL(req.url()).searchParams.get("mailboxId");
       state.folderQueries.push(id);
@@ -199,7 +222,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
     if (path === "/api/v1/identities") {
       const own = new Set(mailboxes.map((m) => m.id));
-      return route.fulfill({ json: { items: fixtureIdentities(Date.now()).filter((i) => own.has(i.mailboxId)) } });
+      return route.fulfill({ json: { items: fixtureIdentities(Date.now(), mailboxes).filter((i) => own.has(i.mailboxId)) } });
     }
     const draftMatch = path.match(/^\/api\/v1\/drafts(?:\/([0-9a-f-]{36}))?$/);
     if (draftMatch) {

@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { views, type Mailbox, type View } from "../_lib/api";
 import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
+import { useMailboxDialog } from "./MailboxDialog";
 import { useApi } from "../_lib/api-context";
 import { relativeTime, useT } from "../_lib/i18n";
 import { Lockup } from "./BrandMark";
@@ -98,6 +99,7 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
   const perMailbox = useMailboxCounts(list.map((m) => m.id));
   const unified = counts.data?.find((c) => c.view === "inbox")?.unreadCount ?? 0;
   const nav = onNavigate ? { onClick: onNavigate } : {};
+  const showDialog = useMailboxDialog((s) => s.show);
   // The folder is the page (selected fill); the mailbox is the scope: bold with the ink bar the rows use, no fill.
   const item = "min-h-11 items-center gap-x-3 rounded-control px-3 py-2 hover:bg-hover aria-[current=true]:font-bold aria-[current=true]:shadow-[inset_3px_0_0_var(--dt-color-ink)]";
   // Squares sit in the folder icons' 20 px column, so every label starts on one edge.
@@ -138,9 +140,38 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
                   </span>
                 )}
               </Link>
+              {/* Not inside the link: its own control, under the state it fixes, on the text edge. */}
+              {m.syncState === "error" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNavigate?.();
+                    showDialog({ kind: "password", mailbox: { id: m.id, address: m.address } });
+                  }}
+                  aria-label={`${t("mailbox.password.action")}: ${m.address}`}
+                  className="mb-1 ml-[44px] min-h-9 text-sm font-semibold text-ink underline underline-offset-4"
+                >
+                  {t("mailbox.password.action")}
+                </button>
+              )}
             </li>
           );
         })}
+        <li>
+          <button
+            type="button"
+            onClick={() => {
+              onNavigate?.();
+              showDialog({ kind: "add" });
+            }}
+            className={`${item} flex w-full text-left text-sm font-semibold`}
+          >
+            <span className={slot}>
+              <Icon name="plus" size={18} />
+            </span>
+            {t("mailbox.add")}
+          </button>
+        </li>
       </ul>
     </nav>
   );
