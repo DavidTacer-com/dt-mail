@@ -596,21 +596,24 @@ at most 560 px wide, so a usual 600 px newsletter table overflowed sideways, and
 vertical one. ADR-028's rule "mail is shown on a light page in both themes" also put plain mail on a light card in dark
 mode.
 Decision (sandbox, CSP and link handling of ADR-028 unchanged):
-- The frame has no border, radius or shadow and spans the message width. Its content sits in one wrapper
-  (`#dt-mail`, mail cannot style it: no `<style>` blocks survive the sanitiser, ADR-025); the parent sizes the frame to
-  the wrapper (ResizeObserver on it plus a capturing image `load` listener), so it grows and shrinks with content,
-  images and width. The thread pane is the only scroller. Above 20 000 px (pathological mail) the frame is capped and
-  only then scrolls inside.
-- Mail that sets no colours (no `bgcolor`/`color` attribute, no inline `color`/`background` style; `hasOwnColours`)
-  renders in the app's live `surface` and `ink` (dark in dark mode), in a 560 px reading column like plain-text mail.
-- Mail that sets any colour keeps all of them on light paper (`surface`/`ink` of the light theme, 14.8:1) across the
-  message width, with 20 px room in the dark theme (none in the light theme, where paper is the app surface). Mail
-  colours are never inverted or rewritten.
-- Every outermost table is wrapped in its own sideways scroller (`prepareMailHtml`), so a wide table scrolls by
-  itself; the page and the pane never scroll sideways.
-- Only plain hex colours from the parent reach the frame's CSS.
+- The frame has no border, radius or shadow and sits in the message's 560 px column. Its content is in one wrapper
+  (`#dt-mail`; mail cannot style it: the sanitiser keeps no `<style>`, `class` or `id`, ADR-025). The parent sizes the
+  frame to the wrapper (ResizeObserver on it plus a capturing image `load` listener), so it grows and shrinks with
+  content, images and width; a mail's own fixed `height` or negative margins cannot cut text off (the wrapper is grown
+  to its scroll height). The thread pane is the only scroller. Above 20 000 px the frame is capped and only then
+  scrolls inside.
+- Mail that sets no colours (no `bgcolor`/`color` attribute, no inline `color`/`background` style; read from the parsed
+  elements) renders in the app's live `surface` and `ink` (dark in dark mode), in Literata 17 px / 1.65 at most 31 em,
+  like plain-text mail. Our self-hosted Literata `@font-face` rules are copied into the frame with absolute same-origin
+  URLs (the CSP already allows fonts from our origin). In dark mode images get a light backing, so a transparent dark
+  logo stays visible.
+- Mail that sets any colour keeps all of them on light paper (`surface`/`ink` of the light theme, 14.8:1) in the same
+  column, with no extra band. A fixed layout wider than the column (newsletters: 600 px tables) is scaled to fit with
+  CSS `zoom`, not below 50 %; below that it scrolls sideways. Mail colours are never inverted or rewritten.
+- Every outermost table that does not float is wrapped in its own sideways scroller (`prepareMailHtml`) with an edge
+  shadow and a thin scrollbar as the cue; the page and the pane never scroll sideways.
+- Only plain hex colours from the parent reach the frame's CSS; font rules only with same-origin URLs and no `<`.
 Consequences: Mixed mail (a sender colours one word) shows on paper in dark mode, the safe side: dark text never lands
-on a dark surface. Fixed-width newsletter tables nested in other tables do not shrink on phones; they scroll sideways
-inside the paper. A theme switch rebuilds the frame (rare). Supersedes ADR-028's "mail is shown on a light page in both
-themes" line.
-
+on a dark surface. Newsletters on phones read smaller (scaled, as in mail apps; pinch-zoom works). A theme switch
+rebuilds the frame (rare). Height in `vh` units grows with the frame up to the cap (the sanitiser allows `vh`; a
+sanitiser fix belongs to `@dt-mail/mail-html`). Supersedes ADR-028's "mail is shown on a light page in both themes".

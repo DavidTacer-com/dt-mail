@@ -77,11 +77,12 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   sender, recipients, date; body `["body", id, images]` (`GET /messages/:id/body`), polled every 4 s while `pending`
   (until the sync feed, TASK-017); failed and truncated states; non-inline attachments as download links (signed `downloadUrl`, 1 h), image
   thumbnails and a "Predogled" link (signed `previewUrl`, new tab, no opener); disabled when the server cannot sign.
-- `MailFrame.tsx` + `_lib/mail-frame.ts` (ADR-028, ADR-034): links normalised and outermost tables wrapped in their own
-  sideways scroller (`prepareMailHtml`), srcdoc iframe, sandbox without scripts or forms, CSP meta (images only from
-  `/api/v1/img/` and `/api/v1/attachments/`). No border; the frame is as tall as the `#dt-mail` wrapper (ResizeObserver +
-  image loads, capped at 20 000 px, only then inner scroll) and as wide as the message. Look (`mailLook`): mail without
-  colours in the app's surface/ink and a 560 px column; mail with its own colours (`hasOwnColours`) on light paper. Messages open at opening time
+- `MailFrame.tsx` + `_lib/mail-frame.ts` (ADR-028, ADR-034): `prepareMailHtml` normalises links, wraps outermost tables
+  in their own sideways scroller and detects the mail's own colours; srcdoc iframe, sandbox without scripts or forms,
+  CSP meta (images only from `/api/v1/img/` and `/api/v1/attachments/`). No border; 560 px column; the frame is as tall
+  as the `#dt-mail` wrapper (ResizeObserver + image loads, wrapper grown to its scroll height, capped at 20 000 px, only
+  then inner scroll). Look (`mailLook`): mail without colours in the app's surface/ink, Literata (`appFontFaces` copies
+  our `@font-face` rules), 31 em; mail with colours on light paper, wider fixed layouts scaled to fit (`fitScale`, ≥ 0.5). Messages open at opening time
   stay open after mark-read; focus goes to the subject (h2); closing replaces the history entry. "Prikaži slike" asks for
   `images=shown`: remote images then load through the signed same-origin proxy.
 
