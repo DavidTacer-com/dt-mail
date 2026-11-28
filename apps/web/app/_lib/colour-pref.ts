@@ -1,6 +1,6 @@
 /**
  * Senders whose mail the reader wants in its original colours in the dark theme (TASK-016c). Best effort in
- * localStorage (`dt.mailColours`): a list of short hashes of the sender addresses (no addresses are stored), newest
+ * localStorage (`dt.mailColours`): a list of short hashes of the sender addresses (not the addresses in plain text), newest
  * last, at most `MAX_SENDERS`. Every access is in try/catch: private mode or blocked storage only forgets the choice.
  */
 export const COLOUR_KEY = "dt.mailColours";

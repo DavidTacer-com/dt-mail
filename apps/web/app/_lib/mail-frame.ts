@@ -3,7 +3,7 @@ import { tokens } from "@dt-mail/tokens";
 /**
  * How a message body is painted. `theme` (TASK-016b): mail that sets no colours of its own reads like the rest of the
  * app, in the app's surface and ink (dark in dark mode). `paper`: mail that brings its own colours keeps them, on a calm
- * light paper (light theme, or "original colours" in the dark theme). `adapted` (TASK-016c, ADR-035): in the dark theme
+ * light paper (light theme, or "original colours" in the dark theme). `adapted` (TASK-016c, ADR-036): in the dark theme
  * the mail's own colours are remapped to dark surfaces and light text by `adaptMailDocument`, on the app's surface.
  */
 export interface MailLook {

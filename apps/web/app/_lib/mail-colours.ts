@@ -1,5 +1,5 @@
 /**
- * Colour adaptation of HTML mail for the dark theme (TASK-016c, ADR-035). Pure functions: parsing computed CSS
+ * Colour adaptation of HTML mail for the dark theme (TASK-016c, ADR-036). Pure functions: parsing computed CSS
  * colours, sRGB ⇄ OKLab, WCAG contrast, and the remapping rules. The walk over the frame document lives in
  * `adaptMailDocument` (below) and is called by `MailFrame` from the parent (the frame runs no scripts, ADR-028).
  *

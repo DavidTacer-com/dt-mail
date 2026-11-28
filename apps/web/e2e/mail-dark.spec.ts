@@ -3,7 +3,7 @@ import { mockApi, type MockOptions } from "./mock-api";
 import { BRIGHT, FLUSH, newsletter, RECEIPT } from "./mail-bodies";
 
 /**
- * TASK-016c (ADR-035): in the dark theme, HTML mail with its own colours is adapted (light grounds dark, dark text light,
+ * TASK-016c (ADR-036): in the dark theme, HTML mail with its own colours is adapted (light grounds dark, dark text light,
  * hues kept, AA contrast), with a per-message toggle back to the original colours remembered per sender; nothing flashes
  * in its light version first; boxes whose text touches their edge get inner padding.
  */
@@ -180,6 +180,28 @@ test("light theme keeps the mail's colours, has no toggle, and adapts after a sw
   await expect.poll(async () => (await metrics(page)).look).toBe("adapted");
   await expect(page.getByRole("button", TOGGLE)).toBeVisible();
   expect((await metrics(page)).lowest).toBeGreaterThanOrEqual(4.5);
+});
+
+test("a theme switch while the body arrives still ends adapted and measured (srcdoc race)", async ({ page }) => {
+  for (let i = 0; i < 4; i++) {
+    await page.emulateMedia({ colorScheme: "light" });
+    await mockApi(page, { htmlOverride: RECEIPT });
+    await page.goto("/mail/inbox");
+    await page.getByRole("list", { name: "Prejeto" }).getByRole("link").first().click();
+    // Flip to dark as soon as the frame exists, before or while its first document commits.
+    await page.waitForFunction(() => {
+      const f = document.querySelector('iframe[title^="Vsebina sporočila"]');
+      if (f) document.documentElement.dataset.theme = "dark";
+      return !!f;
+    }, undefined, { polling: "raf" });
+    await expect.poll(async () => {
+      const m = await report(page);
+      return m && m.look === "adapted" && m.adapted;
+    }, { timeout: 2500 }).toBe(true);
+    const visible = await page.locator(FRAME).evaluate((f) => getComputedStyle(f).visibility);
+    expect(visible).toBe("visible");
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
 });
 
 test("a box whose text touches its edge gets inner padding; adapted to the surface it needs none", async ({ page }) => {

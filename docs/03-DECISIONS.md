@@ -610,7 +610,7 @@ Decision (sandbox, CSP and link handling of ADR-028 unchanged):
 - Mail that sets any colour keeps all of them on light paper (`surface`/`ink` of the light theme, 14.8:1) in the same
   column, with no extra band. A fixed layout wider than the column (newsletters: 600 px tables) is scaled to fit with
   CSS `zoom`, not below 50 %; below that it scrolls sideways. ~~Mail colours are never inverted or rewritten.~~
-  (Superseded by ADR-035 for the dark theme: colours are adapted there, light paper stays for the light theme and for
+  (Superseded by ADR-036 for the dark theme: colours are adapted there, light paper stays for the light theme and for
   "original colours".)
 - Every outermost table that does not float is wrapped in its own sideways scroller (`prepareMailHtml`) with an edge
   shadow and a thin scrollbar as the cue; the page and the pane never scroll sideways.
@@ -621,7 +621,7 @@ rebuilds the frame (rare). Viewport and container units (`vh`, `dvh`, `vmax`, `c
 to the cap, so the sanitiser drops declarations that use them (fix/mail-html-viewport-units); bodies stored before keep
 them until they are fetched again. Supersedes ADR-028's "mail is shown on a light page in both themes".
 
-## ADR-035 — Dark theme adapts the colours of HTML mail (perceptual remap), with a per-message "original colours" toggle
+## ADR-036 — Dark theme adapts the colours of HTML mail (perceptual remap), with a per-message "original colours" toggle
 Date: 2026-11-28 · Status: Accepted (agent; Owner feedback after TASK-016b) · Supersedes: ADR-034's "mail colours are
 never inverted or rewritten" for the dark theme · Refines: ADR-028, ADR-034
 
@@ -661,11 +661,18 @@ Decision (sandbox, CSP and link handling of ADR-028 unchanged; no new dependency
   Adapted mail whose ground became the app's surface needs none and stays aligned with the header.
 - Toggle: a sun/moon button in the message header, only in the dark theme and only for mail with its own colours,
   `aria-pressed`, label "Prikaži v izvirnih barvah" / "Show original colours". The choice is remembered per sender in
-  localStorage `dt.mailColours` as a list of 32-bit FNV-1a hashes of the lower-cased address (no addresses stored), at
-  most 500, best effort (try/catch).
+  localStorage `dt.mailColours` as a list of 32-bit FNV-1a hashes of the lower-cased address (not the address in plain
+  text; someone with the device and a list of candidate addresses could still test them), at most 500, best effort
+  (try/catch).
+- Robustness: every srcdoc carries a generation number (`<html data-dt-gen>`); only the document of the current
+  generation is prepared, whatever order React's effect and the srcdoc navigation run in. An adapted body that is not
+  ready within 3 s falls back to the original on paper (never raw sender colours on the dark surface); after a failed
+  adaptation the toggle is hidden.
 Consequences: Dark mode reads like the rest of the app for most mail, with AA text everywhere we can compute. Limits:
 colours inside images (text baked into a banner) are untouched; a designer's exact brand shades change in the dark (the
-toggle shows them); `box-shadow`, `outline` and `text-decoration` colours are not remapped; a mail that relies on light
+toggle shows them); `box-shadow`, `outline` and `text-decoration` colours are not remapped; the ground behind a text is taken from its
+DOM ancestors, so text moved over another box by negative margins or fixed heights is checked against its own ancestors'
+ground; a mail that relies on light
 text over a light background image (not possible after sanitising today) would be fixed toward dark text. The walk costs
 one computed-style read per element (a few ms for usual mail) per document.
 

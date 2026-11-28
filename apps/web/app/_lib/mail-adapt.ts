@@ -1,7 +1,7 @@
 import { adaptBackground, adaptBorder, adaptText, contrast, css, type DarkTarget, isLightGrey, MIN_CONTRAST, over, parseColour, type Rgba } from "./mail-colours";
 
 /**
- * The walk over the frame document (TASK-016c, ADR-035). Runs in the parent (the frame has no scripts, ADR-028): reads
+ * The walk over the frame document (TASK-016c, ADR-036). Runs in the parent (the frame has no scripts, ADR-028): reads
  * every element's computed colours first, works out the new ones in document order (each element's text against the
  * new background actually behind it), then writes them as inline `!important` declarations. Reading everything before
  * writing keeps it to one style recalculation.
@@ -176,14 +176,20 @@ export function padFlushBlocks(root: HTMLElement, frameBox: boolean, outside: Rg
     if (contrast(over(bg, ground), ground) < 1.02) continue; // any box the eye can tell apart
     if (flush(el)) pads.push(el);
   }
-  const pad = (el: HTMLElement) => {
-    el.style.setProperty("padding-left", "16px", "important");
-    el.style.setProperty("padding-right", "16px", "important");
-    const cs = win.getComputedStyle(el);
-    if (parseFloat(cs.paddingTop) < 4) el.style.setProperty("padding-top", "12px", "important");
-    if (parseFloat(cs.paddingBottom) < 4) el.style.setProperty("padding-bottom", "12px", "important");
+  const pad = (list: HTMLElement[]) => {
+    // Read every box's own padding before the first write: one style recalculation, however many boxes a mail has.
+    const tops = list.map((el) => {
+      const cs = win.getComputedStyle(el);
+      return [parseFloat(cs.paddingTop) < 4, parseFloat(cs.paddingBottom) < 4] as const;
+    });
+    list.forEach((el, i) => {
+      el.style.setProperty("padding-left", "16px", "important");
+      el.style.setProperty("padding-right", "16px", "important");
+      if (tops[i]![0]) el.style.setProperty("padding-top", "12px", "important");
+      if (tops[i]![1]) el.style.setProperty("padding-bottom", "12px", "important");
+    });
   };
-  pads.forEach(pad);
+  pad(pads);
   // The body itself only after the mail's own boxes: padded inside their own ground, they need no second band.
-  if (frameBox && flush(root)) pad(root);
+  if (frameBox && flush(root)) pad([root]);
 }

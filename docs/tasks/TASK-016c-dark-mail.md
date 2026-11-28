@@ -19,7 +19,7 @@ per-message sun icon shows the original colours. The light theme looks fine and 
    original (light paper as now); remembered per sender in localStorage (best effort).
 3. No card look in either theme; inner padding for mails whose content touches the edge.
 4. Plain-text and colourless HTML keep the TASK-016b theme rendering.
-5. New ADR superseding ADR-034's colour rule (ADR-035).
+5. New ADR superseding ADR-034's colour rule (ADR-036).
 6. Proof: before/after screenshots (desktop + mobile, dark + light) on synthetic transactional fixtures; contrast check
    in tests (≥ 4.5 for body text after adaptation); toggle e2e; hostile-HTML tests pass; design review PASS.
 

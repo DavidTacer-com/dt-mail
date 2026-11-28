@@ -83,7 +83,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   as the `#dt-mail` wrapper (ResizeObserver + image loads, wrapper grown to its scroll height, capped at 20 000 px, only
   then inner scroll). Look (`mailLook`): mail without colours in the app's surface/ink, Literata (`appFontFaces` copies
   our `@font-face` rules), 31 em; mail with colours on light paper in the light theme, wider fixed layouts scaled to fit
-  (`fitScale`, ≥ 0.5). Dark theme (TASK-016c, ADR-035): mail with colours is `adapted` — `_lib/mail-adapt.ts`
+  (`fitScale`, ≥ 0.5). Dark theme (TASK-016c, ADR-036): mail with colours is `adapted` — `_lib/mail-adapt.ts`
   `adaptMailDocument` reads the frame's computed colours from the parent and writes remapped ones (`_lib/mail-colours.ts`:
   OKLab, near-white greys → app surface, dark text → light, fills and hues kept, text ≥ 6:1 where possible and never
   below 4.5:1 against its new ground), `imageNeedsBacking`
@@ -166,7 +166,7 @@ locale (`/me`) → `sl`. The static HTML is rendered in `sl`; an `en` choice swi
 
 ## Storage
 `localStorage` keys `dt.theme`, `dt.locale` and `dt.mailColours` (TASK-016c: hashes of senders shown in original
-colours, no addresses, at most 500), every access in try/catch: private mode or blocked storage keeps the defaults.
+colours, not the addresses in plain text, at most 500), every access in try/catch: private mode or blocked storage keeps the defaults.
 
 ## Tests
 - Unit (Vitest, `pnpm test`): `app/**/*.test.ts` — fake API shapes, relative time, theme resolution, tenant CSS.
