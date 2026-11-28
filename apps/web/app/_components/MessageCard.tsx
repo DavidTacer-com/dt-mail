@@ -1,5 +1,5 @@
 "use client";
-import { useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AttachmentMeta, Mailbox, MessageMeta } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
@@ -9,6 +9,8 @@ import { useOpenCompose } from "./Composer";
 import { useT } from "../_lib/i18n";
 import { Icon } from "./Icon";
 import { MailFrame } from "./MailFrame";
+import { prefersOriginal, rememberOriginal } from "../_lib/colour-pref";
+import { useAppTheme } from "../_lib/use-app-theme";
 
 /** A pending body is asked for again with growing gaps; after this many tries it counts as failed. */
 const MAX_PENDING_TRIES = 8;
@@ -82,7 +84,7 @@ function TextBody({ text }: { text: string }) {
   );
 }
 
-function Body({ meta }: { meta: MessageMeta }) {
+function Body({ meta, original, onColours }: { meta: MessageMeta; original: boolean; onColours: (own: boolean) => void }) {
   const { t } = useT();
   const api = useApi();
   const [images, setImages] = useState<"blocked" | "shown">("blocked");
@@ -114,7 +116,11 @@ function Body({ meta }: { meta: MessageMeta }) {
           </button>
         </div>
       )}
-      {data.html ? <MailFrame html={data.html} title={t("read.frameTitle", { name })} /> : <TextBody text={data.text ?? ""} />}
+      {data.html ? (
+        <MailFrame html={data.html} title={t("read.frameTitle", { name })} original={original} onColours={onColours} />
+      ) : (
+        <TextBody text={data.text ?? ""} />
+      )}
       {data.truncated && <p className="mt-3 text-sm text-muted">{t("read.truncated")}</p>}
     </>
   );
@@ -173,6 +179,16 @@ export function MessageCard({ meta, open, thread }: { meta: MessageMeta; open: b
   const sender = meta.isSelf ? t("read.me") : meta.from ? who(meta.from) : t("read.noSender");
   const when = meta.sentAt ?? meta.receivedAt;
   const [expanded, setExpanded] = useState(open);
+  // TASK-016c: mail with its own colours is adapted to the dark theme; the reader can ask for the original colours per
+  // message, remembered per sender (best effort).
+  const theme = useAppTheme();
+  const [coloured, setColoured] = useState(false);
+  const [original, setOriginal] = useState(() => prefersOriginal(meta.from?.address));
+  const onColours = useCallback((own: boolean) => setColoured(own), []);
+  const toggleColours = () => {
+    setOriginal(!original);
+    rememberOriginal(meta.from?.address, !original);
+  };
 
   if (!expanded)
     return (
@@ -201,6 +217,18 @@ export function MessageCard({ meta, open, thread }: { meta: MessageMeta; open: b
               {sender}
             </h3>
             <time dateTime={when} className="shrink-0 text-[13px] text-muted">{fullDate(when, locale)}</time>
+            {coloured && theme === "dark" && (
+              <button
+                type="button"
+                aria-pressed={original}
+                aria-label={t("read.colours.original")}
+                title={t("read.colours.original")}
+                onClick={toggleColours}
+                className="-my-2 grid size-9 shrink-0 place-items-center self-center rounded-control text-muted hover:bg-hover hover:text-ink aria-pressed:bg-selected aria-pressed:text-ink max-md:size-11"
+              >
+                <Icon name={original ? "moon" : "sun"} size={18} />
+              </button>
+            )}
           </div>
           <p className="truncate text-sm text-muted">
             {meta.from && !meta.isSelf && <span>{meta.from.address}</span>}
@@ -219,7 +247,7 @@ export function MessageCard({ meta, open, thread }: { meta: MessageMeta; open: b
           )}
         </p>
       )}
-      <Body meta={meta} />
+      <Body meta={meta} original={original} onColours={onColours} />
       <Attachments items={meta.attachments} />
       {thread && <ReplyBar meta={meta} thread={thread} />}
     </article>

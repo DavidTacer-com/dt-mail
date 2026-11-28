@@ -98,6 +98,7 @@
   "read.bodyFailed": "The message could not be fetched from the server.",
   "read.truncated": "This message is very long; only the beginning is shown.",
   "read.attachments": "Attachments",
+  "read.colours.original": "Show original colours",
   "read.frameTitle": "Message from {name}",
   "read.messages.one": "{count} message",
   "read.messages.two": "{count} messages",
