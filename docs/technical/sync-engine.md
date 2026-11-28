@@ -134,9 +134,18 @@ connecting without `ENABLE QRESYNC` and hiding the capabilities). Measured local
 INBOX: 90 ms with QRESYNC, 457 ms in full-diff mode (single-phase version; phase B adds one SELECT per folder). Scheduled by the sync
 runner (§Running the engine).
 Removal of many locations (folder purge, UIDVALIDITY reset, `removeLocations`) deletes orphans only among the affected
-messages, in statements of 5000 (`ORPHAN_CHUNK`): each deleted message fires five foreign-key checks, and one
-70 000-row delete took 4.3 s idle and passed the 10 s statement timeout under load. The threads to refresh come from the
-same read as the affected messages (no second join). The 70 000-message purge test runs with a 3 s statement budget.
+messages, in statements of 2000 (`ORPHAN_CHUNK`; 5000 took 0.29–0.46 s each, 2000 take 0.16–0.20 s): each deleted
+message fires six foreign-key checks, and one 70 000-row delete took 4.3 s idle and passed the 10 s statement timeout
+under load. Derived flags of messages that keep other locations are recomputed 5000 per statement (`FLAG_CHUNK`). The threads to refresh come from the
+same read as the affected messages (no second join). `detachFolders` deletes the folders' locations in statements of
+5000 messages (`LOCATION_CHUNK`) before the folder rows: the cascade of a 70 000-location folder in one statement (a
+`pending_flag_ops` key check per row) took 0.7 s idle. `refreshThreads` (`@dt-mail/db`) deletes emptied threads first and
+updates only the threads that still have messages, both 500 per statement (`THREAD_CHUNK`), with `jit` off for the update
+statements (restored after): its planner estimate comes from statistics that still count the rows deleted earlier in the
+same transaction, and above `jit_above_cost` Postgres compiled the statement with LLVM first — 0.4 s of pure CPU for an
+update of zero rows in the purge (EXPLAIN ANALYZE: Inlining 52 ms, Optimization 195 ms, Emission 149 ms), seconds under
+load (the purge test flake). The 70 000-message purge test runs with a 3 s statement budget; under the same heavy local load
+its longest statement went from 0.79 s (the folder delete) to 0.30 s (TASK-012d feedback).
 
 ## Running the engine (TASK-012-2, ADR-029)
 `apps/worker/src/main.ts` starts, when `PGHOST` and `DT_VAULT_KEYS_FILE` are set (prod compose: both), the **sync

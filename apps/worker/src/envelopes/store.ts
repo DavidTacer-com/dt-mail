@@ -21,7 +21,9 @@ export class FolderChangedError extends Error {
 }
 
 /** Messages per orphan-delete statement (see deleteOrphanMessages). */
-const ORPHAN_CHUNK = 5000;
+const ORPHAN_CHUNK = 2000;
+/** Locations deleted per statement when folders are purged or reset (`detachFolders`). */
+const LOCATION_CHUNK = 5000;
 
 const lockFolder = (trx: Kysely<Database>, folderId: string) =>
   sql`select pg_advisory_xact_lock(hashtextextended(${`envelopes:${folderId}`}, 0))`.execute(trx);
@@ -70,10 +72,17 @@ export async function detachFolders(
     .execute();
   // Threads of the affected messages, from the same read (a second 70 000-row join timed out under load; TASK-012-1).
   const threads = [...new Set([...affected.map((r) => r.thread_id).filter((x): x is string => x !== null), ...(await threadsOf(trx, mailbox, restored))])];
-  if (what === "folders") await trx.deleteFrom("folders").where("id", "in", folderIds).execute();
-  else await trx.deleteFrom("message_locations").where("folder_id", "in", folderIds).execute();
   // Only the affected messages can have lost their last location: no scan of the whole mailbox.
   const candidates = [...new Set([...affected.map((r) => r.message_id), ...restored])];
+  // Locations go in chunks before the folder: one cascade of a 70 000-message folder (a foreign-key trigger per row for
+  // `pending_flag_ops`) took 0.7 s idle in one statement and passed the statement timeout under load (TASK-012-1 flake).
+  const located = [...new Set(affected.map((r) => r.message_id))];
+  for (let i = 0; i < located.length; i += LOCATION_CHUNK) {
+    await trx.deleteFrom("message_locations").where("folder_id", "in", folderIds).where(sql<boolean>`message_id = any(${located.slice(i, i + LOCATION_CHUNK)}::uuid[])`).execute();
+  }
+  // Whatever is left (nothing, under the locks above) goes with the folder or here.
+  if (what === "folders") await trx.deleteFrom("folders").where("id", "in", folderIds).execute();
+  else await trx.deleteFrom("message_locations").where("folder_id", "in", folderIds).execute();
   const deleted = new Set(await deleteOrphanMessages(trx, mailbox, candidates));
   const kept = candidates.filter((id) => !deleted.has(id));
   await refreshDerivedFlags(trx, kept);
@@ -111,7 +120,7 @@ export async function deleteOrphanMessages(trx: Kysely<Database>, mailbox: Mailb
     return rows.map((r) => r.id);
   };
   if (!candidates) return run();
-  // Every deleted message fires five foreign-key checks (locations, bodies, attachments, two draft links): 70 000 in one
+  // Every deleted message fires six foreign-key checks (locations, bodies, attachments, two draft links, pending moves): 70 000 in one
   // statement took 4.3 s idle and passed the 10 s statement timeout under load (TASK-012-1). Chunks keep each statement
   // short; the transaction stays one.
   const out: string[] = [];

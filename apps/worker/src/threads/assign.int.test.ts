@@ -347,4 +347,47 @@ describe("threading in the sync pipeline (Dovecot)", () => {
       (select count(*) from threads where mailbox_id = ${mailboxId}) as th`.execute(t.db);
     expect(left.rows[0]).toEqual({ m: "0", th: "0" });
   }, 60_000);
+
+  it("purging a folder some messages also live elsewhere: emptied threads go, the rest are refreshed in chunks, jit restored", async () => {
+    const mailboxId = await createTestMailbox(t.db);
+    const mb = { tenantId: DEFAULT_TENANT_ID, mailboxId };
+    const [big, other] = await Promise.all(
+      ["Big", "Other"].map((path) =>
+        t.db.insertInto("folders").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mailboxId, path, name: path, parent_path: null, delimiter: "/", special_use: null, special_use_source: null }).returning("id").executeTakeFirstOrThrow(),
+      ),
+    );
+    // 1200 threads (more than one update chunk) of two messages each; every message is in Big; in the even threads the
+    // first message is also in Other, so 600 threads keep one message and 600 are emptied.
+    await sql`insert into threads (tenant_id, mailbox_id, message_count) select ${DEFAULT_TENANT_ID}, ${mailboxId}, 2 from generate_series(1, 1200)`.execute(t.db);
+    await sql`insert into messages (tenant_id, mailbox_id, identity_key, received_at, size, seen, thread_id, from_addrs)
+      select ${DEFAULT_TENANT_ID}, ${mailboxId}, 'm:p' || th.n || '.' || k || '@t', now() - (k || ' minutes')::interval, 1, k = 1, th.id,
+        jsonb_build_array(jsonb_build_object('name', '', 'address', 'p' || k || '@dt-mail.test'))
+      from (select id, row_number() over (order by id) as n from threads where mailbox_id = ${mailboxId}) th, generate_series(1, 2) k`.execute(t.db);
+    await sql`insert into message_locations (folder_id, uid, tenant_id, message_id)
+      select ${big!.id}, row_number() over (order by id), tenant_id, id from messages where mailbox_id = ${mailboxId}`.execute(t.db);
+    await sql`insert into message_locations (folder_id, uid, tenant_id, message_id)
+      select ${other!.id}, row_number() over (order by m.id), m.tenant_id, m.id from messages m
+      join (select id, row_number() over (order by id) as n from threads where mailbox_id = ${mailboxId}) th on th.id = m.thread_id
+      where m.mailbox_id = ${mailboxId} and th.n % 2 = 0 and m.identity_key like '%.1@t'`.execute(t.db);
+    const out = await t.db.transaction().execute(async (trx) => {
+      await sql`set local statement_timeout = '3s'`.execute(trx);
+      const before = (await sql<{ jit: string }>`select current_setting('jit') as jit`.execute(trx)).rows[0]!.jit;
+      const changes = await detachFolders(trx, mb, [big!.id], "folders");
+      const after = (await sql<{ jit: string }>`select current_setting('jit') as jit`.execute(trx)).rows[0]!.jit;
+      return { before, after, changes };
+    });
+    // The caller's transaction keeps its own setting.
+    expect(out.after).toBe(out.before);
+    expect(out.changes.threadDeletes).toHaveLength(600);
+    expect(out.changes.threadUpserts).toHaveLength(600);
+    // Every thread left has its one message (k = 1), unread as its remaining location (derived flags follow the
+    // locations), and that sender as its only participant: all 600, so no chunk was skipped.
+    const rows = await sql<{ c: string; ok: string }>`
+      select count(*) as c, count(*) filter (where message_count = 1 and unread_count = 1
+        and participants = '[{"name": "", "address": "p1@dt-mail.test"}]'::jsonb) as ok
+      from threads where mailbox_id = ${mailboxId}`.execute(t.db);
+    expect(rows.rows[0]).toEqual({ c: "600", ok: "600" });
+    const msgs = await sql<{ n: string }>`select count(*) as n from messages where mailbox_id = ${mailboxId}`.execute(t.db);
+    expect(msgs.rows[0]!.n).toBe("600");
+  }, 60_000);
 });
