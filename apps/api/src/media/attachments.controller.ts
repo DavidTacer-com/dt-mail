@@ -2,7 +2,7 @@ import { pipeline } from "node:stream/promises";
 import { Controller, Get, Inject, Param, Query, Req, Res } from "@nestjs/common";
 import { ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { LOCAL_UID_BASE, type Database, type Kysely } from "@dt-mail/db";
-import { getServerProfile } from "@dt-mail/mail-servers";
+import { getServerProfile, pinProfile } from "@dt-mail/mail-servers";
 import { readCredential } from "@dt-mail/vault";
 import { Public } from "../auth/principal.js";
 import { VAULT, type VaultRef } from "../auth/vault.provider.js";
@@ -111,8 +111,12 @@ export class AttachmentsController {
       .orderBy("f.path")
       .executeTakeFirst();
     if (!location) throw NOT_FOUND();
-    const profile = await getServerProfile(this.db, { id: row.mail_server_id, tenantId: claims.tenantId });
-    if (!profile) throw new ApiException("unavailable", "Service unavailable");
+    const stored0 = await getServerProfile(this.db, { id: row.mail_server_id, tenantId: claims.tenantId });
+    if (!stored0) throw new ApiException("unavailable", "Service unavailable");
+    // A manual server (TASK-007b): checked again and connected by its checked address (no DNS rebinding).
+    const profile = await pinProfile(stored0).catch(() => {
+      throw new ApiException("unavailable", "Service unavailable");
+    });
 
     const stored = safeMime(row.mime);
     const disposition = claims.disposition === "inline" && INLINE_SAFE.has(stored) ? "inline" : "attachment";

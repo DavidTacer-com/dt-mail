@@ -87,7 +87,7 @@ export DT_VAULT_KEYS_FILE=$PWD/infra/local/vault/vault-keys
 DT_API_ORIGIN=http://localhost:3001 pnpm --filter @dt-mail/web dev
 ```
 Open `http://localhost:3000` and sign in as `alice@dt-mail.test` with the test password (`DT_TEST_MAIL_PASSWORD`,
-default `dtmail-local`). The first sign-in creates the user and mailbox; the worker takes the mailbox within ~20 s (lease
+default `dtmail-local`). The first sign-in creates the user and mailbox; the worker takes the mailbox within ~5 s (lease
 tick), syncs folders, envelopes and bodies, and keeps INBOX in IDLE. A change from a second client (`pnpm env:list`,
 Thunderbird on `localhost:1143`, or a script) shows up within about a second. Measured in this recipe: sign-in →
 `GET /api/v1/threads` lists alice's 5 inbox threads; an APPEND by a second IMAP client is in the list **700 ms** later.

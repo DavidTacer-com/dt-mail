@@ -83,7 +83,7 @@ passwords (DEVELOPMENT-RULES §17).
 ## Tables `mail_servers`, `mail_server_matches` (`0007_mail_servers`, TASK-006)
 | Table | Columns | Rules |
 |---|---|---|
-| `mail_servers` | `id`, `tenant_id`, `name`, `imap_host`, `imap_port`, `imap_tls`, `smtp_host`, `smtp_port`, `smtp_tls`, `status`, `created_at`, `updated_at` | hosts lower-case DNS names ≤ 253; ports 1–65535; TLS `implicit`/`starttls`/`none`; status `active`/`disabled`; unique (`tenant_id`, `name`) and (`tenant_id`, `id`) |
+| `mail_servers` | `id`, `tenant_id`, `name`, `imap_host`, `imap_port`, `imap_tls`, `smtp_host`, `smtp_port`, `smtp_tls`, `status`, `created_at`, `updated_at`, `kind` | hosts lower-case DNS names ≤ 253; ports 1–65535; TLS `implicit`/`starttls`/`none`; status `active`/`disabled`; unique (`tenant_id`, `name`) and (`tenant_id`, `id`); `kind` `preconfigured`/`manual` (`0020`: settings a user typed for one mailbox, never matched, `accounts.md`) |
 | `mail_server_matches` | `tenant_id`, `kind` (`domain`/`mx`), `value`, `mail_server_id` | PK (`tenant_id`, `kind`, `value`): one profile per domain and per MX host; FK (`tenant_id`, `mail_server_id`) → `mail_servers`, cascade |
 
 Seed (Owner, 2026-11-27): `mail.datavallis.com` for the default tenant, id `00000000-0000-4000-8000-000000000101`
@@ -93,9 +93,9 @@ match `mx:mail.datavallis.com`, no domain list. Profiles hold no secret.
 ## Tables of `0009_accounts` (TASK-007)
 | Table | Columns | Rules |
 |---|---|---|
-| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at` | unique (`tenant_id`, `lower(address)`); status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
+| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at`, `manual` | unique (`tenant_id`, `lower(address)`) where not `manual`, and (`tenant_id`, `user_id`, `lower(address)`) (`0020`, TASK-007b); status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
 | `devices` | `id`, `tenant_id`, `user_id`, `name`, `platform`, `created_at`, `last_seen_at`, `revoked_at` | platform `web`/`ios`/`android`/`macos`/`windows`/`linux`/`other`; FK to users, cascade |
-| `auth_attempts` | `id`, `tenant_id`, `scope` (`address`/`ip`), `key_hash`, `at` | failed sign-ins; `key_hash` = SHA-256, never the address or IP |
+| `auth_attempts` | `id`, `tenant_id`, `scope` (`address`/`ip`/`user`), `key_hash`, `at` | failed sign-ins and mailbox adds (`user` from `0020`); `key_hash` = SHA-256, never the address or IP |
 
 Also: `sessions` gets `device_id` (FK to devices, cascade) and `max_expires_at`; foreign keys
 `users (tenant_id, primary_mailbox_id)` → mailboxes (set null), `folders` and `messages (tenant_id, mailbox_id)` →

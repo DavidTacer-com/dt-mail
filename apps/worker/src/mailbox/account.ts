@@ -19,6 +19,8 @@ export interface ImapEndpoint {
   port: number;
   /** `implicit`: TLS from the first byte (993); `starttls`: upgrade required; `none`: local test server only. */
   tls: "implicit" | "starttls" | "none";
+  /** TLS server name when `host` is the checked address of a manual server (TASK-007b). */
+  servername?: string;
 }
 
 export interface MailboxDirectory {

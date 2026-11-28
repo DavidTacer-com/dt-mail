@@ -290,7 +290,9 @@ class Runner implements SyncRunner {
     this.opts = {
       maxMailboxes: options.maxMailboxes ?? 100,
       leaseTtlMs: options.leaseTtlMs ?? LEASE_TTL_MS,
-      leaseTickMs: options.leaseTickMs ?? 20_000,
+      // 5 s: a mailbox added or resumed through the api starts its first sync within seconds (TASK-007b); the tick is one
+      // renewal and one acquisition statement.
+      leaseTickMs: options.leaseTickMs ?? 5_000,
       pollMs: options.pollMs ?? 2 * 60_000,
       discoveryMs: options.discoveryMs ?? 10 * 60_000,
       bodyRequestMs: options.bodyRequestMs ?? 3_000,
