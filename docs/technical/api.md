@@ -15,8 +15,8 @@ idempotency, auth guard, sync — built, not yet released).
 | `common/cursor.ts`, `common/page.ts` | Cursor codec, `PageQueryDto`, `toPage`, `@ApiPage(ItemDto)` |
 | `auth/` | `Principal`, `PRINCIPAL_SOURCE` (nobody until TASK-007), global `AuthGuard`, `@Public()`, `@CurrentPrincipal()`, `@ApiAuth()` |
 | `idempotency/` | Global `IdempotencyInterceptor` |
-| `sync/` | `GET /api/v1/sync` |
 | `search/` | `GET /api/v1/search`: `query.ts` (operator parser, pure), `search.queries.ts` (the SQL), `search.load.ts` (load test, `pnpm test:load:search`) |
+| `sync/` | `GET /api/v1/sync`, `GET /api/v1/sync/events` (SSE) and `RealtimeHub` (TASK-017) |
 | `openapi.ts`, `openapi-cli.ts` | Document builder, deterministic JSON, CLI used by `pnpm api:generate` |
 | `test-app.test-util.ts` | Test-only: the real app with the database faked (or real with `realDb`); `principal` option, `headerPrincipal` (`X-Test-Principal: <tenantId>/<userId>`) |
 | `int.test-util.ts` | Test-only: `createIntApp(controllers)` = real app on its own migrated throwaway database, `newUser()` |
@@ -400,7 +400,24 @@ Global interceptor on POST, PUT, PATCH, DELETE of **authenticated** routes; the 
 cursor, ascending; `limit` 1–500 (default 200). Response `{ changes: [{ seq, entity, entityId, op, at }], cursor,
 hasMore }`. No cursor → from the start. `cursor` is always returned: the last change's position, or the request's
 cursor when there was nothing new. `hasMore: true` → call again right away. Writers append with `recordChange` from
-`@dt-mail/db` in the transaction of the data change (stream B, TASK-017 for push).
+`@dt-mail/db` in the transaction of the data change (stream B).
+
+### Live: `GET /api/v1/sync/events` (TASK-017, ADR-042)
+Server-sent events that say "there are new change records"; the client then replays `GET /sync` from its cursor.
+- Signal: `recordChange`/`recordChanges` send Postgres `NOTIFY dt_changes '<tenant>:<user>:<seq>'` in the writer's
+  transaction (delivered only after commit, in commit order; one per user and transaction, the highest seq). Each api
+  process has one LISTEN connection (`listenChanges`, reconnect 1 s → 30 s) and `RealtimeHub` hands each notice to the
+  open streams of that tenant + user only. No mail content anywhere in this path.
+- Auth: as any route (cookie or bearer, the global `AuthGuard`); no CSRF token. Same-origin only: `Sec-Fetch-Site:
+  cross-site`, `Origin: null` or an `Origin` of another host → 403 `forbidden`. At most 8 streams per user per api
+  process → 429 `rate_limited`.
+- Body (`text/event-stream; charset=utf-8`, `Cache-Control: no-store, no-transform`, `X-Accel-Buffering: no`):
+  `retry: 3000`, then `event: ready` `data: {"cursor":"…"}` (the user's newest change, a `GET /sync` cursor), then
+  `event: changes` `data: {"seq":"…"}` and `event: resync` `data: {}` (notices may have been lost: the listener
+  reconnected, or one came while the stream opened), `: ping` every 25 s.
+- The session is re-checked every 60 s (revoked or expired session, revoked device, inactive user → the stream ends);
+  the check does not move the idle expiry. A stream with more than 64 KB unsent is cut. On shutdown every stream ends.
+- Behind Caddy: the prod block passes it unchanged (`docs/SERVER.md` §B.1).
 
 ## Health
 `GET /api/v1/health`: `select 1` with a 2 s timeout. The api's pool sets a server-side `statement_timeout` of 10 s
