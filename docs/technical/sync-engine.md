@@ -281,13 +281,13 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
 - Folder purge or reset (`detachFolders`): pending moves from or to those folders go back first, so a purged target
   never takes the only local copy of a message that is still in its source on the server.
 
-## Removed mailboxes (TASK-023-2, ADR-043)
+## Removed mailboxes (TASK-023-2, ADR-046)
 `DELETE /mailboxes/:id` deletes the lease row and sets `removing`: the owning runner's next lease tick (5 s) no longer
 renews it, so the loop stops and closes its connections (IDLE included); `acquireLeases` takes only `active` rows and the
 directory refuses a row without a credential, so no worker takes it again. `startMaintenance` (`maintenance/purge.ts`,
 every worker, every 10 s) runs `purgeRemovedMailboxes` → `purgeMailboxData` per removed mailbox and logs
 `mailbox removed` with ids and counts only. Two workers skip each other's batches (`skip locked`). Hourly the same loop
-runs `purgePausedMailboxes` (TASK-023-3, ADR-044): further mailboxes paused (`auth_failed`) for 7 days lose their cache
+runs `purgePausedMailboxes` (TASK-023-3, ADR-048): further mailboxes paused (`auth_failed`) for 7 days lose their cache
 but keep the row (`paused mailbox cache purged`, counts only). A refused password sets `paused_at` and pauses only an
 `active` row (a `removing` one stays removing).
 

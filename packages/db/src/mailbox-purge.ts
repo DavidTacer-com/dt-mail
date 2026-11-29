@@ -2,7 +2,7 @@ import { sql, type Kysely } from "kysely";
 import { recordChanges } from "./changes.js";
 import type { Database } from "./schema.js";
 
-// Deleting a mailbox's cached data (TASK-023-2, ADR-043): everything the app stored for one mailbox row, in short
+// Deleting a mailbox's cached data (TASK-023-2, ADR-046): everything the app stored for one mailbox row, in short
 // transactions, so a mailbox of tens of thousands of messages never holds a table lock or a long statement. The IMAP
 // server is never contacted. Used by the worker for removed mailboxes (the row goes at the end) and for paused
 // attachments after 7 days (TASK-023-3: the row, its credential and server stay).

@@ -3,7 +3,7 @@ import { deleteOrphanMessages, lockMailboxExclusive, lockThreads, refreshDerived
 import { isLocalUid } from "./moves.js";
 import type { Database } from "./schema.js";
 
-// "Delete forever" (TASK-023-1, ADR-042): the user's locations go locally at once, in the caller's transaction, and
+// "Delete forever" (TASK-023-1, ADR-045): the user's locations go locally at once, in the caller's transaction, and
 // every message copy the server still has becomes a `pending_expunges` row for the worker's `writeback.expunge` job
 // (\Deleted + UID EXPUNGE). Nothing can be undone: the rows are gone, and so is the message once it has no location left.
 

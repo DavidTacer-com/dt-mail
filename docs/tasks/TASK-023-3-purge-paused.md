@@ -1,7 +1,7 @@
 # TASK-023-3 — Purge the cache of paused attachments after 7 days
 Depends on: TASK-023-2 (`purgeMailboxData`, maintenance loop), TASK-007c (shared addresses, ADR-037), TASK-033-2
 (new-password dialog)
-Read first: docs/00-MANIFEST.md; docs/03-DECISIONS.md (ADR-012, ADR-037, ADR-043); docs/HANDOFF.md (Owner decision
+Read first: docs/00-MANIFEST.md; docs/03-DECISIONS.md (ADR-012, ADR-037, ADR-046); docs/HANDOFF.md (Owner decision
 2026-11-28); docs/technical/accounts.md; `TASK-007c.feedback.md`
 
 Part 3 of TASK-023 (Owner's choice, 2026-11-29).
@@ -12,7 +12,7 @@ its cached copy of somebody's mail forever: after 7 days paused, its cache is de
 with "Potrebno je novo geslo"; a new password resyncs it.
 
 ## Scope
-- Migration **0027**: `mailboxes.paused_at`, `mailboxes.cache_purged_at`, partial index `mailboxes_paused`. Rows already
+- Migration **0029**: `mailboxes.paused_at`, `mailboxes.cache_purged_at`, partial index `mailboxes_paused`. Rows already
   paused count from the migration.
 - Worker: every place that pauses a mailbox (sync runner, mail job runner: IMAP login and SMTP AUTH refused) sets
   `paused_at`, only for an `active` row. `PATCH /mailboxes/:id` with a new password and sign-in clear both columns.
@@ -24,7 +24,7 @@ with "Potrebno je novo geslo"; a new password resyncs it.
   "Potrebno je novo geslo".
 
 ## Decisions already made (do not re-decide)
-Owner 2026-11-28: purge after 7 days; never primaries. ADR-043 (deletion code), ADR-044 (this task).
+Owner 2026-11-28: purge after 7 days; never primaries. ADR-046 (deletion code), ADR-048 (this task).
 
 ## Tests
 - Integration (worker, Dovecot): a refused password sets `paused_at`; a 7-day pause is purged (row, credential, server

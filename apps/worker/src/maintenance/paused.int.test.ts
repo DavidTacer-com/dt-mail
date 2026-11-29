@@ -9,7 +9,7 @@ import { StaticMailboxDirectory, type MailboxAccount } from "../mailbox/account.
 import { freshUser, testAccount } from "../sync.test-util.js";
 import { PAUSED_PURGE_AFTER_MS, purgePausedMailboxes } from "./purge.js";
 
-// Paused attachments (TASK-023-3, ADR-044, Owner 2026-11-28): a further mailbox paused by a refused password for 7 days
+// Paused attachments (TASK-023-3, ADR-048, Owner 2026-11-28): a further mailbox paused by a refused password for 7 days
 // loses its cached mail but keeps its row, credential and server; a new password resumes it and the sync fetches the
 // mail again. Primaries, shorter pauses, active mailboxes and other users' rows are never touched. Against Dovecot.
 

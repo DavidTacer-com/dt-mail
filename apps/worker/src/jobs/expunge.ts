@@ -4,7 +4,7 @@ import type { MailboxAccount } from "../mailbox/account.js";
 import type { ClaimedJob } from "./queue.js";
 import { STORE_CHUNK } from "./writeback.js";
 
-// IMAP write-back of "delete forever" (TASK-023-1, ADR-042). The job carries no data: it expunges every pending row of
+// IMAP write-back of "delete forever" (TASK-023-1, ADR-045). The job carries no data: it expunges every pending row of
 // its mailbox (`pending_expunges`), folder by folder: `UID STORE +FLAGS (\Deleted)` then `UID EXPUNGE <uids>` (UIDPLUS).
 // Without UIDPLUS the only way is a plain `EXPUNGE`, which also removes every other message of that folder that some
 // client marked \Deleted and did not expunge yet; this is accepted for Trash only (the rows come from Trash) and counted

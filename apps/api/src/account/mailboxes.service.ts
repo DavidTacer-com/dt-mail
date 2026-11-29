@@ -265,7 +265,7 @@ export class MailboxesService {
   }
 
   /**
-   * Removes a further mailbox from the account (TASK-023-2, ADR-043): at once the row becomes `removing` (hidden from
+   * Removes a further mailbox from the account (TASK-023-2, ADR-046): at once the row becomes `removing` (hidden from
    * every endpoint, never synced again), its credential is deleted from the vault and its sync lease goes (the owning
    * worker drops it on its next lease tick, ≤ 5 s, closing IDLE); the worker then purges the cached data in batches and
    * deletes the row. The IMAP server is not touched. The primary mailbox (sign-in identity, ADR-037) → 409.

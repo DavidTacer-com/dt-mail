@@ -9,7 +9,7 @@ import { startSyncRunner, type SyncRunner } from "../runner/sync-runner.js";
 import { freshUser, testAccount } from "../sync.test-util.js";
 import { purgeRemovedMailboxes, startMaintenance } from "./purge.js";
 
-// A removed mailbox (TASK-023-2, ADR-043) against Dovecot: the worker that syncs it with IDLE stops on its next lease
+// A removed mailbox (TASK-023-2, ADR-046) against Dovecot: the worker that syncs it with IDLE stops on its next lease
 // tick (no lease, no IMAP connection left), and the maintenance loop deletes its rows; another mailbox of the same
 // runner keeps syncing. Synthetic mail only.
 

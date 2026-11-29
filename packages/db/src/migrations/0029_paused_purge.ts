@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 
-// TASK-023-3 (ADR-044, Owner 2026-11-28): a further mailbox paused by a refused password (`auth_failed`) for 7 days has
+// TASK-023-3 (ADR-048, Owner 2026-11-28): a further mailbox paused by a refused password (`auth_failed`) for 7 days has
 // its cached mail purged; the row, credential and server stay so the user can type the new password and resync.
 // `paused_at`: when it was paused (set by the worker, cleared when the mailbox is active again); rows paused before this
 // migration count from now (their pause time was not recorded). `cache_purged_at`: the purge started. Expand-only.

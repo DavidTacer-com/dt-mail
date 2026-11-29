@@ -12,7 +12,7 @@ import { freshUser, testAccount } from "../sync.test-util.js";
 import { WRITEBACK_MOVES } from "./moves.js";
 import { runNextJob, type RunnerDeps } from "./runner.js";
 
-// "Delete forever" against Dovecot (TASK-023-1, ADR-042): the local delete (what the api does) is gone from the cache at
+// "Delete forever" against Dovecot (TASK-023-1, ADR-045): the local delete (what the api does) is gone from the cache at
 // once and stays gone through a sync, the worker expunges exactly those UIDs on the server (checked by a second IMAP
 // client), a move not yet written is deleted at its source, a reset folder is never written, and a server without
 // UIDPLUS gets a plain EXPUNGE (the documented risk: other \Deleted messages of that folder go too).
@@ -216,7 +216,7 @@ describe("delete forever write-back (TASK-023-1)", () => {
     expect(await server(user)).toEqual({ xh: "Trash" });
   });
 
-  it("without UIDPLUS expunges with a plain EXPUNGE, which also removes other \\Deleted copies of that folder (ADR-042 risk)", async () => {
+  it("without UIDPLUS expunges with a plain EXPUNGE, which also removes other \\Deleted copies of that folder (ADR-045 risk)", async () => {
     const { user, account, deps } = await setup("xp-plain", { Trash: ["xi", "xj", "xk"] });
     await markDeleted(user, "Trash", "xk");
     await deleteForever(account, ["xi"]);

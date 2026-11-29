@@ -860,7 +860,7 @@ more index entry when a thread becomes unread or read). The kept rows are only a
 a change made elsewhere to a kept thread shows when the view is opened again. The Unread count counts unread messages
 (as the Inbox does), not threads, so it can be higher than the number of rows.
 
-## ADR-043 — Removing a mailbox: hidden and stopped at once, credential deleted at once, cache purged by the worker in batches
+## ADR-046 — Removing a mailbox: hidden and stopped at once, credential deleted at once, cache purged by the worker in batches
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-029 (leases), ADR-035, ADR-037
 
@@ -887,7 +887,7 @@ batch; the final delete cascades it. Clients that replay `GET /sync` from before
 entities' records, only the `mailbox` delete (they drop that mailbox's data). An index on `changes` costs a little on
 every change insert. The caller's stored idempotency answers of `/api/v1/mailboxes*` are deleted with the removal (they name the address);
 undo snapshots (10 min) may still name removed folder ids until they expire (no content; restore skips them).
-## ADR-044 — Paused attachments lose their cached mail after 7 days; the row stays for a new password
+## ADR-048 — Paused attachments lose their cached mail after 7 days; the row stays for a new password
 Date: 2026-11-29 · Status: Accepted (Owner decision 2026-11-28, recorded in HANDOFF; agent: mechanism) · Refines:
 ADR-037 ("after a password change that attachment only pauses and keeps its cached copy")
 
@@ -898,7 +898,7 @@ Decision:
   cleared, with `cache_purged_at`, when the mailbox is active again (`PATCH` with a new password, sign-in). Rows paused
   before migration 0027 count from the migration.
 - The worker's maintenance loop (hourly, `purgePausedMailboxes`) purges every non-primary mailbox paused for 7 days
-  with `purgeMailboxData(…, { keepMailbox: true })` (ADR-043's batches): messages, threads, folders, drafts, jobs, pending
+  with `purgeMailboxData(…, { keepMailbox: true })` (ADR-046's batches): messages, threads, folders, drafts, jobs, pending
   write-backs and their change records go; the row, credential and server stay; `cache_purged_at` is set; the log line
   has ids and counts only. Primary mailboxes (sign-in identities, either marker) are never purged.
 - Each batch requires the row to be still `auth_failed` (the `PATCH` locks the same row): a new password typed during a
@@ -906,6 +906,6 @@ Decision:
   folders the sync reads again from the start.
 - `GET /mailboxes` shows `cachePurged`; the web keeps "Potrebno je novo geslo" and the new-password dialog adds that
   the stored mail was deleted from DT Mail and downloads again after the password.
-Consequences: A delete-forever not yet written to the server (ADR-042) is dropped with the purge; after a resync the
+Consequences: A delete-forever not yet written to the server (ADR-045) is dropped with the purge; after a resync the
 message is back on the next sync if the server still has it. A mailbox paused just under 7 days ago is purged up to an
 hour late. The owner of the address is still not told about attachments (ADR-037, open).

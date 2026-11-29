@@ -1,9 +1,9 @@
 import { purgeMailboxData, sql, type Database, type Kysely } from "@dt-mail/db";
 import type { Log } from "../worker.js";
 
-// Background deletion of cached mail data (TASK-023-2, ADR-043). The api marks a removed mailbox `removing` and drops
+// Background deletion of cached mail data (TASK-023-2, ADR-046). The api marks a removed mailbox `removing` and drops
 // its lease and credential; this loop deletes its rows in batches (`purgeMailboxData`) and finally the row. Hourly it
-// also purges the cache of further mailboxes paused for 7 days (TASK-023-3, ADR-044). Log lines
+// also purges the cache of further mailboxes paused for 7 days (TASK-023-3, ADR-048). Log lines
 // carry ids and counts only (DEVELOPMENT-RULES §17), never an address.
 
 /** How often removed mailboxes are looked for (default 10 s: the rows go within seconds of the removal). */
@@ -30,7 +30,7 @@ export async function purgeRemovedMailboxes(db: Kysely<Database>, log: Log, opti
   return done;
 }
 
-/** A further mailbox paused this long has its cached mail purged (Owner decision 2026-11-28, ADR-044). */
+/** A further mailbox paused this long has its cached mail purged (Owner decision 2026-11-28, ADR-048). */
 export const PAUSED_PURGE_AFTER_MS = 7 * 24 * 3_600_000;
 /** How often paused mailboxes are looked at (hourly is precise enough for a 7-day rule). */
 export const PAUSED_EVERY_MS = 3_600_000;

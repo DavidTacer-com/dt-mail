@@ -201,12 +201,12 @@ creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailbox
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
 
-## `0026_mailbox_removal` (TASK-023-2, ADR-043)
+## `0028_mailbox_removal` (TASK-023-2, ADR-046)
 - `mailboxes.status` also takes `removing` (hidden, never synced, being purged); `credential_id` is nullable, with the
   check `credential_id is not null or status = 'removing'` (the credential goes with the removal request).
 - Index `changes_user_entity (user_id, entity_id)`: the purge deletes the change records of the removed entities.
 - `purgeMailboxData` (`src/mailbox-purge.ts`) deletes a mailbox's rows in batches of 500 (`accounts.md` §Remove).
-## `0027_paused_purge` (TASK-023-3, ADR-044)
+## `0029_paused_purge` (TASK-023-3, ADR-048)
 `mailboxes.paused_at` (set when a refused password pauses it, cleared when active), `mailboxes.cache_purged_at` (its
 cache was purged after 7 days paused); partial index `mailboxes_paused (paused_at) where status = 'auth_failed' and
 cache_purged_at is null and not is_primary`. Rows already paused at migration time get `paused_at = now()`.
