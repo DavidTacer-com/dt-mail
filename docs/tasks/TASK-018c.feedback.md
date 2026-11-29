@@ -46,7 +46,11 @@ None.
 - `STACK_E2E_RESET=1 infra/local/stack-e2e.sh` — 11 passed, incl. the TASK-018c flow.
 
 ## Test results (real outputs, counts)
-See "Results" at the end (filled from the final local run).
+Final local run on 2026-11-29 (before the PR): `pnpm lint` clean; `pnpm typecheck` clean; `pnpm test` `Tests 733 passed
+(733)`; `pnpm build` Done; `pnpm api:check` current; `pnpm test:int` `Test Files 53 passed (53)`, `Tests 459 passed (459)`;
+`pnpm --filter @dt-mail/web test:e2e` `399 passed`, `167 skipped` (6.5 m). Stack E2E (`infra/local/stack-e2e.sh`)
+`11 passed` (2.2 m), incl. "a 503 on the send … Mailpit gets one message (TASK-018c)". Focused: `send-reliability.spec.ts`
+22 passed; `send.spec.ts` 25 passed; `outbox.int.test.ts` 9 passed; `send.test.ts` 14 passed.
 
 ## Deliberate breaks (what was broken → failing output → restored → passing output)
 Each restored afterwards (files compared with the saved copies: identical); desktop project.
