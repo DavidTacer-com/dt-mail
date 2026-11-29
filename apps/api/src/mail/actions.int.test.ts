@@ -170,10 +170,15 @@ describe("POST /api/v1/threads/actions (flags)", () => {
       expect(res.body.error?.details?.[0]?.field).toBe(field);
     }
     expect((await post(alice, "/threads/actions", { threadIds: [th.id], action: "markRead" })).status).toBe(200);
-    // Alice's mailbox has no Archive folder: 409, nothing changes.
-    const move = await post(alice, "/threads/actions", { threadIds: [th.id], action: "archive" });
+    // A mailbox whose "Archive" cannot take the role (not selectable) and that has no other: 409, nothing changes.
+    const odd = await createTestMailbox(t.t.db);
+    const oddInbox = await folder(odd, "INBOX", "inbox");
+    await t.t.db.insertInto("folders").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: odd, path: "Archive", name: "Archive", selectable: false }).execute();
+    const oddTh = await thread(odd, [{ at: 6, in: [oddInbox] }]);
+    const move = await post(await principalOf(odd), "/threads/actions", { threadIds: [oddTh.id], action: "archive" });
     expect(move.status).toBe(409);
     expect(move.body.error).toMatchObject({ code: "conflict", details: [{ field: "action", issue: "no_archive_folder" }] });
+    expect(await t.t.db.selectFrom("message_locations").select("folder_id").where("message_id", "=", oddTh.messages[0]!).execute()).toEqual([{ folder_id: oddInbox }]);
     expect((await post(alice, "/threads/actions", { threadIds: [th.id], action: "move" })).body.error?.details?.[0]).toEqual({ field: "folderId", issue: "required" });
     // 500 ids is fine (validation-wise; unknown ids → 404).
     expect((await post(alice, "/threads/actions", { threadIds: Array.from({ length: 500 }, () => randomUUID()), action: "markRead" })).status).toBe(404);
@@ -314,8 +319,10 @@ describe("POST /api/v1/threads/actions — moves (TASK-013-2)", () => {
     const secondInbox = await folder(second, "INBOX", "inbox");
     const other = await thread(second, [{ at: 10, in: [secondInbox] }]);
     expect((await act({ threadIds: [th.id, other.id], action: "move", folderId: f.Work })).body.error?.details?.[0]).toEqual({ field: "folderId", issue: "other_mailbox" });
-    // A role missing in one of the mailboxes: 409 for the whole request.
-    expect((await act({ threadIds: [th.id, other.id], action: "trash" })).status).toBe(409);
+    // A role one of the mailboxes cannot have (its name taken by a folder that cannot hold it, ADR-044): 409 for the
+    // whole request, the other mailbox's thread does not move either.
+    await t.t.db.insertInto("folders").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: second, path: "Trash", name: "Trash", selectable: false }).execute();
+    expect((await act({ threadIds: [th.id, other.id], action: "trash" })).body.error?.details?.[0]).toEqual({ field: "action", issue: "no_trash_folder" });
     expect(await where(th.messages[0]!)).toEqual(["Archive"]);
     const jobsBefore = (await jobsOf(mb)).length;
     const res = await act({ threadIds: [th.id], action: "archive" });
@@ -327,5 +334,105 @@ describe("POST /api/v1/threads/actions — moves (TASK-013-2)", () => {
     const theirs = await thread(bobMb, [{ at: 10, in: [bobInbox] }]);
     expect((await act({ threadIds: [th.id, theirs.id], action: "trash" })).status).toBe(404);
     expect(await where(th.messages[0]!)).toEqual(["Archive"]);
+  });
+});
+
+describe("a Trash, Archive or Junk the mailbox does not have is created on first use (ADR-044)", () => {
+  const roleRows = (mb: string) =>
+    t.t.db.selectFrom("folders").select(["id", "path", "special_use", "server_create"]).where("mailbox_id", "=", mb).where("special_use", "in", ["trash", "archive", "junk"]).orderBy("path").execute();
+
+  it("trash, archive and spam: the folder row at once (pending), the move local, one write-back job, the folder in GET /folders", async () => {
+    const mb = await createTestMailbox(t.t.db);
+    const box = await principalOf(mb);
+    const mbInbox = await folder(mb, "INBOX", "inbox");
+    const [a, b, c] = [await thread(mb, [{ at: 1, in: [mbInbox] }]), await thread(mb, [{ at: 2, in: [mbInbox] }]), await thread(mb, [{ at: 3, in: [mbInbox] }])];
+    for (const [th, action] of [[a, "trash"], [b, "archive"], [c, "spam"]] as const) {
+      const res = await post(box, "/threads/actions", { threadIds: [th.id], action });
+      expect(res.status, action).toBe(200);
+      expect(res.body.undo).not.toBeNull();
+    }
+    const rows = await roleRows(mb);
+    expect(rows.map((r) => [r.path, r.special_use, r.server_create])).toEqual([
+      ["Archive", "archive", "pending"],
+      ["Junk", "junk", "pending"],
+      ["Trash", "trash", "pending"],
+    ]);
+    const where = async (messageId: string) => (await t.t.db.selectFrom("message_locations").select("folder_id").where("message_id", "=", messageId).execute()).map((l) => l.folder_id);
+    const id = (role: string) => rows.find((r) => r.special_use === role)!.id;
+    expect(await where(a.messages[0]!)).toEqual([id("trash")]);
+    expect(await where(b.messages[0]!)).toEqual([id("archive")]);
+    expect(await where(c.messages[0]!)).toEqual([id("junk")]);
+    expect(await jobsOf(mb)).toEqual([{ kind: "writeback.moves", state: "queued" }]);
+    const listed = await fetch(`${t.url}/api/v1/folders?mailboxId=${mb}`, { headers: asPrincipal(box) });
+    expect(((await listed.json()) as { items: { specialUse: string | null }[] }).items.map((f) => f.specialUse).sort()).toEqual(["archive", "inbox", "junk", "trash"]);
+    // The clients learn about the new folders from the change feed.
+    const labels = await t.t.db.selectFrom("changes").select("entity_id").where("user_id", "=", box.userId).where("entity", "=", "label").execute();
+    expect(labels.map((l) => l.entity_id).sort()).toEqual(rows.map((r) => r.id).sort());
+    // A second Delete reuses the row.
+    const d = await thread(mb, [{ at: 4, in: [mbInbox] }]);
+    expect((await post(box, "/threads/actions", { threadIds: [d.id], action: "trash" })).status).toBe(200);
+    expect((await roleRows(mb)).length).toBe(3);
+  });
+
+  it("concurrent actions make one row", async () => {
+    const mb = await createTestMailbox(t.t.db);
+    const box = await principalOf(mb);
+    const mbInbox = await folder(mb, "INBOX", "inbox");
+    const ths = [];
+    for (let i = 0; i < 6; i++) ths.push(await thread(mb, [{ at: 10 + i, in: [mbInbox] }]));
+    const answers = await Promise.all(ths.map((th) => post(box, "/threads/actions", { threadIds: [th.id], action: "trash" })));
+    expect(answers.map((r) => r.status)).toEqual([200, 200, 200, 200, 200, 200]);
+    expect((await roleRows(mb)).map((r) => r.path)).toEqual(["Trash"]);
+  });
+
+  it("refused by the server less than 10 minutes ago: 409 trash_folder_not_created, nothing changes; later the next action tries again", async () => {
+    const mb = await createTestMailbox(t.t.db);
+    const box = await principalOf(mb);
+    const mbInbox = await folder(mb, "INBOX", "inbox");
+    const trash = (
+      await t.t.db
+        .insertInto("folders")
+        .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mb, path: "Trash", name: "Trash", special_use: "trash", special_use_source: "name", server_create: "refused", server_create_at: new Date(Date.now() - 60_000) })
+        .returning("id")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const th = await thread(mb, [{ at: 20, in: [mbInbox] }]);
+    const res = await post(box, "/threads/actions", { threadIds: [th.id], action: "trash" });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatchObject({ code: "conflict", details: [{ field: "action", issue: "trash_folder_not_created" }] });
+    expect(await jobsOf(mb)).toEqual([]);
+    // Not shown while refused.
+    const listed = await fetch(`${t.url}/api/v1/folders?mailboxId=${mb}`, { headers: asPrincipal(box) });
+    expect(((await listed.json()) as { items: { specialUse: string | null }[] }).items.map((f) => f.specialUse)).toEqual(["inbox"]);
+    // 10 minutes later (also after folder discovery took its role away): pending again, the move proceeds.
+    await t.t.db.updateTable("folders").set({ server_create_at: new Date(Date.now() - 11 * 60_000), special_use: null, special_use_source: null, missing_since: new Date() }).where("id", "=", trash).execute();
+    expect((await post(box, "/threads/actions", { threadIds: [th.id], action: "trash" })).status).toBe(200);
+    expect((await roleRows(mb)).map((r) => [r.id, r.server_create])).toEqual([[trash, "pending"]]);
+  });
+
+  it("an existing role-less folder of that name takes the role (no new row)", async () => {
+    const mb = await createTestMailbox(t.t.db);
+    const box = await principalOf(mb);
+    const mbInbox = await folder(mb, "INBOX", "inbox");
+    const junk = await folder(mb, "Junk", null);
+    const th = await thread(mb, [{ at: 30, in: [mbInbox] }]);
+    expect((await post(box, "/threads/actions", { threadIds: [th.id], action: "spam" })).status).toBe(200);
+    expect((await roleRows(mb)).map((r) => [r.id, r.special_use, r.server_create])).toEqual([[junk, "junk", null]]);
+  });
+
+  it("untrash and moveToInbox need only the Inbox: unchanged", async () => {
+    const mb = await createTestMailbox(t.t.db);
+    const box = await principalOf(mb);
+    const mbInbox = await folder(mb, "INBOX", "inbox");
+    const th = await thread(mb, [{ at: 40, in: [mbInbox] }]);
+    expect((await post(box, "/threads/actions", { threadIds: [th.id], action: "moveToInbox" })).status).toBe(200);
+    expect((await post(box, "/threads/actions", { threadIds: [th.id], action: "untrash" })).status).toBe(200);
+    expect(await roleRows(mb)).toEqual([]);
+    // Archive of a thread that is not in the Inbox moves nothing: no Archive row is left behind.
+    const sentOnly = await thread(mb, [{ at: 41, in: [await folder(mb, "Sent", "sent")] }]);
+    const res = await post(box, "/threads/actions", { threadIds: [sentOnly.id], action: "archive" });
+    expect(res.status).toBe(200);
+    expect(res.body.undo).toBeNull();
+    expect(await roleRows(mb)).toEqual([]);
   });
 });

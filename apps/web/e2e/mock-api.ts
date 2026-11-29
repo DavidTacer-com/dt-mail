@@ -19,6 +19,8 @@ export interface MockOptions {
   actionsFail?: boolean;
   /** Moves answer 400 `not_supported`, as the api does before TASK-013-2. */
   movesNotSupported?: boolean;
+  /** Trash answers 409 `trash_folder_not_created` (the server refused to create the Trash folder, ADR-044). */
+  trashRefused?: boolean;
   /** Every thread list answers empty. */
   noThreads?: boolean;
   /** Pages after the first answer 503. */
@@ -248,6 +250,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         const items = state.threads.restore(body.undoToken ?? "");
         return items === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: { items, undo: null } });
       }
+      if (options.trashRefused && body.action === "trash")
+        return route.fulfill({ status: 409, json: { error: { code: "conflict", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "trash_folder_not_created" }] } } });
       if (options.movesNotSupported && MOVES[body.action])
         return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "not_supported" }] } } });
       try {
