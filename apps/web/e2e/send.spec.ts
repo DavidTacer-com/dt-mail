@@ -33,6 +33,17 @@ async function advance(page: Page, api: MockState, ms: number) {
   await page.clock.fastForward(ms);
 }
 
+/**
+ * The draft autosave after typing: the clock moves in steps while polling, because the debounce timer is set by an
+ * effect after React renders the typed value; one jump made before that (a busy machine) would never fire it.
+ */
+function autosaved<T>(page: Page, api: MockState, read: () => T) {
+  return expect.poll(async () => {
+    await advance(page, api, 500);
+    return read();
+  });
+}
+
 /** Pošlji, and wait until the api scheduled it (the countdown is up) before the clock moves. */
 async function send(page: Page, c: ReturnType<typeof composer>) {
   await c.getByRole("button", { name: "Pošlji" }).click();
@@ -84,8 +95,7 @@ test("undo within the window cancels the send and reopens the draft, which can b
   await expect(reopened.getByRole("textbox", { name: "Zadeva" })).toHaveValue("Ponudba za december");
   await expect(reopened.getByRole("textbox", { name: "Besedilo sporočila" })).toContainText("Pozdravljeni");
   await reopened.getByRole("textbox", { name: "Zadeva" }).fill("Ponudba za december – popravek");
-  await advance(page, api, 2_000);
-  await expect.poll(() => api.draftWrites.at(-1)).toMatchObject({ method: "PUT", body: { subject: "Ponudba za december – popravek" } });
+  await autosaved(page, api, () => api.draftWrites.at(-1)).toMatchObject({ method: "PUT", body: { subject: "Ponudba za december – popravek" } });
   await expect(reopened.getByText(/^Shranjeno ob/).first()).toBeVisible();
   // Nothing goes out after the old window.
   await advance(page, api, 15_000);
@@ -117,8 +127,7 @@ test("a failed send says why and the draft opens again for editing", async ({ pa
   await toast(page).getByRole("button", { name: "Odpri osnutek" }).click();
   await expect(composer(page).last().getByRole("textbox", { name: "Zadeva" })).toHaveValue("Ponudba za december");
   await composer(page).last().getByRole("textbox", { name: "Zadeva" }).fill("Ponudba za december (2)");
-  await advance(page, api, 2_000);
-  await expect.poll(() => api.draftWrites.at(-1)?.body?.subject).toBe("Ponudba za december (2)");
+  await autosaved(page, api, () => api.draftWrites.at(-1)?.body?.subject).toBe("Ponudba za december (2)");
 });
 
 test.describe("send limit", () => {
