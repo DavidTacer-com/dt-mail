@@ -1,5 +1,6 @@
 import { test } from "@playwright/test";
 import { mockApi } from "./mock-api";
+import { manyMailboxes } from "./many-mailboxes";
 import { NEWSLETTER, NOTIFICATION } from "@dt-mail/mail-html/fixtures";
 import { sanitizeMailHtml } from "@dt-mail/mail-html";
 import { BRIGHT, FLUSH, newsletter, PLAIN_LONG, RECEIPT, WIDE_TABLE } from "./mail-bodies";
@@ -243,6 +244,37 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByRole("dialog").waitFor();
       await page.screenshot({ path: `${dir}-drawer.png` });
     }
+  });
+
+  test(`mailbox groups ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page, { mailboxes: (b) => manyMailboxes(b).map((m) => (m.address === "racuni@zgled-studio.si" ? { ...m, syncState: "error" as const } : m.address === "ana@vzorec.com" ? { ...m, syncState: "syncing" as const } : m)) });
+    const dir = `../../docs/tasks/TASK-033-3/${info.project.name}-${scheme}`;
+    const desktop = info.project.name === "desktop";
+    await page.goto("/mail/inbox?mailbox=00000000-0000-4000-8000-000000000102");
+    await page.getByRole("list", { name: "Prejeto" }).waitFor();
+    if (!desktop) {
+      await page.getByRole("button", { name: "Meni" }).click();
+      await page.getByRole("dialog").waitFor();
+    }
+    const side = desktop ? page.locator("aside") : page.getByRole("dialog", { name: "Meni" });
+    const nav = side.getByRole("navigation", { name: "Nabiralniki" });
+    await nav.getByRole("button", { name: /^vzorec\.com/ }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await nav.getByRole("heading").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${dir}-expanded.png` });
+    if (desktop) {
+      await nav.getByRole("link", { name: /^partners@/ }).hover();
+      await page.getByRole("tooltip").waitFor();
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: `${dir}-tooltip.png` });
+    }
+    // The current mailbox (eva) inside a collapsed group, and a second group collapsed.
+    await nav.getByRole("button", { name: /^zgled-studio\.si/ }).click();
+    await nav.getByRole("button", { name: /^test-trgovina\.si/ }).click();
+    await page.mouse.move(1, 1);
+    await nav.getByRole("heading").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${dir}-collapsed.png` });
   });
 }
 

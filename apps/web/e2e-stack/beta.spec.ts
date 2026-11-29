@@ -43,7 +43,7 @@ const list = (page: Page) => page.getByRole("list", { name: "Prejeto" });
 
 /**
  * The list after the worker synced (it takes the mailbox within ~20 s of the first sign-in): reload until it shows.
- * The web app has no live push yet (TASK-017), so a new message appears on the next load, not by itself.
+ * Reloads, so it does not depend on live updates; the realtime test below checks those without any reload.
  */
 async function waitForThread(page: Page, subject: string, timeout = 60_000) {
   await expect(async () => {
@@ -79,6 +79,29 @@ async function appendToInbox(user: string, raw: string) {
   } finally {
     await client.logout();
   }
+}
+
+/** Sets system flags on the newest message with this subject, as another client would. */
+async function imapAddFlags(user: string, folder: string, subject: string, flags: string[]) {
+  const client = await connectImap(user);
+  try {
+    const lock = await client.getMailboxLock(folder);
+    try {
+      const uid = ((await client.search({ subject }, { uid: true })) || []).at(-1);
+      if (!uid) throw new Error("message not found");
+      await client.messageFlagsAdd(String(uid), flags, { uid: true });
+    } finally {
+      lock.release();
+    }
+  } finally {
+    await client.logout();
+  }
+}
+
+/** The inbox's unread count in the list header ("5 neprebranih"; absent at 0). */
+async function unreadInHeader(page: Page): Promise<number> {
+  const text = (await page.getByRole("region", { name: "Prejeto" }).getByText(/^\d+ neprebran/).first().textContent({ timeout: 500 }).catch(() => null)) ?? "";
+  return Number(/^(\d+)/.exec(text)?.[1] ?? 0);
 }
 
 /** Messages Mailpit captured with this subject (the SMTP submission of the worker ends there). */
@@ -125,6 +148,41 @@ test("a new HTML message from a second client is synced; it opens sandboxed with
   // Blocked: the remote image is not in the frame's document at all.
   expect(await frame.contentFrame().locator('img[src*="images.example.com"]').count()).toBe(0);
   expect(await page.evaluate(() => (window as unknown as { hacked?: number }).hacked)).toBeUndefined();
+});
+
+test("realtime: mail from a second client, a read on the server and an archive in another tab reach the open tab without a reload", async ({ page, context }) => {
+  await signIn(page);
+  await waitForThread(page, "Room booking for Thursday");
+  const live = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/sync/events" && r.status() === 200);
+  await page.reload(); // the last reload of this test: from here on the tab only listens
+  await live;
+  const navigations: string[] = [];
+  page.on("framenavigated", (f) => f === page.mainFrame() && navigations.push(f.url()));
+  const before = await unreadInHeader(page);
+
+  const subject = `Live ${run}`;
+  const sent = Date.now();
+  await appendToInbox(ALICE, [`From: Bob <${BOB}>`, `To: ${ALICE}`, `Subject: ${subject}`, `Message-ID: <live-${run}@dt-mail.test>`, `Date: ${new Date().toUTCString()}`, "", "Arrives by itself."].join("\r\n"));
+  const row = list(page).getByRole("listitem").filter({ hasText: subject });
+  await expect(row).toHaveCount(1, { timeout: 15_000 });
+  // Measured for the feedback (the target is about 2 s from the IMAP server to the tab).
+  process.stdout.write(`realtime: new message listed ${Date.now() - sent} ms after the APPEND\n`);
+  await expect.poll(() => unreadInHeader(page), { timeout: 15_000 }).toBe(before + 1);
+
+  // Read on the server by another client: the count follows.
+  await imapAddFlags(ALICE, "INBOX", subject, ["\\Seen"]);
+  await expect.poll(() => unreadInHeader(page), { timeout: 15_000 }).toBe(before);
+
+  // Archived in a second tab: gone from the first one.
+  const other = await context.newPage();
+  await other.goto("/mail/inbox");
+  const otherRow = list(other).getByRole("listitem").filter({ hasText: subject });
+  await otherRow.getByRole("checkbox").check();
+  await other.getByRole("toolbar").getByRole("button", { name: "Arhiviraj" }).click();
+  await expect(toast(other)).toContainText("Arhivirano.");
+  await expect(row).toHaveCount(0, { timeout: 10_000 });
+  await other.close();
+  expect(navigations).toEqual([]);
 });
 
 test("star and mark unread show on the IMAP server through a second client", async ({ page }) => {
