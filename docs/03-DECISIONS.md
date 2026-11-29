@@ -829,3 +829,33 @@ Consequences: Each existing HTML body is downloaded once more (bandwidth and IMA
 Mail deleted on the server meanwhile keeps the old rendering. Mail that a transient server problem blocks three times
 keeps it too. A bump of `BODY_VERSION` costs a full re-fetch of every mailbox, so it is reserved for changes a reader
 sees.
+
+## ADR-041 — Unread is a client view over `unread=true` that keeps what was read in it; one shared Tooltip replaces `title`
+Date: 2026-11-29 · Status: Accepted (agent; Owner feedback on prod 2026-11-29 relayed by the coordinator) ·
+Refines: ADR-027 (thread views), ADR-031 (actions)
+
+Context: The Owner asked for Delete among a row's hover actions, an "Neprebrano" (Unread) entry under Prejeto that lists
+the Inbox's unread threads (one mailbox or All inboxes, with a count; a thread read while open must not vanish under the
+cursor, as in Gmail), and tooltips that appear at once instead of the browser's `title` after about a second.
+`GET /threads` already took `unread=true|false`, but walked `threads_mailbox_list` and filtered, which steps over every
+read thread of a mailbox to find a few unread ones.
+Decision:
+- Unread is not an IMAP folder and not an api view: the web page `/mail/unread` asks `GET /threads?view=inbox&unread=true`
+  (with `mailboxId` in a mailbox scope). Its count is the Inbox's unread count (`GET /views`, `GET /folders`); no new
+  endpoint, no new count. A native client gets the same list from the same query.
+- Migration 0024 adds the partial index `threads_mailbox_unread (mailbox_id, last_message_at desc, id desc) where
+  unread_count > 0`, the list's keyset order over unread threads only. The api query is unchanged (its `unread_count > 0`
+  predicate matches the index).
+- Read in the view, kept until leaving: the client keeps the summaries of threads marked read in the Unread view (opening
+  them or "mark read") and shows them, read, in their place after the server stops returning them; a move out of the
+  Inbox removes them at once; leaving the view (another view or scope) clears them. This is client state on purpose:
+  the server has no notion of "the user's current visit", and a refresh is a new visit.
+- Hover actions: the view's move, Delete (to Trash, the existing server-token undo, ADR-031), mark read/unread. Rows in
+  Trash get no Delete: there is no "delete forever" yet. No keyboard thread actions exist, so none are added.
+- One `Tooltip` component for icon controls: at once on mouse/pen hover and on keyboard focus, never on touch, Escape
+  and leave close it, kept inside the viewport, `aria-describedby` while shown, the control keeps its `aria-label`, text
+  from `@dt-mail/i18n`, the shortcut where the action has one; the native `title` is removed where it is used.
+Consequences: An index on `threads` costs a little on every thread aggregate update that changes `unread_count` (one
+more index entry when a thread becomes unread or read). The kept rows are only as fresh as the last action's answer;
+a change made elsewhere to a kept thread shows when the view is opened again. The Unread count counts unread messages
+(as the Inbox does), not threads, so it can be higher than the number of rows.

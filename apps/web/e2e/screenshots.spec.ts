@@ -212,4 +212,36 @@ for (const scheme of ["light", "dark"] as const) {
     await page.getByRole("dialog", { name: "Novo geslo za nabiralnik" }).waitFor();
     await page.screenshot({ path: `${dir}/${p}-${scheme}-new-password.png` });
   });
+
+  test(`quick actions and unread ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page);
+    const dir = `../../docs/tasks/TASK-034/${info.project.name}-${scheme}`;
+    if (info.project.name === "desktop") {
+      await page.goto("/mail/inbox");
+      const row = page.getByRole("list", { name: "Prejeto" }).getByRole("listitem").nth(1);
+      await row.waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await row.hover();
+      await row.getByRole("button", { name: /^Izbriši: / }).hover();
+      await page.getByRole("tooltip").waitFor();
+      await page.waitForTimeout(200); // past the 80 ms fade-in
+      await page.screenshot({ path: `${dir}-hover-delete.png` });
+      await page.goto("/mail/unread");
+      const list = page.getByRole("list", { name: "Neprebrano" });
+      await list.getByRole("link").first().click();
+      await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Odgovori", exact: true }).waitFor();
+      await page.waitForLoadState("networkidle");
+      await page.mouse.move(700, 880);
+      await page.screenshot({ path: `${dir}-unread.png` });
+    } else {
+      await page.goto("/mail/unread");
+      await page.getByRole("list", { name: "Neprebrano" }).waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: `${dir}-unread.png` });
+      await page.getByRole("button", { name: "Meni" }).click();
+      await page.getByRole("dialog").waitFor();
+      await page.screenshot({ path: `${dir}-drawer.png` });
+    }
+  });
 }

@@ -3,13 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Mailbox, View } from "../_lib/api";
+import { countView, type Mailbox, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { useRequireSession } from "../_lib/auth";
 import { useUi } from "../_lib/ui-store";
 import { DtMark } from "./BrandMark";
 import { Icon } from "./Icon";
+import { Tooltip } from "./Tooltip";
 import { ComposeDock, useComposerCoversPage, useOpenCompose } from "./Composer";
 import { Sidebar } from "./Sidebar";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
@@ -66,7 +67,7 @@ function ListPane({ view, mailboxId, openId, scopePending }: { view: View; mailb
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
   const { query: mailboxes, byId, list } = useMailboxes();
   const scoped = useMailboxCounts(mailboxId && byId.has(mailboxId) ? [mailboxId] : []);
-  const unread = ((mailboxId ? scoped.get(mailboxId) : counts.data) ?? []).find((c) => c.view === view)?.unreadCount ?? 0;
+  const unread = ((mailboxId ? scoped.get(mailboxId) : counts.data) ?? []).find((c) => c.view === countView(view))?.unreadCount ?? 0;
   const failed = counts.isError || mailboxes.isError;
   const mailbox = mailboxId ? byId.get(mailboxId) : undefined;
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
@@ -196,9 +197,9 @@ export function MailShell({ view }: { view: View }) {
       </a>
       <div inert={drawerOpen || covered} className="grid h-dvh grid-rows-[auto_1fr] md:grid-cols-[248px_1fr] md:grid-rows-1">
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-surface px-4 py-3 md:hidden">
-          <button type="button" aria-label={t("shell.menu")} onClick={() => setDrawerOpen(true)} className="-m-2 p-2">
+          <Tooltip label={t("shell.menu")}><button type="button" aria-label={t("shell.menu")} onClick={() => setDrawerOpen(true)} className="-m-2 p-2">
             <Icon name="menu" />
-          </button>
+          </button></Tooltip>
           <SearchField className="flex-1 border-transparent" />
           <DtMark />
         </header>

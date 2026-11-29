@@ -10,6 +10,7 @@ import { useToast } from "../_lib/toast";
 import { useDraftSave, type SaveStatus } from "../_lib/use-draft";
 import { sendErrorOf, useSendDraft, waitUnit, type SendError } from "../_lib/send";
 import { Icon } from "./Icon";
+import { Tooltip } from "./Tooltip";
 import { MailboxMarker } from "./MailboxMarker";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { RecipientField } from "./RecipientField";
@@ -317,15 +318,15 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
         <h2 id={titleId} className="min-w-0 flex-1 truncate text-muted">
           {title}
         </h2>
-        <button type="button" aria-label={win.minimized ? t("compose.restore") : t("compose.minimize")} title={win.minimized ? t("compose.restore") : t("compose.minimize")} onClick={() => setMinimized(win.key, !win.minimized)} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${layout === "docked" ? "md:grid" : ""}`}>
+        <Tooltip label={win.minimized ? t("compose.restore") : t("compose.minimize")}><button type="button" aria-label={win.minimized ? t("compose.restore") : t("compose.minimize")} onClick={() => setMinimized(win.key, !win.minimized)} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${layout === "docked" ? "md:grid" : ""}`}>
           <Icon name="minimize" size={18} />
-        </button>
-        <button type="button" aria-label={layout === "expanded" ? t("compose.dock") : t("compose.expand")} title={layout === "expanded" ? t("compose.dock") : t("compose.expand")} onClick={() => onLayout(layout === "expanded" ? "docked" : "expanded")} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${layout === "inline" ? "" : "md:grid"}`}>
+        </button></Tooltip>
+        <Tooltip label={layout === "expanded" ? t("compose.dock") : t("compose.expand")}><button type="button" aria-label={layout === "expanded" ? t("compose.dock") : t("compose.expand")} onClick={() => onLayout(layout === "expanded" ? "docked" : "expanded")} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${layout === "inline" ? "" : "md:grid"}`}>
           <Icon name={layout === "expanded" ? "collapse" : "expand"} size={18} />
-        </button>
-        <button type="button" aria-label={t("compose.close")} title={t("compose.close")} disabled={closing} onClick={() => void finish()} className="grid size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
+        </button></Tooltip>
+        <Tooltip label={t("compose.close")} shortcut={["Esc"]}><button type="button" aria-label={t("compose.close")} disabled={closing} onClick={() => void finish()} className="grid size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
           <Icon name="close" size={18} />
-        </button>
+        </button></Tooltip>
       </header>
       {!minimized && (
         <>
@@ -398,16 +399,16 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
               {sending ? t("send.inProgress") : t("compose.send")}
             </button>
             <input ref={fileInput} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} />
-            <button type="button" aria-label={t("compose.attach")} title={t("compose.attach")} onClick={() => fileInput.current?.click()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
+            <Tooltip label={t("compose.attach")}><button type="button" aria-label={t("compose.attach")} onClick={() => fileInput.current?.click()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
               <Icon name="clip" />
-            </button>
+            </button></Tooltip>
             {/* A refusal can be long: on a phone it gets its own row above the buttons. */}
             <div className={`min-w-0 flex-1 px-1 ${sendError ? "max-md:order-first max-md:basis-full" : ""}`}>
               {sendError ? <SendErrorLine error={sendError} /> : <StatusLine status={save.status} savedAt={save.savedAt} />}
             </div>
-            <button type="button" aria-label={t("compose.discard")} title={t("compose.discard")} onClick={() => void discard()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-danger">
+            <Tooltip label={t("compose.discard")}><button type="button" aria-label={t("compose.discard")} onClick={() => void discard()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-danger">
               <Icon name="trash" />
-            </button>
+            </button></Tooltip>
           </footer>
               }
             >

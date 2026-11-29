@@ -1,9 +1,10 @@
 "use client";
 import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { ApiError, applyAction, staysInView, type Page, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
+import { ApiError, applyAction, countView, staysInView, type Page, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
 import { useApi } from "./api-context";
 import { useT } from "./i18n";
 import { useToast } from "./toast";
+import { useKept } from "./unread-view";
 
 type ThreadPages = InfiniteData<Page<ThreadSummary>, string | null>;
 
@@ -35,6 +36,14 @@ export function quickMove(view: View): ThreadAction {
   return view === "archive" ? "moveToInbox" : view === "trash" ? "untrash" : view === "junk" ? "notSpam" : "archive";
 }
 
+/**
+ * A row's hover actions (TASK-034), in this order: the view's move, Delete (to Trash; not in Trash itself, which has no
+ * "delete forever" yet), mark read or unread.
+ */
+export function quickActions(view: View, unread: boolean): ThreadAction[] {
+  return [quickMove(view), ...(view === "trash" ? [] : (["trash"] as const)), unread ? "markRead" : "markUnread"];
+}
+
 /** Change of the view's unread count when `action` hits these threads (optimistic; the server count follows). */
 export function unreadDelta(view: View, action: ThreadAction, threads: ThreadSummary[]): number {
   const unread = threads.filter((t) => t.unreadCount > 0).length;
@@ -53,6 +62,8 @@ export function useThreadAction(view: View) {
   const queryClient = useQueryClient();
   const { t } = useT();
   const toast = useToast();
+  // Read at call time (not a render subscription): the action runs long after this render.
+  const kept = () => useKept.getState();
 
   const mutation = useMutation({
     mutationFn: ({ ids, action }: { ids: string[]; action: ThreadAction } & Required<RunOptions>) => api.threadAction(ids, action),
@@ -63,6 +74,14 @@ export function useThreadAction(view: View) {
       for (const [, data] of queryClient.getQueriesData<ThreadPages>({ queryKey: ["threads", view] }))
         data?.pages.forEach((p) => p.items.forEach((th) => set.has(th.id) && known.set(th.id, th)));
       const touched = [...known.values()];
+      if (view === "unread") {
+        // Read here: kept in the list until the user leaves the view (ADR-041). Moved out of the Inbox: gone.
+        if (!staysInView(view, action)) kept().drop(ids);
+        else {
+          kept().update([...kept().rows.values()].filter((th) => set.has(th.id)).map((th) => applyAction(th, action)));
+          if (action === "markRead") kept().keep(touched.map((th) => applyAction(th, action)));
+        }
+      }
       queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", view] }, (data) =>
         data && {
           ...data,
@@ -77,7 +96,7 @@ export function useThreadAction(view: View) {
       const delta = unreadDelta(view, action, touched);
       if (delta)
         queryClient.setQueryData<ViewCount[]>(["views"], (counts) =>
-          counts?.map((c) => (c.view === view ? { ...c, unreadCount: Math.max(0, c.unreadCount + delta) } : c)),
+          counts?.map((c) => (c.view === countView(view) ? { ...c, unreadCount: Math.max(0, c.unreadCount + delta) } : c)),
         );
     },
     onError: (_e, { silent }) => {
@@ -102,6 +121,7 @@ export function useThreadAction(view: View) {
 
   /** Rows of the current view's lists replaced by the server's answer. */
   function replace(items: ThreadSummary[]) {
+    if (view === "unread") kept().update(items);
     const byId = new Map(items.map((th) => [th.id, th]));
     queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", view] }, (data) =>
       data && { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.map((th) => byId.get(th.id) ?? th) })) },

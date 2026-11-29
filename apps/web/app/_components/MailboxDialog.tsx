@@ -10,6 +10,7 @@ import { waitUnit } from "../_lib/send";
 import { addMailboxInput, mailboxOutcome, manualDefaults, tlsForPort, type MailboxField, type MailboxOutcome, type ManualFields } from "../_lib/add-mailbox";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { Icon } from "./Icon";
+import { Tooltip } from "./Tooltip";
 import { MailboxMarker } from "./MailboxMarker";
 
 /** Which mailbox dialog is open: adding one, or a new password for a mailbox the server refused (TASK-033-2). */
@@ -448,9 +449,9 @@ function Frame({ title, titleRef, close, busy, actions, children }: { title: str
   return (
     <>
       <header className="flex items-center gap-2 border-b border-line px-3 py-2 md:border-0 md:px-6 md:pt-5 md:pb-1">
-        <button type="button" disabled={busy} onClick={close} aria-label={t("mailbox.add.close")} title={t("mailbox.add.close")} className="grid size-11 shrink-0 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink disabled:opacity-60 md:order-last md:-mr-2 md:ml-auto md:size-10">
+        <Tooltip label={t("mailbox.add.close")} shortcut={["Esc"]}><button type="button" disabled={busy} onClick={close} aria-label={t("mailbox.add.close")} className="grid size-11 shrink-0 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink disabled:opacity-60 md:order-last md:-mr-2 md:ml-auto md:size-10">
           <Icon name="close" size={20} />
-        </button>
+        </button></Tooltip>
         <h2 ref={titleRef} tabIndex={-1} className="min-w-0 font-read text-[22px] leading-tight font-semibold outline-none md:text-2xl">
           {title}
         </h2>

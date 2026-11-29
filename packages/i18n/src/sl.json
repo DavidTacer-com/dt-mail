@@ -20,6 +20,7 @@
   "shell.loadError": "Podatkov ni bilo mogoče naložiti.",
   "shell.retry": "Poskusi znova",
   "view.inbox": "Prejeto",
+  "view.unread": "Neprebrano",
   "view.starred": "Z zvezdico",
   "view.sent": "Poslano",
   "view.drafts": "Osnutki",

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { views, type Mailbox, type View } from "../_lib/api";
+import { countView, views, type Mailbox, type View } from "../_lib/api";
 import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { useMailboxDialog } from "./MailboxDialog";
@@ -187,7 +187,8 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
   const scoped = useMailboxCounts(mailboxId && byId.has(mailboxId) ? [mailboxId] : []);
   // One mailbox has no starred count (starred is not a folder): no number rather than the unified one.
   const counts = mailboxId ? scoped.get(mailboxId) : unified.data;
-  const countOf = (v: View) => counts?.find((c) => c.view === v);
+  // Unread counts with the Inbox (it is the Inbox's unread threads).
+  const countOf = (v: View) => counts?.find((c) => c.view === countView(v));
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto bg-paper px-3.5 pt-5 pb-6 text-ink">

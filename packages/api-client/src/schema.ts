@@ -2682,7 +2682,7 @@ export interface operations {
                 mailboxId?: string;
                 /** @description Required for view=folder, not allowed otherwise */
                 folderId?: string;
-                /** @description true: only threads with unread mail; false: only fully read threads */
+                /** @description true: only threads with unread mail (view=inbox + unread=true is the web's Unread view, served by a partial index); false: only fully read threads */
                 unread?: boolean;
                 limit?: number;
                 /** @description Opaque; nextCursor of the previous page */

@@ -5,6 +5,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { Extension } from "@tiptap/core";
 import { safeLink } from "../_lib/compose";
 import { useT } from "../_lib/i18n";
+import { Tooltip } from "./Tooltip";
 import { Icon, type IconName } from "./Icon";
 
 /**
@@ -29,11 +30,11 @@ export interface EditorChange {
   text: string;
 }
 
-function ToolButton({ icon, label, active, expanded, onClick }: { icon: IconName; label: string; active?: boolean; expanded?: boolean; onClick: () => void }) {
+function ToolButton({ icon, label, shortcut, active, expanded, onClick }: { icon: IconName; label: string; shortcut?: string[]; active?: boolean; expanded?: boolean; onClick: () => void }) {
   return (
+    <Tooltip label={label} {...(shortcut ? { shortcut } : {})}>
     <button
       type="button"
-      title={label}
       aria-label={label}
       aria-pressed={expanded === undefined ? active : undefined}
       aria-expanded={expanded}
@@ -43,6 +44,7 @@ function ToolButton({ icon, label, active, expanded, onClick }: { icon: IconName
     >
       <Icon name={icon} size={18} />
     </button>
+    </Tooltip>
   );
 }
 
@@ -174,9 +176,9 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
       {linking && <LinkField editor={editor} onDone={() => setLinking(false)} />}
       {/* Formatting sits with the send row (thumb reach on a phone), not between the fields and the text. */}
       <div role="toolbar" aria-label={t("compose.format")} className="flex flex-wrap items-center gap-0.5 border-t border-line px-3 py-1">
-        <ToolButton icon="bold" label={t("compose.bold")} active={state.bold} onClick={() => run((c) => c.toggleBold())} />
-        <ToolButton icon="italic" label={t("compose.italic")} active={state.italic} onClick={() => run((c) => c.toggleItalic())} />
-        <ToolButton icon="underline" label={t("compose.underline")} active={state.underline} onClick={() => run((c) => c.toggleUnderline())} />
+        <ToolButton icon="bold" label={t("compose.bold")} shortcut={["Mod", "B"]} active={state.bold} onClick={() => run((c) => c.toggleBold())} />
+        <ToolButton icon="italic" label={t("compose.italic")} shortcut={["Mod", "I"]} active={state.italic} onClick={() => run((c) => c.toggleItalic())} />
+        <ToolButton icon="underline" label={t("compose.underline")} shortcut={["Mod", "U"]} active={state.underline} onClick={() => run((c) => c.toggleUnderline())} />
         <span aria-hidden className="mx-1 h-5 w-px bg-line" />
         <ToolButton icon="bullets" label={t("compose.bullets")} active={state.bullets} onClick={() => run((c) => c.toggleBulletList())} />
         <ToolButton icon="numbers" label={t("compose.numbers")} active={state.numbers} onClick={() => run((c) => c.toggleOrderedList())} />

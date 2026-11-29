@@ -8,6 +8,7 @@ import { quickMove, useThreadAction } from "../_lib/thread-actions";
 import { Icon, type IconName } from "./Icon";
 import { MessageCard } from "./MessageCard";
 import { MailboxMarker } from "./MailboxMarker";
+import { Tooltip } from "./Tooltip";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { InlineComposers } from "./Composer";
 import { useCompose } from "../_lib/compose-store";
@@ -18,17 +19,18 @@ const ICON: Partial<Record<ThreadAction, IconName>> = {
 
 function ActionButton({ action, onClick }: { action: ThreadAction; onClick: () => void }) {
   const { t } = useT();
+  // Labels as on the approved tile on wide screens; icons with the same accessible name and a tooltip below.
   return (
-    <button
-      type="button"
-      title={t(`action.${action}`)}
-      onClick={onClick}
-      className="flex min-h-10 items-center gap-2 rounded-control px-2.5 text-muted hover:bg-hover hover:text-ink"
-    >
-      <Icon name={ICON[action] ?? "archive"} size={19} />
-      {/* Labels as on the approved tile on wide screens; icons with the same accessible name below. */}
-      <span className="max-xl:sr-only">{t(`action.${action}`)}</span>
-    </button>
+    <Tooltip label={t(`action.${action}`)} className="xl:hidden">
+      <button
+        type="button"
+        onClick={onClick}
+        className="flex min-h-10 items-center gap-2 rounded-control px-2.5 text-muted hover:bg-hover hover:text-ink"
+      >
+        <Icon name={ICON[action] ?? "archive"} size={19} />
+        <span className="max-xl:sr-only">{t(`action.${action}`)}</span>
+      </button>
+    </Tooltip>
   );
 }
 

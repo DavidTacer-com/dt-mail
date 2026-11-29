@@ -26,7 +26,7 @@ export class ThreadListQueryDto {
   @Matches(UUID)
   folderId?: string;
 
-  @ApiPropertyOptional({ type: Boolean, description: "true: only threads with unread mail; false: only fully read threads" })
+  @ApiPropertyOptional({ type: Boolean, description: "true: only threads with unread mail (view=inbox + unread=true is the web's Unread view, served by a partial index); false: only fully read threads" })
   @IsOptional()
   @Transform(({ value }: { value: unknown }) => (value === "true" ? true : value === "false" ? false : value))
   @IsBoolean()
