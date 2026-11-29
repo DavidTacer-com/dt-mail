@@ -348,6 +348,8 @@ test.describe("remove mailbox", () => {
       await n.getByRole("button", { name: "Odstrani nabiralnik" }).click();
       await page.getByRole("alertdialog").waitFor();
       await page.mouse.move(5, 5);
+      await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished)));
+      await page.waitForTimeout(300); // nothing left in motion (tooltip fade, focus)
       await page.screenshot({ path: `${dir}-dialog.png` });
     });
   }

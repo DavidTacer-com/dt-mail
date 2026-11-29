@@ -42,6 +42,7 @@ export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "i
     button.current?.focus();
     ask({
       title: t("mailbox.remove.title", { address: mailbox.address }),
+      keepTogether: mailbox.address,
       body: t("mailbox.remove.body"),
       confirmLabel: t("mailbox.remove.confirm"),
       onConfirm: () => {
@@ -83,9 +84,9 @@ export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "i
         </button>
       </Tooltip>
       {open && (
-        <div ref={panel} id={panelId} className="absolute inset-x-0 top-12 z-20 md:top-11 rounded-control border border-line bg-surface p-1 text-sm shadow-lg">
+        <div ref={panel} id={panelId} data-mailbox-menu className="absolute inset-x-0 top-12 z-20 md:top-11 rounded-control border border-line bg-surface p-1 text-sm shadow-lg">
           {removable ? (
-            <button type="button" onClick={choose} className="flex min-h-11 w-full items-center gap-2.5 rounded-control px-3 text-left font-semibold text-danger hover:bg-hover md:min-h-10">
+            <button type="button" onClick={choose} className="flex min-h-11 w-full items-center gap-2.5 rounded-control px-3 text-left font-semibold text-ink hover:bg-hover md:min-h-10">
               <Icon name="trash" size={18} />
               {t("mailbox.remove")}
             </button>

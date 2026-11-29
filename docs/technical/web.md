@@ -136,11 +136,13 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 
 ## Removing a mailbox (TASK-023-2)
 - Each mailbox row in the switcher has a "⋯" (`MailboxMenu.tsx`, inside the row's `li.group/mailbox`, aria-label
-  "Možnosti: {address}"): shown on hover and keyboard focus on desktop (the unread count gives way to it), always below
+  "Možnosti: {address}"): shown on hover and keyboard focus on desktop (the unread count gives way to it at once, also
+  while its menu or confirm is open; never both), always below
   768 px and on coarse pointers (the row keeps room for it). A disclosure (`aria-expanded`), not an ARIA menu; Escape, a
   click outside or focus leaving the row closes it, Escape returns focus to "⋯" without closing the drawer.
-- A further mailbox: "Odstrani nabiralnik" → `ConfirmDialog` ("Odstranim nabiralnik {address}?", what is deleted from
-  DT Mail and that the server's mail stays, danger button "Odstrani"). The primary mailbox (`isPrimary`): only the
+- A further mailbox: "Odstrani nabiralnik" → `ConfirmDialog` ("Odstranim nabiralnik {address}?", the address and "?"
+  kept on one line by `keepTogether`; what is deleted from DT Mail, that the server's mail stays, "Tega ni mogoče
+  razveljaviti."; danger button "Odstrani"). The menu item itself is ink; its panel spans the row up to the trigger. The primary mailbox (`isPrimary`): only the
   explanation "Prijavnega nabiralnika ni mogoče odstraniti …", no remove action.
 - `_lib/remove-mailbox.ts` `useRemoveMailbox`: `DELETE /mailboxes/:id` (`MailApi.removeMailbox`, CSRF +
   `Idempotency-Key`); the mailbox leaves `["mailboxes"]` at once (`withoutMailbox`), so a scope on it falls back to All

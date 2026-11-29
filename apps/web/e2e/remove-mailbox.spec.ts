@@ -20,7 +20,7 @@ const test = base.extend<{ errors: string[]; api: MockState; mockOptions: MockOp
 
 const EVA = "00000000-0000-4000-8000-000000000102";
 const BODY =
-  "Iz DT Mail bodo izbrisana vsa shranjena sporočila, osnutki in geslo tega nabiralnika. Pošta na strežniku ostane nespremenjena; nabiralnik lahko kasneje znova dodate.";
+  "Iz DT Mail bodo izbrisana vsa shranjena sporočila, osnutki in geslo tega nabiralnika. Pošta na strežniku ostane nespremenjena; nabiralnik lahko kasneje znova dodate. Tega ni mogoče razveljaviti.";
 
 async function sidebar(page: Page, isMobile: boolean): Promise<Locator> {
   if (isMobile) {
@@ -71,6 +71,56 @@ test("Remove from the row menu: the dialog names the address; Cancel keeps it; c
   await expect(page.locator(`li[data-thread-id]`).first()).toBeVisible();
   expect(api.threads.threads.some((t) => t.mailboxId === EVA)).toBe(false);
   if (!isMobile) await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("A");
+});
+
+/** The address in the dialog title (and its "?") stays on one line: never broken at its hyphen. */
+async function expectAddressOnOneLine(page: Page) {
+  const span = confirm(page).locator("[data-nowrap]");
+  await expect(span).toHaveText("eva@zgled-studio.si?");
+  expect(await span.evaluate((el) => el.getClientRects().length)).toBe(1);
+}
+
+test("desktop: the menu spans its row up to the trigger; the count and the trigger never show together", async ({ page, isMobile }) => {
+  test.skip(isMobile, "hover layout on desktop");
+  await page.goto("/mail/inbox");
+  const nav = await switcher(page, isMobile);
+  const link = nav.getByRole("link", { name: /^eva@zgled-studio\.si/ });
+  const count = link.locator(".tabular-nums");
+  const menu = options(nav, "eva@zgled-studio.si");
+  await page.mouse.move(900, 5);
+  await expect(count).toBeVisible();
+  await expect(menu).toHaveCSS("opacity", "0");
+  await link.hover();
+  await expect(menu).toHaveCSS("opacity", "1");
+  await expect(count).toBeHidden();
+  await expect(menu).toHaveCSS("transition-duration", "0s");
+  await menu.click();
+  const panel = (await nav.locator("[data-mailbox-menu]").boundingBox())!;
+  const row = (await link.boundingBox())!;
+  const trigger = (await menu.boundingBox())!;
+  expect(Math.abs(panel.x - row.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(panel.x + panel.width - (trigger.x + trigger.width))).toBeLessThanOrEqual(1);
+  await nav.getByRole("button", { name: "Odstrani nabiralnik" }).click();
+  await page.mouse.move(900, 5);
+  // The confirm is open: "⋯" stays shown for focus to return to, so the count stays hidden.
+  await expect(menu).toHaveCSS("opacity", "1");
+  await expect(count).toBeHidden();
+  await expectAddressOnOneLine(page);
+  await confirm(page).getByRole("button", { name: "Prekliči" }).click();
+  await page.mouse.move(900, 5);
+  await page.locator("#list-title").focus();
+  await expect(count).toBeVisible();
+  await expect(menu).toHaveCSS("opacity", "0");
+});
+
+test("phone: the address in the dialog title stays on one line at 390 px", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/mail/inbox");
+  await page.getByRole("button", { name: "Meni" }).click();
+  const nav = page.getByRole("dialog", { name: "Meni" }).getByRole("navigation", { name: "Nabiralniki" });
+  await options(nav, "eva@zgled-studio.si").click();
+  await nav.getByRole("button", { name: "Odstrani nabiralnik" }).click();
+  await expectAddressOnOneLine(page);
 });
 
 test("keyboard: the menu opens with Enter, Escape closes only the menu and returns focus", async ({ page, isMobile }) => {

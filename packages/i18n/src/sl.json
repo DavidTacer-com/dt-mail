@@ -304,7 +304,7 @@
   "mailbox.menu": "Možnosti: {address}",
   "mailbox.remove": "Odstrani nabiralnik",
   "mailbox.remove.title": "Odstranim nabiralnik {address}?",
-  "mailbox.remove.body": "Iz DT Mail bodo izbrisana vsa shranjena sporočila, osnutki in geslo tega nabiralnika. Pošta na strežniku ostane nespremenjena; nabiralnik lahko kasneje znova dodate.",
+  "mailbox.remove.body": "Iz DT Mail bodo izbrisana vsa shranjena sporočila, osnutki in geslo tega nabiralnika. Pošta na strežniku ostane nespremenjena; nabiralnik lahko kasneje znova dodate. Tega ni mogoče razveljaviti.",
   "mailbox.remove.confirm": "Odstrani",
   "mailbox.remove.done": "Nabiralnik {address} je odstranjen.",
   "mailbox.remove.primary": "Prijavnega nabiralnika ni mogoče odstraniti — z njim se prijavljate v DT Mail.",
