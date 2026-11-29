@@ -272,5 +272,12 @@
   "mailbox.error.knownUsername": "This user name is an address at a provider we know. Add it as a mailbox of its own.",
   "mailbox.error.passwordRefused": "The server refused this password. Check it and try again.",
   "mailbox.error.serverNotAllowed": "We can no longer connect to this mailbox's server.",
-  "mailbox.error.otherPassword": "The password could not be saved. Try again."
+  "mailbox.error.otherPassword": "The password could not be saved. Try again.",
+  "search.title": "Search results",
+  "search.close": "Close search",
+  "search.emptyTitle": "What are you looking for?",
+  "search.emptyHint": "Type words from the subject, a name, an address or the text. Accents and case do not matter.",
+  "search.operators": "from:ana  to:mojca  subject:offer  \"exact phrase\"  -exclude  has:attachment  is:unread  is:starred  in:sent  after:2026-11-01  before:2026-12-01",
+  "search.noResults": "No results for “{q}”.",
+  "search.noResultsHint": "Try fewer words. Trash and Spam are left out unless you add in:trash or in:spam."
 }

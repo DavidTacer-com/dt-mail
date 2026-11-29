@@ -272,5 +272,12 @@
   "mailbox.error.knownUsername": "To uporabniško ime je naslov pri ponudniku, ki ga poznamo. Dodajte ga kot svoj nabiralnik.",
   "mailbox.error.passwordRefused": "Strežnik je zavrnil to geslo. Preverite ga in poskusite znova.",
   "mailbox.error.serverNotAllowed": "S strežnikom tega nabiralnika se ne moremo več povezati.",
-  "mailbox.error.otherPassword": "Gesla ni bilo mogoče shraniti. Poskusite znova."
+  "mailbox.error.otherPassword": "Gesla ni bilo mogoče shraniti. Poskusite znova.",
+  "search.title": "Rezultati iskanja",
+  "search.close": "Zapri iskanje",
+  "search.emptyTitle": "Kaj iščete?",
+  "search.emptyHint": "Vpišite besede iz zadeve, imena, naslova ali besedila. Šumniki in velike črke niso pomembni.",
+  "search.operators": "from:ana  to:mojca  subject:ponudba  \"točna fraza\"  -izključi  has:attachment  is:unread  is:starred  in:sent  after:2026-11-01  before:2026-12-01",
+  "search.noResults": "Ni zadetkov za »{q}«.",
+  "search.noResultsHint": "Poskusite z manj besedami. Koš in vsiljena pošta sta izključena, razen z in:trash ali in:spam."
 }

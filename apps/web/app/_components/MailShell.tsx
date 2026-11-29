@@ -17,20 +17,84 @@ import { Sidebar } from "./Sidebar";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { MailboxDialog } from "./MailboxDialog";
 import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
+import { listHref, SEARCH_DEBOUNCE_MS, searchNavigation } from "../_lib/search";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
 import { SendTracker } from "./SendTracker";
 import { Toaster } from "./Toaster";
 
-/** Search entry; the search itself arrives with TASK-020. */
-function SearchField({ className = "" }: { className?: string }) {
+/** Leaves search: back to the view's list in the same scope (a new history entry, so Back returns to the results). */
+function useLeaveSearch(view: View, mailboxId: string | undefined) {
+  const router = useRouter();
+  return () => {
+    router.push(listHref({ view, mailboxId, q: null }));
+    requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+  };
+}
+
+/**
+ * Search entry (TASK-020): typing updates the results after a short pause, Enter at once; the query is the URL's `q`
+ * (`_lib/search.ts`), so Back/Forward and reload keep it. Escape leaves the search.
+ */
+function SearchField({ view, mailboxId, className = "" }: { view: View; mailboxId: string | undefined; className?: string }) {
   const { t } = useT();
+  const router = useRouter();
+  const q = useSearchParams().get("q");
+  const leave = useLeaveSearch(view, mailboxId);
+  const [text, setText] = useState(q ?? "");
+  const current = useRef(q);
+  current.current = q;
+  // The last query this field put in the URL: a change of `q` to anything else came from outside (Back, a link).
+  const sent = useRef(q);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    if (q === sent.current) return;
+    sent.current = q;
+    clearTimeout(timer.current);
+    setText(q ?? "");
+  }, [q]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const go = (value: string) => {
+    clearTimeout(timer.current);
+    const how = searchNavigation(current.current, value);
+    if (!how) return;
+    sent.current = value;
+    router[how](listHref({ view, mailboxId, q: value }));
+  };
   return (
-    <label className={`flex items-center gap-2.5 rounded-control border border-line bg-hover px-3.5 py-2.5 text-muted focus-within:outline-2 focus-within:outline-ink ${className}`}>
+    <form
+      role="search"
+      onSubmit={(e) => {
+        e.preventDefault();
+        go(text);
+      }}
+      className={`flex items-center gap-2.5 rounded-control border border-line bg-hover px-3.5 py-2.5 text-muted focus-within:outline-2 focus-within:outline-ink ${className}`}
+    >
       <Icon name="search" />
-      <span className="sr-only">{t("shell.search")}</span>
-      <input type="search" placeholder={t("shell.search")} className="w-full min-w-0 bg-transparent text-ink outline-none placeholder:text-muted" />
-    </label>
+      <label className="contents">
+        <span className="sr-only">{t("shell.search")}</span>
+        <input
+          type="search"
+          value={text}
+          enterKeyHint="search"
+          maxLength={500}
+          placeholder={t("shell.search")}
+          onChange={(e) => {
+            const value = e.target.value;
+            setText(value);
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => go(value), SEARCH_DEBOUNCE_MS);
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || current.current === null) return;
+            e.preventDefault();
+            clearTimeout(timer.current);
+            leave();
+          }}
+          className="w-full min-w-0 bg-transparent text-ink outline-none placeholder:text-muted"
+        />
+      </label>
+    </form>
   );
 }
 
@@ -61,8 +125,11 @@ function Drawer({ view, mailboxId }: { view: View; mailboxId: string | undefined
   );
 }
 
-/** `scopePending`: a mailbox is asked for but the mailbox list is not loaded yet (it may not be the user's). */
-function ListPane({ view, mailboxId, openId, scopePending }: { view: View; mailboxId: string | undefined; openId: string | undefined; scopePending: boolean }) {
+/**
+ * `scopePending`: a mailbox is asked for but the mailbox list is not loaded yet (it may not be the user's). `search`
+ * (not null): the list shows search results with their own header and a way out.
+ */
+function ListPane({ view, mailboxId, openId, scopePending, search }: { view: View; mailboxId: string | undefined; openId: string | undefined; scopePending: boolean; search: string | null }) {
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
@@ -72,13 +139,22 @@ function ListPane({ view, mailboxId, openId, scopePending }: { view: View; mailb
   const failed = counts.isError || mailboxes.isError;
   const mailbox = mailboxId ? byId.get(mailboxId) : undefined;
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
+  const leave = useLeaveSearch(view, mailboxId);
   return (
     <section aria-labelledby="list-title" className={`min-h-0 flex-col bg-surface md:border-r md:border-line ${openId ? "hidden xl:flex" : "flex"}`}>
-      <SearchField className="mx-4 mt-4 mb-2 hidden md:flex" />
+      <SearchField view={view} mailboxId={mailboxId} className="mx-4 mt-4 mb-2 hidden md:flex" />
       <div className="relative">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 pt-4 pb-3 md:px-5 md:pt-2.5">
-        <h1 id="list-title" tabIndex={-1} className="font-read text-[26px] font-semibold outline-none">{t(`view.${view}`)}</h1>
-        {unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>}
+        <h1 id="list-title" tabIndex={-1} className="font-read text-[26px] font-semibold outline-none">{search !== null ? t("search.title") : t(`view.${view}`)}</h1>
+        {search !== null ? (
+          <Tooltip label={t("search.close")}>
+            <button type="button" aria-label={t("search.close")} onClick={leave} className="-mr-2 grid size-10 shrink-0 place-items-center self-center rounded-control text-muted hover:bg-hover hover:text-ink">
+              <Icon name="close" size={20} />
+            </button>
+          </Tooltip>
+        ) : (
+          unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>
+        )}
         {/* The scope, always under the title (also on phones, where the switcher is in the drawer). */}
         {mailbox ? (
           <span className="flex basis-full items-center gap-2 text-sm text-muted">
@@ -126,7 +202,7 @@ function ListPane({ view, mailboxId, openId, scopePending }: { view: View; mailb
       {scopePending ? (
         <p className="border-t border-line px-5 py-6 text-muted">{t("list.loading")}</p>
       ) : (
-        <ThreadList key={`${view}-${mailboxId ?? "all"}`} view={view} mailboxId={mailboxId} barSlot={barSlot} openId={openId} />
+        <ThreadList key={`${view}-${mailboxId ?? "all"}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} barSlot={barSlot} openId={openId} search={search} />
       )}
     </section>
   );
@@ -174,6 +250,7 @@ export function MailShell({ view }: { view: View }) {
   const params = useSearchParams();
   const asked = params.get("mailbox") ?? undefined;
   const openId = params.get("thread") ?? undefined;
+  const search = params.get("q");
   const router = useRouter();
   const { query: mailboxes } = useMailboxes();
   // A mailbox that is not (or no longer) the user's: back to All inboxes instead of a list that cannot load.
@@ -184,13 +261,10 @@ export function MailShell({ view }: { view: View }) {
   // Links and Back keep the asked scope while it is pending; data is only requested once it is confirmed.
   const mailboxId = unknownMailbox ? undefined : asked;
   useEffect(() => {
-    if (unknownMailbox) router.replace(`/mail/${view}${openId ? `?${new URLSearchParams({ thread: openId })}` : ""}`);
-  }, [unknownMailbox, router, view, openId]);
-  // Replace, not push: browser Back after closing must not reopen the conversation.
-  const closeThread = () => {
-    const q = mailboxId ? `?${new URLSearchParams({ mailbox: mailboxId })}` : "";
-    router.replace(`/mail/${view}${q}`);
-  };
+    if (unknownMailbox) router.replace(listHref({ view, q: search, thread: openId }));
+  }, [unknownMailbox, router, view, openId, search]);
+  // Replace, not push: browser Back after closing must not reopen the conversation. Search results stay.
+  const closeThread = () => router.replace(listHref({ view, mailboxId, q: search }));
   if (useRequireSession()) return null;
   return (
     <>
@@ -202,14 +276,14 @@ export function MailShell({ view }: { view: View }) {
           <Tooltip label={t("shell.menu")}><button type="button" aria-label={t("shell.menu")} onClick={() => setDrawerOpen(true)} className="-m-2 p-2">
             <Icon name="menu" />
           </button></Tooltip>
-          <SearchField className="flex-1 border-transparent" />
+          <SearchField view={view} mailboxId={mailboxId} className="flex-1 border-transparent" />
           <DtMark />
         </header>
         <aside className="hidden min-h-0 md:block">
           <Sidebar current={view} mailboxId={mailboxId} />
         </aside>
         <main id="main" tabIndex={-1} className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
-          <ListPane view={view} mailboxId={mailboxId} openId={openId} scopePending={scopePending} />
+          <ListPane view={view} mailboxId={mailboxId} openId={openId} scopePending={scopePending} search={search} />
           <ReadingPane view={view} openId={openId} onClose={closeThread} />
         </main>
       </div>

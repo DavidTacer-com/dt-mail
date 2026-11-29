@@ -55,3 +55,14 @@ test.describe("without a live stream", () => {
     expect(api.syncQueries).toEqual([]);
   });
 });
+
+test("open search results refresh with the stream: new matching mail appears (TASK-020)", async ({ page, api }) => {
+  await page.goto("/mail/inbox?q=zivo");
+  await expect(page.getByText("Ni zadetkov za »zivo«.")).toBeVisible();
+  await expect.poll(() => api.streamOpens).toBeGreaterThan(0);
+  const template = api.threads.threads[0]!;
+  api.threads.threads.push({ ...template, id: NEW_ID, subject: "Sinhronizirano v živo", location: "inbox", lastMessageAt: new Date().toISOString(), unreadCount: 1, flagged: false });
+  api.change("thread", NEW_ID);
+  const results = page.getByRole("list", { name: "Rezultati iskanja", exact: true });
+  await expect(results.locator(`li[data-thread-id="${NEW_ID}"]`)).toBeVisible();
+});

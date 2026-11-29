@@ -211,6 +211,28 @@ where its labels are hidden), theme and language switches, the phone menu button
 (close: Esc), attach and discard, the editor toolbar (bold ⌘B, italic ⌘I, underline ⌘U), the dialog close (Esc) and the
 original-colours toggle. No `title` is left on those controls.
 
+## Search (TASK-020, ADR-043)
+- **Field** (`SearchField` in `MailShell.tsx`, one in the list pane, one in the phone header): typing updates the
+  results after 300 ms (`SEARCH_DEBOUNCE_MS`), Enter (`<form role="search">`) at once, Escape and the header's × leave
+  the search. The field follows the URL when it changes from outside (Back, a sidebar link) but never overwrites what is
+  being typed (it remembers the last query it put in the URL).
+- **URL** (`_lib/search.ts`): the query is `?q=` on the current view's page (`listHref`: mailbox, q, thread). Starting a
+  search is a new history entry, refining it replaces the entry (`searchNavigation`), leaving pushes the view's list:
+  Back goes from refined results to the list and Forward back again; reload keeps the results; a result opens with `q`
+  kept and closing it returns to the results. A new query closes an open conversation. Sidebar links drop `q`.
+- **List** (`ThreadList` with `search`): header "Rezultati iskanja" / "Search results" with × instead of the unread
+  count, the scope line as in every view (one mailbox or All inboxes, mailbox cues); `GET /search` with `mailboxId`
+  in a mailbox scope and the browser's time zone (`tz`). `q` present but blank: the empty state with the operators;
+  no rows: "Ni zadetkov za »q«." with a hint (`role="status"`). While a refined query loads, the previous results stay,
+  dimmed (`aria-busy`).
+- **Freshness**: results are cached under `["threads", "search", scope, q]`, so the change stream (`useLiveSync`) and
+  every action's settle invalidate them like the thread lists: new matching mail and read/star changes show without a
+  reload. Rows offer the Inbox's actions (archive, delete, read/unread, star, spam in the bulk bar); optimistically only
+  Delete and Spam remove a row (search leaves out Trash and Spam), counts follow from the refetch
+  (`useThreadAction(view, { key, stays, counts: false })`).
+- The fake api and the e2e mock search by words (no operators, diacritics and case folded, Trash/Spam left out,
+  `ThreadStore.search`); the query language itself is tested against the api.
+
 ## Live updates (TASK-017, ADR-042)
 `useLiveSync()` (in `MailShell`, once `/me` answered; anew for another user) runs `LiveSync` (`_lib/live-sync.ts`):
 - Opens `EventSource('/api/v1/sync/events')` (`MailApi.liveEvents()`; the fake api has none, then nothing runs).

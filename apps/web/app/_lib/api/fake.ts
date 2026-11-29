@@ -54,6 +54,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     signIn: () => respond(() => ({ userId: me.userId, mailboxId: me.mailboxes[0]!.id, created: false, csrfToken: me.csrfToken ?? "" })),
     signOut: () => respond(() => undefined),
     threads: (query) => respond(() => store.list(query)),
+    search: (query) => respond(() => store.search(query)),
     thread: (id) =>
       respond(() => {
         const d = store.detail(id);
