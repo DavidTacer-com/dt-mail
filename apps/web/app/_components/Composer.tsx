@@ -8,7 +8,7 @@ import { useCompose, type ComposeWindow } from "../_lib/compose-store";
 import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
 import { useDraftSave, type SaveStatus } from "../_lib/use-draft";
-import { sendErrorOf, useSendDraft, waitUnit, type SendError } from "../_lib/send";
+import { retryDelay, SEND_RETRY_BUDGET_MS, sendErrorOf, useSendDraft, waitUnit, type SendError } from "../_lib/send";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 import { MailboxMarker } from "./MailboxMarker";
@@ -108,6 +108,9 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   const sendDraft = useSendDraft();
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<SendError | null>(null);
+  /** A failed save or send is being retried (TASK-018c): "Pošiljanje …" stays and the status line says why. */
+  const [retrying, setRetrying] = useState(false);
+  const failToast = useRef<number | null>(null);
   /** One Idempotency-Key per draft version: a retry after a lost answer is replayed by the api, not sent twice. */
   const sendButton = useRef<HTMLButtonElement>(null);
   const sendKey = useRef<{ draftId: string; version: number; key: string } | null>(null);
@@ -190,8 +193,9 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
 
   /**
    * Pošlji: finish uploads, store the latest fields, then ask the api to send after the undo window (TASK-018b).
-   * The window closes once the send is scheduled; the countdown toast offers the undo. Refused: the window stays
-   * open with the reason and autosave goes on.
+   * The window closes only once the api accepted the send (the outbox row exists); the countdown toast offers the undo.
+   * A save or send that fails on the way (network, 5xx, a deploy) is retried with the same key while "Pošiljanje …"
+   * shows (TASK-018c); a final failure keeps the window open with its content, says why and offers "Poskusi znova".
    */
   const send = async () => {
     if (closingRef.current) return;
@@ -201,27 +205,41 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
     closingRef.current = true;
     setSending(true);
     setSendError(null);
+    if (failToast.current !== null) useToast.getState().dismiss(failToast.current);
+    failToast.current = null;
+    let failed: SendError | null = null;
     try {
       await Promise.allSettled([...uploads.current]);
+      // An autosave in flight is awaited; one that failed on the way is retried (same key) before the send goes.
+      const started = Date.now();
       await save.flush();
+      for (let attempt = 1; save.retrying() && !save.locked() && Date.now() - started + retryDelay(attempt) <= SEND_RETRY_BUDGET_MS; attempt++) {
+        setRetrying(true);
+        await new Promise((r) => setTimeout(r, retryDelay(attempt)));
+        await save.flush();
+      }
       const draftId = save.draftId();
       if (save.locked()) {
         setSendError({ kind: "sending" });
         return;
       }
-      if (!draftId || save.hasChanges()) return setSendError({ kind: "save" });
+      if (!draftId || save.hasChanges()) {
+        failed = { kind: "save" };
+        return setSendError(failed);
+      }
       const version = save.version();
       const prev = sendKey.current;
       const key = prev && prev.draftId === draftId && prev.version === version ? prev.key : crypto.randomUUID();
       sendKey.current = { draftId, version, key };
       save.stop();
       try {
-        await sendDraft(draftId, { key, ...(win.inline ? { inline: win.inline } : {}) });
+        await sendDraft(draftId, { key, onRetry: () => setRetrying(true), budgetMs: Math.max(0, SEND_RETRY_BUDGET_MS - (Date.now() - started)), ...(win.inline ? { inline: win.inline } : {}) });
       } catch (error) {
         const reason = sendErrorOf(error);
         // Already being sent or sent (another tab): nothing here may change it any more; the window may close.
         if (reason.kind === "sending" || reason.kind === "sent") save.lock();
         else save.resume();
+        if (reason.kind === "failed") failed = reason;
         setSendError(reason);
         return;
       }
@@ -229,10 +247,30 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
     } finally {
       closingRef.current = false;
       setSending(false);
+      setRetrying(false);
+      // A send that did not go out says so where it is seen even with the window minimized, with a retry.
+      if (failed) {
+        failToast.current = toast({
+          title: t("send.failed.title"),
+          message: t(`send.error.${failed.kind}` as "send.error.failed"),
+          error: true,
+          sticky: true,
+          action: { label: t("send.retry"), run: () => void retryRef.current() },
+        });
+      }
       // Refused: the form was inert while sending, so focus went away; it returns to Pošlji (no-op once closed).
       requestAnimationFrame(() => sendButton.current?.focus());
     }
   };
+  const retryRef = useRef(send);
+  retryRef.current = () => {
+    setMinimized(win.key, false);
+    return send();
+  };
+  // The failure toast belongs to this window: it goes when the window does (sent, discarded or closed).
+  useEffect(() => () => {
+    if (failToast.current !== null) useToast.getState().dismiss(failToast.current);
+  }, []);
 
   const discard = async () => {
     if (closingRef.current) return;
@@ -406,7 +444,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
             </button></Tooltip>
             {/* A refusal can be long: on a phone it gets its own row above the buttons. */}
             <div className={`min-w-0 flex-1 px-1 ${sendError ? "max-md:order-first max-md:basis-full" : ""}`}>
-              {sendError ? <SendErrorLine error={sendError} /> : <StatusLine status={save.status} savedAt={save.savedAt} />}
+              {sendError ? <SendErrorLine error={sendError} /> : retrying ? <p role="status" className="text-sm text-muted">{t("send.retrying")}</p> : <StatusLine status={save.status} savedAt={save.savedAt} />}
             </div>
             <Tooltip label={t("compose.discard")}><button type="button" aria-label={t("compose.discard")} onClick={() => void discard()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-danger">
               <Icon name="trash" />

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError, type DraftInput } from "./api";
 import { createFakeApi } from "./api/fake";
 import { parseRetryAfter } from "./api/live";
-import { failureKey, pollDelay, sendErrorOf, waitUnit } from "./send";
+import { failureKey, isTransient, pollDelay, retryDelay, SEND_RETRY_BUDGET_MS, sendErrorOf, waitUnit, withRetries } from "./send";
 
 describe("sendErrorOf", () => {
   it("maps the api's refusals to what the composer says", () => {
@@ -16,6 +16,67 @@ describe("sendErrorOf", () => {
     expect(sendErrorOf(new ApiError(404, "not_found"))).toEqual({ kind: "gone" });
     expect(sendErrorOf(new ApiError(503, "unavailable"))).toEqual({ kind: "failed" });
     expect(sendErrorOf(new TypeError("Failed to fetch"))).toEqual({ kind: "failed" });
+  });
+  it("a key still in progress is not 'already sending' (TASK-018c: nothing may be sending at all)", () => {
+    expect(sendErrorOf(new ApiError(409, "idempotency_in_progress"))).toEqual({ kind: "failed" });
+    expect(sendErrorOf(new ApiError(409, "conflict"))).toEqual({ kind: "failed" });
+    expect(sendErrorOf(new ApiError(422, "idempotency_key_reuse"))).toEqual({ kind: "failed" });
+  });
+});
+
+describe("send retries (TASK-018c)", () => {
+  it("retries only what may have failed on the way", () => {
+    for (const e of [new TypeError("Failed to fetch"), new ApiError(0, "internal"), new ApiError(408, "timeout"), new ApiError(500, "internal"), new ApiError(502, "internal"), new ApiError(503, "unavailable"), new ApiError(504, "internal"), new ApiError(409, "idempotency_in_progress")])
+      expect(isTransient(e), String(e)).toBe(true);
+    for (const e of [new ApiError(400, "validation_failed"), new ApiError(401, "unauthenticated"), new ApiError(403, "forbidden"), new ApiError(404, "not_found"), new ApiError(409, "conflict", [{ field: "id", issue: "sending" }]), new ApiError(422, "idempotency_key_reuse"), new ApiError(429, "rate_limited", [], 60)])
+      expect(isTransient(e), String(e)).toBe(false);
+  });
+  it("backs off 1, 2, 4, 8 s, then every 15 s; the budget covers a deploy and the 120 s in-progress lease", () => {
+    expect([1, 2, 3, 4, 5, 6, 20].map(retryDelay)).toEqual([1000, 2000, 4000, 8000, 15_000, 15_000, 15_000]);
+    expect(SEND_RETRY_BUDGET_MS).toBeGreaterThan(120_000);
+  });
+  it("repeats a transient failure until it succeeds and reports each retry", async () => {
+    const waits: number[] = [];
+    const retries: number[] = [];
+    let calls = 0;
+    const result = await withRetries(
+      async () => {
+        calls++;
+        if (calls === 1) throw new TypeError("Failed to fetch");
+        if (calls === 2) throw new ApiError(503, "unavailable");
+        if (calls === 3) throw new ApiError(409, "idempotency_in_progress");
+        return "scheduled";
+      },
+      { onRetry: (n) => retries.push(n), sleep: async (ms) => void waits.push(ms) },
+    );
+    expect(result).toBe("scheduled");
+    expect(calls).toBe(4);
+    expect(retries).toEqual([1, 2, 3]);
+    expect(waits).toEqual([1000, 2000, 4000]);
+  });
+  it("a refusal is not repeated", async () => {
+    let calls = 0;
+    const refused = new ApiError(409, "conflict", [{ field: "id", issue: "sent" }]);
+    await expect(withRetries(async () => { calls++; throw refused; }, { sleep: async () => undefined })).rejects.toBe(refused);
+    expect(calls).toBe(1);
+  });
+  it("gives up with the last error once the next attempt would start after the budget", async () => {
+    let calls = 0;
+    const realNow = Date.now;
+    let now = 0;
+    Date.now = () => now;
+    try {
+      const last = new ApiError(502, "internal");
+      await expect(withRetries(async () => { calls++; throw last; }, { budgetMs: 10_000, sleep: async (ms) => void (now += ms) })).rejects.toBe(last);
+      // 0, 1, 3, 7 s; the next would start at 15 s > 10 s.
+      expect(calls).toBe(4);
+      calls = 0;
+      now = 0;
+      await expect(withRetries(async () => { calls++; throw last; }, { budgetMs: 0, sleep: async () => undefined })).rejects.toBe(last);
+      expect(calls).toBe(1);
+    } finally {
+      Date.now = realNow;
+    }
   });
 });
 

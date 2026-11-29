@@ -161,8 +161,10 @@ test("Ctrl+Enter sends from the text; a lost answer is retried with the same key
   const c = await writeMessage(page);
   api.loseNextSendResponse = true;
   await page.keyboard.press("Control+Enter");
-  await expect(c.getByRole("alert")).toHaveText("Pošiljanje ni uspelo. Preverite povezavo in poskusite znova.");
-  await send(page, c);
+  // Retried by itself after a second (TASK-018c); until then the window stays and says it is still sending.
+  await expect(c.getByText("Strežnik se ne odziva. Pošiljanje se nadaljuje …")).toBeVisible();
+  await advance(page, api, 1000);
+  await expect(toast(page)).toContainText("Sporočilo bo poslano.");
   expect(api.sends).toHaveLength(2);
   // Ctrl+Enter added no line break to the text.
   expect(api.draftWrites.at(-1)!.body!.html).toMatch(/^<p>Pozdravljeni<\/p>/);
@@ -227,14 +229,18 @@ test("a double click sends once", async ({ page, api }) => {
 test("a replayed answer whose window is over shows no countdown", async ({ page, api }) => {
   const c = await writeMessage(page);
   api.loseNextSendResponse = true;
+  // The retries after 1, 2 and 4 s find no connection either; the one after 8 more (15 s in) gets the replay.
+  api.sendFailures.push({ fail: "network" }, { fail: "network" }, { fail: "network" });
   await c.getByRole("button", { name: "Pošlji" }).click();
-  await expect(c.getByRole("alert")).toHaveText("Pošiljanje ni uspelo. Preverite povezavo in poskusite znova.");
-  await advance(page, api, 12_000);
-  await c.getByRole("button", { name: "Pošlji" }).click();
+  await expect.poll(async () => {
+    await advance(page, api, 500);
+    return api.sends.length;
+  }, { timeout: 20_000, intervals: [100] }).toBe(5);
   await expect(composer(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Razveljavi pošiljanje" })).toHaveCount(0);
   await expect(toast(page)).toContainText("Sporočilo je poslano.");
-  expect(api.sends.map((x) => x.key)).toEqual([api.sends[0]!.key, api.sends[0]!.key]);
+  expect(new Set(api.sends.map((x) => x.key))).toEqual(new Set([api.sends[0]!.key]));
+  expect([...api.drafts.outbox.values()]).toHaveLength(1);
 });
 
 test("a second send's countdown is not replaced by the first one's outcome", async ({ page, api }) => {

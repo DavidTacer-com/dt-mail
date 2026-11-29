@@ -98,6 +98,13 @@ export interface MockState {
   sendLimited: number | null;
   /** The next send is applied but its response is lost (502); a retry with the same key is replayed. */
   loseNextSendResponse: boolean;
+  /**
+   * The next send requests fail this way, one entry each (TASK-018c): `network` aborts the connection, a number answers
+   * that status (409 with `code`/`issue`); `applied` first schedules the send (the answer is lost after the work).
+   */
+  sendFailures: { fail: "network" | number; code?: string; issue?: string; applied?: boolean }[];
+  /** While set, draft writes (POST/PUT) wait for this promise before they are answered: an autosave in flight. */
+  holdDraftWrites: Promise<void> | null;
   /** Milliseconds added to the mock's clock (tests move it together with `page.clock`). */
   skew: number;
   /** The change log behind GET /sync (cursor `c<seq>`). */
@@ -123,7 +130,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
-    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false,
+    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     changes: [],
     change(entity, entityId) {
@@ -330,6 +337,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         return r === "sending" ? conflict(route, r) : r ? route.fulfill({ status: 204 }) : error(route, 404, "not_found");
       }
       if (state.draftsFail) return error(route, state.draftsFail, state.draftsFail === 400 ? "validation_failed" : "internal");
+      if (state.holdDraftWrites) await state.holdDraftWrites;
       const seen = key ? replies.get(key) : undefined;
       if (seen) return seen.json ? route.fulfill({ status: seen.status, json: seen.json }) : error(route, seen.status, seen.status === 409 ? "conflict" : "not_found");
       let reply: { status: number; json?: unknown } = { status: 404 };
@@ -353,6 +361,12 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       state.sends.push({ draftId: sendMatch[1]!, body, csrf: req.headers()["x-csrf-token"] ?? null, key });
       const seen = key ? sendReplies.get(key) : undefined;
       const date = { date: new Date(Date.now() + clock.skew).toUTCString() };
+      const failure = state.sendFailures.shift();
+      if (failure && !failure.applied) {
+        if (failure.fail === "network") return route.abort("connectionreset");
+        if (failure.code) return route.fulfill({ status: failure.fail, json: { error: { code: failure.code, message: failure.code, requestId: "00000000-0000-4000-8000-000000000000", ...(failure.issue ? { details: [{ field: "id", issue: failure.issue }] } : {}) } } });
+        return error(route, failure.fail, "unavailable");
+      }
       if (seen) return route.fulfill({ status: 201, headers: { ...date, "idempotent-replayed": "true" }, json: seen });
       if (state.sendLimited !== null)
         return route.fulfill({ status: 429, headers: { "retry-after": String(state.sendLimited) }, json: { error: { code: "rate_limited", message: "rate_limited", requestId: "00000000-0000-4000-8000-000000000000" } } });
@@ -367,6 +381,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         state.loseNextSendResponse = false;
         return error(route, 502, "unavailable");
       }
+      if (failure?.applied) return failure.fail === "network" ? route.abort("connectionreset") : error(route, failure.fail as number, "unavailable");
       return route.fulfill({ status: 201, headers: date, json: r });
     }
     const outboxMatch = path.match(/^\/api\/v1\/outbox\/([0-9a-f-]{36})$/);

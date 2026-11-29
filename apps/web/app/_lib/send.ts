@@ -18,6 +18,48 @@ export const UNDO_MARGIN_MS = 750;
 /** After this long without an outcome the "sending" note says it takes longer; polling goes on until GIVE_UP_MS. */
 export const SLOW_MS = 20_000;
 export const GIVE_UP_MS = 15 * 60_000;
+/**
+ * A send whose request failed on the way (network, 5xx, a key still `in_progress` after an api restart) is retried with
+ * the same Idempotency-Key for this long (TASK-018c, ADR-051): a deploy (~1 min) plus the api's 120 s in-progress lease
+ * of a request cut off mid-way. Every retry is safe: a request that did reach the api is replayed, never sent twice.
+ */
+export const SEND_RETRY_BUDGET_MS = 150_000;
+
+/** Delay before retry `attempt` (1-based): 1, 2, 4, 8 s, then every 15 s. */
+export function retryDelay(attempt: number): number {
+  return Math.min(15_000, 1000 * 2 ** Math.max(0, attempt - 1));
+}
+
+/**
+ * Whether a failed request may have failed on the way and is worth repeating with the same key: no answer (network),
+ * a 5xx (a proxy's 502/503 during a deploy, an api error), 408, or 409 `idempotency_in_progress` (the same key's
+ * earlier request is still running or was cut off; the api claims it again after its lease).
+ */
+export function isTransient(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  if (error.status === 0 || error.status === 408 || error.status >= 500) return true;
+  return error.status === 409 && error.code === "idempotency_in_progress";
+}
+
+/**
+ * Runs `call` until it succeeds or fails for good: transient failures (see isTransient) are repeated after
+ * retryDelay while the next attempt still starts within `budgetMs`; `onRetry` tells the caller a retry is waiting.
+ */
+export async function withRetries<T>(call: () => Promise<T>, opts: { budgetMs?: number; onRetry?: (attempt: number) => void; sleep?: (ms: number) => Promise<void> } = {}): Promise<T> {
+  const budget = opts.budgetMs ?? SEND_RETRY_BUDGET_MS;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const started = Date.now();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await call();
+    } catch (error) {
+      const delay = retryDelay(attempt);
+      if (!isTransient(error) || Date.now() - started + delay > budget) throw error;
+      opts.onRetry?.(attempt);
+      await sleep(delay);
+    }
+  }
+}
 
 /** A send this tab scheduled: tracked until the api reports sent, failed or cancelled. */
 export interface TrackedSend {
@@ -56,8 +98,10 @@ export function sendErrorOf(error: unknown): SendError {
   if (error.status === 429) return { kind: "rateLimited", retryAfter: error.retryAfter };
   if (error.status === 404) return { kind: "gone" };
   if (error.status === 409) {
-    const issue = conflictIssue(error);
-    return { kind: issue === "sent" ? "sent" : "sending" };
+    // Only the api's own "frozen by a send" answer means it is sending; another 409 (a key still in progress) does not.
+    const issue = error.code === "conflict" ? conflictIssue(error) : null;
+    if (issue === "sent" || issue === "sending") return { kind: issue };
+    return { kind: "failed" };
   }
   if (error.status === 400) {
     const to = error.details.find((d) => d.field === "to");
@@ -144,7 +188,8 @@ function useUndoSend() {
 
 /**
  * Sends a saved draft with the undo window: the countdown toast offers "Razveljavi" until shortly before `sendAt`,
- * then SendTracker reports the outcome. Throws the api's error (the composer shows it and stays open).
+ * then SendTracker reports the outcome. Transient failures are retried with the same key (withRetries); a final
+ * failure throws the api's error (the composer shows it and stays open). Nothing is shown before the api accepted.
  */
 export function useSendDraft() {
   const api = useApi();
@@ -153,8 +198,8 @@ export function useSendDraft() {
   const add = useSends((s) => s.add);
   const undo = useUndoSend();
   return useCallback(
-    async (draftId: string, opts: { inline?: string; key: string }) => {
-      const result = await api.sendDraft(draftId, UNDO_SECONDS, opts.key);
+    async (draftId: string, opts: { inline?: string; key: string; onRetry?: (attempt: number) => void; budgetMs?: number }) => {
+      const result = await withRetries(() => api.sendDraft(draftId, UNDO_SECONDS, opts.key), { ...(opts.onRetry ? { onRetry: opts.onRetry } : {}), ...(opts.budgetMs !== undefined ? { budgetMs: opts.budgetMs } : {}) });
       const now = Date.now();
       // Never longer than the window asked for; shorter when the server says less is left (a replayed answer).
       const windowMs = Math.min(UNDO_SECONDS * 1000, result.remainingMs ?? Infinity);
