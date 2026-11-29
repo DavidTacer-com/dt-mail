@@ -1,3 +1,4 @@
+import { isHiddenStyle } from "@dt-mail/mail-html/hidden";
 import { tokens } from "@dt-mail/tokens";
 
 /**
@@ -31,10 +32,18 @@ export function fitScale(natural: number, available: number): number {
 }
 
 /**
- * The app's own Literata @font-face rules with absolute same-origin URLs, for the frame (its CSP allows fonts from our
+ * The frame's default font (TASK-016d, ADR-039): mail that names no font of its own, and plain-text mail, read in the
+ * app's sans (self-hosted Source Sans 3) with the system sans stack mail clients use as the fallback. A mail's own
+ * font-family (kept by the sanitiser, family names only) always wins.
+ */
+export const MAIL_FONT_FAMILY = `"Source Sans 3", -apple-system, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
+export const MAIL_FONT = `17px/1.6 ${MAIL_FONT_FAMILY}`;
+
+/**
+ * The app's own @font-face rules (Source Sans 3 by default) with absolute same-origin URLs, for the frame (its CSP allows fonts from our
  * origin only). Rules pointing anywhere else are left out.
  */
-export function appFontFaces(sheets: Iterable<CSSStyleSheet>, origin: string, family = "Literata"): string {
+export function appFontFaces(sheets: Iterable<CSSStyleSheet>, origin: string, family = "Source Sans 3"): string {
   const out: string[] = [];
   for (const sheet of sheets) {
     let rules: CSSRuleList;
@@ -44,7 +53,7 @@ export function appFontFaces(sheets: Iterable<CSSStyleSheet>, origin: string, fa
       continue; // a cross-origin sheet cannot be read
     }
     for (const rule of rules) {
-      if (!(rule instanceof CSSFontFaceRule) || !rule.style.getPropertyValue("font-family").includes(family)) continue;
+      if (!(rule instanceof CSSFontFaceRule) || rule.style.getPropertyValue("font-family").replace(/["']/g, "").trim() !== family) continue;
       const base = sheet.href ?? origin + "/";
       let ok = true;
       const src = rule.style.getPropertyValue("src").replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (_m, _q, url: string) => {
@@ -58,7 +67,7 @@ export function appFontFaces(sheets: Iterable<CSSStyleSheet>, origin: string, fa
         .filter(([, v]) => v)
         .map(([p, v]) => `${p}: ${v};`)
         .join(" ");
-      out.push(`@font-face { font-family: ${family}; src: ${src}; ${decl} }`);
+      out.push(`@font-face { font-family: "${family.replace(/["\\]/g, "")}"; src: ${src}; ${decl} }`);
     }
   }
   return out.join("\n");
@@ -133,9 +142,19 @@ export function mailSrcdoc(html: string, origin: string, look: MailLook = mailLo
 ${fonts}
 :root { color-scheme: ${scheme}; }
 html, body { margin: 0 !important; padding: 0 !important; height: auto !important; background: ${background}; color: ${ink}; overflow: hidden; }
-#${MAIL_ROOT_ID} { display: flow-root; overflow-x: auto; overflow-y: hidden; padding: 0; ${root} font: 17px/1.65 Literata, Georgia, serif; overflow-wrap: break-word; }
+#${MAIL_ROOT_ID} { display: flow-root; overflow-x: auto; overflow-y: hidden; padding: 0; ${root} font: ${MAIL_FONT}; overflow-wrap: break-word; }
 img { max-width: 100%; height: auto; }
 ${look.mode === "theme" && look.theme === "dark" ? `img { background: ${PAPER.background}; }\n` : ""}
+/* A blocked remote image keeps its box as an empty frame with a subtle outline and its alt text, like Outlook (the
+   placeholder replaces the image in prepareMailHtml; an image still marked blocked is never drawn). */
+.dt-ph { display: inline-block; box-sizing: border-box; max-width: 100%; overflow: hidden; vertical-align: middle;
+  outline: 1px solid color-mix(in srgb, ${ink} 15%, ${background}); outline-offset: 0; background: transparent !important;
+  padding: 3px 8px; text-align: left !important; }
+/* The alt text in an inline-block of its own: a link's underline does not reach into it. */
+.dt-ph > span { display: inline-block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  vertical-align: top; color: color-mix(in srgb, ${ink} 70%, transparent) !important; text-decoration: none !important;
+  font: 400 12px/1.35 ${MAIL_FONT_FAMILY} !important; }
+.dt-ph.dt-alt { padding: 1px 6px; }
 img[data-dt-src] { display: none !important; }
 table { max-width: 100%; }
 /* A table wider than the column scrolls by itself, with a shadow on the edge that has more (covers move with the
@@ -168,6 +187,49 @@ export function normalizeLinks(html: string, parser: DOMParser = new DOMParser()
   return doc.body.innerHTML;
 }
 
+/** A pixel size from an attribute (`48`, `48px`) or an inline style value; null for percentages and other units. */
+const px = (value: string | null | undefined) => {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(px)?\s*$/i.exec(value ?? "");
+  return m ? Number(m[1]) : null;
+};
+
+/** Marks the placeholder of a blocked remote image (mail cannot set classes: the sanitiser keeps none, ADR-025). */
+export const PLACEHOLDER_CLASS = "dt-ph";
+
+/**
+ * A blocked remote image becomes an empty box of the size its sender gave it, with a subtle outline and its alt text,
+ * like Outlook (TASK-016d): a `<span>` with the image's own inline style (display, radius, margins) plus its width and
+ * the aspect ratio from the width/height attributes or inline pixel sizes (a percentage width stays and the ratio gives
+ * the height). A span, not the image itself: Chrome would draw a broken-image icon in it. Trackers (2 px or less) and
+ * images with neither a size nor alt text are removed; alt text without a size shows as a small label.
+ */
+export function blockedImagePlaceholder(img: HTMLImageElement): void {
+  const w = px(img.style.width) ?? px(img.getAttribute("width"));
+  const h = px(img.style.height) ?? px(img.getAttribute("height"));
+  const alt = (img.getAttribute("alt") ?? "").trim();
+  if ((w !== null && w <= 2) || (h !== null && h <= 2) || (!alt && (w === null || h === null) && !img.style.width)) {
+    img.remove();
+    return;
+  }
+  const box = img.ownerDocument.createElement("span");
+  box.className = PLACEHOLDER_CLASS;
+  box.setAttribute("style", img.getAttribute("style") ?? "");
+  for (const attr of ["align", "title"]) if (img.hasAttribute(attr)) box.setAttribute(attr, img.getAttribute(attr)!);
+  if (alt) {
+    box.setAttribute("role", "img");
+    box.setAttribute("aria-label", alt);
+    const label = img.ownerDocument.createElement("span");
+    label.textContent = alt;
+    box.append(label);
+  } else box.setAttribute("aria-hidden", "true");
+  if (w !== null && h !== null) {
+    if (!box.style.width) box.style.width = `${w}px`;
+    box.style.aspectRatio = `${w} / ${h}`;
+    box.style.height = "auto";
+  } else if (!img.style.width) box.classList.add("dt-alt");
+  img.replaceWith(box);
+}
+
 /**
  * Message HTML as the frame shows it (TASK-016b): links normalised (`normalizeLinks`), every outermost table (unless it
  * floats) in its own sideways scroller, so a table wider than the message scrolls by itself while the text around it
@@ -176,6 +238,11 @@ export function normalizeLinks(html: string, parser: DOMParser = new DOMParser()
  */
 export function prepareMailHtml(html: string, parser: DOMParser = new DOMParser()): { html: string; ownColours: boolean } {
   const doc = parser.parseFromString(normalizeLinks(html, parser), "text/html");
+  // Hidden on purpose (TASK-016d): the sanitiser drops it now; bodies stored before kept the remnants (zero sizes).
+  for (const el of doc.body.querySelectorAll<HTMLElement>("[style], [hidden]")) {
+    if (el.isConnected && isHiddenStyle(el.getAttribute("style"), el.hasAttribute("hidden"))) el.remove();
+  }
+  for (const img of doc.body.querySelectorAll<HTMLImageElement>("img[data-dt-src]")) blockedImagePlaceholder(img);
   for (const table of doc.querySelectorAll("table")) {
     if (table.parentElement?.closest("table")) continue;
     if (/^(left|right)$/i.test(table.getAttribute("align") ?? "")) continue; // a float keeps flowing beside the text

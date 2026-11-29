@@ -102,17 +102,23 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   sender, recipients, date; body `["body", id, images]` (`GET /messages/:id/body`), polled every 4 s while `pending`
   (until the sync feed, TASK-017); failed and truncated states; non-inline attachments as download links (signed `downloadUrl`, 1 h), image
   thumbnails and a "Predogled" link (signed `previewUrl`, new tab, no opener); disabled when the server cannot sign.
-- `MailFrame.tsx` + `_lib/mail-frame.ts` (ADR-028, ADR-034): `prepareMailHtml` normalises links, wraps outermost tables
-  in their own sideways scroller and detects the mail's own colours; srcdoc iframe, sandbox without scripts or forms,
+- `MailFrame.tsx` + `_lib/mail-frame.ts` (ADR-028, ADR-034, ADR-039): `prepareMailHtml` normalises links, removes what
+  a stored body still hides on purpose (`isHiddenStyle` from `@dt-mail/mail-html/hidden`: zero widths, zero heights with
+  hidden text, `display: none` …), replaces each blocked remote image by an outlined placeholder box of its own size
+  with its alt text (`blockedImagePlaceholder`, `.dt-ph`; trackers ≤ 2 px and images with neither size nor alt are
+  dropped), wraps outermost tables in their own sideways scroller and detects the mail's own colours; srcdoc iframe, sandbox without scripts or forms,
   CSP meta (images only from `/api/v1/img/` and `/api/v1/attachments/`). No border; 560 px column; the frame is as tall
   as the `#dt-mail` wrapper (ResizeObserver + image loads, wrapper grown to its scroll height, capped at 20 000 px, only
-  then inner scroll). Look (`mailLook`): mail without colours in the app's surface/ink, Literata (`appFontFaces` copies
-  our `@font-face` rules), 31 em; mail with colours on light paper in the light theme, wider fixed layouts scaled to fit
+  then inner scroll). Look (`mailLook`): every body defaults to `MAIL_FONT` (Source Sans 3 17 px / 1.6, then the system sans
+  stack; `appFontFaces` copies our Source Sans 3 `@font-face` rules), and the mail's own `font-family` wins (TASK-016d);
+  mail without colours in the app's surface/ink, 31 em; mail with colours on light paper in the light theme, wider fixed layouts scaled to fit
   (`fitScale`, ≥ 0.5). Dark theme (TASK-016c, ADR-036): mail with colours is `adapted` — `_lib/mail-adapt.ts`
   `adaptMailDocument` reads the frame's computed colours from the parent and writes remapped ones (`_lib/mail-colours.ts`:
   OKLab, near-white greys → app surface, dark text → light, fills and hues kept, text ≥ 6:1 where possible and never
   below 4.5:1 against its new ground), `imageNeedsBacking`
-  puts a vanishing transparent logo on a soft ink tile, `padFlushBlocks` pads boxes whose text touches their edge. The frame
+  puts a vanishing transparent logo on a soft ink tile, `padFlushBlocks` pads boxes whose text touches their edge; borders keep their width and style, light
+  grey ones become `line` (ADR-039). `unstackNarrowText` (every look) hides a box of 2 px or less whose text would stand
+  one letter per line and gives a squeezed one the width its words need. The frame
   is `visibility: hidden` from a srcdoc change until that document is prepared (no light flash); `data-look` is
   `theme | paper | adapted`. The header's sun/moon toggle ("Prikaži v izvirnih barvah", `aria-pressed`, dark theme and
   coloured mail only) switches that message to the original on paper; `_lib/colour-pref.ts` remembers it per sender.

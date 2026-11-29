@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ADAPTED_ATTR, adaptMailDocument, type Adapted, imageNeedsBacking, padFlushBlocks } from "../_lib/mail-adapt";
+import { ADAPTED_ATTR, adaptMailDocument, type Adapted, imageNeedsBacking, matchPlaceholderOutlines, padFlushBlocks, unstackNarrowText } from "../_lib/mail-adapt";
 import { parseColour } from "../_lib/mail-colours";
 import { appFontFaces, fitScale, MAIL_ROOT_ID, mailLook, mailSrcdoc, prepareMailHtml } from "../_lib/mail-frame";
 import { useAppTheme } from "../_lib/use-app-theme";
@@ -141,6 +141,8 @@ export function MailFrame({
         }
       }
       try {
+        unstackNarrowText(root);
+        matchPlaceholderOutlines(root);
         for (const img of d.images) backing(img);
         // Light paper inside the dark app shows as a box of its own; elsewhere only the mail's own boxes can.
         padFlushBlocks(root, look.mode === "paper" && theme === "dark", surface);

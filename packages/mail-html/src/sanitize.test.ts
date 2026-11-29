@@ -29,7 +29,7 @@ describe("viewport units (ADR-034: mail renders in a frame sized to its content)
 
   it("keeps the same declarations in other units, and words that only look like units", () => {
     expect(style("height: 40px; width: 50%; margin: 1em 2rem; font-family: Verdana; color: #1db")).toBe(
-      "height:40px;width:50%;margin:1em 2rem;font-family:Verdana;color:#1db",
+      "height:40px;width:50%;margin:1em 2rem;font-family:Verdana, sans-serif;color:#1db", // generic family added (TASK-016d),
     );
   });
 
