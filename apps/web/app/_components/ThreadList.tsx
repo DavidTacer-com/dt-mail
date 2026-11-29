@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { listDate } from "@dt-mail/core";
 import { staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
@@ -10,12 +10,13 @@ import { useT } from "../_lib/i18n";
 import { actionsFor, quickActions, useEmptyTrash, useThreadAction } from "../_lib/thread-actions";
 import { browserTimeZone, listHref, markMatches, matchWords } from "../_lib/search";
 import { useKept, withKept } from "../_lib/unread-view";
-import { useMailboxCounts, useMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
+import { useMailboxes, useScopeCounts, useScopeMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
 import { useConfirm } from "./ConfirmDialog";
 import { Icon, type IconName } from "./Icon";
 import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
 import { useListOrder } from "../_lib/open-next";
+import { localPartOf } from "../_lib/mailboxes";
 import type { OnRemove } from "./MailShell";
 
 const ACTION_ICON: Record<ThreadAction, IconName> = {
@@ -251,24 +252,24 @@ function BulkBar({ view, items, selected, setSelected, act, stays, onRemove }: {
  * The count is Trash's `totalCount` (messages): `GET /views` in All inboxes, the mailbox's Trash folder otherwise; until
  * it is known the texts go without it.
  */
-function EmptyTrashBar({ mailboxId, address, several, onEmptied }: { mailboxId: string | undefined; address: string | undefined; several: boolean; onEmptied: () => boolean }) {
+function EmptyTrashBar({ mailboxId, domain, address, several, onEmptied }: { mailboxId: string | undefined; domain: string | undefined; address: string | undefined; several: boolean; onEmptied: () => boolean }) {
   const { t, tn } = useT();
-  const api = useApi();
   const ask = useConfirm((s) => s.ask);
   const empty = useEmptyTrash();
-  const all = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts(), enabled: !mailboxId });
-  const scoped = useMailboxCounts(mailboxId ? [mailboxId] : []);
-  const count = ((mailboxId ? scoped.get(mailboxId) : all.data) ?? []).find((c) => c.view === "trash")?.totalCount;
+  // A domain group (TASK-035-2): its mailboxes' Trash counts summed, its mailboxes' rows go at once.
+  const inScope = useScopeMailboxes({ mailboxId, domain });
+  const ids = inScope.map((m) => m.id);
+  const count = useScopeCounts({ mailboxId, domain }, ids)?.find((c) => c.view === "trash")?.totalCount;
   // "All mailboxes" only where the user has several (one mailbox: its Trash is simply Trash).
-  const across = !mailboxId && several;
+  const across = !mailboxId && !domain && several;
   const open = () =>
     ask({
-      title: address ? t("trash.empty.titleMailbox", { address }) : t(across ? "trash.empty.titleAll" : "trash.empty.titlePlain"),
+      title: address ? t("trash.empty.titleMailbox", { address }) : domain ? t("trash.empty.titleDomain", { domain }) : t(across ? "trash.empty.titleAll" : "trash.empty.titlePlain"),
       body: count ? tn("trash.empty.bodyCount", count) : t("trash.empty.body"),
       confirmLabel: t("trash.empty"),
       onConfirm: () => {
         const advanced = onEmptied();
-        empty(mailboxId);
+        empty({ mailboxId, domain }, mailboxId || domain ? ids : undefined);
         // The button goes with the rows; focus goes to the list title, never to <body>.
         if (!advanced) requestAnimationFrame(() => document.getElementById("list-title")?.focus());
       },
@@ -292,16 +293,18 @@ export const SEARCH_LIST = { key: SEARCH_KEY, stays: staysInSearch, counts: fals
  * `barSlot`: where the bulk bar renders (over the list header), so selecting never moves the rows. `search` (not
  * null): the list shows the results of this query instead of the view; rows offer the Inbox's actions.
  */
-export function ThreadList({ view, mailboxId, barSlot, openId, search = null, onRemove = () => false }: { view: View; mailboxId: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; search?: string | null; onRemove?: OnRemove }) {
+export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = null, onRemove = () => false }: { view: View; mailboxId: string | undefined; domain?: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; search?: string | null; onRemove?: OnRemove }) {
   const searching = search !== null;
-  const hrefFor = (id: string) => listHref({ view, mailboxId, q: search, thread: id });
+  const hrefFor = (id: string) => listHref({ view, mailboxId, domain, q: search, thread: id });
+  // The scope's cache key: one mailbox, a domain group (`@domain`, TASK-035-2) or all.
+  const scopeKey = mailboxId ?? (domain ? `@${domain}` : "all");
   const { t } = useT();
   const api = useApi();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const blank = searching && !search.trim();
   const query = useInfiniteQuery({
-    queryKey: searching ? [...SEARCH_KEY, mailboxId ?? "all", search] : ["threads", view, mailboxId ?? "all"],
-    queryFn: ({ pageParam }) => (searching ? api.search({ q: search, mailboxId, cursor: pageParam, tz: browserTimeZone() }) : api.threads({ view, mailboxId, cursor: pageParam })),
+    queryKey: searching ? [...SEARCH_KEY, scopeKey, search] : ["threads", view, scopeKey],
+    queryFn: ({ pageParam }) => (searching ? api.search({ q: search, mailboxId, domain, cursor: pageParam, tz: browserTimeZone() }) : api.threads({ view, mailboxId, domain, cursor: pageParam })),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: !blank,
@@ -323,6 +326,12 @@ export function ThreadList({ view, mailboxId, barSlot, openId, search = null, on
   }, [query.data, query.hasNextPage, kept, view, searching]);
   const { list: mailboxes, byId } = useMailboxes();
   const cues = !mailboxId && mailboxes.length > 1;
+  // In a domain group the header names the domain: the chips show the local part, as the sidebar rows do (TASK-035-2,
+  // design review); the full address stays in the accessible name and the tooltip.
+  const chip = (id: string) => {
+    const m = byId.get(id);
+    return m && domain ? { ...m, label: localPartOf(m.address) } : m;
+  };
 
   // Threads that left the list (an action, a refetch) leave the selection too.
   useEffect(() => {
@@ -389,7 +398,7 @@ export function ThreadList({ view, mailboxId, barSlot, openId, search = null, on
       <SearchState live title={t("search.noResults")}>
         <p className="mt-1.5">{t("search.noResultsHint")}</p>
         {!/(^|\s)in:(trash|spam)(\s|$)/i.test(search) && (
-          <Link href={listHref({ view, mailboxId, q: `${search.trim()} in:trash` })} className="mt-3 inline-block font-semibold text-ink underline underline-offset-4">
+          <Link href={listHref({ view, mailboxId, domain, q: `${search.trim()} in:trash` })} className="mt-3 inline-block font-semibold text-ink underline underline-offset-4">
             {t("search.inTrash")}
           </Link>
         )}
@@ -407,10 +416,10 @@ export function ThreadList({ view, mailboxId, barSlot, openId, search = null, on
   return (
     <div className="min-h-0 flex-1 overflow-y-auto pb-28 md:pb-6">
       {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={setSelected} act={act} stays={stays} onRemove={onRemove} />, barSlot)}
-      {view === "trash" && !searching && <EmptyTrashBar mailboxId={mailboxId} address={mailboxId ? byId.get(mailboxId)?.address : undefined} several={mailboxes.length > 1} onEmptied={() => onRemove(items.filter((th) => !mailboxId || th.mailboxId === mailboxId).map((th) => th.id))} />}
+      {view === "trash" && !searching && <EmptyTrashBar mailboxId={mailboxId} domain={domain} address={mailboxId ? byId.get(mailboxId)?.address : undefined} several={mailboxes.length > 1} onEmptied={() => onRemove(items.map((th) => th.id))} />}
       <ul aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
         {items.map((th) => (
-          <Row key={th.id} th={th} words={words} mailbox={cues ? byId.get(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
+          <Row key={th.id} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
         ))}
       </ul>
       <div ref={sentinel} />

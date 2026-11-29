@@ -59,7 +59,7 @@ describe("live api", () => {
     });
     const api = createLiveApi("https://mail.test", fetchMock);
     await api.signIn("a@b.si", "pw");
-    expect(await api.emptyTrash("00000000-0000-4000-8000-000000000102")).toEqual({ removed: 3 });
+    expect(await api.emptyTrash({ mailboxId: "00000000-0000-4000-8000-000000000102" })).toEqual({ removed: 3 });
     await api.emptyTrash();
     for (const req of seen.slice(1)) {
       expect([req.method, req.url, req.headers.get("X-CSRF-Token")]).toEqual(["POST", "https://mail.test/api/v1/views/trash/empty", "tok"]);
@@ -86,14 +86,38 @@ describe("fake api: delete forever and empty Trash (TASK-023-1)", () => {
 
   it("empties one mailbox's Trash or every Trash; a foreign mailbox is 404", async () => {
     const api = createFakeApi();
-    expect(await api.emptyTrash(EVA)).toEqual({ removed: 2 });
+    expect(await api.emptyTrash({ mailboxId: EVA })).toEqual({ removed: 2 });
     const left = (await api.threads({ view: "trash" })).items;
     expect(left).toHaveLength(4);
     expect(left.every((t) => t.mailboxId !== EVA)).toBe(true);
-    await expect(api.emptyTrash("00000000-0000-4000-8000-000000000999")).rejects.toMatchObject({ status: 404 });
+    await expect(api.emptyTrash({ mailboxId: "00000000-0000-4000-8000-000000000999" })).rejects.toMatchObject({ status: 404 });
     expect(await api.emptyTrash()).toEqual({ removed: 4 });
     expect((await api.threads({ view: "trash" })).items).toEqual([]);
     expect((await api.threads({ view: "archive", limit: 100 })).items).toHaveLength(20);
+  });
+});
+
+describe("fake api: a domain group scope (TASK-035-2, ADR-049)", () => {
+  const INFO = "00000000-0000-4000-8000-000000000101";
+  const PRODAJA = "00000000-0000-4000-8000-000000000103";
+  const EVA = "00000000-0000-4000-8000-000000000102";
+  it("lists and searches only the mailboxes of the domain (any case); a domain without a mailbox is 404", async () => {
+    const api = createFakeApi();
+    const group = (await api.threads({ view: "inbox", domain: "zgled-studio.si", limit: 100 })).items;
+    expect(new Set(group.map((t) => t.mailboxId))).toEqual(new Set([INFO, EVA]));
+    expect((await api.threads({ view: "inbox", domain: "Zgled-Studio.SI", limit: 100 })).items).toEqual(group);
+    expect((await api.threads({ view: "inbox", domain: "primer.si", limit: 100 })).items.every((t) => t.mailboxId === PRODAJA)).toBe(true);
+    const found = (await api.search({ q: "obračun", domain: "zgled-studio.si" })).items;
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.every((t) => t.mailboxId !== PRODAJA)).toBe(true);
+    await expect(api.threads({ view: "inbox", domain: "nowhere.si" })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("empties the group's Trash only", async () => {
+    const api = createFakeApi();
+    expect(await api.emptyTrash({ domain: "zgled-studio.si" })).toEqual({ removed: 4 });
+    expect((await api.threads({ view: "trash" })).items.every((t) => t.mailboxId === PRODAJA)).toBe(true);
+    await expect(api.emptyTrash({ domain: "nowhere.si" })).rejects.toMatchObject({ status: 404 });
   });
 });
 

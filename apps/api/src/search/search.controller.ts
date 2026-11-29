@@ -8,7 +8,7 @@ import { ApiErrors, ApiException } from "../common/errors.js";
 import { ApiPage, toPage, type Page } from "../common/page.js";
 import { DB } from "../db/db.module.js";
 import { ThreadSummaryDto } from "../mail/mail.dto.js";
-import { notFound, scopeOf, summaries } from "../mail/mail.queries.js";
+import { scopeMailboxes, scopeOf, summaries } from "../mail/mail.queries.js";
 import { isTimeZone, parseSearchQuery } from "./query.js";
 import { SearchQueryDto } from "./search.dto.js";
 import { searchThreads } from "./search.queries.js";
@@ -24,8 +24,8 @@ export class SearchController {
 
   /**
    * Threads with a message that matches every term, newest first (`lastMessageAt` desc, `id` desc; the same summaries
-   * and cursor as `GET /threads`). Without `mailboxId` all the caller's mailboxes (All inboxes); another user's mailbox
-   * is 404. A query with nothing to search for (only punctuation) returns an empty page.
+   * and cursor as `GET /threads`). Without `mailboxId` all the caller's mailboxes (All inboxes), with `domain` those in
+   * that domain (ADR-049); another user's mailbox, or a domain the caller has no mailbox in, is 404. A query with nothing to search for (only punctuation) returns an empty page.
    */
   @Get()
   @Header("Cache-Control", "no-store")
@@ -36,11 +36,7 @@ export class SearchController {
     if (!isTimeZone(timeZone)) throw new ApiException("validation_failed", "tz is not a known time zone", [{ field: "tz", issue: "invalid" }]);
     const after = q.cursor === undefined ? null : decodeCursor(q.cursor, THREAD_CURSOR);
     const scope = await scopeOf(this.db, p);
-    let mailboxIds = scope.mailboxIds;
-    if (q.mailboxId) {
-      if (!mailboxIds.includes(q.mailboxId)) throw notFound("Mailbox");
-      mailboxIds = [q.mailboxId];
-    }
+    const mailboxIds = scopeMailboxes(scope, q);
     const rows = await searchThreads(this.db, {
       tenantId: p.tenantId,
       mailboxIds,

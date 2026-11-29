@@ -349,5 +349,12 @@
   "search.op.after.example": "after:2026-11-01",
   "search.op.after": "from this day on",
   "search.op.before.example": "before:2026-12-01",
-  "search.op.before": "before this day"
+  "search.op.before": "before this day",
+  "shell.groupToggle": "Mailboxes in {domain}",
+  "shell.groupView": "Mail of all mailboxes in {domain}",
+  "list.groupMailboxes.one": "{count} mailbox",
+  "list.groupMailboxes.two": "{count} mailboxes",
+  "list.groupMailboxes.few": "{count} mailboxes",
+  "list.groupMailboxes.other": "{count} mailboxes",
+  "trash.empty.titleDomain": "Empty Trash in the mailboxes of {domain}?"
 }

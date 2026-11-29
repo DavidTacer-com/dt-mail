@@ -10,15 +10,18 @@ export const SEARCH_DEBOUNCE_MS = 300;
 export interface ListLocation {
   view: View;
   mailboxId?: string | undefined;
+  /** A domain group (TASK-035-2): the user's mailboxes in this domain. Never together with `mailboxId`. */
+  domain?: string | undefined;
   /** null = not searching. */
   q: string | null;
   thread?: string | undefined;
 }
 
-/** The page URL of a list location; parameter order is fixed (mailbox, q, thread). */
-export function listHref({ view, mailboxId, q, thread }: ListLocation): string {
+/** The page URL of a list location; parameter order is fixed (mailbox or domain, q, thread). */
+export function listHref({ view, mailboxId, domain, q, thread }: ListLocation): string {
   const params = new URLSearchParams();
   if (mailboxId) params.set("mailbox", mailboxId);
+  else if (domain) params.set("domain", domain);
   if (q !== null) params.set("q", q);
   if (thread) params.set("thread", thread);
   const qs = params.toString();

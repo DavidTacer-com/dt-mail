@@ -13,12 +13,38 @@ export interface Scope {
   mailboxIds: string[];
   /** The caller's own addresses, lower case (isSelf). */
   self: Set<string>;
+  /** Each mailbox's domain (`domainOf`), for the domain scope (ADR-049). */
+  domains: Map<string, string>;
 }
 
 export async function scopeOf(db: Kysely<Database>, p: Principal): Promise<Scope> {
   // A mailbox being removed (TASK-023-2) is gone for its user at once, while the worker purges its rows.
   const rows = await db.selectFrom("mailboxes").select(["id", "address"]).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("status", "<>", "removing").execute();
-  return { mailboxIds: rows.map((r) => r.id), self: new Set(rows.map((r) => r.address.toLowerCase())) };
+  return { mailboxIds: rows.map((r) => r.id), self: new Set(rows.map((r) => r.address.toLowerCase())), domains: new Map(rows.map((r) => [r.id, domainOf(r.address)])) };
+}
+
+/** The domain of an address: after the last `@`, trimmed, lower case (the web's grouping rule, TASK-033-3). */
+export const domainOf = (address: string) => address.slice(address.lastIndexOf("@") + 1).trim().toLowerCase();
+
+/**
+ * The mailboxes a list request covers (ADR-049): one (`mailboxId`), every one of the caller's mailboxes whose address
+ * is in `domain` (a domain group), or all of them. Only the caller's own mailboxes are ever returned: a foreign or
+ * unknown mailbox, and a domain none of the caller's mailboxes has, are 404 (whoever else has mailboxes there).
+ * Both parameters together are 400.
+ */
+export function scopeMailboxes(scope: Scope, q: { mailboxId?: string | undefined; domain?: string | undefined }): string[] {
+  if (q.mailboxId && q.domain !== undefined) throw new ApiException("validation_failed", "mailboxId and domain cannot be combined", [{ field: "domain", issue: "not_allowed" }]);
+  if (q.mailboxId) {
+    if (!scope.mailboxIds.includes(q.mailboxId)) throw notFound("Mailbox");
+    return [q.mailboxId];
+  }
+  if (q.domain !== undefined) {
+    const want = q.domain.trim().toLowerCase();
+    const ids = scope.mailboxIds.filter((id) => scope.domains.get(id) === want);
+    if (!ids.length) throw notFound("Mailbox");
+    return ids;
+  }
+  return scope.mailboxIds;
 }
 
 export const notFound = (what: string) => new ApiException("not_found", `${what} not found`);

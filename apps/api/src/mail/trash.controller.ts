@@ -15,14 +15,15 @@ export class TrashController {
 
   /**
    * Deletes for good every message that is in Trash now, in one mailbox (`mailboxId`) or in all of the caller's
-   * mailboxes: locally at once, on the server by the worker (\Deleted + UID EXPUNGE). No undo. Mail that reaches Trash
-   * after the request stays. A foreign or unknown `mailboxId` → 404.
+   * mailboxes (or the caller's mailboxes in `domain`, ADR-049): locally at once, on the server by the worker (\Deleted + UID EXPUNGE). No undo. Mail that reaches Trash
+   * after the request stays. A foreign or unknown `mailboxId`, or a domain the caller has no mailbox in → 404;
+   * both together → 400.
    */
   @Post("empty")
   @HttpCode(200)
   @ApiOkResponse({ type: EmptyTrashResponseDto })
   @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found")
   async empty(@CurrentPrincipal() p: Principal, @Body() body: EmptyTrashBodyDto): Promise<EmptyTrashResponseDto> {
-    return { removed: await this.actions.emptyTrash(p, body.mailboxId) };
+    return { removed: await this.actions.emptyTrash(p, body) };
   }
 }

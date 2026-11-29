@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { Mailbox, ViewCount } from "./api";
 import { useApi } from "./api-context";
-import { mailboxViewCounts, markerIndexes, shortLabels } from "./mailboxes";
+import { mailboxesInDomain, mailboxViewCounts, markerIndexes, shortLabels, sumViewCounts } from "./mailboxes";
 
 export interface MailboxInfo extends Mailbox {
   /** `--dt-marker-<n>` */
@@ -38,4 +38,26 @@ export function useMailboxCounts(ids: string[]): Map<string, ViewCount[]> {
     queries: ids.map((id) => ({ queryKey: ["folders", id], queryFn: () => api.folders(id), select: mailboxViewCounts })),
   });
   return new Map(ids.flatMap((id, i) => (results[i]?.data ? [[id, results[i].data] as const] : [])));
+}
+
+/**
+ * The counts of a list scope (TASK-035-2): one mailbox's (from its folders), a domain group's (its mailboxes' folders
+ * summed) or All inboxes' (`GET /views`). undefined until known. `ids`: the scope's mailboxes (empty for All inboxes).
+ */
+export function useScopeCounts(scope: { mailboxId?: string | undefined; domain?: string | undefined }, ids: string[]): ViewCount[] | undefined {
+  const api = useApi();
+  const all = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts(), enabled: !scope.mailboxId && !scope.domain });
+  const per = useMailboxCounts(scope.mailboxId || scope.domain ? ids : []);
+  if (!scope.mailboxId && !scope.domain) return all.data;
+  if (!ids.length || ids.some((id) => !per.has(id))) return undefined;
+  return sumViewCounts(ids.map((id) => per.get(id)!));
+}
+
+/** The mailboxes a list scope covers: the one asked for, a domain group's, or none (All inboxes). */
+export function useScopeMailboxes(scope: { mailboxId?: string | undefined; domain?: string | undefined }): MailboxInfo[] {
+  const { list, byId } = useMailboxes();
+  return useMemo(() => {
+    if (scope.mailboxId) return byId.has(scope.mailboxId) ? [byId.get(scope.mailboxId)!] : [];
+    return scope.domain ? mailboxesInDomain(list, scope.domain) : [];
+  }, [scope.mailboxId, scope.domain, list, byId]);
 }

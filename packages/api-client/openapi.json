@@ -498,6 +498,12 @@
       },
       "EmptyTrashBodyDto": {
         "properties": {
+          "domain": {
+            "description": "Only the Trash of the caller's mailboxes in this domain (a domain group, ADR-049); 404 when the caller has none there; not with mailboxId",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
           "mailboxId": {
             "description": "Only this mailbox's Trash; all of the caller's mailboxes when absent",
             "format": "uuid",
@@ -4173,6 +4179,17 @@
             }
           },
           {
+            "description": "A domain group (ADR-049): the caller's mailboxes whose address is in this domain (after the last @, case-insensitive). 404 when the caller has none there; not with mailboxId",
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "maxLength": 253,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
             "description": "IANA time zone of before:/after: dates (the client's), e.g. Europe/Ljubljana",
             "in": "query",
             "name": "tz",
@@ -4446,6 +4463,17 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A domain group (ADR-049): the caller's mailboxes whose address is in this domain (after the last @, case-insensitive). 404 when the caller has none there; not with mailboxId",
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "maxLength": 253,
+              "minLength": 1,
               "type": "string"
             }
           },

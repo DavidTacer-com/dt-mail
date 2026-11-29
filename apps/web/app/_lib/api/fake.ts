@@ -1,5 +1,6 @@
 import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
+import { domainOf } from "./threads";
 import type { Mailbox, MailApi } from "./types";
 
 export interface FakeOptions {
@@ -29,6 +30,15 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     );
   const store = new ThreadStore(now());
   const boxes = new MailboxStore(fixtureMailboxes(now()));
+  store.domainOf = (id) => {
+    const address = boxes.mailboxes.find((m) => m.id === id)?.address;
+    return address === undefined ? undefined : domainOf(address);
+  };
+  /** As the api (ADR-049): a domain none of the user's mailboxes has is 404. */
+  const knownScope = (scope: { mailboxId?: string | undefined; domain?: string | undefined }) => {
+    if (scope.mailboxId && !boxes.mailboxes.some((m) => m.id === scope.mailboxId)) throw new ApiError(404, "not_found");
+    if (scope.domain && !boxes.mailboxes.some((m) => domainOf(m.address) === scope.domain!.toLowerCase())) throw new ApiError(404, "not_found");
+  };
   const mailboxResult = (r: Mailbox | FixtureError): Mailbox => {
     if ("status" in r) throw new ApiError(r.status, r.code, r.details);
     return r;
@@ -59,8 +69,16 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     folders: (mailboxId) => respond(() => fixtureFolders(mailboxId, store)),
     signIn: () => respond(() => ({ userId: me.userId, mailboxId: me.mailboxes[0]!.id, created: false, csrfToken: me.csrfToken ?? "" })),
     signOut: () => respond(() => undefined),
-    threads: (query) => respond(() => store.list(query)),
-    search: (query) => respond(() => store.search(query)),
+    threads: (query) =>
+      respond(() => {
+        knownScope(query);
+        return store.list(query);
+      }),
+    search: (query) =>
+      respond(() => {
+        knownScope(query);
+        return store.search(query);
+      }),
     thread: (id) =>
       respond(() => {
         const d = store.detail(id);
@@ -82,10 +100,10 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         }
       }),
     restoreThreads: (token) => respond(() => check(store.restore(token))),
-    emptyTrash: (mailboxId) =>
+    emptyTrash: (scope = {}) =>
       respond(() => {
-        if (mailboxId && !boxes.mailboxes.some((m) => m.id === mailboxId)) throw new ApiError(404, "not_found");
-        return store.emptyTrash(mailboxId);
+        knownScope(scope);
+        return store.emptyTrash(scope);
       }),
     identities: () => respond(() => fixtureIdentities(now(), boxes.mailboxes)),
     draft: (id) => respond(() => check(drafts.get(id))),

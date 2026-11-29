@@ -11,7 +11,7 @@ import { DB } from "../db/db.module.js";
 import { IdParam, ThreadDetailDto, ThreadListQueryDto, ThreadSummaryDto } from "./mail.dto.js";
 import { ThreadActionsBodyDto, ThreadActionsResponseDto } from "./actions.dto.js";
 import { MailActions } from "./actions.service.js";
-import { messageMetas, notFound, scopeOf, summaries, summariesByIds, THREAD_COLUMNS, threadExtras, threadOf, viewCondition } from "./mail.queries.js";
+import { messageMetas, notFound, scopeMailboxes, scopeOf, summaries, summariesByIds, THREAD_COLUMNS, threadExtras, threadOf, viewCondition } from "./mail.queries.js";
 
 const THREAD_CURSOR = { lastMessageAt: cursorField.timestamp, id: cursorField.uuid } as const;
 
@@ -48,7 +48,8 @@ export class ThreadsController {
    * Threads of a view, newest first (`lastMessageAt` desc, `id` desc). A thread is in a view when one of its messages
    * is in the view's folder (inbox, sent, archive, trash, junk, or `folderId`); starred = a flagged message outside
    * Trash and Junk; drafts = in Drafts, or a draft-flagged message outside Trash and Junk. Without `mailboxId` the
-   * list is unified over all the caller's mailboxes. The summary describes the whole thread.
+   * list is unified over all the caller's mailboxes; `domain` limits it to the caller's mailboxes in that domain (a domain
+   * group, ADR-049). The summary describes the whole thread.
    */
   @Get()
   @Header("Cache-Control", "no-store")
@@ -59,11 +60,7 @@ export class ThreadsController {
     if (q.view !== "folder" && q.folderId) throw new ApiException("validation_failed", "folderId is only allowed with view=folder", [{ field: "folderId", issue: "not_allowed" }]);
     const after = q.cursor === undefined ? null : decodeCursor(q.cursor, THREAD_CURSOR);
     const scope = await scopeOf(this.db, p);
-    let mailboxIds = scope.mailboxIds;
-    if (q.mailboxId) {
-      if (!mailboxIds.includes(q.mailboxId)) throw notFound("Mailbox");
-      mailboxIds = [q.mailboxId];
-    }
+    let mailboxIds = scopeMailboxes(scope, q);
     if (q.folderId) {
       const folder = mailboxIds.length
         ? await this.db

@@ -27,7 +27,7 @@ import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
 import type { MessageAction, ThreadAction } from "./actions.dto.js";
-import { notFound, scopeOf } from "./mail.queries.js";
+import { notFound, scopeMailboxes, scopeOf } from "./mail.queries.js";
 
 // Thread and message actions (TASK-013-1, ADR-031): the change is local at once (the response already shows it), the
 // IMAP write-back is a `writeback.flags` mail job of the mailbox (worker, same per-mailbox lock as the sync), and the
@@ -271,10 +271,9 @@ export class MailActions {
    * goes as with delete forever, in transactions of `EMPTY_TRASH_BATCH` locations (a big Trash never holds the locks for
    * long). Mail that arrives in Trash after the request is left. Returns the number of locations removed.
    */
-  async emptyTrash(p: Principal, mailboxId: string | undefined): Promise<number> {
+  async emptyTrash(p: Principal, where: { mailboxId?: string | undefined; domain?: string | undefined }): Promise<number> {
     const scope = await scopeOf(this.db, p);
-    if (mailboxId && !scope.mailboxIds.includes(mailboxId)) throw notFound("Mailbox");
-    const mailboxIds = mailboxId ? [mailboxId] : [...scope.mailboxIds].sort();
+    const mailboxIds = [...scopeMailboxes(scope, where)].sort();
     const startedAt = (await sql<{ now: string }>`select now()::text as now`.execute(this.db)).rows[0]!.now;
     let removed = 0;
     for (const m of mailboxIds) {
