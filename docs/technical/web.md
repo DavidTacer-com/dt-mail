@@ -64,7 +64,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   After every action all thread lists and view counts are refetched; a failure refetches instead of restoring a snapshot
   (a snapshot could undo a concurrent action) and shows an error toast: `actionErrorKey` gives a specific text for every
   error the api explains (409 `<role>_folder_not_created` → "Mape Smetnjak ni bilo mogoče ustvariti na strežniku …",
-  409 `no_<role>_folder`, 404 a thread gone meanwhile; ADR-047) and "Dejanje ni uspelo. Poskusite znova." only for the
+  409 `no_<role>_folder`, 404 a thread gone meanwhile; ADR-044) and "Dejanje ni uspelo. Poskusite znova." only for the
   rest (network, 5xx, unknown codes). Keyboard focus moves to the next row (quick
   action) or the list title (bulk action). `actionsFor`, `quickMove`, `unreadDelta` are unit-tested.
 - Unread view (TASK-034, ADR-041): `/mail/unread`, the Inbox's unread threads (`apiQuery`: `view=inbox&unread=true`),

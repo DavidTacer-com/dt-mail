@@ -1,5 +1,5 @@
 # TASK-013c feedback — missing Trash, Archive or Junk created on first use (hotfix)
-Status: DONE (Built; live on prod with its own release). Spec: `TASK-013c-missing-role-folders.md`. ADR-047, migration 0029.
+Status: DONE (Built; live on prod with its own release). Spec: `TASK-013c-missing-role-folders.md`. ADR-044, migration 0026.
 
 ## Models used (part — tier — subagent yes/no)
 - Investigation, code, tests, docs — high — no (lead, stream B6).
@@ -19,7 +19,7 @@ AssertionError: expected 409 to be 200 // Object.is equality
 Archive (`no_archive_folder`) and Spam (`no_junk_folder`) take the same path.
 
 ## What I implemented
-- Migration `0029_folder_server_create`: `folders.server_create` (`pending` | `refused`) + `server_create_at`.
+- Migration `0026_folder_server_create`: `folders.server_create` (`pending` | `refused`) + `server_create_at`.
 - `packages/db/src/role-folders.ts`: `ensureRoleFolder` — under the mailbox's `folders:` advisory lock (the one
   `saveFolders` takes) finds the role's row, or revives a refused one after 10 minutes, or gives a role-less folder of
   that name the role, or inserts a pending row. Name: most common known name among other mailboxes on the same server
@@ -40,7 +40,7 @@ Archive (`no_archive_folder`) and Spam (`no_junk_folder`) take the same path.
 - Local Dovecot: users of `inboxonly.dt-mail.test` have only INBOX; `dev-profile.sql` matches that domain.
 
 ## Files changed (path — why)
-- `packages/db/src/migrations/0029_folder_server_create.ts`, `migrations/index.ts`, `schema.ts` — new columns.
+- `packages/db/src/migrations/0026_folder_server_create.ts`, `migrations/index.ts`, `schema.ts` — new columns.
 - `packages/db/src/role-folders.ts`, `index.ts` — shared helper (api).
 - `apps/api/src/mail/actions.service.ts`, `threads.controller.ts` (doc comment), `account/account.controller.ts` —
   create on first use, errors, hide refused rows.
@@ -52,7 +52,7 @@ Archive (`no_archive_folder`) and Spam (`no_junk_folder`) take the same path.
   `apps/web/app/_lib/thread-actions.test.ts`, `apps/web/e2e/{threads.spec.ts,mock-api.ts}`,
   `apps/web/e2e-stack/beta.spec.ts`.
 - `infra/local/dovecot/dt-mail.conf`, `infra/local/dev-profile.sql` — INBOX-only test users.
-- Docs: ADR-047, `api.md`, `sync-engine.md`, `database.md`, `web.md`, `local-environment.md`, this spec and feedback.
+- Docs: ADR-044, `api.md`, `sync-engine.md`, `database.md`, `web.md`, `local-environment.md`, this spec and feedback.
 
 ## Deviations from the task (and why)
 - Lock: the mailbox's existing `folders:` advisory lock instead of a new mailbox+role key. It covers mailbox+role and
@@ -62,7 +62,7 @@ Archive (`no_archive_folder`) and Spam (`no_junk_folder`) take the same path.
   mailboxes on the same profile, restricted to a fixed list of known names (no user-chosen name crosses mailboxes).
 - The first action whose CREATE the server refuses shows as done and the thread returns seconds later without a
   message (the TASK-017 change stream shows the thread back; as for every reverted write-back, ADR-031). The specific error is shown for the
-  next action (10-minute window). Recorded in ADR-047.
+  next action (10-minute window). Recorded in ADR-044.
 - A real refused CREATE in the tests: a folder name over 255 characters, which Dovecot refuses with `NO [CANNOT]`
   (the pending row is seeded with that name). CREATE-SPECIAL-USE is not offered by the local Dovecot: unit test with a
   fake client only.
@@ -107,7 +107,7 @@ After restoring 1–3: `role-folders.int.test.ts` + `actions.int.test.ts` → `T
 - Against `mail.datavallis.com` — never in automated tests (DEVELOPMENT-RULES §17); the Owner checks on prod after release.
 
 ## Docs updated
-ADR-047; `docs/technical/api.md`, `sync-engine.md`, `database.md`, `web.md`, `local-environment.md`.
+ADR-044; `docs/technical/api.md`, `sync-engine.md`, `database.md`, `web.md`, `local-environment.md`.
 
 ## Open questions / risks
 - No toast for a reverted move (first refused CREATE): the change stream shows the thread back, nothing says why.

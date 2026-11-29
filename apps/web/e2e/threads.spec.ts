@@ -210,7 +210,7 @@ test("quick actions on a row (desktop)", async ({ page, api, isMobile }) => {
   await expect(page.locator(`li[data-thread-id="${nextId}"] input[type=checkbox]`)).toBeFocused();
 });
 
-test.describe("a Trash folder the server refused to create (ADR-047)", () => {
+test.describe("a Trash folder the server refused to create (ADR-044)", () => {
   test.use({ mockOptions: { trashRefused: true } });
   test("hover Delete says why, not the generic failure, and the row comes back", async ({ page, isMobile, errors }) => {
     test.skip(isMobile, "hover actions are desktop only");

@@ -261,7 +261,7 @@ export async function syncMailboxIncremental(
     .where("selectable", "=", true)
     .where("missing_since", "is", null)
     .where("initial_synced_at", "is not", null)
-    .where("server_create", "is", null) // not on the server yet (ADR-047)
+    .where("server_create", "is", null) // not on the server yet (ADR-044)
     .execute();
   folders.sort((a, b) => Number(b.special_use === "inbox") - Number(a.special_use === "inbox") || (a.path < b.path ? -1 : 1));
   const client = await (deps.connect ?? connectMailbox)(account);

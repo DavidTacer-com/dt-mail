@@ -319,7 +319,7 @@ describe("POST /api/v1/threads/actions — moves (TASK-013-2)", () => {
     const secondInbox = await folder(second, "INBOX", "inbox");
     const other = await thread(second, [{ at: 10, in: [secondInbox] }]);
     expect((await act({ threadIds: [th.id, other.id], action: "move", folderId: f.Work })).body.error?.details?.[0]).toEqual({ field: "folderId", issue: "other_mailbox" });
-    // A role one of the mailboxes cannot have (its name taken by a folder that cannot hold it, ADR-047): 409 for the
+    // A role one of the mailboxes cannot have (its name taken by a folder that cannot hold it, ADR-044): 409 for the
     // whole request, the other mailbox's thread does not move either.
     await t.t.db.insertInto("folders").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: second, path: "Trash", name: "Trash", selectable: false }).execute();
     expect((await act({ threadIds: [th.id, other.id], action: "trash" })).body.error?.details?.[0]).toEqual({ field: "action", issue: "no_trash_folder" });
@@ -337,7 +337,7 @@ describe("POST /api/v1/threads/actions — moves (TASK-013-2)", () => {
   });
 });
 
-describe("a Trash, Archive or Junk the mailbox does not have is created on first use (ADR-047)", () => {
+describe("a Trash, Archive or Junk the mailbox does not have is created on first use (ADR-044)", () => {
   const roleRows = (mb: string) =>
     t.t.db.selectFrom("folders").select(["id", "path", "special_use", "server_create"]).where("mailbox_id", "=", mb).where("special_use", "in", ["trash", "archive", "junk"]).orderBy("path").execute();
 

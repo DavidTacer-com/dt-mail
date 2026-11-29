@@ -14,7 +14,7 @@ export interface WriteTargets {
 
 const recorded = new WeakMap<ImapFlow, WriteTargets>();
 
-/** A folder a job created with a command of its own (CREATE with USE, ADR-047), not through `mailboxCreate`. */
+/** A folder a job created with a command of its own (CREATE with USE, ADR-044), not through `mailboxCreate`. */
 export function noteCreatedFolder(client: ImapFlow, path: string): void {
   recorded.get(client)?.created.add(path);
 }

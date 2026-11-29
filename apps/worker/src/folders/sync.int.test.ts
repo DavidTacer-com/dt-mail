@@ -190,7 +190,7 @@ describe("saveFolders", () => {
     }
   });
 
-  it("role folders the app created (ADR-047): pending ones are not missing, listed ones become ordinary rows, a clash yields the role", async () => {
+  it("role folders the app created (ADR-044): pending ones are not missing, listed ones become ordinary rows, a clash yields the role", async () => {
     const ref = testAccount("unused");
     await createTestMailbox(t.db, { id: ref.mailboxId, tenantId: ref.tenantId });
     await saveFolders(t.db, ref, base);

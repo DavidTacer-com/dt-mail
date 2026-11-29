@@ -958,7 +958,7 @@ messages per cycle per mailbox. Words past the first 64 000 characters of a body
 English plural needs the prefix or the word as written ("report" finds "reports" only as the last, prefix word). The
 index costs about the size of the bodies' text again in Postgres (measured in TASK-020 feedback).
 
-## ADR-047 — A missing Trash, Archive or Junk is created on first use: locally at once, on the server before the MOVE
+## ADR-044 — A missing Trash, Archive or Junk is created on first use: locally at once, on the server before the MOVE
 Date: 2026-11-29 · Status: Accepted (agent; Owner bug report on prod 2026-11-29 relayed by the coordinator) ·
 Refines: ADR-031, ADR-033 (moves) · Fix: TASK-013c
 
@@ -989,7 +989,7 @@ Decision:
   "Dejanje ni uspelo." stays for network errors, 5xx and unknown codes.
 - `untrash`, `moveToInbox` and `notSpam` need only the Inbox (always present: folder discovery refuses a list without
   it) and are unchanged; `no_<role>_folder` remains for a name taken by a folder that cannot hold the role.
-Consequences: Migration 0029 (two nullable columns, expand-only). The first action whose CREATE is refused shows as
+Consequences: Migration 0026 (two nullable columns, expand-only). The first action whose CREATE is refused shows as
 done; the thread returns to its folder seconds later (the live change stream of TASK-017 shows it) without a message
 (as ADR-031's reverted write-backs). Only the next action within 10 minutes gets the specific error. A server that later lists a
 role folder elsewhere takes the role over from a still pending row (rare: the row is pending for seconds). The

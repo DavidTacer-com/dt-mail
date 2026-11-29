@@ -282,7 +282,7 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
   (`writeback.flags`) after every move run and every revert.
 - Folder purge or reset (`detachFolders`): pending moves from or to those folders go back first, so a purged target
   never takes the only local copy of a message that is still in its source on the server.
-- Role folders the api created (ADR-047, `folders.server_create = 'pending'`): every `writeback.moves` run first
+- Role folders the api created (ADR-044, `folders.server_create = 'pending'`): every `writeback.moves` run first
   creates them on the server (`jobs/role-folders.ts`): path under the personal namespace prefix; `CREATE path (USE
   (\Trash))` when the server has CREATE-SPECIAL-USE (a `USEATTR` refusal falls back to a plain CREATE), else imapflow's
   `mailboxCreate`; ALREADYEXISTS is success (the existing folder becomes ours). Then STATUS gives the UIDVALIDITY the

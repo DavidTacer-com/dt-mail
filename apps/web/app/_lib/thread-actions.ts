@@ -57,7 +57,7 @@ const ISSUE_KEYS: Readonly<Record<string, MessageKey>> = {
 
 /**
  * The toast text for a failed thread action: a specific message for every error the api explains (a role folder the
- * server refused to create or that cannot exist, ADR-047; a thread gone meanwhile), the generic one only for the rest
+ * server refused to create or that cannot exist, ADR-044; a thread gone meanwhile), the generic one only for the rest
  * (network, server errors, anything unknown).
  */
 export function actionErrorKey(error: unknown): MessageKey {

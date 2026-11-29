@@ -19,7 +19,7 @@ export interface MockOptions {
   actionsFail?: boolean;
   /** Moves answer 400 `not_supported`, as the api does before TASK-013-2. */
   movesNotSupported?: boolean;
-  /** Trash answers 409 `trash_folder_not_created` (the server refused to create the Trash folder, ADR-047). */
+  /** Trash answers 409 `trash_folder_not_created` (the server refused to create the Trash folder, ADR-044). */
   trashRefused?: boolean;
   /** Every thread list answers empty. */
   noThreads?: boolean;

@@ -31,7 +31,7 @@ export class ThreadsController {
    * all). The change is local at once — the response shows it — and is written to IMAP by the worker. `undo.token`
    * with action `restore` puts back exactly what this action changed (single use, 10 minutes). Any foreign or unknown
    * id makes the whole request 404. Moves move the threads' locations locally at once (the worker moves them on the
-   * server, TASK-013-2); a missing Trash, Archive or Junk is created on first use (ADR-047). 409 `conflict`, nothing
+   * server, TASK-013-2); a missing Trash, Archive or Junk is created on first use (ADR-044). 409 `conflict`, nothing
    * changes: `<role>_folder_not_created` (the server refused to create it a moment ago) or `no_<role>_folder`.
    */
   @Post("actions")

@@ -200,7 +200,7 @@ async function ready(count: number, serverId = server): Promise<{ box: Box; ids:
   return { box, ids, thread };
 }
 
-describe("a mailbox with only INBOX: Delete, Archive and Spam create their folder on first use (ADR-047)", () => {
+describe("a mailbox with only INBOX: Delete, Archive and Spam create their folder on first use (ADR-044)", () => {
   it("before the fix the trash action answered 409 no_trash_folder; now trash, archive and spam each create the folder on the server and move the message", async () => {
     const { box, ids, thread } = await ready(3);
     const [a, b, c] = ids as [string, string, string];

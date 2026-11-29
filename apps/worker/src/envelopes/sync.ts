@@ -106,7 +106,7 @@ export async function syncEnvelopes(
         .where("selectable", "=", true)
         .where("missing_since", "is", null)
         .where("initial_synced_at", "is", null)
-        .where("server_create", "is", null) // not on the server yet (ADR-047)
+        .where("server_create", "is", null) // not on the server yet (ADR-044)
         .$if(options.folderIds !== undefined, (q) => q.where("id", "in", options.folderIds!.length ? [...options.folderIds!] : [NO_FOLDER]))
         .execute()
     ).sort((a, b) => rank(a.special_use) - rank(b.special_use) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

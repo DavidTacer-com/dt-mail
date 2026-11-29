@@ -21,7 +21,7 @@ export class MoveUnsupportedError extends Error {
 export interface MoveWritebackResult {
   moved: number;
   restored: number;
-  /** Role folders this run created on the server first (ADR-047). */
+  /** Role folders this run created on the server first (ADR-044). */
   folders?: RoleFolderResult;
 }
 
@@ -40,7 +40,7 @@ interface Row {
   to_path: string;
   to_now: string | null;
   to_ok: boolean;
-  /** The target is a role folder still to be created on the server (ADR-047). */
+  /** The target is a role folder still to be created on the server (ADR-044). */
   to_pending: boolean;
   /** Message-ID (without brackets), to find a message again in its target on a retry. */
   hdr: string | null;
@@ -81,7 +81,7 @@ export async function runMoveWriteback(db: Kysely<Database>, client: ImapFlow, a
   const mailbox: MailboxRef = { tenantId: account.tenantId, mailboxId: account.mailboxId };
   const result: MoveWritebackResult = { moved: 0, restored: 0 };
   try {
-    // Trash, Archive or Junk the api created locally (ADR-047): on the server before anything moves into them. A refusal
+    // Trash, Archive or Junk the api created locally (ADR-044): on the server before anything moves into them. A refusal
     // leaves the row `refused`, and the moves into it go back below (unwritable target).
     const folders = await createPendingFolders(db, client, mailbox, log);
     if (folders.created || folders.existing || folders.refused) result.folders = folders;

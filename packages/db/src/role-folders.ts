@@ -2,7 +2,7 @@ import { sql, type Kysely } from "kysely";
 import type { MailboxRef } from "./mail-state.js";
 import type { Database } from "./schema.js";
 
-// Missing role folders (ADR-047): a mailbox with no Trash, Archive or Junk folder gets one on first use, as in Gmail and
+// Missing role folders (ADR-044): a mailbox with no Trash, Archive or Junk folder gets one on first use, as in Gmail and
 // Outlook. The api creates the row at once (`server_create = 'pending'`) so the move is local and instant; the worker
 // creates the folder on the server before its MOVE (apps/worker/src/jobs/role-folders.ts).
 
