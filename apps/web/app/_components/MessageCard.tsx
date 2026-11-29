@@ -30,7 +30,7 @@ function Attachments({ items }: { items: AttachmentMeta[] }) {
   const files = items.filter((a) => !a.inline);
   if (!files.length) return null;
   return (
-    <section aria-label={t("read.attachments")} className="mt-8 flex max-w-[560px] flex-wrap gap-2">
+    <section aria-label={t("read.attachments")} className="mt-8 flex flex-wrap gap-2">
       {files.map((a) => {
         const name = a.filename ?? a.mime;
         const body = (
@@ -75,7 +75,7 @@ function Attachments({ items }: { items: AttachmentMeta[] }) {
 function TextBody({ text }: { text: string }) {
   const paragraphs = text.replace(/\r\n/g, "\n").split(/\n\s*\n+/).filter((p) => p.trim());
   return (
-    <div className="max-w-[31em] font-ui text-[17px] leading-[1.6] [overflow-wrap:anywhere]">
+    <div className="max-w-[29em] font-ui text-[17px] leading-[1.6] [overflow-wrap:anywhere]">
       {paragraphs.map((p, i) => (
         <p key={i} className="mb-[0.8em] whitespace-pre-line last:mb-0">
           {p}
@@ -109,9 +109,10 @@ function Body({ meta, original, onColours }: { meta: MessageMeta; original: bool
   return (
     <>
       {data.remoteImages > 0 && images === "blocked" && (
-        <div className="mb-4 flex max-w-[560px] flex-wrap items-center gap-x-3 gap-y-1 rounded-control border border-line bg-notice px-3.5 py-3 text-sm">
+        <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-control border border-line bg-notice px-3.5 py-3 text-sm">
           <Icon name="image" size={18} />
-          <span className="flex-1">{t("read.images.blocked")}</span>
+          {/* The action right after its sentence, also on a very wide pane (TASK-016f). */}
+          <span>{t("read.images.blocked")}</span>
           <button type="button" onClick={() => setImages("shown")} className="font-bold underline underline-offset-4">
             {t("read.images.show")}
           </button>
@@ -149,7 +150,7 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
   };
   const button = "flex min-h-10 items-center gap-2 rounded-control border border-field px-3.5 font-semibold hover:bg-hover disabled:opacity-60";
   return (
-    <div className="mt-6 flex max-w-[560px] flex-wrap gap-2">
+    <div className="mt-6 flex flex-wrap gap-2">
       <button type="button" disabled={busy} onClick={() => void start("reply")} className={button}>
         <Icon name="reply" size={18} />
         {t("compose.reply")}
@@ -208,7 +209,7 @@ export function MessageCard({ meta, open, thread }: { meta: MessageMeta; open: b
   const recipients = [...meta.to, ...meta.cc].map((a) => who(a)).join(", ");
   return (
     <article aria-labelledby={nameId} className="border-b border-line py-5 last:border-b-0">
-      <header className="mb-4 flex max-w-[560px] items-start gap-3">
+      <header className="mb-4 flex items-start gap-3">
         <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-control bg-chip font-bold text-chip-ink">
           {initials(sender)}
         </span>
@@ -240,7 +241,7 @@ export function MessageCard({ meta, open, thread }: { meta: MessageMeta; open: b
         </div>
       </header>
       {meta.draft && (
-        <p className="mb-3 flex max-w-[560px] flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <p className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           <span className="rounded-control bg-chip px-2 py-0.5 font-semibold text-chip-ink">{t("compose.draftLabel")}</span>
           {meta.draftId && (
             <button type="button" onClick={() => openCompose({ draftId: meta.draftId! })} className="font-bold underline underline-offset-4">
