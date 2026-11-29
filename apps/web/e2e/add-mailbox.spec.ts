@@ -221,6 +221,8 @@ test.describe("a mailbox whose password the server refused", () => {
     const d = page.getByRole("dialog", { name: "Novo geslo za nabiralnik" });
     await expect(d).toContainText("prodaja@primer.si");
     await expect(d).toContainText("Strežnik je zavrnil shranjeno geslo.");
+    // Its cache is still there (TASK-023-3): no purge line.
+    await expect(d).not.toContainText("smo njegovo shranjeno pošto izbrisali");
     const password = d.getByLabel("Geslo nabiralnika");
     await expect(password).toBeFocused();
     await password.fill("napacno-geslo");
@@ -235,5 +237,18 @@ test.describe("a mailbox whose password the server refused", () => {
     const nav = switcher(await sidebar(page, isMobile));
     await expect(nav.getByText("Potrebno je novo geslo")).toHaveCount(0);
     await expect(nav.getByRole("button", { name: /^Vnesi novo geslo/ })).toHaveCount(0);
+  });
+});
+
+test.describe("a paused mailbox whose cache was purged after 7 days (TASK-023-3)", () => {
+  test.use({ mockOptions: { mailboxes: (b) => b.map((m) => (m.id === PRODAJA ? { ...m, syncState: "error", cachePurged: true } : m)) } });
+  test("still asks for a new password and says the mail comes back after it", async ({ page, isMobile }) => {
+    await page.goto("/mail/inbox");
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    const nav = switcher(await sidebar(page, isMobile));
+    await expect(nav.getByText("Potrebno je novo geslo")).toHaveCount(1);
+    await nav.getByRole("button", { name: "Vnesi novo geslo: prodaja@primer.si" }).click();
+    const d = page.getByRole("dialog", { name: "Novo geslo za nabiralnik" });
+    await expect(d).toContainText("Ker je bil nabiralnik ustavljen več kot 7 dni, smo njegovo shranjeno pošto izbrisali iz DT Mail.");
   });
 });

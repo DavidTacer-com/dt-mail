@@ -434,6 +434,10 @@ export interface MailboxesTable {
   is_primary: Generated<boolean>;
   created_at: CreatedAt;
   updated_at: Timestamp;
+  /** When a refused password paused it (`auth_failed`); null while active (TASK-023-3). */
+  paused_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Its cached mail was purged after 7 days paused (TASK-023-3); cleared when a new password resumes it. */
+  cache_purged_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface DevicesTable {
@@ -775,6 +779,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
     "manual",
     "is_primary",
+    "paused_at",
+    "cache_purged_at",
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],

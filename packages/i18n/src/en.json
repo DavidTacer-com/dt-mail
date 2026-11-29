@@ -245,6 +245,7 @@
   "mailbox.password.title": "New mailbox password",
   "mailbox.password.intro": "The server refused the stored password. Enter the current password; syncing then resumes.",
   "mailbox.password.action": "Enter new password",
+  "mailbox.password.purged": "The mailbox was paused for more than 7 days, so its stored mail was deleted from DT Mail. It is still on the server and downloads again after the new password.",
   "mailbox.password.submit": "Save password",
   "mailbox.password.done": "Password saved. Syncing {address} resumes.",
   "mailbox.error.credentials": "Could not sign in to this mailbox. Check the address and password.",

@@ -12,6 +12,8 @@ export class MailboxDto {
   syncState!: "ok" | "syncing" | "error";
   @ApiProperty({ type: String, format: "date-time", nullable: true }) lastSyncedAt!: string | null;
   @ApiProperty({ type: Boolean, description: "The mailbox the account signs in with; it cannot be removed" }) isPrimary!: boolean;
+  @ApiProperty({ type: Boolean, description: "Paused for 7 days: its cached mail was deleted (TASK-023-3); a new password syncs it again" })
+  cachePurged!: boolean;
 }
 
 /** TLS of a manual server: `tls` from the first byte (993, 465), `starttls` upgrade required (143, 587, 25). */

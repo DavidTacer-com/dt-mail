@@ -89,7 +89,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
     if (isRefusedPassword(error)) {
       // The server refused the stored password: pause the mailbox like the sync does (ADR-012) instead of logging in
       // again on every retry (server lockouts, fail2ban). The job waits for the next sign-in.
-      await db.updateTable("mailboxes").set({ status: "auth_failed", updated_at: sql`now()` }).where("id", "=", job.mailboxId).where("status", "=", "active").execute();
+      await db.updateTable("mailboxes").set({ status: "auth_failed", paused_at: sql`now()`, updated_at: sql`now()` }).where("id", "=", job.mailboxId).where("status", "=", "active").execute();
       await deferJob(db, job, code, DEFER_MS);
       log({ msg: "mail job deferred", jobId: job.id, kind: job.kind, code });
       return;
@@ -121,7 +121,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
     if (error instanceof SmtpAuthError) {
       // Same rule as a refused IMAP password: pause the mailbox (no login per retry), and end this send as failed
       // rather than holding the draft frozen until some later sign-in (the user can send it again).
-      await db.updateTable("mailboxes").set({ status: "auth_failed", updated_at: sql`now()` }).where("id", "=", job.mailboxId).where("status", "=", "active").execute();
+      await db.updateTable("mailboxes").set({ status: "auth_failed", paused_at: sql`now()`, updated_at: sql`now()` }).where("id", "=", job.mailboxId).where("status", "=", "active").execute();
     }
     // A message that cannot be built, is too large, was refused by SMTP (5xx), may already be out (unknown outcome),
     // has no draft or attachment, or a refused SMTP login: a retry does not help.

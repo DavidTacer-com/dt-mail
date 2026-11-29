@@ -417,6 +417,8 @@ function PasswordForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbox
           {mailbox.address}
         </p>
         <p className="text-muted">{t("mailbox.password.intro")}</p>
+        {/* Paused for 7 days: its cached mail was deleted (TASK-023-3); the new password brings it back. */}
+        {byId.get(mailbox.id)?.cachePurged && <p className="text-muted">{t("mailbox.password.purged")}</p>}
         <PasswordInput label={t("mailbox.add.password")} hint={t("mailbox.add.passwordHint")} error={error?.field === "password"} errorId={errorId} errorText={error?.field === "password" ? message : null} autoFocus />
         <ErrorLine id={`${errorId}-form`} text={error?.field === "password" ? null : message} />
       </Frame>

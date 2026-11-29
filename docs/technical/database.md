@@ -206,6 +206,10 @@ Default tenant (inserted by the migration): id `00000000-0000-4000-8000-00000000
   check `credential_id is not null or status = 'removing'` (the credential goes with the removal request).
 - Index `changes_user_entity (user_id, entity_id)`: the purge deletes the change records of the removed entities.
 - `purgeMailboxData` (`src/mailbox-purge.ts`) deletes a mailbox's rows in batches of 500 (`accounts.md` §Remove).
+## `0027_paused_purge` (TASK-023-3, ADR-044)
+`mailboxes.paused_at` (set when a refused password pauses it, cleared when active), `mailboxes.cache_purged_at` (its
+cache was purged after 7 days paused); partial index `mailboxes_paused (paused_at) where status = 'auth_failed' and
+cache_purged_at is null and not is_primary`. Rows already paused at migration time get `paused_at = now()`.
 
 ## Tables of `0013_drafts` (TASK-018)
 - `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the

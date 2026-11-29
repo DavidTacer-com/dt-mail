@@ -132,7 +132,7 @@ export class SignInService {
         mailboxId = existing.id;
         // Password changed on the server, or simply the same one: the stored credential follows the last sign-in.
         await replaceCredential(trx, vault, { id: existing.credential_id!, tenantId, userId }, input.password);
-        await trx.updateTable("mailboxes").set({ status: "active", updated_at: sql`now()` }).where("id", "=", mailboxId).execute();
+        await trx.updateTable("mailboxes").set({ status: "active", paused_at: null, cache_purged_at: null, updated_at: sql`now()` }).where("id", "=", mailboxId).execute();
       } else {
         userId = (await trx.insertInto("users").values({ tenant_id: tenantId }).returning("id").executeTakeFirstOrThrow()).id;
         const credentialId = await storeCredential(trx, vault, { tenantId, userId, purpose: "mailbox_password", secret: input.password });

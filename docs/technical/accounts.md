@@ -68,6 +68,14 @@ the mailbox row `for update skip locked`; the change records of those entities g
 records except the delete record. Nothing changes on the IMAP server. Another account's row for the same address is
 another mailbox and is untouched. Data export is a later part (not built).
 
+## Paused attachments (TASK-023-3, ADR-044)
+A further mailbox paused by a refused password (`auth_failed`, `paused_at` set by the worker) for 7 days loses its
+cached mail: the worker's hourly `purgePausedMailboxes` runs `purgeMailboxData` with `keepMailbox` (row, credential and
+server stay; `cache_purged_at` set). `GET /mailboxes` → `cachePurged: true`, `syncState: "error"`; the web shows
+"Potrebno je novo geslo" and the new-password dialog says the stored mail was deleted and comes back. A new password
+(`PATCH`) or a sign-in clears `paused_at` and `cache_purged_at` and the sync starts again from scratch. Never a
+primary mailbox; a new password typed during a purge stops it (each batch requires `auth_failed`).
+
 ## SSRF guard for manual servers
 - Ports: IMAP 993 (`tls`) / 143 (`starttls`), SMTP 465 / 587 / 25 only (DTO and again in `pinProfile`). TLS is always
   required (`tls` or `starttls`; plaintext cannot be chosen).

@@ -646,6 +646,8 @@ export interface components {
         };
         MailboxDto: {
             address: string;
+            /** @description Paused for 7 days: its cached mail was deleted (TASK-023-3); a new password syncs it again */
+            cachePurged: boolean;
             displayName: string | null;
             /** Format: uuid */
             id: string;
