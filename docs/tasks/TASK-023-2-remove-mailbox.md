@@ -22,7 +22,7 @@ sign-in address) cannot be removed, and the UI says why.
 - Every endpoint skips `removing` mailboxes (`/mailboxes`, `/me`, `/folders`, `/views`, `/threads` and actions,
   `/identities`, drafts, attachment content); `PATCH` → 404; adding the address again → 409 `email`/`removing` until
   the purge is done.
-- Migration **0027**: status `removing`, `credential_id` nullable with a check, index `changes_user_entity`.
+- Migration **0028**: status `removing`, `credential_id` nullable with a check, index `changes_user_entity`.
 ### 2. Worker
 - The owning runner stops on its next lease tick (≤ 5 s): no lease, loop stopped, IDLE closed; `removing` is never
   acquired. A refused password seen afterwards never turns `removing` into `auth_failed`.
@@ -37,7 +37,7 @@ sign-in address) cannot be removed, and the UI says why.
 - After removal: the mailbox leaves the switcher at once; a mailbox scope on it falls back to All inboxes; a toast.
 
 ## Decisions already made (do not re-decide)
-ADR-045 (this task). Shared addresses are separate mailboxes (ADR-037). No new dependency.
+ADR-046 (this task). Shared addresses are separate mailboxes (ADR-037). No new dependency.
 
 ## Tests
 - Integration (db, `mailbox-purge.int.test.ts`): a sweep over every uuid column of every table in `expectedColumns`

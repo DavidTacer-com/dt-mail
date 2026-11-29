@@ -6,7 +6,7 @@ import type { Principal } from "../auth/principal.js";
 import { createIntApp, type IntApp } from "../int.test-util.js";
 import { asPrincipal } from "../test-app.test-util.js";
 
-// DELETE /api/v1/mailboxes/:id (TASK-023-2, ADR-045): the mailbox is gone from every endpoint at once, its credential
+// DELETE /api/v1/mailboxes/:id (TASK-023-2, ADR-046): the mailbox is gone from every endpoint at once, its credential
 // and lease are deleted in the same transaction, the primary cannot be removed, and nobody else's mailbox changes. The
 // row purge itself is `mailbox-purge.int.test.ts` (db) and the worker loop `maintenance/purge.int.test.ts`.
 

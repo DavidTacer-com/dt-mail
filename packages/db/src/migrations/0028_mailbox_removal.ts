@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 
-// TASK-023-2 (ADR-045): removing a further mailbox. The api marks the row `removing` (hidden at once, never synced
+// TASK-023-2 (ADR-046): removing a further mailbox. The api marks the row `removing` (hidden at once, never synced
 // again), deletes its credential right away (so `credential_id` may be null now) and the worker purges the cached data
 // in batches; the purge also deletes the change records of the removed entities, by entity id per user (new index).
 // Expand-only: a wider status check, a dropped not-null, an index. Never edit after merge.

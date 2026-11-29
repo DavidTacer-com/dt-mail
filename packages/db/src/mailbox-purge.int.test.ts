@@ -6,7 +6,7 @@ import { purgeMailboxData } from "./mailbox-purge.js";
 import { migrateToLatest } from "./migrate.js";
 import { DEFAULT_TENANT_ID, expectedColumns } from "./schema.js";
 
-// TASK-023-2 (ADR-045): after the purge no row of the removed mailbox is left in any table (a sweep over every uuid
+// TASK-023-2 (ADR-046): after the purge no row of the removed mailbox is left in any table (a sweep over every uuid
 // column of every table in `expectedColumns`, so a table added later is covered without changing this test), and the
 // other mailboxes — the same user's, another user's, and another account's row for the same address — keep every row.
 // Attachment content is never stored (`storage_key` is always null), so attachment rows are the only "blobs".

@@ -958,7 +958,7 @@ messages per cycle per mailbox. Words past the first 64 000 characters of a body
 English plural needs the prefix or the word as written ("report" finds "reports" only as the last, prefix word). The
 index costs about the size of the bodies' text again in Postgres (measured in TASK-020 feedback).
 
-## ADR-044 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
+## ADR-045 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-031, ADR-033, ADR-041 ("no delete forever yet")
 
@@ -989,7 +989,7 @@ the moved message forever puts it into Trash on the server under a new UID, and 
 Mail that reaches Trash after "empty" started stays. A refused expunge is only retried with the next delete in that
 mailbox (the message is hidden locally meanwhile).
 
-## ADR-045 — Removing a mailbox: hidden and stopped at once, credential deleted at once, cache purged by the worker in batches
+## ADR-046 — Removing a mailbox: hidden and stopped at once, credential deleted at once, cache purged by the worker in batches
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-029 (leases), ADR-035, ADR-037
 

@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 
-// TASK-023-1 (ADR-044): "delete forever" in Trash. The locations go locally at once; each one the server still has is a
+// TASK-023-1 (ADR-045): "delete forever" in Trash. The locations go locally at once; each one the server still has is a
 // `pending_expunges` row (folder, UID and the folder's UIDVALIDITY when the user acted) until the worker's
 // `writeback.expunge` job has set \Deleted and expunged it. A row whose folder was reset (other UIDVALIDITY) is dropped
 // unwritten: the UID names another message then. New table only. Never edit after merge.

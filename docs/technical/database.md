@@ -201,12 +201,12 @@ creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailbox
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
 
-## `0026_pending_expunges` (TASK-023-1, ADR-044)
+## `0027_pending_expunges` (TASK-023-1, ADR-045)
 | Table | Columns | Notes |
 |---|---|---|
 | `pending_expunges` | `folder_id`, `uid`, `uidvalidity`, `tenant_id`, `mailbox_id`, `seq`, `created_at` | a server copy deleted forever locally that the worker still has to expunge; PK (`folder_id`, `uid`); `uidvalidity` = the folder's when the user acted (another one now: dropped unwritten); FKs → mailboxes, folders (cascade); index (`mailbox_id`, `seq`) |
 
-## `0027_mailbox_removal` (TASK-023-2, ADR-045)
+## `0028_mailbox_removal` (TASK-023-2, ADR-046)
 - `mailboxes.status` also takes `removing` (hidden, never synced, being purged); `credential_id` is nullable, with the
   check `credential_id is not null or status = 'removing'` (the credential goes with the removal request).
 - Index `changes_user_entity (user_id, entity_id)`: the purge deletes the change records of the removed entities.

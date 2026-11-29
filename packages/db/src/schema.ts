@@ -376,7 +376,7 @@ export interface PendingMovesTable {
   updated_at: Timestamp;
 }
 
-/** TASK-023-1: a location deleted forever locally that the worker still has to expunge on the server (ADR-044). */
+/** TASK-023-1: a location deleted forever locally that the worker still has to expunge on the server (ADR-045). */
 export interface PendingExpungesTable {
   folder_id: string;
   uid: ColumnType<string, string | number, string | number>;

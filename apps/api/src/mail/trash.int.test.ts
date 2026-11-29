@@ -7,7 +7,7 @@ import { createIntApp, type IntApp } from "../int.test-util.js";
 import { asPrincipal } from "../test-app.test-util.js";
 import { EMPTY_TRASH_BATCH } from "./actions.service.js";
 
-// Delete forever and empty Trash (TASK-023-1, ADR-044). Synthetic rows as the sync stores them; the worker side is
+// Delete forever and empty Trash (TASK-023-1, ADR-045). Synthetic rows as the sync stores them; the worker side is
 // apps/worker/src/jobs/expunge.int.test.ts.
 
 let t: IntApp;
