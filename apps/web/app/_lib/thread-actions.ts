@@ -85,24 +85,37 @@ export function unreadDelta(view: View, action: ThreadAction, threads: ThreadSum
  * view disappear at once; the toast offers undo by the server's token (exactly what the action changed). On
  * failure the lists and counts are refetched (not restored from a snapshot, which could undo a concurrent action).
  */
-export function useThreadAction(view: View) {
+/**
+ * The list an action updates optimistically. Default: the view's lists (`["threads", view]`) and its count. Search
+ * results (TASK-020) pass their own key, keep threads unless they go to Trash or Spam, and leave counts to the refetch.
+ */
+export interface ActionList {
+  key: readonly unknown[];
+  stays: (action: ThreadAction) => boolean;
+  counts: boolean;
+}
+
+export function useThreadAction(view: View, list?: ActionList) {
   const api = useApi();
   const queryClient = useQueryClient();
   const { t } = useT();
   const toast = useToast();
   // Read at call time (not a render subscription): the action runs long after this render.
   const kept = () => useKept.getState();
+  const key = list?.key ?? ["threads", view];
+  const stays = list?.stays ?? ((action: ThreadAction) => staysInView(view, action));
+  const counts = list?.counts ?? true;
 
   const mutation = useMutation({
     mutationFn: ({ ids, action }: { ids: string[]; action: ThreadAction } & Required<RunOptions>) => api.threadAction(ids, action),
     onMutate: async ({ ids, action }) => {
-      await queryClient.cancelQueries({ queryKey: ["threads", view] });
+      await queryClient.cancelQueries({ queryKey: key });
       const set = new Set(ids);
       const known = new Map<string, ThreadSummary>();
-      for (const [, data] of queryClient.getQueriesData<ThreadPages>({ queryKey: ["threads", view] }))
+      for (const [, data] of queryClient.getQueriesData<ThreadPages>({ queryKey: key }))
         data?.pages.forEach((p) => p.items.forEach((th) => set.has(th.id) && known.set(th.id, th)));
       const touched = [...known.values()];
-      if (view === "unread") {
+      if (view === "unread" && !list) {
         // Read here: kept in the list until the user leaves the view (ADR-041). Moved out of the Inbox: gone.
         if (!staysInView(view, action)) kept().drop(ids);
         else {
@@ -110,18 +123,18 @@ export function useThreadAction(view: View) {
           if (action === "markRead") kept().keep(touched.map((th) => applyAction(th, action)));
         }
       }
-      queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", view] }, (data) =>
+      queryClient.setQueriesData<ThreadPages>({ queryKey: key }, (data) =>
         data && {
           ...data,
           pages: data.pages.map((p) => ({
             ...p,
-            items: staysInView(view, action)
+            items: stays(action)
               ? p.items.map((th) => (set.has(th.id) ? applyAction(th, action) : th))
               : p.items.filter((th) => !set.has(th.id)),
           })),
         },
       );
-      const delta = unreadDelta(view, action, touched);
+      const delta = counts ? unreadDelta(view, action, touched) : 0;
       if (delta)
         queryClient.setQueryData<ViewCount[]>(["views"], (counts) =>
           counts?.map((c) => (c.view === countView(view) ? { ...c, unreadCount: Math.max(0, c.unreadCount + delta) } : c)),
@@ -149,9 +162,9 @@ export function useThreadAction(view: View) {
 
   /** Rows of the current view's lists replaced by the server's answer. */
   function replace(items: ThreadSummary[]) {
-    if (view === "unread") kept().update(items);
+    if (view === "unread" && !list) kept().update(items);
     const byId = new Map(items.map((th) => [th.id, th]));
-    queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", view] }, (data) =>
+    queryClient.setQueriesData<ThreadPages>({ queryKey: key }, (data) =>
       data && { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.map((th) => byId.get(th.id) ?? th) })) },
     );
   }

@@ -300,4 +300,23 @@ for (const scheme of ["light", "dark"] as const) {
     await nav.getByRole("heading").scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${dir}-collapsed.png` });
   });
+
+  test(`search ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page);
+    const dir = `../../docs/tasks/TASK-020/${info.project.name}-${scheme}`;
+    const field = page.getByRole("searchbox", { name: "Išči po pošti" }).locator("visible=true");
+    await page.goto("/mail/inbox?q=pogodba");
+    await page.getByRole("list", { name: "Rezultati iskanja" }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `${dir}-results.png` });
+    await field.fill("zzzneobstaja");
+    await field.press("Enter");
+    await page.getByText("Ni zadetkov").waitFor();
+    await page.screenshot({ path: `${dir}-no-results.png` });
+    await field.fill("");
+    await field.press("Enter");
+    await page.getByText("Kaj iščete?").waitFor();
+    await page.screenshot({ path: `${dir}-empty.png` });
+  });
 }

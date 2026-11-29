@@ -1,13 +1,14 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { listDate } from "@dt-mail/core";
-import { staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
+import { staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { actionsFor, quickActions, useThreadAction } from "../_lib/thread-actions";
+import { browserTimeZone, listHref, markMatches, matchWords } from "../_lib/search";
 import { useKept, withKept } from "../_lib/unread-view";
 import { useMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
 import { Icon, type IconName } from "./Icon";
@@ -32,7 +33,30 @@ function focusAfterRemoval(li: HTMLElement | null) {
   requestAnimationFrame(() => (next?.querySelector<HTMLElement>("input") ?? document.getElementById("list-title"))?.focus());
 }
 
-function Row({ th, selected, selecting, onToggle, view, href, open, mailbox }: {
+type Act = ReturnType<typeof useThreadAction>;
+
+/** Text with the searched words in semibold ink (search results; no colour, so it reads in both themes). */
+function Marked({ text, words }: { text: string; words: readonly string[] }) {
+  if (!words.length) return text;
+  return markMatches(text, words).map((p, i) => (p.hit ? <mark key={i} className="bg-transparent font-semibold text-ink group-data-unread:underline group-data-unread:underline-offset-2">{p.text}</mark> : p.text));
+}
+
+/** The operators the empty state teaches: example (in the user's language where it has words) and what it does. */
+const OPERATORS = ["from", "to", "subject", "phrase", "not", "attachment", "unread", "starred", "folder", "after", "before"] as const;
+
+/** The search states share one layout: a line in ink, muted text, then what to do. */
+function SearchState({ title, children, live = false }: { title: string; children: ReactNode; live?: boolean }) {
+  return (
+    <div role={live ? "status" : undefined} className="border-t border-line px-4 py-7 text-muted md:px-5">
+      <p className="font-semibold text-ink">{title}</p>
+      {children}
+    </div>
+  );
+}
+
+function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act, stays, words = [] }: {
+  /** Searched words, marked in the subject and snippet. */
+  words?: readonly string[];
   th: ThreadSummary;
   /** In All inboxes with more than one mailbox: which one the thread belongs to. */
   mailbox: MailboxInfo | undefined;
@@ -42,9 +66,10 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox }: {
   view: View;
   href: string;
   open: boolean;
+  act: Act;
+  stays: (action: ThreadAction) => boolean;
 }) {
   const { t, locale } = useT();
-  const act = useThreadAction(view);
   const unread = th.unreadCount > 0;
   const quick = quickActions(view, unread);
   const showBox = selected || selecting;
@@ -89,7 +114,7 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox }: {
             {listDate(th.lastMessageAt, new Date(), locale)}
           </time>
         </p>
-        <p className={`truncate ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}>{subjectOf(th, t)}</p>
+        <p className={`truncate ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}><Marked text={subjectOf(th, t)} words={words} /></p>
         <p className="flex min-w-0 items-baseline gap-2.5 text-[14.5px] text-muted">
           {mailbox && (
             <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 self-center text-[13px] font-semibold text-chip-ink" title={mailbox.address}>
@@ -98,7 +123,7 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox }: {
               <span className="sr-only">{t("list.inMailbox", { address: mailbox.address })}</span>
             </span>
           )}
-          <span className="min-w-0 flex-1 truncate">{th.snippet ?? ""}</span>
+          <span className="min-w-0 flex-1 truncate"><Marked text={th.snippet ?? ""} words={words} /></span>
         </p>
       </Link>
       {/* Quick actions on hover or keyboard focus (desktop), over the snippet's end; the time stays visible. */}
@@ -114,7 +139,7 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox }: {
             aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
             onClick={(e) => {
               const li = e.currentTarget.closest("li");
-              if (!staysInView(view, a)) focusAfterRemoval(li);
+              if (!stays(a)) focusAfterRemoval(li);
               act([th.id], a);
             }}
             className="grid size-7 place-items-center rounded-[4px] hover:bg-hover"
@@ -129,9 +154,8 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox }: {
   );
 }
 
-function BulkBar({ view, items, selected, setSelected }: { view: View; items: ThreadSummary[]; selected: Set<string>; setSelected: (s: Set<string>) => void }) {
+function BulkBar({ view, items, selected, setSelected, act }: { view: View; items: ThreadSummary[]; selected: Set<string>; setSelected: (s: Set<string>) => void; act: Act }) {
   const { t, tn } = useT();
-  const act = useThreadAction(view);
   const chosen = items.filter((th) => selected.has(th.id));
   const all = chosen.length === items.length;
   const actions = actionsFor(view, chosen.some((th) => th.unreadCount > 0), chosen.every((th) => th.flagged));
@@ -177,26 +201,43 @@ function BulkBar({ view, items, selected, setSelected }: { view: View; items: Th
   );
 }
 
-/** `barSlot`: where the bulk bar renders (over the list header), so selecting never moves the rows. */
-export function ThreadList({ view, mailboxId, barSlot, openId }: { view: View; mailboxId: string | undefined; barSlot: HTMLElement | null; openId: string | undefined }) {
-  const hrefFor = (id: string) => `/mail/${view}?${new URLSearchParams({ ...(mailboxId ? { mailbox: mailboxId } : {}), thread: id })}`;
+/** Search results (TASK-020): their own cache key (under "threads", so live changes and actions refresh them). */
+const SEARCH_KEY = ["threads", "search"] as const;
+const SEARCH_LIST = { key: SEARCH_KEY, stays: staysInSearch, counts: false };
+
+/**
+ * `barSlot`: where the bulk bar renders (over the list header), so selecting never moves the rows. `search` (not
+ * null): the list shows the results of this query instead of the view; rows offer the Inbox's actions.
+ */
+export function ThreadList({ view, mailboxId, barSlot, openId, search = null }: { view: View; mailboxId: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; search?: string | null }) {
+  const searching = search !== null;
+  const hrefFor = (id: string) => listHref({ view, mailboxId, q: search, thread: id });
   const { t } = useT();
   const api = useApi();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const blank = searching && !search.trim();
   const query = useInfiniteQuery({
-    queryKey: ["threads", view, mailboxId ?? "all"],
-    queryFn: ({ pageParam }) => api.threads({ view, mailboxId, cursor: pageParam }),
+    queryKey: searching ? [...SEARCH_KEY, mailboxId ?? "all", search] : ["threads", view, mailboxId ?? "all"],
+    queryFn: ({ pageParam }) => (searching ? api.search({ q: search, mailboxId, cursor: pageParam, tz: browserTimeZone() }) : api.threads({ view, mailboxId, cursor: pageParam })),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
+    enabled: !blank,
+    // While the next query's results load, the previous ones stay (no flash of "Loading" on every keystroke).
+    ...(searching ? { placeholderData: keepPreviousData } : {}),
   });
+  // Results act like the Inbox's rows, but only Trash and Spam take a thread out of them (ADR-043).
+  const actionView: View = searching ? "inbox" : view;
+  const act = useThreadAction(actionView, searching ? SEARCH_LIST : undefined);
+  const words = useMemo(() => (searching ? matchWords(search) : []), [searching, search]);
+  const stays = searching ? staysInSearch : (a: ThreadAction) => staysInView(view, a);
   // The Unread view also lists what was read in it since the user came (ADR-041); cleared when the view is left.
   const kept = useKept((s) => s.rows);
   const clearKept = useKept((s) => s.clear);
   useEffect(() => clearKept, [clearKept]);
   const items = useMemo(() => {
     const loaded = query.data?.pages.flatMap((p) => p.items) ?? [];
-    return view === "unread" ? withKept(loaded, kept, !query.hasNextPage) : loaded;
-  }, [query.data, query.hasNextPage, kept, view]);
+    return view === "unread" && !searching ? withKept(loaded, kept, !query.hasNextPage) : loaded;
+  }, [query.data, query.hasNextPage, kept, view, searching]);
   const { list: mailboxes, byId } = useMailboxes();
   const cues = !mailboxId && mailboxes.length > 1;
 
@@ -219,6 +260,20 @@ export function ThreadList({ view, mailboxId, barSlot, openId }: { view: View; m
     return () => io.disconnect();
   }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
+  if (blank)
+    return (
+      <SearchState title={t("search.emptyTitle")}>
+        <p className="mt-1.5">{t("search.emptyHint")}</p>
+        <dl className="mt-4 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-[15px]">
+          {OPERATORS.map((op) => (
+            <div key={op} className="contents">
+              <dt className="font-semibold whitespace-nowrap text-ink">{t(`search.op.${op}.example`)}</dt>
+              <dd>{t(`search.op.${op}`)}</dd>
+            </div>
+          ))}
+        </dl>
+      </SearchState>
+    );
   if (query.isPending) return <p className="border-t border-line px-5 py-6 text-muted">{t("list.loading")}</p>;
   // A failed background refetch or next page keeps the rows; only a list that never loaded shows the full error.
   if (query.isError && !query.data)
@@ -230,7 +285,19 @@ export function ThreadList({ view, mailboxId, barSlot, openId }: { view: View; m
         </button>
       </div>
     );
-  if (!items.length) return <p className="border-t border-line px-5 py-10 text-center text-muted">{t("list.empty")}</p>;
+  if (!items.length)
+    return searching ? (
+      <SearchState live title={t("search.noResults")}>
+        <p className="mt-1.5">{t("search.noResultsHint")}</p>
+        {!/(^|\s)in:(trash|spam)(\s|$)/i.test(search) && (
+          <Link href={listHref({ view, mailboxId, q: `${search.trim()} in:trash` })} className="mt-3 inline-block font-semibold text-ink underline underline-offset-4">
+            {t("search.inTrash")}
+          </Link>
+        )}
+      </SearchState>
+    ) : (
+      <p className="border-t border-line px-5 py-10 text-center text-muted">{t("list.empty")}</p>
+    );
 
   const toggle = (id: string) => {
     const next = new Set(current);
@@ -240,10 +307,10 @@ export function ThreadList({ view, mailboxId, barSlot, openId }: { view: View; m
   };
   return (
     <div className="min-h-0 flex-1 overflow-y-auto pb-28 md:pb-6">
-      {current.size > 0 && barSlot && createPortal(<BulkBar view={view} items={items} selected={current} setSelected={setSelected} />, barSlot)}
-      <ul aria-label={t(`view.${view}`)} className="border-b border-line">
+      {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={setSelected} act={act} />, barSlot)}
+      <ul aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
         {items.map((th) => (
-          <Row key={th.id} th={th} mailbox={cues ? byId.get(th.mailboxId) : undefined} view={view} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
+          <Row key={th.id} th={th} words={words} mailbox={cues ? byId.get(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
         ))}
       </ul>
       <div ref={sentinel} />
