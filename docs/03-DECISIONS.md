@@ -913,6 +913,51 @@ process (there is one on prod); several api processes would need a shared counte
 architecture §9) is not part of this and stays planned. Drafts are not yet in `changes`, so a draft saved on another
 device does not appear live.
 
+## ADR-043 — Search: a weighted tsvector per message in `message_search`, 'simple' + unaccent, indexed by the worker
+Date: 2026-11-29 · Status: Accepted (agent; Owner chose TASK-020 on 2026-11-29, brief by the coordinator) ·
+Refines: ADR-002 (the cache is also the search index), ADR-011 (bodies older than 90 days are lazy)
+
+Context: TASK-020 asks for full-text search over subject, sender and recipient names and addresses and body text, with
+Gmail-style operators, p95 < 300 ms on 50k messages, for mail that is mostly Slovenian and English. Bodies live in
+`message_bodies` (text part and sanitised HTML, ADR-025/040), envelopes in `messages`; mail keeps arriving and bodies
+are fetched after their envelopes, some never (lazy beyond 90 days).
+Decision:
+- **Configuration**: `dt_search` = a copy of `simple` with `unaccent` before `simple` on every token type (migration
+  0025, extension `unaccent`, trusted since PostgreSQL 13). No stemming and no stop words: PostgreSQL has no Slovenian
+  stemmer, and an English one would mangle Slovenian words; "pošta" and "posta" are one lexeme, "Pošta" too. The last
+  bare word of a query matches as a prefix (`:*`), which also covers most inflected endings ("pošt" finds "pošta",
+  "pošti", "pošto").
+- **Where**: a separate table `message_search (message_id pk, tenant_id, mailbox_id, tsv, indexed_at)` with one GIN
+  index on (`mailbox_id`, `tsv`) (extension `btree_gin`, trusted too), so a search reads only the given mailboxes'
+  entries however many tenants share the table, and no other index on `mailbox_id`; not a column on `messages`: `messages` rows are read by every list and thread query and rewritten by every
+  flag change, and a tsvector (often over 2 KB) would widen them; the body text is in another table, so a generated
+  column cannot see it. The FK to `messages` cascades, so deleted mail leaves no search row.
+- **Document**: weights A subject, B From (names, addresses, local part, domain, address split at punctuation), C
+  To/Cc/Bcc (the same), D body text (the text part, else the visible text of the HTML without quoted replies, the
+  snippet builder's parser), body capped at 64 000 characters, address lists at 8 000 characters each.
+  `subject:`/`from:`/`to:` are weight-labelled tsquery terms (`'x':A`, `'x':*B`), so every text operator uses the one
+  GIN index. Built by `writeSearchDocuments` in `@dt-mail/db` (also used by tests and the load test).
+- **Maintenance**: `messages.search_version` (smallint, default 0: a metadata-only column, no table rewrite) holds the
+  rules version of the row's document (`SEARCH_VERSION`, now 1); storing a body (`storeBody`, a changed
+  `replaceSanitizedBody`) sets it to 0. The worker's sync cycle indexes rows below the current version, newest first,
+  250 per transaction, up to 20 batches per cycle, rows locked `for update skip locked` (a body being stored is taken by
+  a later batch, never marked indexed without its body). The same step is the backfill of existing mail after the
+  release and the re-index after a rules bump: resumable by construction, no job table. Envelope-only mail is indexed
+  at once and again when its body arrives. Logs carry counts only.
+- **Query** (`GET /api/v1/search`): every term applies to one message; a thread matches when one of its messages
+  matches all terms; results are threads newest first in the thread list's keyset order (no relevance ranking: mail is
+  read by date, and keyset paging over a rank would not be stable). Trash and Spam are left out unless `in:trash` or
+  `in:spam` asks for them (Gmail). The statement runs with a transaction-local `enable_seqscan = off`: the planner does
+  not count detoasting a vector, and for a common word chose to evaluate `@@` on every stored vector (TASK-020 load test:
+  p95 355 ms → 52 ms with the GIN path). `before:`/`after:` are days in the client's time zone (`tz`, default UTC); `after:`
+  includes the day. Values go into `to_tsquery` only as quoted literals, so no input changes the query syntax. The query
+  string is never logged (the api logs only route and status on 5xx; Caddy keeps no access log).
+Consequences: Search finds new mail one sync cycle after it arrives (a body fetched outside the cycle, by a lazy
+request, one cycle later). The first cycles after the release index existing mail from the database (no IMAP), 5 000
+messages per cycle per mailbox. Words past the first 64 000 characters of a body are not found. Without stemming, an
+English plural needs the prefix or the word as written ("report" finds "reports" only as the last, prefix word). The
+index costs about the size of the bodies' text again in Postgres (measured in TASK-020 feedback).
+
 ## ADR-044 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-031, ADR-033, ADR-041 ("no delete forever yet")
