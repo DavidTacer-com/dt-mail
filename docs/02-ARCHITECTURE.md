@@ -7,7 +7,7 @@ Status: **Planned** (draft v0.3, 2026-11-25). Decisions referenced as ADR-xxx li
 
 ```mermaid
 flowchart LR
-  B[Browser / PWA<br/>Next.js] -->|HTTPS REST + WebSocket| API[API<br/>NestJS]
+  B[Browser / PWA<br/>Next.js] -->|HTTPS REST + SSE| API[API<br/>NestJS]
   API --> PG[(PostgreSQL)]
   API --> R[(Redis)]
   API --> S3[(Object storage<br/>attachments)]
@@ -29,7 +29,7 @@ makes the UI fast; it can be dropped and rebuilt per mailbox at any time.
 | Component | Tech | Responsibility |
 |---|---|---|
 | `apps/web` | Next.js (App Router), TypeScript, Tailwind, TanStack Query, Zustand, next-intl | UI, PWA shell, service worker, optimistic updates |
-| `apps/api` | NestJS, TypeScript | Auth, REST API, WebSocket gateway, tenant resolution, push subscriptions, AI gateway (ADR-014) |
+| `apps/api` | NestJS, TypeScript | Auth, REST API, change stream (SSE, ADR-042), tenant resolution, push subscriptions, AI gateway (ADR-014) |
 | `apps/worker` | Node, `imapflow`, `mailparser`, BullMQ | IMAP connections, initial and incremental sync, parsing, indexing, sending |
 | `packages/core` | TypeScript, no DOM/Node APIs | Search-query parser, formatting, thread presentation rules, validation; reusable in React Native (ADR-013) |
 | `packages/api-client` | Generated from OpenAPI | Typed client for `/api/v1`, used by web now, desktop and mobile later |
@@ -198,9 +198,11 @@ Sync runs in the background, so mailbox passwords must be recoverable. Envelope 
 
 ## 9. Realtime and push
 
-- Worker publishes events (`thread.updated`, `mailbox.sync`, `message.new`) to Redis pub/sub;
-  the API WebSocket gateway forwards them to that user's connected clients; the client
-  invalidates the matching queries.
+- Every change record (`recordChange`, api and worker) sends a Postgres NOTIFY "user X has changes up to seq N" that
+  arrives only after commit; each api process LISTENs and forwards it over server-sent events
+  (`GET /api/v1/sync/events`) to that user's open streams only; the client replays `GET /sync` from its cursor and
+  invalidates the matching queries; while the stream is down it polls (ADR-042, refines the earlier Redis pub/sub +
+  WebSocket plan).
 - New Inbox mail for a user with no active tab → Web Push (VAPID). Payload carries sender and
   subject only if the user enabled previews. On iOS, push requires the PWA to be installed to
   the home screen.
@@ -209,7 +211,7 @@ Sync runs in the background, so mailbox passwords must be recoverable. Envelope 
 
 | Client | When | How it talks to the backend |
 |---|---|---|
-| Web / PWA (`apps/web`) | MVP | `/api/v1` with cookie session, WebSocket, Web Push |
+| Web / PWA (`apps/web`) | MVP | `/api/v1` with cookie session, server-sent events (ADR-042), Web Push |
 | Desktop, macOS first | After MVP | Same API with token auth; native notifications, `mailto:` handler, dock badge. Shell technology decided at project start |
 | Mobile (`apps/mobile`, Expo) | After MVP | Same API with token auth; local store fed by the sync cursor; APNs/FCM push through `push_targets` |
 
@@ -219,8 +221,8 @@ Rules that keep later clients cheap:
   need is an API endpoint, never a Next.js server action or route handler with logic.
 - API contract: versioned under `/api/v1`, OpenAPI generated from code, typed client generated
   from OpenAPI, cursor pagination everywhere, one error format, `Idempotency-Key` on mutations.
-- Sync contract: `GET /api/v1/sync?cursor=…` and the WebSocket stream deliver the same change
-  records from the `changes` table. A client that was offline replays from its cursor.
+- Sync contract: `GET /api/v1/sync?cursor=…` delivers the change records from the `changes` table; the event stream
+  `GET /api/v1/sync/events` says when there are new ones (ADR-042). A client that was offline replays from its cursor.
 - Auth: browsers use httpOnly cookies; native and desktop use access + rotating refresh
   tokens stored in the OS keychain. Both resolve to a `devices` row that the user can revoke.
 - Attachments move through short-lived signed URLs.
