@@ -197,6 +197,7 @@ checks on 51c0c55 passed: stack E2E 9/9; local prod-compose upgrade from 462cb4a
 Owner feedback 2026-11-29 (3), stream C11 (TASK-035): open the next thread after an action removes the open one; stale
 hover bar; clicking a domain group shows that domain's mailboxes together. Noted: desktop sidebar footer clipped at
 900 px height (since #95); data export (TASK-023 later part); live drafts; Web Push under TASK-022.
+Owner request 2026-11-29: switching the primary (sign-in) mailbox, TASK-036 in the task index, not started.
 Owner decision 2026-11-28 (TASK-007c follow-up): attaching a mailbox to another account with its password is accepted,
 as with any mail client on several computers; no notice to the primary owner. Small task to plan: purge the cache of
 an attachment paused by a password change after 7 days.
