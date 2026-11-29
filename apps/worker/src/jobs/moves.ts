@@ -3,6 +3,7 @@ import type { ImapFlow } from "imapflow";
 import { deleteOrphanMessages } from "../envelopes/store.js";
 import type { MailboxAccount } from "../mailbox/account.js";
 import type { ClaimedJob } from "./queue.js";
+import { createPendingFolders, type RoleFolderResult } from "./role-folders.js";
 import { STORE_CHUNK, WRITEBACK_FLAGS } from "./writeback.js";
 
 // IMAP write-back of the user's moves (TASK-013-2, ADR-033). The job carries no data: it moves every pending move of
@@ -20,6 +21,8 @@ export class MoveUnsupportedError extends Error {
 export interface MoveWritebackResult {
   moved: number;
   restored: number;
+  /** Role folders this run created on the server first (ADR-044). */
+  folders?: RoleFolderResult;
 }
 
 interface Row {
@@ -37,6 +40,8 @@ interface Row {
   to_path: string;
   to_now: string | null;
   to_ok: boolean;
+  /** The target is a role folder still to be created on the server (ADR-044). */
+  to_pending: boolean;
   /** Message-ID (without brackets), to find a message again in its target on a retry. */
   hdr: string | null;
 }
@@ -62,7 +67,9 @@ async function load(db: Kysely<Database>, account: MailboxAccount): Promise<Row[
       sql<boolean>`(f.selectable and f.missing_since is null)`.as("from_ok"),
       "t.path as to_path",
       "t.uidvalidity as to_now",
-      sql<boolean>`(t.selectable and t.missing_since is null)`.as("to_ok"),
+      // A role folder not on the server (yet): createPendingFolders runs first; still pending or refused = unwritable.
+      sql<boolean>`(t.selectable and t.missing_since is null and t.server_create is null)`.as("to_ok"),
+      sql<boolean>`(t.server_create is not distinct from 'pending')`.as("to_pending"),
     ])
     .where("p.tenant_id", "=", account.tenantId)
     .where("p.mailbox_id", "=", account.mailboxId)
@@ -70,11 +77,17 @@ async function load(db: Kysely<Database>, account: MailboxAccount): Promise<Row[
     .execute();
 }
 
-export async function runMoveWriteback(db: Kysely<Database>, client: ImapFlow, account: MailboxAccount, job: ClaimedJob): Promise<MoveWritebackResult> {
+export async function runMoveWriteback(db: Kysely<Database>, client: ImapFlow, account: MailboxAccount, job: ClaimedJob, log?: (e: Record<string, unknown>) => void): Promise<MoveWritebackResult> {
   const mailbox: MailboxRef = { tenantId: account.tenantId, mailboxId: account.mailboxId };
   const result: MoveWritebackResult = { moved: 0, restored: 0 };
   try {
-    const rows = await load(db, account);
+    // Trash, Archive or Junk the api created locally (ADR-044): on the server before anything moves into them. A refusal
+    // leaves the row `refused`, and the moves into it go back below (unwritable target).
+    const folders = await createPendingFolders(db, client, mailbox, log);
+    if (folders.created || folders.existing || folders.refused) result.folders = folders;
+    // A target that became pending after createPendingFolders ran (an action during this run) waits for the next run,
+    // which the "left" check below queues.
+    const rows = (await load(db, account)).filter((r) => !(r.to_pending && r.copied_uid === null && r.from_folder_id !== r.to_folder_id));
     // Moved back to the source before the write-back: nothing to do on the server.
     const cancelled = rows.filter((r) => r.from_folder_id === r.to_folder_id && r.copied_uid === null);
     // A source or target that cannot be used (gone, not selectable, reset): the move goes back.

@@ -62,7 +62,10 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   No token means the server changed nothing, so no undo is offered (an inverse action could only undo someone else's
   change). Until TASK-013-2 the api refuses moves (400 `not_supported`): the rows come back with "Dejanje ni uspelo.".
   After every action all thread lists and view counts are refetched; a failure refetches instead of restoring a snapshot
-  (a snapshot could undo a concurrent action) and shows an error toast. Keyboard focus moves to the next row (quick
+  (a snapshot could undo a concurrent action) and shows an error toast: `actionErrorKey` gives a specific text for every
+  error the api explains (409 `<role>_folder_not_created` → "Mape Smetnjak ni bilo mogoče ustvariti na strežniku …",
+  409 `no_<role>_folder`, 404 a thread gone meanwhile; ADR-044) and "Dejanje ni uspelo. Poskusite znova." only for the
+  rest (network, 5xx, unknown codes). Keyboard focus moves to the next row (quick
   action) or the list title (bulk action). `actionsFor`, `quickMove`, `unreadDelta` are unit-tested.
 - Unread view (TASK-034, ADR-041): `/mail/unread`, the Inbox's unread threads (`apiQuery`: `view=inbox&unread=true`),
   under Prejeto in the sidebar with the Inbox's unread count (`countView`), scoped by `?mailbox=` like every view. A
@@ -149,12 +152,12 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   hidden text, `display: none` …), replaces each blocked remote image by an outlined placeholder box of its own size
   with its alt text (`blockedImagePlaceholder`, `.dt-ph`; trackers ≤ 2 px and images with neither size nor alt are
   dropped), wraps outermost tables in their own sideways scroller and detects the mail's own colours; srcdoc iframe, sandbox without scripts or forms,
-  CSP meta (images only from `/api/v1/img/` and `/api/v1/attachments/`). No border; 560 px column; the frame is as tall
+  CSP meta (images only from `/api/v1/img/` and `/api/v1/attachments/`). No border; full width of the reading pane (TASK-016f, ADR-047: no wide-screen cap; subject, header, image notice, attachments and reply buttons share the body's edges); the frame is as tall
   as the `#dt-mail` wrapper (ResizeObserver + image loads, wrapper grown to its scroll height, capped at 20 000 px, only
   then inner scroll). Look (`mailLook`): every body defaults to `MAIL_FONT` (Source Sans 3 17 px / 1.6, then the system sans
   stack; `appFontFaces` copies our Source Sans 3 `@font-face` rules), and the mail's own `font-family` wins (TASK-016d);
-  mail without colours in the app's surface/ink, 31 em; mail with colours on light paper in the light theme, wider fixed layouts scaled to fit
-  (`fitScale`, ≥ 0.5). Dark theme (TASK-016c, ADR-036): mail with colours is `adapted` — `_lib/mail-adapt.ts`
+  mail without colours in the app's surface/ink, `TEXT_MEASURE` 29 em (plain text the same, ≤ 72 characters); mail with colours on light paper in the light theme, wider fixed layouts scaled to fit
+  (`fitScale`, ≥ 0.5; `--dt-unzoom` keeps placeholder alt text at 12 px on screen). After the colour walk, `colourPlaceholders` gives each blocked image's alt text and outline colours computed against the ground behind it (`placeholderInk`: OKLab lightness search, text ≥ 4.5:1 aimed at 5.2:1, outline 1.5:1), and `coverScrollEdges` paints a side-scroller's edge covers in that ground (TASK-016f). Dark theme (TASK-016c, ADR-036): mail with colours is `adapted` — `_lib/mail-adapt.ts`
   `adaptMailDocument` reads the frame's computed colours from the parent and writes remapped ones (`_lib/mail-colours.ts`:
   OKLab, near-white greys → app surface, dark text → light, fills and hues kept, text ≥ 6:1 where possible and never
   below 4.5:1 against its new ground), `imageNeedsBacking`
@@ -278,7 +281,7 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   failed next page, select all, mailbox filter, quick action with focus, empty view. Quick actions, Unread and
   tooltips (`quick-actions.spec.ts`): hover order and Delete + undo, Delete forever instead of Delete in Trash, Unread in All inboxes and one
   mailbox with counts, read-while-open kept until leaving, English name, tooltip within 100 ms on hover, on keyboard
-  focus, Escape, inside the viewport, shortcut, none on touch. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailbox groups (`mailbox-groups.spec.ts`, 15 mailboxes over 6 example domains): order, sums, collapse persisting across reload, blocked storage, switching inside a group and the collapsed current header, keyboard, tooltip, states inside a group. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
+  focus, Escape, inside the viewport, shortcut, none on touch. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailbox groups (`mailbox-groups.spec.ts`, 15 mailboxes over 6 example domains): order, sums, collapse persisting across reload, blocked storage, switching inside a group and the collapsed current header, keyboard, tooltip, states inside a group. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Reading width (`reading-width.spec.ts`, TASK-016f): full-width edges at 1280/1920/2560 and mobile, centred 640 px layout, counted plain-text line length ≤ 72, alt text of blocked logos ≥ 4.5:1 on every ground in both themes and 12 px when scaled. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
   (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Dark mail (`mail-dark.spec.ts`): adapted transactional fixtures with every text ≥ 4.5:1 against its computed ground, no frame in which an unadapted coloured mail is visible (rAF sampler), logo backing, re-adaptation after "Prikaži slike" and a theme switch, the toggle with per-sender memory across a reload, padding of flush boxes. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required

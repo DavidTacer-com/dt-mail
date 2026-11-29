@@ -3,6 +3,7 @@ import {
   applyLocalFlagChanges,
   applyLocalMoves,
   enqueueMailJob,
+  ensureRoleFolder,
   expungeLocally,
   isLocalUid,
   lockThreads,
@@ -18,6 +19,7 @@ import {
   type UndoEntry,
   type UndoFlagEntry,
   type UndoMoveEntry,
+  type CreatableRole,
   type WritableFlag,
   WRITEBACK_EXPUNGE,
 } from "@dt-mail/db";
@@ -55,6 +57,7 @@ const MOVES: Record<Exclude<MoveAction, "move">, { takes: (role: string | null) 
   notSpam: { takes: (r) => r === "junk", to: "inbox" },
 };
 const isMoveAction = (a: string): a is MoveAction => a === "move" || a in MOVES;
+const isCreatable = (r: string): r is CreatableRole => r === "trash" || r === "archive" || r === "junk";
 
 type FlagAction = "markRead" | "markUnread" | "star" | "unstar";
 const FLAG_OF: Record<FlagAction, [WritableFlag, boolean]> = {
@@ -144,13 +147,29 @@ export class MailActions {
 
   /**
    * A move of whole threads: every location the action takes goes to the target folder of its mailbox, locally at once
-   * (the response shows it); the worker moves the messages on the server. A role the mailbox has no folder for → 409
-   * `conflict` and nothing changes.
+   * (the response shows it); the worker moves the messages on the server. A Trash, Archive or Junk the mailbox has no
+   * folder for is created locally first and on the server by the worker (ADR-044). 409 `conflict` and nothing changes
+   * when it cannot be: `<role>_folder_not_created` (the server refused it a moment ago) or `no_<role>_folder` (its name is
+   * taken by a folder that cannot take the role, or the mailbox has no Inbox).
    */
   private async applyMove(p: Principal, action: MoveAction, targets: Target[], folderId: string | undefined): Promise<ActionOutcome> {
     const threadIds = [...new Set(targets.map((t) => t.threadId))];
     const mailboxIds = [...new Set(targets.map((t) => t.mailboxId))].sort();
     return this.db.transaction().execute(async (trx) => {
+      const createdFolders = new Map<string, { id: string; inserted: boolean }>();
+      if (action !== "move") {
+        const want = MOVES[action].to;
+        for (const m of mailboxIds) {
+          if (want === "untrash" || want === "inbox") continue; // INBOX always exists (folder discovery requires it)
+          if (!isCreatable(want)) continue;
+          // Gmail/Outlook: a missing Trash, Archive or Junk is created on first use (ADR-044): locally now, under the
+          // mailbox's folders lock (two concurrent actions get one row); the worker creates it on the server first.
+          const found = await ensureRoleFolder(trx, { tenantId: p.tenantId, mailboxId: m }, want);
+          if (found.kind === "refused") throw new ApiException("conflict", `The server refused to create the ${want} folder`, [{ field: "action", issue: `${want}_folder_not_created` }]);
+          if (found.kind === "none") throw new ApiException("conflict", `The mailbox has no ${want} folder`, [{ field: "action", issue: `no_${want}_folder` }]);
+          if (found.changed) createdFolders.set(m, { id: found.folderId, inserted: found.inserted });
+        }
+      }
       const folders = await trx
         .selectFrom("folders")
         .select(["id", "mailbox_id", "special_use", "selectable"])
@@ -207,6 +226,12 @@ export class MailActions {
         const done = await applyLocalMoves(trx, { tenantId: p.tenantId, mailboxId: m }, list);
         if (done.length) await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: m, kind: WRITEBACK_MOVES, payload: {}, dedupeKey: `moves:${m}` });
         moved.push(...done);
+      }
+      // The new folder rows in the clients' folder lists (after the thread locks: change records take the user's lock).
+      // A row made for this action that nothing moved into (e.g. Archive of a thread that is not in the Inbox) goes again.
+      for (const [m, f] of createdFolders) {
+        if (f.inserted && !moved.some((x) => x.toFolderId === f.id)) await trx.deleteFrom("folders").where("id", "=", f.id).execute();
+        else await recordMailChanges(trx, { tenantId: p.tenantId, mailboxId: m }, { labelUpserts: [f.id] });
       }
       const undo = await this.snapshot(
         trx,

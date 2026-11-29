@@ -282,6 +282,20 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
   (`writeback.flags`) after every move run and every revert.
 - Folder purge or reset (`detachFolders`): pending moves from or to those folders go back first, so a purged target
   never takes the only local copy of a message that is still in its source on the server.
+- Role folders the api created (ADR-044, `folders.server_create = 'pending'`): every `writeback.moves` run first
+  creates them on the server (`jobs/role-folders.ts`): path under the personal namespace prefix; `CREATE path (USE
+  (\Trash))` when the server has CREATE-SPECIAL-USE (a `USEATTR` refusal falls back to a plain CREATE), else imapflow's
+  `mailboxCreate`; ALREADYEXISTS is success (the existing folder becomes ours). Then STATUS gives the UIDVALIDITY the
+  MOVE's COPYUID is checked against, and the row takes the server's path with `server_create` cleared (under the
+  folders lock; a row already at that path → refused). A NO/BAD answer marks the row `refused`: its moves are
+  unwritable and go back at once (the messages never left their folder on the server), and the api answers the next
+  action with `<role>_folder_not_created` for 10 minutes. A dead connection fails the job (retried). A move into a
+  folder that became pending after the run's CREATE step waits for the next run. A created folder gets its initial pass
+  in the same follow-up as the moves (TASK-012c `created`). Logged: role and response code, never folder names.
+- Readers of pending and refused rows: the envelope sync (initial and incremental) skips them; folder discovery does not
+  mark a pending row missing, clears `server_create` when the server lists the path, and takes a pending row's role
+  away when the server now gives that role to another folder (the row is still created, as an ordinary folder); a
+  refused row is treated like any folder the server does not list. `GET /folders` hides refused rows.
 
 ### Delete forever (TASK-023-1, ADR-045)
 - Local first: `expungeLocally` (`@dt-mail/db`, called by the api's `deleteForever` and empty Trash) removes the

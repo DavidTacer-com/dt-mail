@@ -958,6 +958,73 @@ messages per cycle per mailbox. Words past the first 64 000 characters of a body
 English plural needs the prefix or the word as written ("report" finds "reports" only as the last, prefix word). The
 index costs about the size of the bodies' text again in Postgres (measured in TASK-020 feedback).
 
+## ADR-044 — A missing Trash, Archive or Junk is created on first use: locally at once, on the server before the MOVE
+Date: 2026-11-29 · Status: Accepted (agent; Owner bug report on prod 2026-11-29 relayed by the coordinator) ·
+Refines: ADR-031, ADR-033 (moves) · Fix: TASK-013c
+
+Context: In a mailbox added through "Dodaj nabiralnik" on the hosted server, Delete from the hover action failed with
+"Dejanje ni uspelo. Poskusite znova."; it worked in older mailboxes. A freshly created mailbox there has only INBOX:
+the server creates role folders on demand (as Outlook does), so the cache had no folder with role `trash` and
+`applyMove` answered 409 `no_trash_folder` (reproduced against the local Dovecot with an INBOX-only user). Archive and
+Spam failed the same way. Gmail and Outlook create a missing standard folder on first use.
+Decision:
+- `trash`, `archive` and `spam` in a mailbox without that role: the api creates the `folders` row in the action's
+  transaction (`server_create = 'pending'`, role set, `special_use_source = name`) and the move proceeds locally, so the
+  answer is as instant as before. Serialised by the mailbox's `folders:` advisory lock (the one folder discovery takes,
+  wider than mailbox+role, so discovery cannot insert the same path meanwhile): concurrent actions find the first one's
+  row. Change records are written after the thread locks (lock order).
+- Name: the most common name for the role among the top-level role folders of other mailboxes on the same server
+  profile, taken only from a fixed list of known names (Trash / Deleted Items / Deleted Messages / Deleted, Archive /
+  Archives, Junk / Junk Email / Junk E-mail / Spam — all mapped to the role by imapflow's LIST, so the role survives on
+  a server without SPECIAL-USE, and no name a user chose leaks to another mailbox); else Trash, Archive, Junk. A
+  role-less selectable folder of that name takes the role instead of a new row.
+- Worker: each `writeback.moves` run first creates the pending folders: under the personal namespace prefix, with
+  `USE (\Trash|\Archive|\Junk)` when the server has CREATE-SPECIAL-USE (fallback to a plain CREATE on `USEATTR`),
+  ALREADYEXISTS = success (that folder is ours), STATUS for its UIDVALIDITY, then the row takes the server's path.
+- A CREATE the server refuses (NO/BAD) marks the row `refused`; the moves into it are unwritable and go back at once.
+  The messages never left their folder on the server; locally they return with the full diff of the next pass. For
+  10 minutes the same action answers 409 `<role>_folder_not_created` (nothing changes), then the next action tries
+  again. Refused rows are hidden from `GET /folders`; folder discovery treats them as any unlisted folder.
+- The web maps every error code the api explains to its own toast (`actionErrorKey`, sl and en); the generic
+  "Dejanje ni uspelo." stays for network errors, 5xx and unknown codes.
+- `untrash`, `moveToInbox` and `notSpam` need only the Inbox (always present: folder discovery refuses a list without
+  it) and are unchanged; `no_<role>_folder` remains for a name taken by a folder that cannot hold the role.
+Consequences: Migration 0026 (two nullable columns, expand-only). The first action whose CREATE is refused shows as
+done; the thread returns to its folder seconds later (the live change stream of TASK-017 shows it) without a message
+(as ADR-031's reverted write-backs). Only the next action within 10 minutes gets the specific error. A server that later lists a
+role folder elsewhere takes the role over from a still pending row (rare: the row is pending for seconds). The
+local Dovecot has no CREATE-SPECIAL-USE, so that branch is unit-tested with a fake client only.
+
+## ADR-047 — The thread uses the reading pane's full width; blocked-image alt text takes its colours from its ground
+Date: 2026-11-29 · Status: Accepted (agent with the design reviewer; Owner feedback on prod) · Supersedes: ADR-034 /
+TASK-016b "the 560 px message column"; ADR-039 "a 1 px outline (ink at 15 % over the ground …) and the alt text in 12 px
+muted sans" (the colours only)
+
+Context: On prod (2026-11-29) the Owner saw a commercial newsletter stop at a 560 px column with a wide empty band on the
+right of the reading pane, while the toolbar spans the pane ("why not the whole width, like Outlook?"). In the light
+theme the alt text of a blocked logo on the mail's black header band was dark grey on black: the placeholder's colours
+came from the frame's ink, not from the ground actually behind it.
+Decision:
+- The thread (subject, sender header, image notice, draft row, body, attachments, reply buttons) uses the reading
+  pane's full width inside its gutters. **No wide-screen cap** (decided with the design reviewer, round 1: Outlook has
+  none, the toolbar spans the pane, and any cap brings the band back, about 600 px of it at 2560 px). A fixed-width
+  layout is centred or left as its own CSS says; one wider than the pane is still scaled (`fitScale`).
+- Running text is capped, not the column: plain-text mail and HTML mail without its own colours at 29 em (17 px Source
+  Sans 3: at most 72 characters per line, counted in the e2e test; design review rounds 2–3), left-aligned with the
+  header. The image notice's action follows its sentence.
+- A blocked image's placeholder computes its alt text and outline colours from the opaque ground behind it (nearest
+  ancestor with a background colour, composited, else the frame's background), after the dark-theme walk, in every look:
+  muted neutrals with a trace of the ground's hue, on the side away from the ground, found by an OKLab lightness search
+  (the method of ADR-036) — text aimed at 5.2:1, never below WCAG AA 4.5:1 (saturated mid-tones such as red or teal allow
+  no more than about 4.5:1), outline 1.5:1; plain white or black as the last resort. An outline lying on a card border
+  still takes the border's colour (ADR-039). The alt text keeps 12 px on screen when the layout is scaled
+  (`--dt-unzoom`). A gradient never reaches the frame (the sanitiser keeps `background` only as a colour), so its
+  fallback colour is the ground. A side-scroller's edge covers take the same ground, so a mail's own white page shows
+  no pale bands at the pane's edges.
+Consequences: On wide screens a 600–700 px newsletter sits in a wide pane with space on both sides (as in Outlook);
+plain text keeps a narrow column at the left. In the light theme a mail's own white page shows across the pane on our
+paper, as sent. The composer keeps its own 560 px width.
+
 ## ADR-045 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-031, ADR-033, ADR-041 ("no delete forever yet")

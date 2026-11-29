@@ -3,6 +3,7 @@ import { useMutation, useQueryClient, type InfiniteData, type QueryClient } from
 import { ApiError, applyAction, countView, staysInView, type Page, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
 import { useApi } from "./api-context";
 import { useT } from "./i18n";
+import type { MessageKey } from "@dt-mail/i18n";
 import { useToast } from "./toast";
 import { useKept } from "./unread-view";
 
@@ -55,6 +56,33 @@ export function emptiedTrash(data: ThreadPages, mailboxId: string | undefined): 
       mailboxId ? { ...p, items: p.items.filter((th) => th.mailboxId !== mailboxId) } : { items: [], nextCursor: null },
     ),
   };
+}
+
+const ISSUE_KEYS: Readonly<Record<string, MessageKey>> = {
+  trash_folder_not_created: "toast.error.trashNotCreated",
+  archive_folder_not_created: "toast.error.archiveNotCreated",
+  junk_folder_not_created: "toast.error.junkNotCreated",
+  no_trash_folder: "toast.error.noTrash",
+  no_archive_folder: "toast.error.noArchive",
+  no_junk_folder: "toast.error.noJunk",
+  no_inbox_folder: "toast.error.noInbox",
+};
+
+/**
+ * The toast text for a failed thread action: a specific message for every error the api explains (a role folder the
+ * server refused to create or that cannot exist, ADR-044; a thread gone meanwhile), the generic one only for the rest
+ * (network, server errors, anything unknown).
+ */
+export function actionErrorKey(error: unknown): MessageKey {
+  if (!(error instanceof ApiError)) return "toast.failed";
+  if (error.status === 409) {
+    for (const d of error.details) {
+      const key = d.field === "action" ? ISSUE_KEYS[d.issue] : undefined;
+      if (key) return key;
+    }
+  }
+  if (error.status === 404 && error.code === "not_found") return "toast.error.gone";
+  return "toast.failed";
 }
 
 /** Change of the view's unread count when `action` hits these threads (optimistic; the server count follows). */
@@ -117,8 +145,8 @@ export function useThreadAction(view: View) {
           counts?.map((c) => (c.view === countView(view) ? { ...c, unreadCount: Math.max(0, c.unreadCount + delta) } : c)),
         );
     },
-    onError: (_e, { silent }) => {
-      if (!silent) toast.show({ message: t("toast.failed"), error: true });
+    onError: (error, { silent }) => {
+      if (!silent) toast.show({ message: t(actionErrorKey(error)), error: true });
     },
     onSuccess: (result, { action, undoable, silent }) => {
       replace(result.items);

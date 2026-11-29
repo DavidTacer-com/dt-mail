@@ -19,12 +19,16 @@ export interface MockOptions {
   actionsFail?: boolean;
   /** Moves answer 400 `not_supported`, as the api does before TASK-013-2. */
   movesNotSupported?: boolean;
+  /** Trash answers 409 `trash_folder_not_created` (the server refused to create the Trash folder, ADR-044). */
+  trashRefused?: boolean;
   /** Every thread list answers empty. */
   noThreads?: boolean;
   /** Pages after the first answer 503. */
   failNextPages?: boolean;
   /** Replace the body of every HTML message (security tests: what if the sanitiser let this through?). */
   htmlOverride?: string | ((images: "blocked" | "shown", origin: string) => string);
+  /** Every body is this plain text (no HTML part), whatever the fixture message (TASK-016f). */
+  textOverride?: string;
   /** Proxied images answer after this many milliseconds (to test sizing after late image loads). */
   imageDelayMs?: number;
   /** Draft saves (POST/PUT) answer this status (e.g. 500, 400) while true; flip `state.draftsFail` to recover. */
@@ -240,6 +244,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const body = fixtureBody(meta, images, new URL(req.url()).origin);
       const override = options.htmlOverride;
       if (override && body.html) body.html = typeof override === "string" ? override : override(images, new URL(req.url()).origin);
+      if (options.textOverride !== undefined) Object.assign(body, { html: null, text: options.textOverride, remoteImages: 0 });
       return route.fulfill({ json: body });
     }
     if (path === "/api/v1/threads/actions" && req.method() === "POST") {
@@ -250,6 +255,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         const items = state.threads.restore(body.undoToken ?? "");
         return items === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: { items, undo: null } });
       }
+      if (options.trashRefused && body.action === "trash")
+        return route.fulfill({ status: 409, json: { error: { code: "conflict", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "trash_folder_not_created" }] } } });
       if (options.movesNotSupported && MOVES[body.action])
         return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "not_supported" }] } } });
       try {

@@ -37,6 +37,8 @@ type ListedColumns = Pick<
   | "subscribed"
   | "selectable"
   | "missing_since"
+  | "server_create"
+  | "server_create_at"
 >;
 
 function columnsOf(f: ServerFolder): ListedColumns {
@@ -50,6 +52,9 @@ function columnsOf(f: ServerFolder): ListedColumns {
     subscribed: f.subscribed,
     selectable: f.selectable,
     missing_since: null,
+    // Listed: on the server, whatever the app had marked (ADR-044).
+    server_create: null,
+    server_create_at: null,
   };
 }
 
@@ -94,6 +99,8 @@ export async function saveFolders(
         "subscribed",
         "selectable",
         "missing_since",
+        "server_create",
+        "server_create_at",
       ])
       .where("tenant_id", "=", mailbox.tenantId)
       .where("mailbox_id", "=", mailbox.mailboxId)
@@ -102,7 +109,8 @@ export async function saveFolders(
     const listed = new Map(folders.map((f) => [f.path, columnsOf(f)]));
     const result: FolderSyncResult = { added: 0, updated: 0, missing: 0, removed: 0, unchanged: 0 };
 
-    const absent = existing.filter((row) => !listed.has(row.path));
+    // A role folder the app created that the worker has not created on the server yet is not missing (ADR-044).
+    const absent = existing.filter((row) => !listed.has(row.path) && row.server_create !== "pending");
     const purge = absent.filter((row) => row.missing_since !== null && row.missing_since <= purgeBefore).map((r) => r.id);
     const newlyMissing = absent.filter((row) => row.missing_since === null).map((r) => r.id);
     result.removed = purge.length;
@@ -123,8 +131,15 @@ export async function saveFolders(
 
     // A role can move from one folder to another (the user picked another Sent folder). Clear moving roles first,
     // so the one-role-per-mailbox index never sees two holders inside the transaction, whatever the write order.
+    // A pending role folder whose role the server now gives another folder yields it (the worker still creates it, as
+    // an ordinary folder, so the moves into it hold).
+    const claimed = new Set([...listed.values()].map((f) => f.special_use).filter((r) => r !== null));
     const roleMoves = existing
-      .filter((row) => row.special_use !== null && listed.has(row.path) && listed.get(row.path)!.special_use !== row.special_use)
+      .filter(
+        (row) =>
+          row.special_use !== null &&
+          (listed.has(row.path) ? listed.get(row.path)!.special_use !== row.special_use : row.server_create === "pending" && claimed.has(row.special_use)),
+      )
       .map((row) => row.id);
     if (roleMoves.length) {
       await trx.updateTable("folders").set({ special_use: null, special_use_source: null }).where("id", "in", roleMoves).execute();

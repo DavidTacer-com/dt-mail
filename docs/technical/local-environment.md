@@ -29,7 +29,10 @@ No S3 stand-in yet (ADR-016).
 - Special-use folders auto-created and subscribed: Drafts, Sent, Trash, Junk, Archive.
   Users of the domain `nodrafts.dt-mail.test` get no Drafts folder (userdb field in `infra/local/dovecot/dt-mail.conf`,
   TASK-012c): a mailbox without Drafts, as on servers that create role folders only on demand. A CREATE of `Drafts` there
-  still gets `\Drafts` from the config.
+  still gets `\Drafts` from the config. Users of `inboxonly.dt-mail.test` get none of the five, only INBOX (a freshly
+  created mailbox, ADR-044); a CREATE of `Trash`, `Junk` or `Archive` gets its attribute from the config, other names
+  (`Deleted Items`) none. `dev-profile.sql` matches that domain to the local Dovecot too. A name of over 255 characters
+  is refused (`NO [CANNOT]`): the integration tests use it for a real refused CREATE.
 - Submission relays to `mailpit:1025`; nothing can reach a real recipient.
 - Capabilities seen at login (2026-11-25): `IDLE CONDSTORE QRESYNC MOVE UIDPLUS SPECIAL-USE LIST-STATUS ESEARCH`
   plus `SORT THREAD=REFERENCES BINARY NOTIFY UTF8=ACCEPT COMPRESS=DEFLATE` and others. The integration test asserts
