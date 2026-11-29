@@ -261,7 +261,7 @@ the same summaries, order (`lastMessageAt` desc, `id` desc) and cursor as `GET /
   | `notSpam` | Junk | Inbox |
   | `move` + `folderId` | everything but Sent and Drafts | `folderId` (selectable, of the threads' mailbox) |
   The target folder of a role is the mailbox's folder with that role. A mailbox without a Trash, Archive or Junk gets
-  one on first use (ADR-044): the row is created at once (`folders.server_create = 'pending'`, listed by
+  one on first use (ADR-047): the row is created at once (`folders.server_create = 'pending'`, listed by
   `GET /folders`, a `label` change record), the move proceeds locally, the worker creates the folder on the server
   before its MOVE. Name: the most common known name for the role among other mailboxes on the same server ("Deleted
   Items", "Junk Email", …), else Trash / Archive / Junk; an existing role-less folder of that name takes the role.

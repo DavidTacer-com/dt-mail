@@ -44,7 +44,7 @@ describe("quickActions (hover row, TASK-034)", () => {
   });
 });
 
-describe("actionErrorKey (ADR-044)", () => {
+describe("actionErrorKey (ADR-047)", () => {
   const conflict = (issue: string) => new ApiError(409, "conflict", [{ field: "action", issue }]);
   it("names the folder the server refused to create, or that cannot exist", () => {
     expect(actionErrorKey(conflict("trash_folder_not_created"))).toBe("toast.error.trashNotCreated");

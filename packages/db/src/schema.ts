@@ -139,7 +139,7 @@ export interface FoldersTable {
   /** A full flag diff is due on the next incremental pass (a reverted write-back; TASK-013-1). */
   full_diff_requested_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /**
-   * Set on a role folder the app created locally (ADR-044): `pending` until the worker has created it on the server,
+   * Set on a role folder the app created locally (ADR-047): `pending` until the worker has created it on the server,
    * `refused` when the server refused the CREATE. Null for every folder the server listed.
    */
   server_create: ColumnType<FolderServerCreate | null, FolderServerCreate | null | undefined, FolderServerCreate | null>;

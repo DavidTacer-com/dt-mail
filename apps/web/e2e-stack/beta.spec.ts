@@ -321,7 +321,7 @@ test("bob's mailbox added as a second mailbox: All inboxes shows both, a reply f
 });
 
 // After bob's: a third mailbox, freshly created on a server that makes role folders only on demand (only INBOX exists).
-// Delete must work at once and the worker creates Trash on the server (ADR-044; Owner on prod, 2026-11-29).
+// Delete must work at once and the worker creates Trash on the server (ADR-047; Owner on prod, 2026-11-29).
 test("a further mailbox with only INBOX: hover Delete works, and Trash appears on the server with the message", async ({ page, isMobile }) => {
   test.skip(isMobile, "hover actions are desktop only");
   const fresh = `fresh-${run}@inboxonly.dt-mail.test`;

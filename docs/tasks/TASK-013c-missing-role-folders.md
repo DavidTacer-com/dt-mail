@@ -1,6 +1,6 @@
 # TASK-013c — Missing Trash, Archive or Junk: created on first use (hotfix)
 Depends on: TASK-013-2 (moves), TASK-012c (own writes), TASK-007b (further mailboxes), TASK-034 (hover Delete).
-Read first: docs/03-DECISIONS.md (ADR-031, ADR-033, ADR-044), docs/technical/api.md §Thread and message actions,
+Read first: docs/03-DECISIONS.md (ADR-031, ADR-033, ADR-047), docs/technical/api.md §Thread and message actions,
 docs/technical/sync-engine.md §Moves.
 
 ## Goal
@@ -24,7 +24,7 @@ Archive (`no_archive_folder`) and Spam (`no_junk_folder`) failed the same way.
 5. Local Dovecot: users of `inboxonly.dt-mail.test` have only INBOX.
 
 ## Decisions already made (do not re-decide)
-- IMAP is the source of truth (ADR-002); untrash needs only the Inbox and stays as it is. Migration 0026, ADR-044.
+- IMAP is the source of truth (ADR-002); untrash needs only the Inbox and stays as it is. Migration 0029, ADR-047.
   No new dependency. Small, separately released hotfix.
 
 ## Tests
@@ -42,4 +42,4 @@ Archive (`no_archive_folder`) and Spam (`no_junk_folder`) failed the same way.
 
 ## Acceptance criteria
 - The reproduction fails before the fix (409) and passes after; all repo checks and CI green.
-- ADR-044, `api.md`, `sync-engine.md`, `database.md`, `web.md`, `local-environment.md` describe the behaviour.
+- ADR-047, `api.md`, `sync-engine.md`, `database.md`, `web.md`, `local-environment.md` describe the behaviour.

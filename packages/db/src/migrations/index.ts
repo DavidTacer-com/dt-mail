@@ -24,7 +24,7 @@ import * as m0022 from "./0022_snippet_version.js";
 import * as m0023 from "./0023_body_version.js";
 import * as m0024 from "./0024_thread_unread_list.js";
 import * as m0025 from "./0025_search.js";
-import * as m0026 from "./0026_folder_server_create.js";
+import * as m0029 from "./0029_folder_server_create.js";
 
 // Static registry (no file-system scanning, ADR-020). Add each new migration here; names sort by prefix.
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -53,5 +53,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   "0023_body_version": m0023,
   "0024_thread_unread_list": m0024,
   "0025_search": m0025,
-  "0026_folder_server_create": m0026,
+  "0029_folder_server_create": m0029,
 };

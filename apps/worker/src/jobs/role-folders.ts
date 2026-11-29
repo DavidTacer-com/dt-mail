@@ -2,7 +2,7 @@ import { lockMailboxFolders, sql, type Database, type FolderSpecialUse, type Kys
 import type { ImapFlow } from "imapflow";
 import { noteCreatedFolder } from "./targets.js";
 
-// Missing role folders (ADR-044): the api created a Trash, Archive or Junk row the server does not have yet
+// Missing role folders (ADR-047): the api created a Trash, Archive or Junk row the server does not have yet
 // (`folders.server_create = 'pending'`) and moved messages into it locally. Before the move write-back sends a MOVE, the
 // worker creates those folders on the server: under the server's personal namespace, with SPECIAL-USE on CREATE when the
 // server has CREATE-SPECIAL-USE (RFC 6154), ALREADYEXISTS counted as success. A CREATE the server refuses marks the row

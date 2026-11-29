@@ -140,7 +140,7 @@ export class MailActions {
   /**
    * A move of whole threads: every location the action takes goes to the target folder of its mailbox, locally at once
    * (the response shows it); the worker moves the messages on the server. A Trash, Archive or Junk the mailbox has no
-   * folder for is created locally first and on the server by the worker (ADR-044). 409 `conflict` and nothing changes
+   * folder for is created locally first and on the server by the worker (ADR-047). 409 `conflict` and nothing changes
    * when it cannot be: `<role>_folder_not_created` (the server refused it a moment ago) or `no_<role>_folder` (its name is
    * taken by a folder that cannot take the role, or the mailbox has no Inbox).
    */
@@ -154,7 +154,7 @@ export class MailActions {
         for (const m of mailboxIds) {
           if (want === "untrash" || want === "inbox") continue; // INBOX always exists (folder discovery requires it)
           if (!isCreatable(want)) continue;
-          // Gmail/Outlook: a missing Trash, Archive or Junk is created on first use (ADR-044): locally now, under the
+          // Gmail/Outlook: a missing Trash, Archive or Junk is created on first use (ADR-047): locally now, under the
           // mailbox's folders lock (two concurrent actions get one row); the worker creates it on the server first.
           const found = await ensureRoleFolder(trx, { tenantId: p.tenantId, mailboxId: m }, want);
           if (found.kind === "refused") throw new ApiException("conflict", `The server refused to create the ${want} folder`, [{ field: "action", issue: `${want}_folder_not_created` }]);
