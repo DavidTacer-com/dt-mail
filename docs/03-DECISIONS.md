@@ -913,7 +913,7 @@ process (there is one on prod); several api processes would need a shared counte
 architecture §9) is not part of this and stays planned. Drafts are not yet in `changes`, so a draft saved on another
 device does not appear live.
 
-## ADR-043 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
+## ADR-044 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-031, ADR-033, ADR-041 ("no delete forever yet")
 
@@ -944,7 +944,7 @@ the moved message forever puts it into Trash on the server under a new UID, and 
 Mail that reaches Trash after "empty" started stays. A refused expunge is only retried with the next delete in that
 mailbox (the message is hidden locally meanwhile).
 
-## ADR-044 — Removing a mailbox: hidden and stopped at once, credential deleted at once, cache purged by the worker in batches
+## ADR-045 — Removing a mailbox: hidden and stopped at once, credential deleted at once, cache purged by the worker in batches
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-029 (leases), ADR-035, ADR-037
 

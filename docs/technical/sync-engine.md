@@ -281,7 +281,7 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
 - Folder purge or reset (`detachFolders`): pending moves from or to those folders go back first, so a purged target
   never takes the only local copy of a message that is still in its source on the server.
 
-### Delete forever (TASK-023-1, ADR-043)
+### Delete forever (TASK-023-1, ADR-044)
 - Local first: `expungeLocally` (`@dt-mail/db`, called by the api's `deleteForever` and empty Trash) removes the
   locations under the mailbox's exclusive envelope lock and thread lock, deletes messages left without a location (body
   and attachment rows cascade), refreshes threads and returns the change records. Each server copy becomes a
@@ -294,7 +294,7 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
   Rows of a folder that is gone, not selectable or reset are dropped unwritten. One failing folder does not hold back the
   others. Given up: the rows stay for the next expunge job of the mailbox (no revert; the local rows are gone).
 
-## Removed mailboxes (TASK-023-2, ADR-044)
+## Removed mailboxes (TASK-023-2, ADR-045)
 `DELETE /mailboxes/:id` deletes the lease row and sets `removing`: the owning runner's next lease tick (5 s) no longer
 renews it, so the loop stops and closes its connections (IDLE included); `acquireLeases` takes only `active` rows and the
 directory refuses a row without a credential, so no worker takes it again. `startMaintenance` (`maintenance/purge.ts`,

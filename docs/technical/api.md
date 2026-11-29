@@ -252,7 +252,7 @@ folder once the worker gave it its real UID); before the write-back this cancels
   `{ action: "restore", undoToken }` puts back exactly the flags that action changed — once, within 10 minutes, only
   the caller's (else 404); its response has `undo: null`.
 
-- Delete forever (TASK-023-1, ADR-043): `deleteForever` (threads only) deletes the threads' messages **in Trash** for
+- Delete forever (TASK-023-1, ADR-044): `deleteForever` (threads only) deletes the threads' messages **in Trash** for
   good — locally at once (a message left without a location goes with its body and attachment rows), on the server by
   the worker (`writeback.expunge`); copies in other folders stay; `undo` is always null. Threads that keep other
   messages come back in `items`.
