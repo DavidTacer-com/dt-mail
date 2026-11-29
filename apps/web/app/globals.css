@@ -47,6 +47,16 @@ body {
   }
 }
 
+/* Tooltip (TASK-034): visible at once; a 80 ms fade only where motion is welcome (the rule above removes it). */
+@keyframes dt-tooltip-in {
+  from {
+    opacity: 0;
+  }
+}
+.dt-tooltip {
+  animation: dt-tooltip-in 80ms ease-out;
+}
+
 /* Checkbox in the token colours: an outline at rest (both themes), ink when checked. */
 .dt-check {
   appearance: none;

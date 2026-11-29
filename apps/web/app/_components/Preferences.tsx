@@ -3,6 +3,7 @@ import { locales } from "@dt-mail/i18n";
 import { useT } from "../_lib/i18n";
 import { useUi, type ThemePref } from "../_lib/ui-store";
 import { Icon } from "./Icon";
+import { Tooltip } from "./Tooltip";
 
 /** ARIA radio group: one tab stop (the checked option), arrow keys move and select. */
 function Segmented<T extends string>({ label, value, options, onChange }: {
@@ -23,19 +24,19 @@ function Segmented<T extends string>({ label, value, options, onChange }: {
   return (
     <div role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className="flex rounded-control border border-line p-0.5">
       {options.map((o) => (
+        <Tooltip key={o.value} label={o.label}>
         <button
-          key={o.value}
           type="button"
           role="radio"
           aria-checked={value === o.value}
           aria-label={o.label}
-          title={o.label}
           tabIndex={value === o.value ? 0 : -1}
           onClick={() => onChange(o.value)}
           className="flex h-11 min-w-11 items-center md:h-8 md:min-w-8 justify-center rounded-[4px] border border-transparent px-2 text-sm font-semibold text-muted hover:text-ink aria-checked:border-ink aria-checked:bg-surface aria-checked:text-ink"
         >
           {o.content}
         </button>
+        </Tooltip>
       ))}
     </div>
   );

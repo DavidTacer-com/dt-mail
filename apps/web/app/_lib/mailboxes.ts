@@ -1,5 +1,5 @@
 import { tokens } from "@dt-mail/tokens";
-import type { Folder, Mailbox, View, ViewCount } from "./api";
+import type { ApiView, Folder, Mailbox, ViewCount } from "./api";
 
 const MARKERS = tokens.marker.light.length;
 
@@ -43,11 +43,11 @@ export function shortLabels(mailboxes: Pick<Mailbox, "id" | "address">[]): Map<s
 }
 
 /** Views a folder role counts for; starred is not a folder, so a single mailbox has no starred count. */
-const ROLE_VIEW: Record<string, View> = { inbox: "inbox", sent: "sent", drafts: "drafts", archive: "archive", junk: "junk", trash: "trash" };
+const ROLE_VIEW: Record<string, ApiView> = { inbox: "inbox", sent: "sent", drafts: "drafts", archive: "archive", junk: "junk", trash: "trash" };
 
 /** One mailbox's view counts from its folders (`GET /folders?mailboxId`), the same rule as `GET /views` per role. */
 export function mailboxViewCounts(folders: Pick<Folder, "specialUse" | "unreadCount" | "totalCount">[]): ViewCount[] {
-  const counts = new Map<View, ViewCount>();
+  const counts = new Map<ApiView, ViewCount>();
   for (const f of folders) {
     const view = f.specialUse ? ROLE_VIEW[f.specialUse] : undefined;
     if (!view) continue;

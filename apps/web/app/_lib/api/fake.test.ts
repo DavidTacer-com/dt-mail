@@ -9,7 +9,7 @@ describe("fake api", () => {
     const [me, boxes, counts] = await Promise.all([api.me(), api.mailboxes(), api.viewCounts()]);
     expect(me.user.locale).toBe("sl");
     expect(boxes.map((b) => b.address)).toContain("info@zgled-studio.si");
-    expect(counts.map((c) => c.view).sort()).toEqual([...views].sort());
+    expect(counts.map((c) => c.view).sort()).toEqual(views.filter((v) => v !== "unread").sort());
   });
 
   it("fails when asked and returns copies", async () => {

@@ -74,7 +74,7 @@ No uppercase micro labels, no monospace outside code.
 
 ## Components
 - Compose: ink button with pencil icon; mobile: floating "Novo".
-- Sidebar nav: icon + label + count (unread bold; drafts total in muted). Active: selected background, bold.
+- Sidebar nav: icon + label + count (unread bold; drafts total in muted). Active: selected background, bold. "Neprebrano" (Unread, TASK-034) sits right under Prejeto and shows the Inbox's unread count.
 - Mailboxes (TASK-033): small square marker in the mailbox's own colour (`tokens.marker`, 8 earthy hues per theme,
   ≥ 3:1 on every list surface, never lime or danger red) + address; "Vsi nabiralniki" uses a 2×2 block of the first
   four colours. In All inboxes the row's snippet line starts with the square + a short label; colour is never the only
@@ -92,7 +92,12 @@ No uppercase micro labels, no monospace outside code.
 - Focus: 2 px ink outline, offset 2 px, everywhere.
 
 ## Motion
-None beyond hover colour changes; `prefers-reduced-motion` removes transitions.
+None beyond hover colour changes and the tooltip's 80 ms fade-in; `prefers-reduced-motion` removes both.
+
+## Tooltips (TASK-034)
+Ink box (`ink` ground, `inverse` text), 13 px semibold sans, 4 px radius, 8 × 4 px padding, a small shadow, at most
+320 px wide; 6 px below the control (above when there is no room), never closer than 8 px to the viewport edge. A
+shortcut follows the label in regular weight at 80 % opacity. Shown at once on hover and keyboard focus, never on touch.
 
 ## Accessibility
 Landmarks (nav "Mape", main, skip link), `aria-current` on the active view, drawer as a modal dialog (focus in, Esc

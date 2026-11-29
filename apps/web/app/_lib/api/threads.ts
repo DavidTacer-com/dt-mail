@@ -1,4 +1,4 @@
-import type { View } from "./types";
+import type { ApiView, View } from "./types";
 
 import type { components } from "@dt-mail/api-client";
 
@@ -20,6 +20,12 @@ export interface ThreadQuery {
   unread?: boolean | undefined;
   cursor?: string | null | undefined;
   limit?: number | undefined;
+}
+
+/** The api query of a page: the Unread view is the Inbox with `unread=true` (ADR-041). */
+export function apiQuery(query: ThreadQuery): Omit<ThreadQuery, "view"> & { view: ApiView } {
+  const { view, ...rest } = query;
+  return view === "unread" ? { ...rest, view: "inbox", unread: true } : { ...rest, view };
 }
 
 export const threadActions = [
@@ -53,9 +59,11 @@ export const MOVES: Partial<Record<ThreadAction, Location>> = {
  * View membership, shared by the optimistic update and the fake store (so they cannot disagree): inbox, archive,
  * trash and junk are locations; starred, sent and drafts are properties of threads outside trash and junk.
  */
-export function inView(view: View, t: { location: Location; flagged: boolean; sent: boolean; draftCount: number }): boolean {
+export function inView(view: View, t: { location: Location; flagged: boolean; sent: boolean; draftCount: number; unreadCount: number }): boolean {
   const live = t.location !== "trash" && t.location !== "junk";
   switch (view) {
+    case "unread":
+      return t.location === "inbox" && t.unreadCount > 0;
     case "starred":
       return live && t.flagged;
     case "sent":
@@ -67,10 +75,15 @@ export function inView(view: View, t: { location: Location; flagged: boolean; se
   }
 }
 
-/** Whether a thread listed in `view` is still there after `action` (removed from the list optimistically if not). */
+/**
+ * Whether a thread listed in `view` is still there after `action` (removed from the list optimistically if not).
+ * Unread is the Inbox's: a move out of the Inbox removes the thread, marking it read keeps it until the user leaves
+ * the view (Gmail; `unread-view.ts`).
+ */
 export function staysInView(view: View, action: ThreadAction): boolean {
   const target = MOVES[action];
   if (target) {
+    if (view === "unread") return target === "inbox";
     if (view === "inbox" || view === "archive" || view === "trash" || view === "junk") return target === view;
     return target !== "trash" && target !== "junk"; // starred, sent, drafts: only trash and junk take a thread out
   }
@@ -84,7 +97,7 @@ export function staysInView(view: View, action: ThreadAction): boolean {
  */
 export function undoAction(view: View, action: ThreadAction): ThreadAction {
   if (MOVES[action]) {
-    const back: Partial<Record<View, ThreadAction>> = { inbox: "moveToInbox", archive: "archive", trash: "trash", junk: "spam" };
+    const back: Partial<Record<View, ThreadAction>> = { inbox: "moveToInbox", unread: "moveToInbox", archive: "archive", trash: "trash", junk: "spam" };
     return back[view] ?? inverseAction[action];
   }
   return inverseAction[action];

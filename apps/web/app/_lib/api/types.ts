@@ -1,9 +1,17 @@
 import type { components } from "@dt-mail/api-client";
 import type { Page, ThreadAction, ThreadQuery, ThreadSummary } from "./threads";
 
-/** The shell talks to /api/v1 only through `MailApi` (ADR-013); types come from the generated client. */
-export const views = ["inbox", "starred", "sent", "drafts", "archive", "junk", "trash"] as const;
+/**
+ * The shell talks to /api/v1 only through `MailApi` (ADR-013); types come from the generated client.
+ * The pages of the sidebar, in its order. All are API views except `unread`: the Inbox's unread threads
+ * (`view=inbox&unread=true`, ADR-041), which counts with the Inbox.
+ */
+export const views = ["inbox", "unread", "starred", "sent", "drafts", "archive", "junk", "trash"] as const;
 export type View = (typeof views)[number];
+/** The views the api knows (`GET /threads?view=`, `GET /views`). */
+export type ApiView = Exclude<View, "unread">;
+/** The api view a page's counts come from: Unread shows the Inbox's unread count. */
+export const countView = (view: View): ApiView => (view === "unread" ? "inbox" : view);
 
 export function isView(value: unknown): value is View {
   return typeof value === "string" && (views as readonly string[]).includes(value);

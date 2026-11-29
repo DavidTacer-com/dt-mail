@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-29 10:30 CET
+# Handoff — state as of 2026-11-29 11:30 CET
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -177,6 +177,10 @@ hidden, borders and radii, blocked images as sized boxes, the mail's own font st
 bodies re-fetched and re-sanitised with the current rules (0023, ADR-040; 25 per batch, at most every 60 s per
 mailbox, newest first: extra IMAP traffic for some hours after the release). Release checks on 593fbee passed: stack
 E2E 7/7; local prod-compose upgrade from 63f887f (0022–0023), rollback, forward.
+Release #88 (d271224, *Deploy prod* run 46246146657, migrations 0022–0023, smoke OK) shipped #84–#86.
+Owner feedback 2026-11-29 (2): merged #89 TASK-034 hover Delete, "Neprebrano" (Unread) view, instant tooltips (0024,
+ADR-041). Release checks on 0f3b2e7 passed: stack E2E 7/7; local prod-compose upgrade from d271224 (0024), rollback,
+forward. Follow-up noted: "Delete forever" in Trash.
 Owner decision 2026-11-28 (TASK-007c follow-up): attaching a mailbox to another account with its password is accepted,
 as with any mail client on several computers; no notice to the primary owner. Small task to plan: purge the cache of
 an attachment paused by a password change after 7 days.
@@ -186,7 +190,7 @@ search, TASK-022 PWA, AI (TASK-026+).
 Next time the deploy hook changes for another reason: start postgres with `up -d --wait --no-recreate postgres` before
 `run --no-deps migrate` (TASK-004b feedback).
 Latest TASK number: 033 (spec files TASK-001…019, 030, 030a, 030c, 031, 032, 033, plus 007b/007c, 012c, 016b/016c).
-Latest ADR: ADR-040. Latest migration: 0023.
+Latest ADR: ADR-041. Latest migration: 0024.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.

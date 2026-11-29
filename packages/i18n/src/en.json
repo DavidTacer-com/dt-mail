@@ -20,6 +20,7 @@
   "shell.loadError": "Could not load data.",
   "shell.retry": "Try again",
   "view.inbox": "Inbox",
+  "view.unread": "Unread",
   "view.starred": "Starred",
   "view.sent": "Sent",
   "view.drafts": "Drafts",

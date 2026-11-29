@@ -7,10 +7,12 @@ import { listDate } from "@dt-mail/core";
 import { staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
-import { actionsFor, quickMove, useThreadAction } from "../_lib/thread-actions";
+import { actionsFor, quickActions, useThreadAction } from "../_lib/thread-actions";
+import { useKept, withKept } from "../_lib/unread-view";
 import { useMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
 import { Icon, type IconName } from "./Icon";
 import { MailboxMarker } from "./MailboxMarker";
+import { Tooltip } from "./Tooltip";
 
 const ACTION_ICON: Record<ThreadAction, IconName> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", markRead: "opened",
@@ -44,7 +46,7 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox }: {
   const { t, locale } = useT();
   const act = useThreadAction(view);
   const unread = th.unreadCount > 0;
-  const quick: ThreadAction[] = [quickMove(view), unread ? "markRead" : "markUnread"];
+  const quick = quickActions(view, unread);
   const showBox = selected || selecting;
   return (
     <li
@@ -105,10 +107,10 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox }: {
         <span aria-hidden className="h-8 w-14 bg-gradient-to-r from-transparent to-hover to-70% group-data-selected:to-selected" />
         <div className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
         {quick.map((a) => (
+          <Tooltip key={a} label={t(`action.${a}`)}>
           <button
-            key={a}
             type="button"
-            title={t(`action.${a}`)}
+            data-action={a}
             aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
             onClick={(e) => {
               const li = e.currentTarget.closest("li");
@@ -119,6 +121,7 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox }: {
           >
             <Icon name={ACTION_ICON[a]} size={18} />
           </button>
+          </Tooltip>
         ))}
         </div>
       </div>
@@ -150,10 +153,9 @@ function BulkBar({ view, items, selected, setSelected }: { view: View; items: Th
         {tn("list.selected", chosen.length)}
       </span>
       {actions.map((a) => (
+        <Tooltip key={a} label={t(`action.${a}`)}>
         <button
-          key={a}
           type="button"
-          title={t(`action.${a}`)}
           aria-label={t(`action.${a}`)}
           onClick={() => {
             act([...selected], a);
@@ -164,10 +166,13 @@ function BulkBar({ view, items, selected, setSelected }: { view: View; items: Th
         >
           <Icon name={ACTION_ICON[a]} size={19} />
         </button>
+        </Tooltip>
       ))}
-      <button type="button" aria-label={t("list.clearSelection")} title={t("list.clearSelection")} onClick={() => setSelected(new Set())} className="ml-1 grid size-10 place-items-center rounded-control hover:bg-hover">
+      <Tooltip label={t("list.clearSelection")}>
+      <button type="button" aria-label={t("list.clearSelection")} onClick={() => setSelected(new Set())} className="ml-1 grid size-10 place-items-center rounded-control hover:bg-hover">
         <Icon name="close" size={18} />
       </button>
+      </Tooltip>
     </div>
   );
 }
@@ -184,7 +189,14 @@ export function ThreadList({ view, mailboxId, barSlot, openId }: { view: View; m
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
-  const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
+  // The Unread view also lists what was read in it since the user came (ADR-041); cleared when the view is left.
+  const kept = useKept((s) => s.rows);
+  const clearKept = useKept((s) => s.clear);
+  useEffect(() => clearKept, [clearKept]);
+  const items = useMemo(() => {
+    const loaded = query.data?.pages.flatMap((p) => p.items) ?? [];
+    return view === "unread" ? withKept(loaded, kept, !query.hasNextPage) : loaded;
+  }, [query.data, query.hasNextPage, kept, view]);
   const { list: mailboxes, byId } = useMailboxes();
   const cues = !mailboxId && mailboxes.length > 1;
 

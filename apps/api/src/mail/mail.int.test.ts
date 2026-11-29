@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_TENANT_ID, type FolderSpecialUse } from "@dt-mail/db";
+import { DEFAULT_TENANT_ID, sql, type FolderSpecialUse } from "@dt-mail/db";
 import { createTestMailbox } from "@dt-mail/db/test-util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { VAULT } from "../auth/vault.provider.js";
@@ -214,6 +214,54 @@ describe("GET /api/v1/threads", () => {
     expect(ids((await get(alice, "/threads?unread=true")).body)).toEqual([T.second!.id, T.conv!.id]);
     expect(ids((await get(alice, "/threads?unread=false")).body)).toEqual(tieOrder());
     expect((await get(alice, "/threads?unread=yes")).body.error).toMatchObject({ code: "validation_failed", details: [{ field: "unread" }] });
+  });
+
+  it("unread=true (the Unread view): one mailbox or all, cursor-paginated, never another user's threads, uses the partial index", async () => {
+    // Extra rows for this test only (removed at the end): an unread thread of bob's in his inbox, newer than every one of
+    // alice's, and an unread thread of alice's outside the inbox.
+    const bobUnread = await thread(bobMailbox, [{ at: 20, seen: false, in: [[F.bobInbox!]] }]);
+    const archivedUnread = await thread(A.main, [{ at: 21, seen: false, in: [[F.archive!]] }]);
+    try {
+      expect(ids((await get(alice, "/threads?view=inbox&unread=true")).body)).toEqual([T.second!.id, T.conv!.id]);
+      expect(ids((await get(alice, `/threads?view=inbox&unread=true&mailboxId=${A.main}`)).body)).toEqual([T.conv!.id]);
+      expect(ids((await get(alice, `/threads?view=inbox&unread=true&mailboxId=${A.second}`)).body)).toEqual([T.second!.id]);
+      // Walk page by page (limit 1): each unread inbox thread once, then the end; bob's never.
+      const seen: string[] = [];
+      let cursor: unknown = undefined;
+      for (let i = 0; i < 5; i++) {
+        const page = await get(alice, `/threads?view=inbox&unread=true&limit=1${cursor ? `&cursor=${String(cursor)}` : ""}`);
+        expect(page.status).toBe(200);
+        seen.push(...ids(page.body));
+        cursor = page.body.nextCursor;
+        if (!cursor) break;
+      }
+      expect(seen).toEqual([T.second!.id, T.conv!.id]);
+      expect(cursor).toBeNull();
+      expect(ids((await get(bob, "/threads?view=inbox&unread=true")).body)).toEqual([bobUnread.id]);
+      expect(ids((await get(bob, "/threads?view=inbox&unread=true")).body)).not.toContain(T.conv!.id);
+      // bob's mailbox as alice's scope: 404, never his threads.
+      const foreign = await get(alice, `/threads?view=inbox&unread=true&mailboxId=${bobMailbox}`);
+      expect(foreign.status).toBe(404);
+      expect(JSON.stringify(foreign.body)).not.toContain(bobUnread.id);
+      // The unread thread in Archive is in the archive's unread list, not in the Unread (inbox) view.
+      expect(ids((await get(alice, "/threads?view=archive&unread=true")).body)).toEqual([archivedUnread.id]);
+
+      // The keyset query of one mailbox's unread list can use the partial index (sequential scans off: the tables are tiny).
+      const plan = await t.t.db.transaction().execute(async (trx) => {
+        await sql`set local enable_seqscan = off`.execute(trx);
+        const r = await sql<{ "QUERY PLAN": string }>`explain select t.id from threads t where t.tenant_id = ${DEFAULT_TENANT_ID}
+          and t.mailbox_id = ${A.main}::uuid and t.last_message_at is not null and t.unread_count > 0
+          order by t.last_message_at desc, t.id desc limit 51`.execute(trx);
+        return r.rows.map((row) => row["QUERY PLAN"]).join("\n");
+      });
+      expect(plan).toContain("threads_mailbox_unread");
+    } finally {
+      for (const th of [bobUnread, archivedUnread]) {
+        await t.t.db.deleteFrom("message_locations").where("message_id", "in", th.messages).execute();
+        await t.t.db.deleteFrom("messages").where("id", "in", th.messages).execute();
+        await t.t.db.deleteFrom("threads").where("id", "=", th.id).execute();
+      }
+    }
   });
 
   it("a foreign or unknown mailbox or folder is 404; a missing folder is 404; folderId rules are 400", async () => {

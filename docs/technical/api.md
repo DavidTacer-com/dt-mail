@@ -214,6 +214,8 @@ unknown id is 404 `not_found`, a malformed id 400.
 - Isolation: every subquery of a thread also requires the message (and folder) to be in the thread's own mailbox — the
   schema does not tie `messages.thread_id` to a thread of the same mailbox, so a corrupt row cannot leak another user's
   mail (tested with a stray message in another user's and in the caller's other mailbox).
+- `unread=true` walks the partial index `threads_mailbox_unread` (only unread threads, same order; migration 0024,
+  ADR-041), so the Unread view (`view=inbox&unread=true`) does not step over every read thread of a mailbox.
 - Unified lists run one keyset query per mailbox (each walks `threads_mailbox_list` in order) and merge them; a single
   `mailbox_id in (…)` query sorted every thread of the user on each page (review round 1, EXPLAIN on 2 × 30k threads).
 - Known limits: the cursor carries milliseconds; it relies on `last_message_at` being written from JS dates (all
