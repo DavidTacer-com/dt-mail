@@ -4,7 +4,7 @@ import { MessageMetaDto, ThreadSummaryDto } from "./mail.dto.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export const THREAD_ACTIONS = ["markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "trash", "untrash", "spam", "notSpam", "move", "restore"] as const;
+export const THREAD_ACTIONS = ["markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "trash", "untrash", "spam", "notSpam", "move", "deleteForever", "restore"] as const;
 export type ThreadAction = (typeof THREAD_ACTIONS)[number];
 export const MESSAGE_ACTIONS = ["markRead", "markUnread", "star", "unstar", "restore"] as const;
 export type MessageAction = (typeof MESSAGE_ACTIONS)[number];
@@ -24,7 +24,7 @@ export class ThreadActionsBodyDto {
     type: String,
     enum: THREAD_ACTIONS,
     description:
-      "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). restore: undo.",
+      "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). restore: undo.",
   })
   @IsIn(THREAD_ACTIONS)
   action!: ThreadAction;
@@ -75,4 +75,15 @@ export class ThreadActionsResponseDto {
 export class MessageActionsResponseDto {
   @ApiProperty({ type: () => [MessageMetaDto] }) items!: MessageMetaDto[];
   @ApiProperty({ type: () => UndoDto, nullable: true }) undo!: UndoDto | null;
+}
+
+export class EmptyTrashBodyDto {
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "Only this mailbox's Trash; all of the caller's mailboxes when absent" })
+  @IsOptional()
+  @Matches(UUID)
+  mailboxId?: string;
+}
+
+export class EmptyTrashResponseDto {
+  @ApiProperty({ type: Number, description: "Messages removed from Trash (locally at once; the worker expunges them on the server)" }) removed!: number;
 }

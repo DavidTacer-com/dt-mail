@@ -350,7 +350,8 @@ export interface MailServerMatchesTable {
   mail_server_id: string;
 }
 
-export type MailboxStatus = "active" | "auth_failed";
+/** `removing`: the user removed it (TASK-023-2); hidden everywhere, never synced, its cache is being purged. */
+export type MailboxStatus = "active" | "auth_failed" | "removing";
 export type DevicePlatform = "web" | "ios" | "android" | "macos" | "windows" | "linux" | "other";
 
 /** TASK-013-1: a flag change not yet written to IMAP (the sync leaves that flag of that location alone). */
@@ -382,6 +383,18 @@ export interface PendingMovesTable {
   seq: ColumnType<string, never, never>;
   created_at: CreatedAt;
   updated_at: Timestamp;
+}
+
+/** TASK-023-1: a location deleted forever locally that the worker still has to expunge on the server (ADR-045). */
+export interface PendingExpungesTable {
+  folder_id: string;
+  uid: ColumnType<string, string | number, string | number>;
+  /** The folder's UIDVALIDITY when the user acted; another one now = the UID names another message, the row is dropped. */
+  uidvalidity: ColumnType<string, string | number, string | number>;
+  tenant_id: string;
+  mailbox_id: string;
+  seq: ColumnType<string, never, never>;
+  created_at: CreatedAt;
 }
 
 /** One undo entry: a flag of a location (TASK-013-1; older rows have no `kind`) or a moved message (TASK-013-2). */
@@ -435,7 +448,8 @@ export interface MailboxesTable {
   address: string;
   mail_server_id: string;
   username: string;
-  credential_id: string;
+  /** Null only while the mailbox is `removing` (the credential is deleted at once, TASK-023-2). */
+  credential_id: string | null;
   display_name: string | null;
   status: Generated<MailboxStatus>;
   /** On a manual server: the address is unique per user only (TASK-007b), not per tenant. */
@@ -444,6 +458,10 @@ export interface MailboxesTable {
   is_primary: Generated<boolean>;
   created_at: CreatedAt;
   updated_at: Timestamp;
+  /** When a refused password paused it (`auth_failed`); null while active (TASK-023-3). */
+  paused_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** Its cached mail was purged after 7 days paused (TASK-023-3); cleared when a new password resumes it. */
+  cache_purged_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface DevicesTable {
@@ -566,6 +584,7 @@ export interface Database {
   mailbox_leases: MailboxLeasesTable;
   pending_flag_ops: PendingFlagOpsTable;
   pending_moves: PendingMovesTable;
+  pending_expunges: PendingExpungesTable;
   undo_snapshots: UndoSnapshotsTable;
   devices: DevicesTable;
   auth_attempts: AuthAttemptsTable;
@@ -758,6 +777,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   mail_server_matches: ["tenant_id", "kind", "value", "mail_server_id"],
   mailbox_leases: ["mailbox_id", "tenant_id", "owner", "acquired_at", "expires_at"],
   pending_flag_ops: ["folder_id", "uid", "flag", "tenant_id", "mailbox_id", "message_id", "value", "previous", "seq", "created_at"],
+  pending_expunges: ["folder_id", "uid", "uidvalidity", "tenant_id", "mailbox_id", "seq", "created_at"],
   pending_moves: [
     "id",
     "tenant_id",
@@ -788,6 +808,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
     "manual",
     "is_primary",
+    "paused_at",
+    "cache_purged_at",
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],

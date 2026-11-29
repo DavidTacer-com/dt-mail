@@ -496,6 +496,28 @@
         ],
         "type": "object"
       },
+      "EmptyTrashBodyDto": {
+        "properties": {
+          "mailboxId": {
+            "description": "Only this mailbox's Trash; all of the caller's mailboxes when absent",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "EmptyTrashResponseDto": {
+        "properties": {
+          "removed": {
+            "description": "Messages removed from Trash (locally at once; the worker expunges them on the server)",
+            "type": "number"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "type": "object"
+      },
       "ErrorDetailDto": {
         "properties": {
           "field": {
@@ -685,6 +707,10 @@
           "address": {
             "type": "string"
           },
+          "cachePurged": {
+            "description": "Paused for 7 days: its cached mail was deleted (TASK-023-3); a new password syncs it again",
+            "type": "boolean"
+          },
           "displayName": {
             "nullable": true,
             "type": "string"
@@ -718,7 +744,8 @@
           "displayName",
           "syncState",
           "lastSyncedAt",
-          "isPrimary"
+          "isPrimary",
+          "cachePurged"
         ],
         "type": "object"
       },
@@ -876,6 +903,7 @@
             "type": "boolean"
           },
           "status": {
+            "description": "A mailbox being removed is not listed",
             "enum": [
               "active",
               "auth_failed"
@@ -1447,7 +1475,7 @@
       "ThreadActionsBodyDto": {
         "properties": {
           "action": {
-            "description": "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). restore: undo.",
+            "description": "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). restore: undo.",
             "enum": [
               "markRead",
               "markUnread",
@@ -1460,6 +1488,7 @@
               "spam",
               "notSpam",
               "move",
+              "deleteForever",
               "restore"
             ],
             "type": "string"
@@ -3384,6 +3413,117 @@
       }
     },
     "/api/v1/mailboxes/{id}": {
+      "delete": {
+        "operationId": "MailboxesController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      },
       "patch": {
         "operationId": "MailboxesController_update",
         "parameters": [
@@ -4797,6 +4937,127 @@
         ],
         "tags": [
           "account"
+        ]
+      }
+    },
+    "/api/v1/views/trash/empty": {
+      "post": {
+        "operationId": "TrashController_empty",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyTrashBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyTrashResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "threads"
         ]
       }
     }

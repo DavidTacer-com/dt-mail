@@ -130,10 +130,10 @@ describe("POST /api/v1/mailboxes", () => {
     const email = fresh("second");
     const r = await add(s, { email, password: mailEnv.password, displayName: "  Work  " });
     expect(r.status).toBe(201);
-    expect(r.body).toEqual({ id: expect.any(String), address: email, displayName: "Work", syncState: "syncing", lastSyncedAt: null, isPrimary: false });
+    expect(r.body).toEqual({ id: expect.any(String), address: email, displayName: "Work", syncState: "syncing", lastSyncedAt: null, isPrimary: false, cachePurged: false });
     const row = await t.t.db.selectFrom("mailboxes").selectAll().where("id", "=", String(r.body.id)).executeTakeFirstOrThrow();
     expect(row).toMatchObject({ user_id: s.userId, username: email, manual: false, status: "active" });
-    expect(await readCredential(t.t.db, vault, { id: row.credential_id, tenantId: DEFAULT_TENANT_ID, userId: s.userId })).toBe(mailEnv.password);
+    expect(await readCredential(t.t.db, vault, { id: row.credential_id!, tenantId: DEFAULT_TENANT_ID, userId: s.userId })).toBe(mailEnv.password);
     const cred = await t.t.db.selectFrom("credentials").select("ciphertext").where("id", "=", row.credential_id).executeTakeFirstOrThrow();
     expect(cred.ciphertext.includes(Buffer.from(mailEnv.password))).toBe(false);
     expect(await t.t.db.selectFrom("audit_log").select("action").where("target", "=", `mailbox:${row.id}`).execute()).toEqual([{ action: "mailbox.created" }]);
@@ -389,8 +389,9 @@ describe("PATCH /api/v1/mailboxes/:id", () => {
     const s = await signIn();
     const added = await add(s, { email: fresh("patch"), password: mailEnv.password });
     const id = String(added.body.id);
-    await t.t.db.updateTable("mailboxes").set({ status: "auth_failed" }).where("id", "=", id).execute();
-    expect((await call(s, "GET", "mailboxes")).body.items).toContainEqual(expect.objectContaining({ id, syncState: "error" }));
+    // Paused for long enough that its cache was purged (TASK-023-3).
+    await t.t.db.updateTable("mailboxes").set({ status: "auth_failed", paused_at: new Date(Date.now() - 8 * 86_400_000), cache_purged_at: new Date() }).where("id", "=", id).execute();
+    expect((await call(s, "GET", "mailboxes")).body.items).toContainEqual(expect.objectContaining({ id, syncState: "error", cachePurged: true }));
 
     const renamed = await call(s, "PATCH", `mailboxes/${id}`, { displayName: "Private" });
     expect(renamed.status).toBe(200);
@@ -405,9 +406,9 @@ describe("PATCH /api/v1/mailboxes/:id", () => {
 
     const ok = await call(s, "PATCH", `mailboxes/${id}`, { password: mailEnv.password });
     expect(ok.status).toBe(200);
-    expect(ok.body.syncState).toBe("syncing");
-    expect((await t.t.db.selectFrom("mailboxes").select("status").where("id", "=", id).executeTakeFirstOrThrow()).status).toBe("active");
-    expect(await readCredential(t.t.db, vault, { id: row.credential_id, tenantId: DEFAULT_TENANT_ID, userId: s.userId })).toBe(mailEnv.password);
+    expect(ok.body).toMatchObject({ syncState: "syncing", cachePurged: false });
+    expect(await t.t.db.selectFrom("mailboxes").select(["status", "paused_at", "cache_purged_at"]).where("id", "=", id).executeTakeFirstOrThrow()).toEqual({ status: "active", paused_at: null, cache_purged_at: null });
+    expect(await readCredential(t.t.db, vault, { id: row.credential_id!, tenantId: DEFAULT_TENANT_ID, userId: s.userId })).toBe(mailEnv.password);
     expect(await t.t.db.selectFrom("audit_log").select("action").where("target", "=", `mailbox:${id}`).orderBy("at").execute()).toEqual([
       { action: "mailbox.created" },
       { action: "mailbox.updated" },

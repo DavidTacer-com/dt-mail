@@ -5,6 +5,7 @@ import { type MailboxAccount, type MailboxDirectory, MailboxNotFoundError } from
 import type { ImapFlow } from "imapflow";
 import type { Log } from "../worker.js";
 import { DraftTooLargeError, runDraftJob } from "./drafts.js";
+import { runExpungeWriteback, WRITEBACK_EXPUNGE } from "./expunge.js";
 import { MoveUnsupportedError, revertPendingMoves, runMoveWriteback, WRITEBACK_MOVES } from "./moves.js";
 import { revertPendingFlags, runFlagWriteback, WRITEBACK_FLAGS } from "./writeback.js";
 import { ClaimLostError, finishFailedSend, nodemailerSubmit, NotDueError, runSendJob, SendInvalidError, SmtpAuthError, SmtpRejectedError, SmtpUnknownError, type SmtpSubmit } from "./send.js";
@@ -20,7 +21,7 @@ const HEARTBEAT_MS = 60_000;
 
 export const DRAFT_KINDS = ["draft.append", "draft.remove"] as const;
 export const SEND_KIND = "outbox.send";
-export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS, WRITEBACK_MOVES] as const;
+export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS, WRITEBACK_MOVES, WRITEBACK_EXPUNGE] as const;
 
 export interface RunnerDeps {
   db: Kysely<Database>;
@@ -88,7 +89,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
     if (isRefusedPassword(error)) {
       // The server refused the stored password: pause the mailbox like the sync does (ADR-012) instead of logging in
       // again on every retry (server lockouts, fail2ban). The job waits for the next sign-in.
-      await db.updateTable("mailboxes").set({ status: "auth_failed", updated_at: sql`now()` }).where("id", "=", job.mailboxId).execute();
+      await db.updateTable("mailboxes").set({ status: "auth_failed", paused_at: sql`now()`, updated_at: sql`now()` }).where("id", "=", job.mailboxId).where("status", "=", "active").execute();
       await deferJob(db, job, code, DEFER_MS);
       log({ msg: "mail job deferred", jobId: job.id, kind: job.kind, code });
       return;
@@ -104,6 +105,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
       job.kind === SEND_KIND ? await runSendJob({ db, submit: deps.submit ?? nodemailerSubmit }, client, account, job)
       : job.kind === WRITEBACK_FLAGS ? await runFlagWriteback(db, client, account, job)
       : job.kind === WRITEBACK_MOVES ? await runMoveWriteback(db, client, account, job, log)
+      : job.kind === WRITEBACK_EXPUNGE ? await runExpungeWriteback(db, client, account, job)
       : await runDraftJob(db, client, account, job);
     await completeJob(db, job);
     log({ msg: "mail job done", jobId: job.id, kind: job.kind, result });
@@ -119,7 +121,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
     if (error instanceof SmtpAuthError) {
       // Same rule as a refused IMAP password: pause the mailbox (no login per retry), and end this send as failed
       // rather than holding the draft frozen until some later sign-in (the user can send it again).
-      await db.updateTable("mailboxes").set({ status: "auth_failed", updated_at: sql`now()` }).where("id", "=", job.mailboxId).execute();
+      await db.updateTable("mailboxes").set({ status: "auth_failed", paused_at: sql`now()`, updated_at: sql`now()` }).where("id", "=", job.mailboxId).where("status", "=", "active").execute();
     }
     // A message that cannot be built, is too large, was refused by SMTP (5xx), may already be out (unknown outcome),
     // has no draft or attachment, or a refused SMTP login: a retry does not help.

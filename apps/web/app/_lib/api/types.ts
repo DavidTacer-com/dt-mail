@@ -1,5 +1,5 @@
 import type { components } from "@dt-mail/api-client";
-import type { Page, ThreadAction, ThreadQuery, ThreadSummary } from "./threads";
+import type { Page, SearchQuery, ThreadAction, ThreadQuery, ThreadSummary } from "./threads";
 
 /**
  * The shell talks to /api/v1 only through `MailApi` (ADR-013); types come from the generated client.
@@ -37,6 +37,7 @@ export type Upload = Schemas["UploadDto"];
 export type SendResult = Schemas["SendResultDto"];
 export type Outbox = Schemas["OutboxDto"];
 export type Undo = Schemas["UndoDto"];
+export type EmptyTrashResult = Schemas["EmptyTrashResponseDto"];
 export type Change = Schemas["ChangeDto"];
 export type SyncPage = Schemas["SyncResponseDto"];
 
@@ -90,12 +91,25 @@ export interface MailApi {
   addMailbox(input: AddMailboxInput, idempotencyKey?: string): Promise<Mailbox>;
   /** New password (checked against the server, resumes a paused mailbox) or display name; same errors as above. */
   updateMailbox(id: string, input: UpdateMailboxInput): Promise<Mailbox>;
+  /**
+   * Removes a further mailbox from the account (TASK-023-2): 204, gone from every endpoint at once; the server's mail is
+   * untouched. 409 `id`/`primary_mailbox` for the sign-in mailbox; 404 when unknown or already removed. Adding the
+   * address again answers 409 `email`/`removing` while its data is purged (a few seconds).
+   */
+  removeMailbox(id: string): Promise<void>;
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;
+  /** Threads matching a search (`GET /search`, TASK-020), in the list's order; the same summaries and cursor. */
+  search(query: SearchQuery): Promise<Page<ThreadSummary>>;
   threadAction(threadIds: string[], action: ThreadAction): Promise<ActionResult>;
   /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
   restoreThreads(undoToken: string): Promise<ThreadSummary[]>;
+  /**
+   * Empties Trash for good (TASK-023-1): one mailbox's (`mailboxId`) or every Trash of the caller (none given). No undo;
+   * 404 for a mailbox that is not the caller's.
+   */
+  emptyTrash(mailboxId?: string): Promise<EmptyTrashResult>;
   thread(id: string): Promise<ThreadDetail>;
   messageBody(id: string, images: "blocked" | "shown"): Promise<MessageBody>;
   identities(): Promise<Identity[]>;

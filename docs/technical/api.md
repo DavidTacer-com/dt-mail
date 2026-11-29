@@ -146,8 +146,9 @@ All need a principal and filter by tenant and user (`apps/api/src/account/`).
 | Endpoint | Response |
 |---|---|
 | `GET /api/v1/me` | adds `user: { id, name, email, locale }` (name and email of the primary mailbox) and `tenant: { id, name, theme: { logoUrl, tokens } }`; earlier fields stay |
-| `GET /api/v1/mailboxes` | `{ items: [{ id, address, displayName, syncState: ok \| syncing \| error, lastSyncedAt, isPrimary }] }` — `error` = the server refused the stored password (fix with `PATCH … { password }`); `syncing` = the inbox has not finished its first sync (other folders do not hold it back); `isPrimary` = the sign-in mailbox |
+| `GET /api/v1/mailboxes` | `{ items: [{ id, address, displayName, syncState: ok \| syncing \| error, lastSyncedAt, isPrimary, cachePurged }] }` — `cachePurged` = paused 7 days, cache deleted (TASK-023-3); — `error` = the server refused the stored password (fix with `PATCH … { password }`); `syncing` = the inbox has not finished its first sync (other folders do not hold it back); `isPrimary` = the sign-in mailbox |
 | `POST /api/v1/mailboxes` | TASK-007b: `{ email, password, displayName?, manual?: { imap: { host, port: 993\|143, tls: tls\|starttls }, smtp: { host, port: 465\|587\|25, tls }, username? } }` → 201 the new `MailboxDto`. 400 `validation_failed` details: `server`/`unknown_server` (send `manual`), `manual`/`known_server`, `manual.<imap\|smtp>.host`/`not_allowed\|unresolvable\|invalid`, `password`/`invalid_credentials`; an address other accounts also hold is accepted (ADR-037), `email`/`invalid\|too_many_mailboxes`; 409 `email`/`already_added`; 429 + `Retry-After`; 503 `server`/`dns`, `imap\|smtp`/`unreachable`. Rules: `accounts.md` |
+| `DELETE /api/v1/mailboxes/:id` | TASK-023-2: 204; a further mailbox is gone from every endpoint at once, its cache is purged by the worker, the server is not touched; 409 `id`/`primary_mailbox`; 404 for another user's id or one already removed (`accounts.md` §Remove) |
 | `PATCH /api/v1/mailboxes/:id` | `{ displayName?, password? }` (at least one) → 200 `MailboxDto`; a password is checked by IMAP login + SMTP AUTH, stored, and resumes an `auth_failed` mailbox; 404 for another user's id; same 400/429/503 as above |
 | `GET /api/v1/folders?mailboxId=` | `{ items: [{ id, mailboxId, name, path, parentPath, specialUse, unreadCount, totalCount }] }`, selectable and present folders only; another user's `mailboxId` → 404 |
 | `GET /api/v1/views` | `{ items: [{ view: inbox \| starred \| drafts \| sent \| archive \| trash \| junk, unreadCount, totalCount }] }` over all the user's mailboxes |
@@ -279,6 +280,14 @@ folder once the worker gave it its real UID); before the write-back this cancels
   shows it; the worker writes it to IMAP (`sync-engine.md` §Write-back). `undo` is null when nothing changed;
   `{ action: "restore", undoToken }` puts back exactly the flags that action changed — once, within 10 minutes, only
   the caller's (else 404); its response has `undo: null`.
+
+- Delete forever (TASK-023-1, ADR-045): `deleteForever` (threads only) deletes the threads' messages **in Trash** for
+  good — locally at once (a message left without a location goes with its body and attachment rows), on the server by
+  the worker (`writeback.expunge`); copies in other folders stay; `undo` is always null. Threads that keep other
+  messages come back in `items`.
+- `POST /api/v1/views/trash/empty` `{ mailboxId? }` → 200 `{ removed }`: every message in Trash when the request
+  started, of that mailbox or of all the caller's mailboxes, in transactions of 2000 locations; no undo. A foreign or
+  unknown `mailboxId` → 404.
 
 ## Image proxy and attachment content (TASK-030c)
 Both are `@Public()`: the capability token is the permission (`apps/api/src/media/`). Every token failure (bad

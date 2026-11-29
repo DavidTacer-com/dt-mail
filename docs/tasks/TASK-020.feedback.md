@@ -1,5 +1,5 @@
 # TASK-020 feedback
-Status: 020-1 DONE (index, worker, parser, API, load test) · 020-2 (web) next
+Status: 020-1 DONE (#93, merged) · 020-2 DONE (web; PR below)
 
 ## Models used (part — tier — subagent yes/no)
 - Plan, migration, worker, parser, API, load test, docs — high — no subagent.
@@ -125,3 +125,39 @@ all 1140 requests: p50 40.8 p95 75.9 max 331.2 ms
   Owner's mailboxes are indexed within minutes to an hour; search finds the rest as it goes.
 - Without stemming, English inflections match only through the prefix of the last word (ADR-043).
 - Rate limiting of `/search` is not added (none of the read endpoints have one yet).
+
+---
+
+# 020-2 — web search UI
+
+## What I implemented
+- Search field (`MailShell.tsx`): typing → results after 300 ms, Enter at once (`<form role="search">`), Escape and the
+  header × leave; the field follows Back/Forward without overwriting what is being typed. No native clear button.
+- URL state (`_lib/search.ts`): `?q=` on the current view's page; starting a search pushes a history entry, refining
+  replaces it, leaving pushes the list; reload keeps the results; an opened result keeps `q`, closing returns to them.
+- List (`ThreadList` with `search`): header "Rezultati iskanja" / "Search results", the query ("Za »…«") and the scope
+  line, × to leave; blank query → "Iskanje" with the operator list; no rows → "Ni zadetkov." with a hint and "Išči tudi v
+  Smetnjaku"; searched words marked in subject and snippet (`markMatches`, diacritics ignored); previous results stay
+  dimmed while a refined query loads. Sidebar marks no folder current during a search. Both locales.
+- Freshness (#94): results are cached under `["threads", "search", scope, q]`, so the change stream and every action
+  refresh them (new matching mail appears; e2e). Actions in results act as in the Inbox; only Delete and Spam remove a
+  row at once (`useThreadAction(view, { key, stays, counts })`, `staysInSearch`).
+- `MailApi.search` (live: `GET /search` with `mailboxId` and the browser's `tz`; fake and e2e mock: word search over the
+  fixtures, `ThreadStore.search`).
+
+## Deviations
+- No result count in the header: the api returns no total and the loaded rows are not one (design review round 2
+  accepted it).
+- The fake/mock search understands words only; the operator language is tested against the api (020-1).
+
+## Test results (this session)
+- `pnpm lint` clean, `pnpm typecheck` 0 errors.
+- `pnpm test`: web + i18n 142 tests passed (new: `search.test.ts` URL/navigation/marking, `threads.test.ts` search store
+  and `staysInSearch`).
+- e2e `search.spec.ts` 13 passed + 1 skipped (desktop-only hover test on mobile) and `realtime.spec.ts` 6 passed after
+  the final changes; `--repeat-each 3` on the first version: 39 passed. Full e2e before the design fixes: 282 passed, 112
+  skipped, 3.8 min.
+- Design review: FAIL in round 1, PASS in round 2, independent reviewers (`TASK-020/design-review.md`).
+
+## Screenshots
+`docs/tasks/TASK-020/{desktop,mobile}-{light,dark}-{results,no-results,empty}.png` (`SCREENSHOTS=1`, fixture mail).

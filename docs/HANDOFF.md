@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-29 14:00 CET
+# Handoff — state as of 2026-11-29 16:30 CET
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -190,6 +190,13 @@ Trash/Archive/Junk on first use (0026, ADR-044; Owner's new mailbox had only INB
 stack E2E 9/9; local prod-compose upgrade from 15b1a04 (0025–0026), rollback, forward.
 In progress: B5 020-2 search UI; C8 #96 delete forever (ADR-045, 0027), part 2 remove mailbox (ADR-046, 0028),
 part 3 purge paused (ADR-048, 0029). Migrations must land in number order (allowUnorderedMigrations=false).
+Release #102 (462cb4a, *Deploy prod* run 46270427241, smoke OK) shipped #92–#99. Merged since: #100 TASK-020-2 search
+UI, #96 TASK-023-1 delete forever + empty Trash (0027, ADR-045), #103 TASK-023-2 remove a further mailbox (0028,
+ADR-046), #105 TASK-023-3 purge paused further mailboxes after 7 days (0029, ADR-048), #104 send.spec flake. Release
+checks on 51c0c55 passed: stack E2E 9/9; local prod-compose upgrade from 462cb4a (0027–0029), rollback, forward.
+Owner feedback 2026-11-29 (3), stream C11 (TASK-035): open the next thread after an action removes the open one; stale
+hover bar; clicking a domain group shows that domain's mailboxes together. Noted: desktop sidebar footer clipped at
+900 px height (since #95); data export (TASK-023 later part); live drafts; Web Push under TASK-022.
 Owner decision 2026-11-28 (TASK-007c follow-up): attaching a mailbox to another account with its password is accepted,
 as with any mail client on several computers; no notice to the primary owner. Small task to plan: purge the cache of
 an attachment paused by a password change after 7 days.
@@ -199,7 +206,7 @@ search, TASK-022 PWA, AI (TASK-026+).
 Next time the deploy hook changes for another reason: start postgres with `up -d --wait --no-recreate postgres` before
 `run --no-deps migrate` (TASK-004b feedback).
 Latest TASK number: 033 (spec files TASK-001…019, 030, 030a, 030c, 031, 032, 033, plus 007b/007c, 012c, 016b/016c).
-Latest ADR: ADR-047 (045, 046, 048 reserved by C8). Latest migration: 0026.
+Latest ADR: ADR-048. Latest migration: 0029.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.

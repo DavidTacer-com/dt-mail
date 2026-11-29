@@ -47,8 +47,8 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - Row: one 40 px leading slot (unread block at rest; checkbox on hover, focus or while a selection exists; the whole
   slot is the touch target), sender + message count, star/attachment marks and date on one line, subject, snippet.
   Quick actions on hover or focus, desktop only (`quickActions`, TASK-034): the view's move (Archive; Move to Inbox in
-  Archive, Restore in Trash, Not spam in Junk), Delete (to Trash, with the server-token undo toast; none in Trash, which
-  has no "delete forever"), Mark read / unread. Checkboxes use `.dt-check`. There are no keyboard thread actions (# or
+  Archive, Restore in Trash, Not spam in Junk), Delete (to Trash, with the server-token undo toast; in Trash "Trajno
+  izbriši" instead, below), Mark read / unread. Checkboxes use `.dt-check`. There are no keyboard thread actions (# or
   Delete); the only list shortcut is `z` for undo.
 - Contract types and pure rules in `_lib/api/threads.ts`: `inView` (one membership rule shared with the fake store),
   `staysInView`, `applyAction`, `changes`, `undoAction` (moves go back to the view they came from: delete in Junk →
@@ -76,9 +76,32 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - `_lib/toast.ts` + `Toaster.tsx`: one toast, bottom left of the content area (never over the sidebar); 8 s with undo,
   5 s without, paused while hovered or focused; `z` runs the undo outside text fields.
 - Dates: `listDate` from `@dt-mail/core` (today → time, yesterday by calendar day, day + month, full date).
-- `fixtures.ts` `ThreadStore`: 120 synthetic threads with the agreed filtering, keyset paging, actions and undo tokens
+- `fixtures.ts` `ThreadStore`: 126 synthetic threads (100 Inbox, 20 Archive, 6 Trash) with the agreed filtering, keyset paging, actions and undo tokens
   (`perform`, `restore`); backs the fake
   API and the e2e mock (whose view counts follow the store).
+
+## Delete forever and Empty Trash (TASK-023-1)
+- Trash only: the row's hover actions are Restore, "Trajno izbriši" (`deleteForever`, icon `trashForever`), read state;
+  the bulk bar offers it between Restore and the read state (`actionsFor`, `quickActions`). Never offered in other views.
+  The icon is ink at rest like its neighbours and turns `danger` on hover and keyboard focus.
+- `ConfirmDialog.tsx`: one native modal `<dialog role="alertdialog">` mounted in `MailShell`, opened with
+  `useConfirm().ask({ title, body, confirmLabel, onConfirm })`. Named by its title, described by its body; focus starts
+  on "Prekliči" with the focus ring shown on any focus (also after a mouse click; Enter cancels); Escape and Cancel close it and the browser returns focus to the opener (marked `data-confirm-opener`
+  while open, so a row's hover actions stay shown for it); the action button is `bg-danger text-surface`. Below 768 px
+  the buttons stack at full width, the action on top. Texts say it cannot be undone. One conversation is named by its
+  subject (`subject`, cut to one line with an ellipsis; the description is a plain-text copy): "Trajno izbrišem pogovor?";
+  two or more are counted with `tn` (`deleteForever.title`: "Trajno izbrišem 2 pogovora / 3 pogovore / 5 pogovorov?").
+- Delete forever goes through `useThreadAction` (`POST /threads/actions` `{ threadIds, action: "deleteForever" }`):
+  rows leave Trash at once (`staysInView` is false only in Trash: copies elsewhere stay), toast "Trajno izbrisano."
+  without undo, failure → error toast + refetch.
+- "Izprazni smetnjak": a bar above a Trash list that has rows (`EmptyTrashBar` in `ThreadList`) with the number of
+  messages in Trash (`totalCount` of `GET /views` in All inboxes, of the mailbox's Trash folder otherwise; "V smetnjakih
+  vseh nabiralnikov je 12 sporočil.") and the button (44 px hit area). The dialog names the scope ("… v vseh
+  nabiralnikih?" with several mailboxes, "… v nabiralniku {address}?") and the count ("12 sporočil bo trajno
+  izbrisanih …"); without a known count the texts go without it. `useEmptyTrash` sends `POST /views/trash/empty` with
+  `{ mailboxId }` in a mailbox scope and `{}` in All inboxes, empties the Trash lists optimistically (`emptiedTrash`), toast "Smetnjak izpraznjen.", focus to the
+  list title; views, folders, threads and thread are refetched after either. Fake api and e2e mock: `ThreadStore.expunge`,
+  `emptyTrash`, `trashMessages` (Trash's total follows the store); the mock records `trashEmpties`.
 
 ## Multiple mailboxes (TASK-033)
 - `_lib/use-mailboxes.ts`: `useMailboxes()` (`["mailboxes"]` plus each mailbox's marker colour and short label),
@@ -113,6 +136,25 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   `zgled-studio.si`; password `FIXTURE_MAILBOX_PASSWORD`) behind the fake api and the e2e mock.
 - All inboxes rows (more than one mailbox) show the mailbox square + short label before the snippet, accessible text
   "Nabiralnik <address>"; the thread view shows "V nabiralniku <address>"; the composer's From shows the colour.
+
+## Removing a mailbox (TASK-023-2)
+- Each mailbox row in the switcher has a "⋯" (`MailboxMenu.tsx`, inside the row's `li.group/mailbox`, aria-label
+  "Možnosti: {address}"): shown on hover and keyboard focus on desktop (the unread count gives way to it at once, also
+  while its menu or confirm is open; never both), always below
+  768 px and on coarse pointers (the row keeps room for it). A disclosure (`aria-expanded`), not an ARIA menu; Escape, a
+  click outside or focus leaving the row closes it, Escape returns focus to "⋯" without closing the drawer.
+- A further mailbox: "Odstrani nabiralnik" → `ConfirmDialog` ("Odstranim nabiralnik {address}?", the address and "?"
+  kept on one line by `keepTogether`; what is deleted from DT Mail, that the server's mail stays, "Tega ni mogoče
+  razveljaviti."; danger button "Odstrani"). The menu item itself is ink; its panel spans the row up to the trigger. The primary mailbox (`isPrimary`): only the
+  explanation "Prijavnega nabiralnika ni mogoče odstraniti …", no remove action.
+- `_lib/remove-mailbox.ts` `useRemoveMailbox`: `DELETE /mailboxes/:id` (`MailApi.removeMailbox`, CSRF +
+  `Idempotency-Key`); the mailbox leaves `["mailboxes"]` at once (`withoutMailbox`), so a scope on it falls back to All
+  inboxes (`MailShell`); toast "Nabiralnik {address} je odstranjen."; then mailboxes, folders, views, threads, thread,
+  identities and me are refetched. `removeOutcome`: 404 counts as removed (gone elsewhere), 409 `primary_mailbox` and
+  the rest show an error toast and the refetch brings the row back. On phones the drawer closes before the dialog.
+- Adding the address again while its data is purged: 409 `email`/`removing` → "Nabiralnik se še odstranjuje, poskusite
+  čez nekaj sekund." (`mailboxOutcome`). Fixtures: `MailboxStore.remove` (primary refused, 5 s `removing` window),
+  `ThreadStore.removeMailbox`; the e2e mock records `mailboxRemovals` (`mailboxRemoveFails` for the error path).
 
 ## Thread view (TASK-016)
 - `?thread=<id>` opens a conversation: ≥ 1280 px in the reading pane next to the list, below that instead of the list
@@ -214,6 +256,32 @@ where its labels are hidden), theme and language switches, the phone menu button
 (close: Esc), attach and discard, the editor toolbar (bold ⌘B, italic ⌘I, underline ⌘U), the dialog close (Esc) and the
 original-colours toggle. No `title` is left on those controls.
 
+## Search (TASK-020, ADR-043)
+- **Field** (`SearchField` in `MailShell.tsx`, one in the list pane, one in the phone header): typing updates the
+  results after 300 ms (`SEARCH_DEBOUNCE_MS`), Enter (`<form role="search">`) at once, Escape and the header's × leave
+  the search. The field follows the URL when it changes from outside (Back, a sidebar link) but never overwrites what is
+  being typed (it remembers the last query it put in the URL).
+- **URL** (`_lib/search.ts`): the query is `?q=` on the current view's page (`listHref`: mailbox, q, thread). Starting a
+  search is a new history entry, refining it replaces the entry (`searchNavigation`), leaving pushes the view's list:
+  Back goes from refined results to the list and Forward back again; reload keeps the results; a result opens with `q`
+  kept and closing it returns to the results. A new query closes an open conversation. Sidebar links drop `q`.
+- **List** (`ThreadList` with `search`): header "Rezultati iskanja" / "Search results" ("Iskanje" while the query is
+  blank) with × (44 px, tooltip) instead of the unread count, the query ("Za »q«") and the scope line as in every view
+  (one mailbox or All inboxes, mailbox cues); `GET /search` with `mailboxId` in a mailbox scope and the browser's time
+  zone (`tz`). Blank `q`: a hint and the operators, one per row (Source Sans, operator semibold ink). No rows: "Ni
+  zadetkov." with a hint and "Išči tudi v Smetnjaku" (adds `in:trash`; `role="status"`). Both states share
+  `SearchState`. Searched words (bare words, phrases, `subject:` values: `matchWords`) are marked in subject and snippet
+  (`markMatches`: diacritics and case ignored, word starts only), semibold ink, underlined on unread rows. While a
+  refined query loads, the previous results stay, dimmed (`aria-busy`). No folder in the sidebar is current during a
+  search; the field has no native clear button. Design review: `docs/tasks/TASK-020/design-review.md`.
+- **Freshness**: results are cached under `["threads", "search", scope, q]`, so the change stream (`useLiveSync`) and
+  every action's settle invalidate them like the thread lists: new matching mail and read/star changes show without a
+  reload. Rows offer the Inbox's actions (archive, delete, read/unread, star, spam in the bulk bar); optimistically only
+  Delete and Spam remove a row (search leaves out Trash and Spam), counts follow from the refetch
+  (`useThreadAction(view, { key, stays, counts: false })`).
+- The fake api and the e2e mock search by words (no operators, diacritics and case folded, Trash/Spam left out,
+  `ThreadStore.search`); the query language itself is tested against the api.
+
 ## Live updates (TASK-017, ADR-042)
 `useLiveSync()` (in `MailShell`, once `/me` answered; anew for another user) runs `LiveSync` (`_lib/live-sync.ts`):
 - Opens `EventSource('/api/v1/sync/events')` (`MailApi.liveEvents()`; the fake api has none, then nothing runs).
@@ -256,13 +324,18 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   console or page error. Threads (`threads.spec.ts`): order and unread marks, infinite scroll without duplicates,
   bulk archive + undo with server state, optimistic counts, Junk undo target, `z` undo, read state, rollback on 500,
   failed next page, select all, mailbox filter, quick action with focus, empty view. Quick actions, Unread and
-  tooltips (`quick-actions.spec.ts`): hover order and Delete + undo, no Delete in Trash, Unread in All inboxes and one
+  tooltips (`quick-actions.spec.ts`): hover order and Delete + undo, Delete forever instead of Delete in Trash, Unread in All inboxes and one
   mailbox with counts, read-while-open kept until leaving, English name, tooltip within 100 ms on hover, on keyboard
-  focus, Escape, inside the viewport, shortcut, none on touch. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailbox groups (`mailbox-groups.spec.ts`, 15 mailboxes over 6 example domains): order, sums, collapse persisting across reload, blocked storage, switching inside a group and the collapsed current header, keyboard, tooltip, states inside a group. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Reading width (`reading-width.spec.ts`, TASK-016f): full-width edges at 1280/1920/2560 and mobile, centred 640 px layout, counted plain-text line length ≤ 72, alt text of blocked logos ≥ 4.5:1 on every ground in both themes and 12 px when scaled. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
+  focus, Escape, inside the viewport, shortcut, none on touch. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailbox groups (`mailbox-groups.spec.ts`, 15 mailboxes over 6 example domains): order, sums, collapse persisting across reload, blocked storage, switching inside a group and the collapsed current header, keyboard, tooltip, states inside a group. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Reading width (`reading-width.spec.ts`, TASK-016f): full-width edges at 1280/1920/2560 and mobile, centred 640 px layout, counted plain-text line length ≤ 72, alt text of blocked logos ≥ 4.5:1 on every ground in both themes and 12 px when scaled. Thread view (`thread-view.spec.ts`): open + silent mark-read, images Remove mailbox (`remove-mailbox.spec.ts`): menu by mouse and keyboard, dialog names the address, Cancel, DELETE with CSRF and the row gone, scope fallback, primary explanation without a remove action, failure, "still being removed" on re-adding, English, phone width
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
   (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Dark mail (`mail-dark.spec.ts`): adapted transactional fixtures with every text ≥ 4.5:1 against its computed ground, no frame in which an unadapted coloured mail is visible (rAF sampler), logo backing, re-adaptation after "Prikaži slike" and a theme switch, the toggle with per-sender memory across a reload, padding of flush boxes. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required
   and invalid recipients, Ctrl+Enter and a replayed lost answer, locked draft, inline reply undo. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
+  header, an outside `next` ignored.
+  Delete forever (`delete-forever.spec.ts`): hover action only in Trash, Cancel / confirm with the request body, not
+  offered elsewhere, bulk with the plural title, Empty Trash in one mailbox and in All inboxes, Escape and focus return,
+  no bar on an empty Trash, failure, English, dialog size at phone width, scope and count texts, subject on one line,
+  focus ring and Enter = cancel, danger colour on hover, 44 px hit area at 390 px.
   header, an outside `next` ignored. Realtime (`realtime.spec.ts`, mock option `live`): new mail and a read elsewhere
   reach the open tab without a navigation, counts follow, replays from the cursor; without a stream (204) nothing breaks.
   Covers redirect, nav and counts, view switching, theme persistence, system theme, no theme flip during load,
@@ -270,4 +343,4 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   layouts), skip link moving focus to `#main`, 404, mobile drawer (Esc, focus return, navigation closes it, content
   behind it inert), no horizontal overflow. Traces and screenshots are kept for failed tests only (CI artifact).
 - Proof screenshots: `SCREENSHOTS=1 pnpm --filter @dt-mail/web exec playwright test screenshots` writes
-  `docs/tasks/TASK-014/*.png`.
+  `docs/tasks/TASK-014/*.png` (and the other tasks' folders; the TASK-023-1 dialogs at 2×, `SHOT_DIR` overrides).

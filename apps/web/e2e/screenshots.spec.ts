@@ -300,4 +300,131 @@ for (const scheme of ["light", "dark"] as const) {
     await nav.getByRole("heading").scrollIntoViewIfNeeded();
     await page.screenshot({ path: `${dir}-collapsed.png` });
   });
+
+  test(`search ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page);
+    const dir = `../../docs/tasks/TASK-020/${info.project.name}-${scheme}`;
+    const field = page.getByRole("searchbox", { name: "Išči po pošti" }).locator("visible=true");
+    await page.goto("/mail/inbox?q=pogodba");
+    await page.getByRole("list", { name: "Rezultati iskanja" }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `${dir}-results.png` });
+    await field.fill("zzzneobstaja");
+    await field.press("Enter");
+    await page.getByText("Ni zadetkov").waitFor();
+    await page.screenshot({ path: `${dir}-no-results.png` });
+    await field.fill("");
+    await field.press("Enter");
+    await page.getByText("Kaj iščete?").waitFor();
+    await page.screenshot({ path: `${dir}-empty.png` });
+  });
 }
+
+// TASK-023-1: the confirm dialogs of Delete forever and Empty Trash, and the Trash bar (2× for design review;
+// SHOT_DIR overrides the folder).
+test.describe("delete forever", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`delete forever and empty Trash ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page);
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-023-1"}/${info.project.name}-${scheme}`;
+      await page.goto("/mail/trash");
+      const list = page.getByRole("list", { name: "Smetnjak" });
+      await list.getByRole("listitem").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const rows = list.getByRole("listitem");
+      if (info.project.name === "desktop") {
+        await rows.nth(1).hover();
+        await rows.nth(1).getByRole("button", { name: /^Trajno izbriši: / }).hover();
+        await page.getByRole("tooltip").waitFor();
+        await page.waitForTimeout(200); // past the 80 ms fade-in
+        await page.screenshot({ path: `${dir}-trash-hover.png` });
+        await rows.nth(1).getByRole("button", { name: /^Trajno izbriši: / }).click();
+      } else {
+        await page.screenshot({ path: `${dir}-trash.png` });
+        for (const i of [0, 1, 2]) await rows.nth(i).getByRole("checkbox").check();
+        await page.getByRole("toolbar", { name: "Dejanja" }).getByRole("button", { name: "Trajno izbriši" }).click();
+      }
+      await page.getByRole("alertdialog").waitFor();
+      await page.mouse.move(5, 5);
+      await page.screenshot({ path: `${dir}-delete-forever.png` });
+      await page.keyboard.press("Escape");
+      if (info.project.name === "mobile") await page.getByRole("toolbar", { name: "Dejanja" }).getByRole("button", { name: "Počisti izbor" }).click();
+      await page.getByRole("button", { name: "Izprazni smetnjak" }).click();
+      await page.getByRole("alertdialog").waitFor();
+      await page.screenshot({ path: `${dir}-empty-trash.png` });
+    });
+  }
+});
+
+// TASK-023-2: a mailbox row's "⋯" menu (further and primary mailbox) and the remove dialog (2×; SHOT_DIR overrides).
+test.describe("remove mailbox", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`remove mailbox ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page);
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-023-2"}/${info.project.name}-${scheme}`;
+      await page.goto("/mail/inbox");
+      await page.getByRole("list", { name: "Prejeto" }).getByRole("listitem").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const nav = async () => {
+        if (info.project.name === "mobile") {
+          await page.getByRole("button", { name: "Meni" }).click();
+          return page.getByRole("dialog", { name: "Meni" }).getByRole("navigation", { name: "Nabiralniki" });
+        }
+        return page.locator("aside").getByRole("navigation", { name: "Nabiralniki" });
+      };
+      let n = await nav();
+      await n.getByRole("button", { name: "Možnosti: info@zgled-studio.si" }).click();
+      await n.getByText(/^Prijavnega nabiralnika/).waitFor();
+      await page.screenshot({ path: `${dir}-menu-primary.png` });
+      await page.keyboard.press("Escape");
+      if (info.project.name === "mobile") await page.keyboard.press("Escape"); // the drawer too
+      n = await nav();
+      await n.getByRole("link", { name: /^eva@zgled-studio\.si/ }).hover();
+      await n.getByRole("button", { name: "Možnosti: eva@zgled-studio.si" }).click();
+      await n.getByRole("button", { name: "Odstrani nabiralnik" }).waitFor();
+      await page.screenshot({ path: `${dir}-menu.png` });
+      await n.getByRole("button", { name: "Odstrani nabiralnik" }).click();
+      await page.getByRole("alertdialog").waitFor();
+      await page.mouse.move(5, 5);
+      await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished)));
+      await page.waitForTimeout(300); // nothing left in motion (tooltip fade, focus)
+      await page.screenshot({ path: `${dir}-dialog.png` });
+    });
+  }
+});
+
+// TASK-023-3: the new-password dialog of a mailbox whose cache was purged after 7 days paused (2×; SHOT_DIR overrides).
+test.describe("purged mailbox", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`purged mailbox ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      const prodaja = "00000000-0000-4000-8000-000000000103";
+      await mockApi(page, { mailboxes: (b) => b.map((m) => (m.id === prodaja ? { ...m, syncState: "error" as const, cachePurged: true } : m)) });
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-023-3"}/${info.project.name}-${scheme}`;
+      await page.goto("/mail/inbox");
+      await page.getByRole("list", { name: "Prejeto" }).getByRole("listitem").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      if (info.project.name === "mobile") await page.getByRole("button", { name: "Meni" }).click();
+      const scope = info.project.name === "mobile" ? page.getByRole("dialog", { name: "Meni" }) : page.locator("aside");
+      await page.screenshot({ path: `${dir}-switcher.png` });
+      if (info.project.name === "desktop") {
+        await scope.getByRole("button", { name: "Vnesi novo geslo: prodaja@primer.si" }).focus();
+        await page.getByRole("tooltip").waitFor();
+        await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished)));
+        await page.waitForTimeout(300); // past the 80 ms fade
+        await page.screenshot({ path: `${dir}-tooltip.png` });
+      }
+      await scope.getByRole("button", { name: "Vnesi novo geslo: prodaja@primer.si" }).click();
+      await page.getByRole("dialog", { name: "Novo geslo za nabiralnik" }).waitFor();
+      await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished)));
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: `${dir}-password.png` });
+    });
+  }
+});

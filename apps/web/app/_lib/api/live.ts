@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type Draft, type Mailbox, type MailApi, type SendResult, type Upload } from "./types";
+import { ApiError, type ActionResult, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type SendResult, type Upload } from "./types";
 import { apiQuery } from "./threads";
 
 /**
@@ -64,6 +64,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     },
     addMailbox: (input, key) => send<Mailbox>("POST", "/api/v1/mailboxes", input, key),
     updateMailbox: (id, input) => send<Mailbox>("PATCH", `/api/v1/mailboxes/${encodeURIComponent(id)}`, input),
+    removeMailbox: (id) => send<void>("DELETE", `/api/v1/mailboxes/${encodeURIComponent(id)}`),
     async signIn(email, password) {
       const result = await unwrap(client.POST("/api/v1/auth/sign-in", { body: { email, password } }));
       csrfToken = result.csrfToken;
@@ -94,6 +95,13 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       if (cursor) query.cursor = cursor;
       return unwrap(client.GET("/api/v1/threads", { params: { query } }));
     },
+    async search({ q, mailboxId, cursor, limit = 50, tz }) {
+      const query: { q: string; limit: number; mailboxId?: string; cursor?: string; tz?: string } = { q, limit };
+      if (mailboxId) query.mailboxId = mailboxId;
+      if (cursor) query.cursor = cursor;
+      if (tz) query.tz = tz;
+      return unwrap(client.GET("/api/v1/search", { params: { query } }));
+    },
     async thread(id) {
       return unwrap(client.GET("/api/v1/threads/{id}", { params: { path: { id } } }));
     },
@@ -107,6 +115,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     async restoreThreads(undoToken) {
       return (await send<ActionResult>("POST", "/api/v1/threads/actions", { action: "restore", undoToken })).items;
     },
+    emptyTrash: (mailboxId) => send<EmptyTrashResult>("POST", "/api/v1/views/trash/empty", mailboxId ? { mailboxId } : {}),
     async identities() {
       return (await unwrap(client.GET("/api/v1/identities"))).items;
     },

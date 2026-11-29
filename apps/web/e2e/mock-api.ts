@@ -1,5 +1,5 @@
 import type { Page, Route } from "@playwright/test";
-import { DraftStore, MailboxStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
+import { DraftStore, MailboxStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
 import type { DraftInput, Mailbox } from "../app/_lib/api/types";
 import { MOVES, type ThreadAction } from "../app/_lib/api/threads";
 
@@ -15,7 +15,7 @@ export interface MockOptions {
   signInError?: { status: number; code: string } | "network";
   /** Sign-out answers 500. */
   signOutFails?: boolean;
-  /** Thread actions answer 500 (to test rollback). */
+  /** Thread actions and emptying Trash answer 500 (to test rollback). */
   actionsFail?: boolean;
   /** Moves answer 400 `not_supported`, as the api does before TASK-013-2. */
   movesNotSupported?: boolean;
@@ -43,6 +43,8 @@ export interface MockOptions {
   mailboxes?: (boxes: Mailbox[]) => Mailbox[];
   /** POST /mailboxes and PATCH /mailboxes/:id answer this error instead (429 adds `Retry-After`), while set. */
   mailboxWriteError?: { status: number; code: string; details?: { field: string; issue: string }[]; retryAfter?: number };
+  /** DELETE /mailboxes/:id answers this status (e.g. 500). */
+  mailboxRemoveFails?: number;
   /** DELETE /outbox/:id answers 409 with this issue (e.g. "expired": the server's window ended first). */
   cancelConflict?: string;
   /**
@@ -66,14 +68,22 @@ export interface MockState {
   /** Bodies of POST /mailboxes and PATCH /mailboxes/:id, with method, CSRF and Idempotency-Key headers. */
   mailboxWrites: { method: string; id: string | null; body: Record<string, unknown>; csrf: string | null; key: string | null }[];
   mailboxWriteError: MockOptions["mailboxWriteError"] | null;
+  /** DELETE /mailboxes/:id requests with their CSRF header. */
+  mailboxRemovals: { id: string; csrf: string | null }[];
+  /** DELETE /mailboxes/:id answers this status (500 …) while set. */
+  mailboxRemoveFails: number | null;
   /** `mailboxId` of each GET /folders, in order (null = all). */
   folderQueries: (string | null)[];
   /** Query strings of GET /threads, in order. */
   listQueries: URLSearchParams[];
+  /** Query strings of GET /search, in order (synthetic fixture words only). */
+  searchQueries: URLSearchParams[];
   /** Paths of GET /img/<token> (proxied images actually loaded). */
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
   actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; csrf: string | null }[];
+  /** Bodies of POST /views/trash/empty, with their CSRF header. */
+  trashEmpties: { body: { mailboxId?: string }; csrf: string | null }[];
   drafts: DraftStore;
   /** Every draft write: method, id (PUT/DELETE), body, CSRF header. */
   draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null; key: string | null }[];
@@ -111,8 +121,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const clock = { skew: 0 };
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
-    threads: new ThreadStore(Date.now()), listQueries: [], folderQueries: [],
-    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxWriteError: options.mailboxWriteError ?? null, actions: [], imageLoads: [],
+    threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], folderQueries: [],
+    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     changes: [],
@@ -129,6 +139,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       clock.skew = ms;
     },
   };
+  // Purged after 7 days paused (TASK-023-3): no threads left for it, as on the server.
+  for (const m of state.mailboxes.list()) if (m.cachePurged) state.threads.removeMailbox(m.id);
   // Idempotency as the api (api.md §Idempotency): the same key replays the stored response.
   const replies = new Map<string, { status: number; json?: unknown }>();
   const sendReplies = new Map<string, unknown>();
@@ -190,17 +202,28 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const changes = state.changes.filter((c) => Number(c.seq) > after);
       return route.fulfill({ json: { changes, cursor: `c${changes.at(-1)?.seq ?? after}`, hasMore: false } });
     }
+    if (mailboxMatch?.[1] && req.method() === "DELETE") {
+      const id = mailboxMatch[1];
+      state.mailboxRemovals.push({ id, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (state.mailboxRemoveFails) return error(route, state.mailboxRemoveFails, "internal");
+      const r = state.mailboxes.remove(id);
+      if (r !== true) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
+      state.threads.removeMailbox(id);
+      return route.fulfill({ status: 204 });
+    }
     const mailboxes = state.mailboxes.mailboxes;
     if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: state.mailboxes.list() } });
     if (path === "/api/v1/folders") {
       const id = new URL(req.url()).searchParams.get("mailboxId");
       state.folderQueries.push(id);
       if (id && !mailboxes.some((m) => m.id === id)) return error(route, 404, "not_found");
-      return route.fulfill({ json: { items: (id ? [id] : mailboxes.map((m) => m.id)).flatMap((m) => fixtureFolders(m, state.threads)) } });
+      // A mailbox purged after 7 days paused has no folders left (TASK-023-3).
+      const purged = new Set(mailboxes.filter((m) => m.cachePurged).map((m) => m.id));
+      return route.fulfill({ json: { items: (id ? [id] : mailboxes.map((m) => m.id)).filter((m) => !purged.has(m)).flatMap((m) => fixtureFolders(m, state.threads)) } });
     }
     if (path === "/api/v1/views") {
-      // Unread counts follow the store, as the real server's do; totals stay as in the fixtures.
-      const items = fixtureViews.map((v) => ({ ...v, unreadCount: v.view === "drafts" ? 0 : state.threads.list({ view: v.view, unread: true, limit: 1000 }).items.length }));
+      // Unread counts follow the store, as the real server's do; totals stay as in the fixtures (Trash's follows the store).
+      const items = state.threads.viewCounts().map((v) => ({ ...v, unreadCount: v.view === "drafts" ? 0 : state.threads.list({ view: v.view, unread: true, limit: 1000 }).items.length }));
       return route.fulfill({ json: { items } });
     }
     if (path === "/api/v1/threads" && req.method() === "GET") {
@@ -215,6 +238,12 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         cursor: q.get("cursor"),
         limit: Number(q.get("limit") ?? 50),
       });
+      return route.fulfill({ json: page });
+    }
+    if (path === "/api/v1/search" && req.method() === "GET") {
+      const q = new URL(req.url()).searchParams;
+      state.searchQueries.push(q);
+      const page = state.threads.search({ q: q.get("q") ?? "", mailboxId: q.get("mailboxId") ?? undefined, cursor: q.get("cursor"), limit: Number(q.get("limit") ?? 50) });
       return route.fulfill({ json: page });
     }
     if (path.startsWith("/api/v1/attachments/") && path.endsWith("/content") && new URL(req.url()).searchParams.get("disposition") === "inline") {
@@ -262,6 +291,13 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       } catch {
         return error(route, 404, "not_found");
       }
+    }
+    if (path === "/api/v1/views/trash/empty" && req.method() === "POST") {
+      const body = (req.postDataJSON() ?? {}) as { mailboxId?: string };
+      state.trashEmpties.push({ body, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (options.actionsFail) return error(route, 500, "internal");
+      if (body.mailboxId && !mailboxes.some((m) => m.id === body.mailboxId)) return error(route, 404, "not_found");
+      return route.fulfill({ json: state.threads.emptyTrash(body.mailboxId) });
     }
     if (path === "/api/v1/identities") {
       const own = new Set(mailboxes.map((m) => m.id));

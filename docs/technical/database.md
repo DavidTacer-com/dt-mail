@@ -202,6 +202,21 @@ creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailbox
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
 
+## `0027_pending_expunges` (TASK-023-1, ADR-045)
+| Table | Columns | Notes |
+|---|---|---|
+| `pending_expunges` | `folder_id`, `uid`, `uidvalidity`, `tenant_id`, `mailbox_id`, `seq`, `created_at` | a server copy deleted forever locally that the worker still has to expunge; PK (`folder_id`, `uid`); `uidvalidity` = the folder's when the user acted (another one now: dropped unwritten); FKs → mailboxes, folders (cascade); index (`mailbox_id`, `seq`) |
+
+## `0028_mailbox_removal` (TASK-023-2, ADR-046)
+- `mailboxes.status` also takes `removing` (hidden, never synced, being purged); `credential_id` is nullable, with the
+  check `credential_id is not null or status = 'removing'` (the credential goes with the removal request).
+- Index `changes_user_entity (user_id, entity_id)`: the purge deletes the change records of the removed entities.
+- `purgeMailboxData` (`src/mailbox-purge.ts`) deletes a mailbox's rows in batches of 500 (`accounts.md` §Remove).
+## `0029_paused_purge` (TASK-023-3, ADR-048)
+`mailboxes.paused_at` (set when a refused password pauses it, cleared when active), `mailboxes.cache_purged_at` (its
+cache was purged after 7 days paused); partial index `mailboxes_paused (paused_at) where status = 'auth_failed' and
+cache_purged_at is null and not is_primary`. Rows already paused at migration time get `paused_at = now()`.
+
 ## Tables of `0013_drafts` (TASK-018)
 - `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the
   beta like bodies, ADR-025). Per user at most 250 MB stored (checked under a per-user advisory lock). Orphans (never

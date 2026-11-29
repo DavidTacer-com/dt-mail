@@ -1,5 +1,5 @@
 "use client";
-import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { ApiError, applyAction, countView, staysInView, type Page, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
 import { useApi } from "./api-context";
 import { useT } from "./i18n";
@@ -7,7 +7,7 @@ import type { MessageKey } from "@dt-mail/i18n";
 import { useToast } from "./toast";
 import { useKept } from "./unread-view";
 
-type ThreadPages = InfiniteData<Page<ThreadSummary>, string | null>;
+export type ThreadPages = InfiniteData<Page<ThreadSummary>, string | null>;
 
 export interface RunOptions {
   /** Offer undo in the toast (default true). */
@@ -24,7 +24,7 @@ export function actionsFor(view: View, anyUnread: boolean, allFlagged: boolean):
     case "archive":
       return ["moveToInbox", "trash", read, star];
     case "trash":
-      return ["untrash", read];
+      return ["untrash", "deleteForever", read];
     case "junk":
       return ["notSpam", "trash"];
     default:
@@ -38,11 +38,24 @@ export function quickMove(view: View): ThreadAction {
 }
 
 /**
- * A row's hover actions (TASK-034), in this order: the view's move, Delete (to Trash; not in Trash itself, which has no
- * "delete forever" yet), mark read or unread.
+ * A row's hover actions (TASK-034), in this order: the view's move, Delete (to Trash; in Trash itself Delete forever,
+ * TASK-023-1, after a confirm), mark read or unread.
  */
 export function quickActions(view: View, unread: boolean): ThreadAction[] {
-  return [quickMove(view), ...(view === "trash" ? [] : (["trash"] as const)), unread ? "markRead" : "markUnread"];
+  return [quickMove(view), view === "trash" ? "deleteForever" : "trash", unread ? "markRead" : "markUnread"];
+}
+
+/**
+ * The Trash lists after emptying Trash (optimistic, TASK-023-1): one mailbox's rows go, or every row with no older page
+ * left (All inboxes). The refetch that follows brings what reached Trash after the request.
+ */
+export function emptiedTrash(data: ThreadPages, mailboxId: string | undefined): ThreadPages {
+  return {
+    ...data,
+    pages: data.pages.map((p) =>
+      mailboxId ? { ...p, items: p.items.filter((th) => th.mailboxId !== mailboxId) } : { items: [], nextCursor: null },
+    ),
+  };
 }
 
 const ISSUE_KEYS: Readonly<Record<string, MessageKey>> = {
@@ -80,29 +93,47 @@ export function unreadDelta(view: View, action: ThreadAction, threads: ThreadSum
   return staysInView(view, action) ? 0 : -unread;
 }
 
+/** Counts, lists and open conversations refetched after a change to mail. */
+function refetchMail(queryClient: QueryClient) {
+  for (const key of ["views", "folders", "threads", "thread"]) void queryClient.invalidateQueries({ queryKey: [key] });
+}
+
 /**
  * Applies a thread action optimistically to the current view's lists and counts, then sends it. Threads that leave the
  * view disappear at once; the toast offers undo by the server's token (exactly what the action changed). On
  * failure the lists and counts are refetched (not restored from a snapshot, which could undo a concurrent action).
  */
-export function useThreadAction(view: View) {
+/**
+ * The list an action updates optimistically. Default: the view's lists (`["threads", view]`) and its count. Search
+ * results (TASK-020) pass their own key, keep threads unless they go to Trash or Spam, and leave counts to the refetch.
+ */
+export interface ActionList {
+  key: readonly unknown[];
+  stays: (action: ThreadAction) => boolean;
+  counts: boolean;
+}
+
+export function useThreadAction(view: View, list?: ActionList) {
   const api = useApi();
   const queryClient = useQueryClient();
   const { t } = useT();
   const toast = useToast();
   // Read at call time (not a render subscription): the action runs long after this render.
   const kept = () => useKept.getState();
+  const key = list?.key ?? ["threads", view];
+  const stays = list?.stays ?? ((action: ThreadAction) => staysInView(view, action));
+  const counts = list?.counts ?? true;
 
   const mutation = useMutation({
     mutationFn: ({ ids, action }: { ids: string[]; action: ThreadAction } & Required<RunOptions>) => api.threadAction(ids, action),
     onMutate: async ({ ids, action }) => {
-      await queryClient.cancelQueries({ queryKey: ["threads", view] });
+      await queryClient.cancelQueries({ queryKey: key });
       const set = new Set(ids);
       const known = new Map<string, ThreadSummary>();
-      for (const [, data] of queryClient.getQueriesData<ThreadPages>({ queryKey: ["threads", view] }))
+      for (const [, data] of queryClient.getQueriesData<ThreadPages>({ queryKey: key }))
         data?.pages.forEach((p) => p.items.forEach((th) => set.has(th.id) && known.set(th.id, th)));
       const touched = [...known.values()];
-      if (view === "unread") {
+      if (view === "unread" && !list) {
         // Read here: kept in the list until the user leaves the view (ADR-041). Moved out of the Inbox: gone.
         if (!staysInView(view, action)) kept().drop(ids);
         else {
@@ -110,18 +141,18 @@ export function useThreadAction(view: View) {
           if (action === "markRead") kept().keep(touched.map((th) => applyAction(th, action)));
         }
       }
-      queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", view] }, (data) =>
+      queryClient.setQueriesData<ThreadPages>({ queryKey: key }, (data) =>
         data && {
           ...data,
           pages: data.pages.map((p) => ({
             ...p,
-            items: staysInView(view, action)
+            items: stays(action)
               ? p.items.map((th) => (set.has(th.id) ? applyAction(th, action) : th))
               : p.items.filter((th) => !set.has(th.id)),
           })),
         },
       );
-      const delta = unreadDelta(view, action, touched);
+      const delta = counts ? unreadDelta(view, action, touched) : 0;
       if (delta)
         queryClient.setQueryData<ViewCount[]>(["views"], (counts) =>
           counts?.map((c) => (c.view === countView(view) ? { ...c, unreadCount: Math.max(0, c.unreadCount + delta) } : c)),
@@ -138,20 +169,15 @@ export function useThreadAction(view: View) {
       const token = result.undo?.token;
       toast.show({ message: t(`done.${action}`), ...(undoable && token ? { undo: () => void restore(token) } : {}) });
     },
-    onSettled: () => {
-      // Other views (and this one, after an undo or a failure) catch up with the server.
-      void queryClient.invalidateQueries({ queryKey: ["views"] });
-      void queryClient.invalidateQueries({ queryKey: ["folders"] });
-      void queryClient.invalidateQueries({ queryKey: ["threads"] });
-      void queryClient.invalidateQueries({ queryKey: ["thread"] });
-    },
+    // Other views (and this one, after an undo or a failure) catch up with the server.
+    onSettled: () => refetchMail(queryClient),
   });
 
   /** Rows of the current view's lists replaced by the server's answer. */
   function replace(items: ThreadSummary[]) {
-    if (view === "unread") kept().update(items);
+    if (view === "unread" && !list) kept().update(items);
     const byId = new Map(items.map((th) => [th.id, th]));
-    queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", view] }, (data) =>
+    queryClient.setQueriesData<ThreadPages>({ queryKey: key }, (data) =>
       data && { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.map((th) => byId.get(th.id) ?? th) })) },
     );
   }
@@ -165,10 +191,7 @@ export function useThreadAction(view: View) {
       // 404: the token was used (undone elsewhere) or is older than 10 minutes.
       toast.show({ message: t(error instanceof ApiError && error.status === 404 ? "toast.undoExpired" : "toast.failed"), error: true });
     } finally {
-      void queryClient.invalidateQueries({ queryKey: ["views"] });
-      void queryClient.invalidateQueries({ queryKey: ["folders"] });
-      void queryClient.invalidateQueries({ queryKey: ["threads"] });
-      void queryClient.invalidateQueries({ queryKey: ["thread"] });
+      refetchMail(queryClient);
     }
   }
 
@@ -176,4 +199,27 @@ export function useThreadAction(view: View) {
     if (ids.length) mutation.mutate({ ids, action, undoable, silent });
   }
   return run;
+}
+
+/**
+ * Empties Trash (TASK-023-1) after the user confirmed: one mailbox's (`mailboxId`, mailbox scope) or every Trash (All
+ * inboxes). The rows go at once; the toast has no undo (none exists); a failure shows the error toast and the refetch
+ * brings the rows back.
+ */
+export function useEmptyTrash() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const { t } = useT();
+  const toast = useToast();
+  const mutation = useMutation({
+    mutationFn: (mailboxId: string | undefined) => api.emptyTrash(mailboxId),
+    onMutate: async (mailboxId) => {
+      await queryClient.cancelQueries({ queryKey: ["threads", "trash"] });
+      queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", "trash"] }, (data) => data && emptiedTrash(data, mailboxId));
+    },
+    onError: () => toast.show({ message: t("toast.failed"), error: true }),
+    onSuccess: () => toast.show({ message: t("trash.empty.done") }),
+    onSettled: () => refetchMail(queryClient),
+  });
+  return (mailboxId: string | undefined) => mutation.mutate(mailboxId);
 }

@@ -1,4 +1,4 @@
-import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, ThreadStore } from "./fixtures";
+import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import type { Mailbox, MailApi } from "./types";
 
@@ -49,11 +49,18 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     mailboxes: () => respond(() => boxes.list()),
     addMailbox: (input) => respond(() => mailboxResult(boxes.add(input))),
     updateMailbox: (id, input) => respond(() => mailboxResult(boxes.update(id, input))),
-    viewCounts: () => respond(() => fixtureViews),
+    removeMailbox: (id) =>
+      respond(() => {
+        const r = boxes.remove(id);
+        if (r !== true) throw new ApiError(r.status, r.code, r.details);
+        store.removeMailbox(id);
+      }),
+    viewCounts: () => respond(() => store.viewCounts()),
     folders: (mailboxId) => respond(() => fixtureFolders(mailboxId, store)),
     signIn: () => respond(() => ({ userId: me.userId, mailboxId: me.mailboxes[0]!.id, created: false, csrfToken: me.csrfToken ?? "" })),
     signOut: () => respond(() => undefined),
     threads: (query) => respond(() => store.list(query)),
+    search: (query) => respond(() => store.search(query)),
     thread: (id) =>
       respond(() => {
         const d = store.detail(id);
@@ -75,6 +82,11 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         }
       }),
     restoreThreads: (token) => respond(() => check(store.restore(token))),
+    emptyTrash: (mailboxId) =>
+      respond(() => {
+        if (mailboxId && !boxes.mailboxes.some((m) => m.id === mailboxId)) throw new ApiError(404, "not_found");
+        return store.emptyTrash(mailboxId);
+      }),
     identities: () => respond(() => fixtureIdentities(now(), boxes.mailboxes)),
     draft: (id) => respond(() => check(drafts.get(id))),
     createDraft: (input) => respond(() => drafts.create(input)),

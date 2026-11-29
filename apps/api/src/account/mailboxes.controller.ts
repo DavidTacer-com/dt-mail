@@ -1,5 +1,5 @@
-import { Body, Controller, Inject, Param, Patch, Post, Req, Res } from "@nestjs/common";
-import { ApiCreatedResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
+import { Body, Controller, Delete, HttpCode, Inject, Param, Patch, Post, Req, Res } from "@nestjs/common";
+import { ApiCreatedResponse, ApiNoContentResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { assertJson } from "../auth/auth.controller.js";
 import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
@@ -8,7 +8,7 @@ import type { HttpRequest, HttpResponse } from "../common/http.js";
 import { AddMailboxDto, MailboxDto, MailboxIdParam, UpdateMailboxDto } from "./account.dto.js";
 import { MailboxesService } from "./mailboxes.service.js";
 
-/** Adding and changing further mailboxes (TASK-007b). Removal is TASK-023. */
+/** Adding, changing and removing further mailboxes (TASK-007b, TASK-023-2). */
 @ApiTags("account")
 @ApiAuth()
 @Controller("mailboxes")
@@ -40,6 +40,19 @@ export class MailboxesController {
   ): Promise<MailboxDto> {
     assertJson(req);
     return withRetryAfter(res, () => this.mailboxes.update(p, params.id, body, clientIp(req)));
+  }
+
+  /**
+   * Removes a further mailbox and everything cached for it (messages, threads, folders, drafts, jobs, its credential);
+   * nothing changes on the mail server. 204 at once: the mailbox is gone from every endpoint, the worker deletes the
+   * rows in the background. The primary mailbox (the sign-in address) → 409 `conflict` (`primary_mailbox`).
+   */
+  @Delete(":id")
+  @HttpCode(204)
+  @ApiNoContentResponse()
+  @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found", "conflict")
+  async remove(@CurrentPrincipal() p: Principal, @Param() params: MailboxIdParam): Promise<void> {
+    await this.mailboxes.remove(p, params.id);
   }
 }
 

@@ -1024,3 +1024,85 @@ Decision:
 Consequences: On wide screens a 600–700 px newsletter sits in a wide pane with space on both sides (as in Outlook);
 plain text keeps a narrow column at the left. In the light theme a mail's own white page shows across the pane on our
 paper, as sent. The composer keeps its own 560 px width.
+
+## ADR-045 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
+Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
+ADR-031, ADR-033, ADR-041 ("no delete forever yet")
+
+Context: TASK-023-1 adds "Trajno izbriši" for Trash rows (hover and bulk) and "Izprazni smetnjak". As every user action
+(ADR-031), the list must change at once while IMAP stays the source of truth; but nothing can be undone, the message
+copy is gone locally before the server has expunged it, and the sync must not read it back meanwhile.
+Decision:
+- `POST /threads/actions` action `deleteForever` takes only the threads' locations in Trash (copies in other folders stay,
+  Gmail's rule in Trash); `POST /views/trash/empty` (`mailboxId` optional) takes every location that is in Trash when the
+  request starts, in transactions of 2000. Both call `expungeLocally` (`@dt-mail/db`) under the mailbox's exclusive
+  envelope lock and thread lock: the locations go, messages left without a location go (body and attachment rows
+  cascade), threads refresh, change records; no undo snapshot, `undo: null`.
+- Every server copy becomes a `pending_expunges` row (folder, UID, the folder's UIDVALIDITY); one `writeback.expunge` job
+  per mailbox (dedupe `expunge:<mailbox>`). A location that is a move not yet written (placeholder) queues its source and
+  the pending move goes; a COPY-fallback move whose source removal is left queues the copy and the source.
+- The sync does not bring a deleted copy back: its UID is below the folder's stored UIDNEXT, and the sync only removes
+  or updates stored locations below it (ADR-033's bound). A UIDVALIDITY reset re-reads the folder; the job then drops
+  rows of the old UIDVALIDITY unwritten (the UID names another message).
+- The job: per folder `UID STORE +FLAGS (\Deleted)` + `UID EXPUNGE <uids>` (UIDPLUS), 1000 UIDs per command. Without
+  UIDPLUS it sends a plain `EXPUNGE`, which also removes other messages of that folder that some client flagged
+  `\Deleted` and did not expunge. Accepted for Trash only (a flagged message in Trash is one somebody wanted gone);
+  counted as `plain` in the job's log line. Moves keep refusing a plain EXPUNGE (ADR-033).
+- Given up (last attempt): the rows stay and go with the next `writeback.expunge` job of the mailbox. There is no revert:
+  the local rows are gone; the user sees the message gone, the server keeps it until a later job succeeds.
+Consequences: One small table; no new sync condition. A move job that is already sending its MOVE when the user deletes
+the moved message forever puts it into Trash on the server under a new UID, and the sync reads it there as new mail
+(rare; the user deletes it again). Without UIDPLUS another client's pending deletions in Trash are completed early.
+Mail that reaches Trash after "empty" started stays. A refused expunge is only retried with the next delete in that
+mailbox (the message is hidden locally meanwhile).
+
+## ADR-046 — Removing a mailbox: hidden and stopped at once, credential deleted at once, cache purged by the worker in batches
+Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
+ADR-029 (leases), ADR-035, ADR-037
+
+Context: TASK-023-2 lets a user remove a further mailbox. Its cache can hold tens of thousands of messages: one
+cascading delete would hold row locks and pass the statement timeout (TASK-012-1 flake), and an api request that
+deletes for a minute can die halfway (deploy, timeout). The worker must stop syncing it at once; the IMAP server must
+not change. The primary mailbox is the account's sign-in identity (ADR-037).
+Decision:
+- `DELETE /mailboxes/:id` (further mailboxes only; primary → 409 `primary_mailbox`) in one transaction: status
+  `removing`, the credential row deleted (`credential_id` becomes nullable; a check keeps it set for every other status),
+  the lease row deleted, audit `mailbox.removed`, change `mailbox`/`delete`; 204. Every endpoint skips `removing` rows.
+- The owning worker stops on its next lease tick (≤ 5 s): renewal no longer finds the lease, the loop stops and closes
+  IDLE; `removing` is never acquired and has no credential to log in with.
+- Every worker runs a maintenance loop (10 s) that calls `purgeMailboxData`: jobs and sends, pending write-backs,
+  messages (cascades: locations, bodies, attachment rows), threads, folders, drafts, in batches of 500, each its own
+  transaction holding the mailbox row `for update skip locked` (crash-safe, two workers never wait on each other). The
+  change records of the removed entities are deleted with them (new index `changes_user_entity`); the row goes last
+  with its manual server (a preconfigured server is shared), and one `mailbox`/`delete` record stays for the clients.
+- The same function with `keepMailbox` purges a paused attachment (TASK-023-3).
+- Data export is a later part of TASK-023 (not built).
+Consequences: Rows stay in the database for seconds to minutes after the 204 (invisible to the user); adding the same
+address again answers 409 `removing` meanwhile. A sync step already running when the removal commits may write one more
+batch; the final delete cascades it. Clients that replay `GET /sync` from before the removal no longer see the removed
+entities' records, only the `mailbox` delete (they drop that mailbox's data). An index on `changes` costs a little on
+every change insert. The caller's stored idempotency answers of `/api/v1/mailboxes*` are deleted with the removal (they name the address);
+undo snapshots (10 min) may still name removed folder ids until they expire (no content; restore skips them).
+
+## ADR-048 — Paused attachments lose their cached mail after 7 days; the row stays for a new password
+Date: 2026-11-29 · Status: Accepted (Owner decision 2026-11-28, recorded in HANDOFF; agent: mechanism) · Refines:
+ADR-037 ("after a password change that attachment only pauses and keeps its cached copy")
+
+Context: With ADR-037 anyone who once knew a mailbox's password keeps its cached copy after the owner changes the
+password (the attachment pauses, `auth_failed`). The Owner decided (2026-11-28) to purge that cache after 7 days.
+Decision:
+- `mailboxes.paused_at` is set when a refused password pauses an active mailbox (sync runner and mail job runner) and
+  cleared, with `cache_purged_at`, when the mailbox is active again (`PATCH` with a new password, sign-in). Rows paused
+  before migration 0027 count from the migration.
+- The worker's maintenance loop (hourly, `purgePausedMailboxes`) purges every non-primary mailbox paused for 7 days
+  with `purgeMailboxData(…, { keepMailbox: true })` (ADR-046's batches): messages, threads, folders, drafts, jobs, pending
+  write-backs and their change records go; the row, credential and server stay; `cache_purged_at` is set; the log line
+  has ids and counts only. Primary mailboxes (sign-in identities, either marker) are never purged.
+- Each batch requires the row to be still `auth_failed` (the `PATCH` locks the same row): a new password typed during a
+  purge stops it. The purge resets the folders' sync state before its first batch, so a purge stopped halfway leaves
+  folders the sync reads again from the start.
+- `GET /mailboxes` shows `cachePurged`; the web keeps "Potrebno je novo geslo" and the new-password dialog adds that
+  the stored mail was deleted from DT Mail and downloads again after the password.
+Consequences: A delete-forever not yet written to the server (ADR-045) is dropped with the purge; after a resync the
+message is back on the next sync if the server still has it. A mailbox paused just under 7 days ago is purged up to an
+hour late. The owner of the address is still not told about attachments (ADR-037, open).

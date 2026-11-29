@@ -32,7 +32,7 @@ export class SignInResponseDto {
 export class MeMailboxDto {
   @ApiProperty({ type: String, format: "uuid" }) id!: string;
   @ApiProperty({ type: String }) address!: string;
-  @ApiProperty({ type: String, enum: ["active", "auth_failed"] }) status!: "active" | "auth_failed";
+  @ApiProperty({ type: String, enum: ["active", "auth_failed"], description: "A mailbox being removed is not listed" }) status!: "active" | "auth_failed";
   @ApiProperty({ type: Boolean }) primary!: boolean;
 }
 
