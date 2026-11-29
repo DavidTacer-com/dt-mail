@@ -103,7 +103,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   (until the sync feed, TASK-017); failed and truncated states; non-inline attachments as download links (signed `downloadUrl`, 1 h), image
   thumbnails and a "Predogled" link (signed `previewUrl`, new tab, no opener); disabled when the server cannot sign.
 - `MailFrame.tsx` + `_lib/mail-frame.ts` (ADR-028, ADR-034, ADR-039): `prepareMailHtml` normalises links, removes what
-  a stored body still hides on purpose (`isHiddenStyle` from `@dt-mail/mail-html/hidden`: zero widths, zero heights with
+  the mail hides on purpose (`isHiddenStyle` from `@dt-mail/mail-html/hidden`: zero widths, zero heights with
   hidden text, `display: none` …), replaces each blocked remote image by an outlined placeholder box of its own size
   with its alt text (`blockedImagePlaceholder`, `.dt-ph`; trackers ≤ 2 px and images with neither size nor alt are
   dropped), wraps outermost tables in their own sideways scroller and detects the mail's own colours; srcdoc iframe, sandbox without scripts or forms,

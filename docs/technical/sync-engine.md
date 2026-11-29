@@ -18,7 +18,7 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/envelopes/sync.ts` | `syncEnvelopes(deps, mailboxId, { batchSize?, onBatch? })` → `{ folders, batches, messages, locations, resets }` |
 | `src/envelopes/incremental.ts` | `storeNewMail` (phase A), `applyServerChanges` (phase B), `syncMailboxIncremental` → `{ folders, failedFolders, resets, newMessages, flagChanges, expunged, threadingFailures, modes }` (TASK-012-1) |
 | `src/bodies/structure.ts` | `planBody(bodyStructure)`: which text parts to download, attachment metadata |
-| `src/bodies/sanitize.ts` | `sanitizeMailHtml(html)` → `{ html, remoteImages }` (sanitize-html, ADR-025; since TASK-016d / ADR-039 it drops content hidden on purpose, keeps `<body>` as a `<div>`, border longhands and long font stacks, and adds a generic family to a stack without one) |
+| `src/bodies/sanitize.ts` | `sanitizeMailHtml(html)` → `{ html, remoteImages }` (sanitize-html, ADR-025; since TASK-016d / ADR-039 it reduces content hidden on purpose to `display: none`, keeps `<body>` as a `<div>`, border longhands and long font stacks, and adds a generic family to a stack without one) |
 | `src/bodies/fetch.ts` | `fetchBody(client, uid, fromName?)`, `BodyGoneError` |
 | `src/bodies/snippets.ts` | `rebuildSnippets(deps, mailboxId, { limit? })` → `{ scanned, changed }`: rebuild of snippets built with older rules (TASK-011b, ADR-038) |
 | `src/bodies/store.ts` | `storeBody`, `markBodyFailed` |

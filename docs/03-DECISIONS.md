@@ -767,8 +767,9 @@ Decision:
 - Hidden on purpose = `display: none`, `visibility: hidden|collapse`, `opacity: 0`, `mso-hide: all`, the `hidden`
   attribute, a zero `width`/`max-width`, a zero `height`/`max-height` with `overflow: hidden` or hidden text
   (`font-size: 0`, `line-height: 0`, transparent colour), or `font-size: 0` with hidden text (`isHiddenStyle`,
-  `@dt-mail/mail-html/hidden`). The sanitiser removes such an element with its content, deciding on the raw style before
-  unsafe properties go. `font-size: 0` alone stays (layouts set it on cells that hold inline-block columns). The web
+  `@dt-mail/mail-html/hidden`). The sanitiser reduces such an element's style to exactly `display: none` (its content stays,
+  so the snippet builder still finds a preheader in stored HTML, ADR-038), deciding on the raw style before unsafe
+  properties go; the web client removes it before rendering. `font-size: 0` alone stays (layouts set it on cells that hold inline-block columns). The web
   client applies the same rule to bodies stored before (what the old allow-list left: zero sizes, transparent text),
   and after layout any box narrower than about one character whose text stacks into a tall column is hidden (≤ 2 px)
   or given the width its words need.
@@ -787,8 +788,8 @@ Decision:
   sans stack), not Literata: mail clients set mail in sans, and our sans keeps it calm next to the UI (design review).
   Literata stays for titles and subjects.
 Consequences: Mail looks as its sender (and Outlook) shows it in more cases. A designed layout that hid desktop or mobile
-alternates with classes in `<style>` was already shown in full and still is. Hidden text is gone from the stored HTML
-(the plain-text part still carries it; the snippet is built from the received HTML at fetch time, ADR-038, but a later
-snippet rebuild from stored bodies no longer sees the preheader and uses the first visible text). Bodies stored before keep what the old sanitiser removed (long
+alternates with classes in `<style>` was already shown in full and still is. Hidden text stays in the stored HTML only under
+`display: none`, which also lets a snippet rebuild from stored bodies (ADR-038) recognise preheaders hidden by any
+technique. Bodies stored before keep what the old sanitiser removed (long
 font stacks, border longhands, `<body>` styles) until they are fetched again; their hidden remnants are removed in the
 client. Plain-text mail changes face from serif to sans.

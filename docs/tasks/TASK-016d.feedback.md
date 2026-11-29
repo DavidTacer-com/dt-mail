@@ -22,8 +22,8 @@ Status: DONE (PR to `dev`, not merged by the stream).
 
 ## What I implemented
 - `@dt-mail/mail-html`: `hidden.ts` (`isHiddenStyle`, `parseStyle`, no dependencies, subpath export `./hidden`); the
-  sanitiser removes hidden elements with their content (decided on the raw style in a `*` transform, removed in
-  `exclusiveFilter`), turns `<body>` into a `<div>`, keeps border longhands and corner radii, accepts font stacks up to 600
+  sanitiser reduces a hidden element's style to exactly `display: none` (decided on the raw style in a `*` transform;
+  the text stays so TASK-011b's snippet builder still finds the preheader in stored HTML), turns `<body>` into a `<div>`, keeps border longhands and corner radii, accepts font stacks up to 600
   characters of family names only, adds a generic family (`withGenericFamily`). `fixtures.ts` (subpath `./fixtures`):
   a notification-like and a newsletter-like raw mail and every hiding technique.
 - Web: `prepareMailHtml` removes hidden remnants of stored bodies and replaces blocked images with sized placeholder boxes
@@ -33,7 +33,7 @@ Status: DONE (PR to `dev`, not merged by the stream).
   recoloured, `unstackNarrowText` (after layout: hide ≤ 2 px text boxes, free squeezed ones),
   `matchPlaceholderOutlines` (an outline on a card's border takes that border's colour: one line, design review round 2).
   Plain-text mail (`MessageCard` `TextBody`) in the UI sans.
-- ADR-039; DESIGN.md (typography table, message body); `docs/technical/web.md`, `sync-engine.md`.
+- ADR-039 (ADR-038 was taken by TASK-011b, merged meanwhile); DESIGN.md (typography table, message body); `docs/technical/web.md`, `sync-engine.md`.
 
 ## Files changed (path — why)
 - `packages/mail-html/src/{hidden,fixtures,fidelity.test}.ts` (new), `sanitize.ts`, `sanitize.test.ts` (generic family
@@ -43,11 +43,15 @@ Status: DONE (PR to `dev`, not merged by the stream).
 - `apps/web/e2e/mail-fidelity.spec.ts` (new), `mail-body.spec.ts` (blocked hero keeps a box; our sans loaded; 19 px in
   the reflow test because Source Sans 3's identical paragraphs did not reflow between the two widths at 17 px),
   `screenshots.spec.ts` (TASK-016d shots).
+- `apps/worker/src/bodies/snippets.int.test.ts` (TASK-011b): the rebuilt snippet of a stored mail is now the preheader
+  alone, as at fetch time — the old expectation pinned the limitation that stored HTML lost `max-height:0`.
 - Docs: ADR-039, DESIGN.md, technical docs, spec, this file, `docs/tasks/TASK-016d/*.png`.
 
 ## Deviations from the task (and why)
-- Hidden content is removed, not kept with `display: none`: nothing of it should ever render, and it cannot then be
-  revealed by a later remap. The plain-text part and the snippet still carry it.
+- Hidden content is kept in the stored HTML as `display: none` only, not removed: TASK-011b (#84, merged while this
+  task ran) builds and rebuilds snippets from the stored HTML and reads the preheader from `display: none`; removing it
+  broke its test `uses the preheader of sanitised (stored) HTML`. The client removes it before rendering, so nothing
+  of it renders or can be revealed by a later remap.
 - Blocked images are drawn as `<span>` placeholders, not as the `<img>` itself: Chrome draws a broken-image icon in a
   sized `<img>` without `src` (seen in the first after-shots), Outlook does not.
 - `font-size: 0` alone is not "hidden": layouts put it on cells that hold inline-block columns; its own text renders at
@@ -59,21 +63,23 @@ Status: DONE (PR to `dev`, not merged by the stream).
 None (`@dt-mail/mail-html` is a workspace package, now also used by `apps/web`).
 
 ## How to verify (command — expected result)
-- `pnpm --filter @dt-mail/mail-html exec vitest run` → 97 passed
+- `pnpm --filter @dt-mail/mail-html exec vitest run` → 121 passed (with TASK-011b's snippet tests)
 - `pnpm build && pnpm --filter @dt-mail/web exec playwright test e2e/mail-fidelity.spec.ts --trace off` → 20 passed
 - `SCREENSHOTS=1 SHOT_TAG=after pnpm --filter @dt-mail/web exec playwright test screenshots -g fidelity --trace off`
 
 ## Test results (real outputs, counts)
 ```
-pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm api:check → exit 0, Tests 535 passed (535)
+After rebasing on origin/dev (b414416, TASK-011b):
+pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm api:check → exit 0, Tests 558 passed (558)
 apps/worker bodies (sanitiser security corpus)                       → Tests 32 passed (32)
-pnpm test:e2e (full, after all changes up to round 1)                 → 236 passed, 90 skipped (opt-in screenshots, layout-specific)
+pnpm test:e2e (full)                                                  → 236 passed, 90 skipped (opt-in screenshots, layout-specific)
 mail-fidelity + mail-body + mail-dark + mail-security (after round 2) → 65 passed
-pnpm test:int                                                         → Test Files 38 passed (38), Tests 359 passed (359)
+pnpm test:int                                                         → Test Files 39 passed (39), Tests 362 passed (362)
 ```
 
 ## Deliberate breaks (what was broken → failing output → restored → passing output)
-1. Sanitiser filter off (`exclusiveFilter: () => false`) → `Tests 51 failed | 46 passed (97)` → restored → `97 passed`.
+1. Sanitiser hiding off (the `display:none` rewrite in the `*` transform disabled) → `Tests 46 failed | 75 passed (121)` →
+   restored → `Tests 121 passed (121)`.
 2. Client removal of stored hidden remnants off, and `unstackNarrowText` not called → desktop `✘ … a body stored by the
    older sanitiser still hides its preheader remnants`, `✘ … no text stands one letter per line in a squeezed column`
    (4 failed, 6 passed) → restored → `20 passed`.

@@ -3,45 +3,50 @@ import { HIDING_STYLES, NEWSLETTER, NOTIFICATION, PREHEADER_TEXT, SYSTEM_STACK }
 import { isHiddenStyle } from "./hidden.js";
 import { sanitizeMailHtml, withGenericFamily } from "./sanitize.js";
 
-// TASK-016d (ADR-039): hidden content stays hidden, borders and image boxes keep their shape, the mail keeps its font.
+// TASK-016d (ADR-039): hidden content stays hidden (display:none only; the client drops it before rendering), borders and image boxes keep their shape, the mail keeps its font.
 
 const clean = (html: string) => sanitizeMailHtml(html).html;
 
-describe("hidden content is dropped with its text", () => {
+describe("hidden content keeps only display:none (never renders; snippets can still read a preheader, ADR-038)", () => {
   describe.each(Object.entries(HIDING_STYLES))("%s", (_name, style) => {
     it.each(["div", "span", "p"])("on a %s", (tag) => {
-      expect(clean(`<p>Vidno</p><${tag} style="${style}">${PREHEADER_TEXT}</${tag}><p>Tudi vidno</p>`)).toBe("<p>Vidno</p><p>Tudi vidno</p>");
+      expect(clean(`<p>Vidno</p><${tag} style="${style}">${PREHEADER_TEXT}</${tag}><p>Tudi vidno</p>`)).toBe(
+        `<p>Vidno</p><${tag} style="display:none">${PREHEADER_TEXT}</${tag}><p>Tudi vidno</p>`,
+      );
     });
 
     it("on a td (and nested content)", () => {
       const out = clean(`<table><tr><td style="${style}"><span>${PREHEADER_TEXT}</span></td><td>Vsebina</td></tr></table>`);
-      expect(out).not.toContain(PREHEADER_TEXT);
-      expect(out).toContain("<td>Vsebina</td>");
+      expect(out).toBe(`<table><tr><td style="display:none"><span>${PREHEADER_TEXT}</span></td><td>Vsebina</td></tr></table>`);
     });
   });
 
   it("the hidden attribute", () => {
-    expect(clean(`<div hidden>${PREHEADER_TEXT}</div><p>x</p>`)).toBe("<p>x</p>");
+    expect(clean(`<div hidden>${PREHEADER_TEXT}</div><p>x</p>`)).toBe(`<div style="display:none">${PREHEADER_TEXT}</div><p>x</p>`);
   });
 
   it("a hidden image (tracking pixel styled display:none)", () => {
-    expect(clean('<p>x<img src="https://t.example/o.gif" style="display:none"></p>')).toBe("<p>x</p>");
+    expect(clean('<p>x<img src="https://t.example/o.gif" style="display:none"></p>')).toBe(
+      '<p>x<img style="display:none" data-dt-src="https://t.example/o.gif" /></p>',
+    );
   });
 
   it("keeps what only looks hidden: font-size:0 on a column wrapper, height:0 without overflow or text hiding, opacity 0.5", () => {
     const wrap = '<td style="font-size: 0"><div style="display: inline-block; font-size: 14px">Stolpec</div></td>';
-    expect(clean(`<table><tr>${wrap}</tr></table>`)).toContain("Stolpec");
-    expect(clean('<div style="height: 0">Plava</div>')).toContain("Plava");
-    expect(clean('<div style="opacity: 0.5">Bledo</div>')).toContain("Bledo");
-    expect(clean('<div style="width: 10px">A</div>')).toContain(">A<");
-    expect(clean('<div style="max-height: 0px; overflow: visible">Vidno</div>')).toContain("Vidno");
+    expect(clean(`<table><tr>${wrap}</tr></table>`)).toContain('<td style="font-size:0"><div style="display:inline-block;font-size:14px">Stolpec');
+    expect(clean('<div style="height: 0">Plava</div>')).toBe('<div style="height:0">Plava</div>');
+    expect(clean('<div style="opacity: 0.5">Bledo</div>')).toBe("<div>Bledo</div>"); // opacity is not on the allow-list
+    expect(clean('<div style="width: 10px">A</div>')).toBe('<div style="width:10px">A</div>');
+    expect(clean('<div style="max-height: 0px; overflow: visible">Vidno</div>')).toBe("<div>Vidno</div>");
   });
 
-  it("the preheaders of both fixtures never survive", () => {
-    expect(clean(NOTIFICATION)).not.toContain(PREHEADER_TEXT);
-    expect(clean(NEWSLETTER)).not.toMatch(/Nova jesenska kolekcija|Skrito besedilo/);
-    expect(clean(NOTIFICATION)).toContain("Vaš profil si je ogledalo 4 ljudi");
-    expect(clean(NEWSLETTER)).toContain("Jesenska kolekcija");
+  it("the preheaders of both fixtures are only ever inside display:none", () => {
+    const visible = (html: string) => html.replace(/<(\w+) style="display:none">[\s\S]*?<\/\1>/g, "");
+    expect(visible(clean(NOTIFICATION))).not.toContain(PREHEADER_TEXT);
+    expect(clean(NOTIFICATION)).toContain(`<td style="display:none">${PREHEADER_TEXT}`);
+    expect(visible(clean(NEWSLETTER))).not.toMatch(/Nova jesenska kolekcija|Skrito besedilo/);
+    expect(visible(clean(NOTIFICATION))).toContain("Vaš profil si je ogledalo 4 ljudi");
+    expect(visible(clean(NEWSLETTER))).toContain("Jesenska kolekcija");
   });
 });
 

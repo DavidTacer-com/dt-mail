@@ -13,7 +13,8 @@ The real mail is never asked for or stored: synthetic fixtures with the same str
 ## Scope
 1. Hidden content stays hidden (every technique: `display: none`, `visibility: hidden`, `opacity: 0`, `mso-hide: all`,
    `max-height: 0` / `height: 0` with `overflow: hidden`, `font-size: 0` with hidden text, `width: 0`, `max-width: 0`,
-   on td/div/span): removed by the sanitiser (`packages/mail-html`) and, for bodies stored before, by the client. No
+   on td/div/span): reduced to `display: none` by the sanitiser (`packages/mail-html`; the text stays for the snippet
+   builder, ADR-038) and removed by the client before rendering, also for bodies stored before. No
    zero-width or one-character-wide box ever renders text vertically (client guard after layout).
 2. Borders (shorthands, side longhands, per-corner radii, table `border`) stay; in the dark theme their colours are
    remapped, card frames included (supersedes that part of ADR-036). Blocked images keep their box (width/height or

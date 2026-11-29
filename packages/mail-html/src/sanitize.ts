@@ -8,7 +8,7 @@ import { isHiddenStyle } from "./hidden.js";
  * Remote images keep their URL in `data-dt-src` instead of `src`, so a renderer loads nothing until the user (or a
  * per-sender rule, TASK-016) allows it, through the image proxy. `cid:` and small inline `data:image` stay.
  * The client still renders the result in a sandboxed iframe (TASK-016); this is the first of two layers.
- * Fidelity (TASK-016d, ADR-039): content the sender hides on purpose (preheaders) is dropped with its text; `<body>`
+ * Fidelity (TASK-016d, ADR-039): content the sender hides on purpose (preheaders) keeps only `display: none`; `<body>`
  * becomes a `<div>` so its background and font stay; border longhands and the long system font stacks of notification
  * mail are kept; a font stack without a generic family gets one, so it never falls back to the browser's serif.
  */
@@ -83,8 +83,6 @@ export interface SanitizeOptions {
 export function sanitizeMailHtml(input: string, options: SanitizeOptions = {}): SanitizedHtml {
   const keepRemote = options.remoteImages === "keep";
   let remoteImages = 0;
-  /** Attribute objects of elements hidden on purpose (identity survives the attribute filter, which deletes in place). */
-  const hidden = new WeakSet<object>();
   const html = sanitizeHtml(input, {
     allowedTags: TAGS,
     // Content of these is dropped too, not only the tags.
@@ -112,8 +110,6 @@ export function sanitizeMailHtml(input: string, options: SanitizeOptions = {}): 
     allowedSchemesAppliedToAttributes: ["href", "src", "cite"],
     allowProtocolRelative: false,
     disallowedTagsMode: "discard",
-    // Hidden on purpose (decided on the raw style in the "*" transform): the element goes with everything inside it.
-    exclusiveFilter: (frame) => hidden.has(frame.attribs),
     transformTags: {
       // The body's own background and font apply to the whole mail; as a div they survive (TASK-016d).
       body: (_tagName, attribs) => ({ tagName: "div", attribs }),
@@ -125,7 +121,9 @@ export function sanitizeMailHtml(input: string, options: SanitizeOptions = {}): 
             const stack = withGenericFamily(value.replace(/!\s*important\s*$/i, ""));
             return `${sep}${prop} ${stack}${important ? " !important" : ""}`;
           });
-        if (isHiddenStyle(attribs.style, attribs.hidden !== undefined)) hidden.add(next);
+        // Hidden on purpose (decided on the raw style, before unsafe properties go): only `display: none` stays, so it
+        // never renders while the snippet builder can still read a preheader from the stored HTML (ADR-038).
+        if (isHiddenStyle(attribs.style, attribs.hidden !== undefined)) next.style = "display:none";
         return { tagName, attribs: next };
       },
       a: (tagName, attribs) => {
