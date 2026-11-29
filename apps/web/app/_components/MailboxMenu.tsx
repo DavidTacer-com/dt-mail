@@ -4,16 +4,20 @@ import type { Mailbox } from "../_lib/api";
 import { useT } from "../_lib/i18n";
 import { canRemove, useRemoveMailbox } from "../_lib/remove-mailbox";
 import { useConfirm } from "./ConfirmDialog";
+import { useMailboxDialog } from "./MailboxDialog";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 
 /**
  * The "⋯" options of one mailbox row in the switcher (TASK-023-2), placed inside the row (`li.group/mailbox`): shown on
- * hover and keyboard focus on desktop, always on phones and touch screens. A disclosure, not an ARIA menu: a further
- * mailbox offers "Odstrani nabiralnik" (confirm first), the primary one only says why it cannot be removed. Escape, a
+ * hover and keyboard focus on desktop, always on phones and touch screens. A disclosure, not an ARIA menu: every mailbox
+ * offers "Ime pošiljatelja" (TASK-037); a further one also "Odstrani nabiralnik" (confirm first), the primary one only
+ * says why it cannot be removed. Escape, a
  * click outside or focus leaving the row closes it; Escape returns focus to the button.
  */
-export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "id" | "address" | "isPrimary">; onNavigate: (() => void) | undefined }) {
+const item = "flex min-h-11 w-full items-center gap-2.5 rounded-control px-3 text-left font-semibold text-ink hover:bg-hover md:min-h-10";
+
+export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "id" | "address" | "isPrimary" | "displayName">; onNavigate: (() => void) | undefined }) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -22,18 +26,32 @@ export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "i
   const ask = useConfirm((s) => s.ask);
   const remove = useRemoveMailbox();
   const removable = canRemove(mailbox);
+  const showDialog = useMailboxDialog((s) => s.show);
 
   useEffect(() => {
     if (!open) return;
-    // The first thing in it: the remove button, or the explanation (focusable only from code).
-    panel.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus();
+    // The first thing in it: "Ime pošiljatelja". With two entries the panel can reach below the drawer's edge on a
+    // phone (the last row): the drawer scrolls so the whole panel is in view (design review, TASK-037).
+    panel.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus({ preventScroll: true });
+    const frame = requestAnimationFrame(() => panel.current?.scrollIntoView({ block: "nearest" }));
     const outside = (e: PointerEvent) => {
       const row = button.current?.closest("li");
       if (row && !row.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener("pointerdown", outside, true);
-    return () => document.removeEventListener("pointerdown", outside, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("pointerdown", outside, true);
+    };
   }, [open]);
+
+  const editName = () => {
+    setOpen(false);
+    onNavigate?.();
+    // The native modal dialog returns focus to "⋯" when it closes.
+    button.current?.focus();
+    showDialog({ kind: "name", mailbox });
+  };
 
   const choose = () => {
     setOpen(false);
@@ -85,8 +103,12 @@ export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "i
       </Tooltip>
       {open && (
         <div ref={panel} id={panelId} data-mailbox-menu className="absolute inset-x-0 top-12 z-20 md:top-11 rounded-control border border-line bg-surface p-1 text-sm shadow-lg">
+          <button type="button" onClick={editName} className={item}>
+            <Icon name="person" size={18} />
+            {t("mailbox.name")}
+          </button>
           {removable ? (
-            <button type="button" onClick={choose} className="flex min-h-11 w-full items-center gap-2.5 rounded-control px-3 text-left font-semibold text-ink hover:bg-hover md:min-h-10">
+            <button type="button" onClick={choose} className={item}>
               <Icon name="trash" size={18} />
               {t("mailbox.remove")}
             </button>

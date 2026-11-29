@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { tokens } from "@dt-mail/tokens";
-import { domainOf, groupByDomain, localPartOf, mailboxViewCounts, markerIndexes, shortLabels } from "./mailboxes";
+import { domainOf, groupByDomain, localPartOf, mailboxesInDomain, mailboxViewCounts, markerIndexes, shortLabels, sumViewCounts } from "./mailboxes";
 
 const box = (n: number) => ({ id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}` });
 
@@ -120,5 +120,28 @@ describe("groupByDomain", () => {
     expect(localPartOf("Hello@Zgled.SI")).toBe("Hello");
     expect(domainOf('"a@b"@primer.org')).toBe("primer.org");
     expect(localPartOf('"a@b"@primer.org')).toBe('"a@b"');
+  });
+});
+
+describe("mailboxesInDomain and sumViewCounts (TASK-035-2)", () => {
+  const box = (id: string, address: string, isPrimary = false) => ({ id, address, isPrimary });
+  const boxes = [box("3", "b@Alfa.Example"), box("1", "a@alfa.example", true), box("2", "x@beta.example")];
+  it("the group's mailboxes in the switcher's order; any case; none for a domain without mailboxes", () => {
+    expect(mailboxesInDomain(boxes, "ALFA.example").map((m) => m.id)).toEqual(["1", "3"]);
+    expect(mailboxesInDomain(boxes, "beta.example").map((m) => m.id)).toEqual(["2"]);
+    expect(mailboxesInDomain(boxes, "gamma.example")).toEqual([]);
+    expect(mailboxesInDomain(boxes, "example")).toEqual([]);
+  });
+  it("sums unread and total per view; a view only one mailbox has is kept; empty input is empty", () => {
+    const sum = sumViewCounts([
+      [{ view: "inbox", unreadCount: 2, totalCount: 10 }, { view: "trash", unreadCount: 0, totalCount: 3 }],
+      [{ view: "inbox", unreadCount: 1, totalCount: 5 }, { view: "sent", unreadCount: 0, totalCount: 4 }],
+    ]);
+    expect(sum).toEqual([
+      { view: "inbox", unreadCount: 3, totalCount: 15 },
+      { view: "trash", unreadCount: 0, totalCount: 3 },
+      { view: "sent", unreadCount: 0, totalCount: 4 },
+    ]);
+    expect(sumViewCounts([])).toEqual([]);
   });
 });

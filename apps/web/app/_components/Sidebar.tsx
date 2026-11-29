@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useState, type JSX, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { countView, views, type Mailbox, type View } from "../_lib/api";
-import { useMailboxCounts, useMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
+import { useMailboxCounts, useMailboxes, useScopeCounts, useScopeMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
+import { listHref } from "../_lib/search";
 import { groupByDomain, localPartOf } from "../_lib/mailboxes";
 import { domainKey, useMailboxGroups } from "../_lib/mailbox-groups";
 import { Tooltip } from "./Tooltip";
@@ -89,36 +90,57 @@ function Unread({ n }: { n: number }) {
 }
 
 /**
- * A domain group of the switcher (TASK-033-3): a header button (chevron, domain, sum of the inbox unread counts) that
- * opens and closes its rows (no animation: DESIGN.md has no motion beyond hover and the tooltip fade). Rows are indented
- * 27 px so their squares start on the header's text edge (20 px slot + 12 px gap, less the square's 5 px inset).
- * Collapsed, the sum stays and, when the current mailbox is inside, the header takes the current look and says so to
- * screen readers.
+ * A domain group of the switcher (TASK-033-3, TASK-035-2). Its header has two controls: the chevron, a button that
+ * opens and closes the group's rows (`aria-expanded`, named "Nabiralniki v <domain>"), and the domain with the sum of
+ * its inbox unread counts, a link to the group view (`?domain=`: the mail of all its mailboxes, like All inboxes). No
+ * animation (DESIGN.md has no motion beyond hover and the tooltip fade). The 44 px chevron button puts the domain on the
+ * rows' text edge; rows are indented 27 px so their squares start there too. The header takes the current look while the
+ * group view is shown (`aria-current` on the link) and, collapsed, when the current mailbox is inside (said to screen
+ * readers).
  */
-function MailboxGroup({ domain, mailboxes, unread, hasCurrent, children }: { domain: string; mailboxes: MailboxInfo[]; unread: (m: MailboxInfo) => number; hasCurrent: boolean; children: ReactNode }) {
+function MailboxGroup({ domain, mailboxes, unread, hasCurrent, selected, href, onNavigate, children }: { domain: string; mailboxes: MailboxInfo[]; unread: (m: MailboxInfo) => number; hasCurrent: boolean; selected: boolean; href: string; onNavigate: (() => void) | undefined; children: ReactNode }) {
   const { t } = useT();
   const id = useId();
   const collapsed = useMailboxGroups((s) => s.collapsed.has(domainKey(domain)));
   const toggle = useMailboxGroups((s) => s.toggle);
   const sum = mailboxes.reduce((n, m) => n + unread(m), 0);
-  const current = collapsed && hasCurrent;
+  const inside = collapsed && hasCurrent;
   return (
     <li>
-      <button
-        type="button"
-        aria-expanded={!collapsed}
-        aria-controls={id}
-        data-current={current || undefined}
-        onClick={() => toggle(domain)}
-        className="flex min-h-11 w-full items-center gap-x-3 rounded-control px-3 py-1.5 text-left hover:bg-hover data-[current]:rounded-l-none data-[current]:bg-selected data-[current]:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:min-h-10"
+      <div
+        data-group-header
+        data-current={selected || inside || undefined}
+        className="flex min-h-11 items-stretch rounded-control data-[current]:rounded-l-none data-[current]:bg-selected data-[current]:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:min-h-10"
       >
-        <span className={`flex w-5 shrink-0 justify-center text-muted ${collapsed ? "-rotate-90" : ""}`}>
-          <Icon name="chevron" size={16} />
-        </span>
-        <span className="min-w-0 flex-1 truncate font-semibold">{domain}</span>
-        {current && <span className="sr-only">{t("shell.groupHasCurrent")}</span>}
-        <Unread n={sum} />
-      </button>
+        <Tooltip label={t("shell.groupToggle", { domain })}>
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-controls={id}
+            aria-label={t("shell.groupToggle", { domain })}
+            onClick={() => toggle(domain)}
+            className="grid w-11 shrink-0 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink"
+          >
+            <span className={`flex ${collapsed ? "-rotate-90" : ""}`}>
+              <Icon name="chevron" size={16} />
+            </span>
+          </button>
+        </Tooltip>
+        <Tooltip label={t("shell.groupView", { domain })}>
+          <Link
+            href={href}
+            {...(onNavigate ? { onClick: onNavigate } : {})}
+            aria-current={selected ? "true" : undefined}
+            className="flex min-w-0 flex-1 items-center gap-x-3 rounded-control py-1.5 pr-3 hover:bg-hover aria-[current=true]:font-bold"
+          >
+            <span className="min-w-0 flex-1 truncate font-semibold" data-domain>
+              {domain}
+            </span>
+            {inside && <span className="sr-only">{t("shell.groupHasCurrent")}</span>}
+            <Unread n={sum} />
+          </Link>
+        </Tooltip>
+      </div>
       <ul id={id} hidden={collapsed} aria-label={domain} className="flex flex-col gap-0.5 pt-0.5 pl-[27px]">
         {children}
       </ul>
@@ -126,14 +148,14 @@ function MailboxGroup({ domain, mailboxes, unread, hasCurrent, children }: { dom
   );
 }
 
-/** `/mail/<view>`, scoped to one mailbox with `?mailbox=` (unified without it). */
-export const scopeHref = (view: View, mailboxId?: string) => `/mail/${view}${mailboxId ? `?${new URLSearchParams({ mailbox: mailboxId })}` : ""}`;
+/** `/mail/<view>`, scoped to one mailbox (`?mailbox=`) or a domain group (`?domain=`, TASK-035-2); unified without. */
+export const scopeHref = (view: View, scope: { mailboxId?: string | undefined; domain?: string | undefined } = {}) => listHref({ view, ...scope, q: null });
 
 /**
  * The mailbox switcher (TASK-033): "All inboxes" (unified, the default) and each mailbox with its inbox unread count
  * and sync state. Choosing one keeps the current view and scopes every view to that mailbox.
  */
-function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxId: string | undefined; onNavigate: (() => void) | undefined }) {
+function Mailboxes({ current, mailboxId, domain, onNavigate }: { current: View; mailboxId: string | undefined; domain: string | undefined; onNavigate: (() => void) | undefined }) {
   const { t } = useT();
   const { list } = useMailboxes();
   const api = useApi();
@@ -162,7 +184,7 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
             right for the row's "⋯" where it is always shown (phones, touch). */}
         {withTip(
           <Link
-            href={scopeHref(current, m.id)}
+            href={scopeHref(current, { mailboxId: m.id })}
             {...nav}
             aria-current={m.id === mailboxId || (list.length === 1 && !mailboxId) ? "true" : undefined}
             title={grouped ? undefined : (m.displayName ?? undefined)}
@@ -227,7 +249,7 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
       <ul className="flex flex-col gap-0.5">
         {list.length > 1 && (
           <li>
-            <Link href={scopeHref(current)} {...nav} aria-current={!mailboxId ? "true" : undefined} className={`${item} flex`}>
+            <Link href={scopeHref(current)} {...nav} aria-current={!mailboxId && !domain ? "true" : undefined} className={`${item} flex`}>
               <span className={slot}>
                 <AllMarker markers={list.map((m) => m.marker)} />
               </span>
@@ -240,7 +262,16 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
           g.mailboxes.length === 1 ? (
             row(g.mailboxes[0]!, false)
           ) : (
-            <MailboxGroup key={`@${g.domain}`} domain={g.domain} mailboxes={g.mailboxes} unread={(m) => unreadOf(m.id)} hasCurrent={g.mailboxes.some((m) => m.id === mailboxId)}>
+            <MailboxGroup
+              key={`@${g.domain}`}
+              domain={g.domain}
+              mailboxes={g.mailboxes}
+              unread={(m) => unreadOf(m.id)}
+              hasCurrent={g.mailboxes.some((m) => m.id === mailboxId)}
+              selected={g.domain === domain}
+              href={scopeHref(current, { domain: g.domain })}
+              onNavigate={onNavigate}
+            >
               {g.mailboxes.map((m) => row(m, true))}
             </MailboxGroup>
           ),
@@ -266,16 +297,15 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
 }
 
 /** `searching`: the list shows search results, so no view is marked current (the header says what is shown). */
-export function Sidebar({ current, mailboxId, onNavigate, searching = false }: { current: View; mailboxId?: string | undefined; onNavigate?: () => void; searching?: boolean }) {
+export function Sidebar({ current, mailboxId, domain, onNavigate, searching = false }: { current: View; mailboxId?: string | undefined; domain?: string | undefined; onNavigate?: () => void; searching?: boolean }) {
   const { t } = useT();
-  const api = useApi();
   const openCompose = useOpenCompose();
-  const unified = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
-  const { query: mailboxes, byId } = useMailboxes();
-  // Counts only for a mailbox the list confirmed (the scope may still be pending, or not the user's).
-  const scoped = useMailboxCounts(mailboxId && byId.has(mailboxId) ? [mailboxId] : []);
-  // One mailbox has no starred count (starred is not a folder): no number rather than the unified one.
-  const counts = mailboxId ? scoped.get(mailboxId) : unified.data;
+  const { query: mailboxes } = useMailboxes();
+  // Counts only for mailboxes the list confirmed (the scope may still be pending, or not the user's). A domain group
+  // sums its mailboxes' counts (TASK-035-2). One mailbox or a group has no starred count (starred is not a folder): no
+  // number rather than the unified one.
+  const inScope = useScopeMailboxes({ mailboxId, domain });
+  const counts = useScopeCounts({ mailboxId, domain }, inScope.map((m) => m.id));
   // Unread counts with the Inbox (it is the Inbox's unread threads).
   const countOf = (v: View) => counts?.find((c) => c.view === countView(v));
 
@@ -305,7 +335,7 @@ export function Sidebar({ current, mailboxId, onNavigate, searching = false }: {
             return (
               <li key={v}>
                 <Link
-                  href={scopeHref(v, mailboxId)}
+                  href={scopeHref(v, { mailboxId, domain })}
                   {...(onNavigate ? { onClick: onNavigate } : {})}
                   aria-current={v === current && !searching ? "page" : undefined}
                   className="flex items-center gap-3 rounded-control px-3 py-2.5 hover:bg-hover aria-[current=page]:bg-selected aria-[current=page]:font-bold"
@@ -322,7 +352,7 @@ export function Sidebar({ current, mailboxId, onNavigate, searching = false }: {
         </ul>
       </nav>
 
-      <Mailboxes current={current} mailboxId={mailboxId} onNavigate={onNavigate} />
+      <Mailboxes current={current} mailboxId={mailboxId} domain={domain} onNavigate={onNavigate} />
 
       <div className="mt-auto flex flex-col gap-3 px-3 pt-3 text-sm text-muted">
         {mailboxes.data && <SyncStatus mailboxes={mailboxes.data} />}

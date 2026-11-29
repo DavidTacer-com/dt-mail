@@ -7,14 +7,16 @@ import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
 import { waitUnit } from "../_lib/send";
+import { senderNameInput, SENDER_NAME_MAX } from "../_lib/sender-name";
 import { addMailboxInput, mailboxOutcome, manualDefaults, tlsForPort, type MailboxField, type MailboxOutcome, type ManualFields } from "../_lib/add-mailbox";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 import { MailboxMarker } from "./MailboxMarker";
 
-/** Which mailbox dialog is open: adding one, or a new password for a mailbox the server refused (TASK-033-2). */
-type Open = { kind: "add" } | { kind: "password"; mailbox: Pick<Mailbox, "id" | "address"> } | null;
+/** Which mailbox dialog is open: adding one, a new password for a mailbox the server refused (TASK-033-2), or its sender name (TASK-037). */
+type Open = { kind: "add" } | { kind: "password"; mailbox: Pick<Mailbox, "id" | "address"> } | { kind: "name"; mailbox: Pick<Mailbox, "id" | "address" | "displayName"> } | null;
+const TITLE = { add: "mailbox.add.title", password: "mailbox.password.title", name: "mailbox.name.title" } as const;
 export const useMailboxDialog = create<{ open: Open; show(open: Open): void }>((set) => ({ open: null, show: (open) => set({ open }) }));
 
 type ErrorOutcome = Extract<MailboxOutcome, { kind: "error" }>;
@@ -426,6 +428,80 @@ function PasswordForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbox
   );
 }
 
+/** The sender name recipients see next to the address (TASK-037): one field, saved with PATCH; empty clears it. */
+function NameForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbox, "id" | "address" | "displayName">; close: () => void; setBusy: (b: boolean) => void; busy: boolean }) {
+  const { t } = useT();
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const toast = useToast((s) => s.show);
+  const errorId = useId();
+  const alive = useAlive();
+  const form = useRef<HTMLFormElement>(null);
+  const [error, setError] = useState<ErrorOutcome | null>(null);
+  const { byId } = useMailboxes();
+  useFocusError(form, error);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const input = senderNameInput(String(new FormData(e.currentTarget).get("displayName") ?? ""));
+    if (input === "invalid") return setError({ kind: "error", key: "mailbox.name.invalid", field: "displayName" });
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updateMailbox(mailbox.id, { displayName: input });
+      if (!alive.current) return;
+      refreshAfterMailboxChange(queryClient, updated);
+      toast({ message: t(input ? "mailbox.name.done" : "mailbox.name.cleared", { address: mailbox.address }) });
+      close();
+    } catch (err) {
+      if (!alive.current) return;
+      const refused = err instanceof ApiError && err.status === 400 && err.details.some((d) => d.field === "displayName");
+      setError(refused ? { kind: "error", key: "mailbox.name.invalid", field: "displayName" } : { kind: "error", key: err instanceof ApiError && err.status === 404 ? "mailbox.error.gone" : "mailbox.name.failed" });
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+  const message = error ? t(error.key) : null;
+  return (
+    <form ref={form} method="post" onSubmit={(e) => void submit(e)} className="flex min-h-0 flex-1 flex-col" aria-busy={busy}>
+      <Frame
+        title={t("mailbox.name.title")}
+        close={close}
+        busy={busy}
+        actions={
+          <>
+            <button type="button" disabled={busy} onClick={close} className={secondary}>
+              {t("mailbox.add.cancel")}
+            </button>
+            <button type="submit" disabled={busy} className={primary}>
+              {busy ? t("mailbox.name.saving") : t("mailbox.name.submit")}
+            </button>
+          </>
+        }
+      >
+        <p className="flex items-center gap-2 font-semibold">
+          <MailboxMarker marker={byId.get(mailbox.id)?.marker ?? 0} />
+          {mailbox.address}
+        </p>
+        <p className="text-muted">{t("mailbox.name.intro")}</p>
+        <Field
+          label={t("mailbox.name.label")}
+          hint={t("mailbox.name.hint")}
+          name="displayName"
+          autoComplete="name"
+          maxLength={SENDER_NAME_MAX}
+          defaultValue={mailbox.displayName ?? ""}
+          data-autofocus
+          error={error?.field === "displayName"}
+          errorId={errorId}
+          errorText={error?.field === "displayName" ? message : null}
+        />
+        <ErrorLine id={`${errorId}-form`} text={error?.field === "displayName" ? null : message} />
+      </Frame>
+    </form>
+  );
+}
+
 /**
  * The dialog's frame: a top bar (close; on phones at the left, as on a sheet), the step's title (the one serif
  * heading), the body that scrolls, and the actions pinned at the bottom with a shadow while more of the body is below.
@@ -496,12 +572,14 @@ export function MailboxDialog() {
   return (
     <dialog
       ref={ref}
-      aria-label={open ? t(open.kind === "add" ? "mailbox.add.title" : "mailbox.password.title") : undefined}
+      aria-label={open ? t(TITLE[open.kind]) : undefined}
       onCancel={(e) => (busy ? e.preventDefault() : close())}
       onClose={() => open && close()}
       className="m-auto max-h-[min(760px,calc(100dvh-3rem))] w-[min(520px,calc(100vw-2rem))] flex-col overflow-hidden rounded-control border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-[rgb(30_28_23/0.45)] open:flex max-md:h-dvh max-md:max-h-none max-md:w-screen max-md:max-w-none max-md:rounded-none max-md:border-0 dark:backdrop:bg-black/60"
     >
-      {open && (open.kind === "add" ? <AddForm close={close} busy={busy} setBusy={setBusy} /> : <PasswordForm mailbox={open.mailbox} close={close} busy={busy} setBusy={setBusy} />)}
+      {open?.kind === "add" && <AddForm close={close} busy={busy} setBusy={setBusy} />}
+      {open?.kind === "password" && <PasswordForm mailbox={open.mailbox} close={close} busy={busy} setBusy={setBusy} />}
+      {open?.kind === "name" && <NameForm mailbox={open.mailbox} close={close} busy={busy} setBusy={setBusy} />}
     </dialog>
   );
 }

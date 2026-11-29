@@ -67,6 +67,20 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   409 `no_<role>_folder`, 404 a thread gone meanwhile; ADR-044) and "Dejanje ni uspelo. Poskusite znova." only for the
   rest (network, 5xx, unknown codes). Keyboard focus moves to the next row (quick
   action) or the list title (bulk action). `actionsFor`, `quickMove`, `unreadDelta` are unit-tested.
+- Open next (TASK-035-1): when an action takes the **open** conversation out of the list (thread toolbar, a row's hover
+  action, the bulk bar, Empty Trash; also search results), `MailShell`'s `useAdvance` reads the list's order
+  (`_lib/open-next.ts` `useListOrder`, published by `ThreadList`) at the moment of the action and `nextOpen` picks the
+  thread below it, else the one above (skipping the action's other threads), else none. Side by side (≥ 1280 px,
+  `SIDE_BY_SIDE`) that thread opens with `router.replace` (`?thread=` follows, like closing); with none left the
+  reading pane shows "Izberite pogovor". In a single pane (phones and tablets below 1280 px) the list comes back instead,
+  as before. Keyboard focus goes to the next thread's row checkbox (`useListOrder.focus`, taken by the list once the row
+  is shown) or the list title, and the advanced-to `ThreadView` does not move focus to its subject. An action on a
+  thread that is not open changes nothing; undo brings rows back without opening, selecting or focusing them.
+- Hover bar (TASK-035-1): shown by the browser's `:hover`, by focus on the row's link or buttons, and by
+  `:focus-visible` on its checkbox, never by a script's focus after a mouse action, so a row that slides under the
+  pointer shows it exactly when `:hover` matches. It is hidden by opacity and `pointer-events: none`, not `display`,
+  so its buttons stay in the Tab order (a `:has()` rule that removes them while focus moves from the link drops focus
+  to <body> in Chromium).
 - Unread view (TASK-034, ADR-041): `/mail/unread`, the Inbox's unread threads (`apiQuery`: `view=inbox&unread=true`),
   under Prejeto in the sidebar with the Inbox's unread count (`countView`), scoped by `?mailbox=` like every view. A
   thread read in it (opening it, or "mark read") is kept in the list, read, until the user leaves the view:
@@ -124,7 +138,17 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   hashes of the collapsed domains; default expanded; every storage access in try/catch. A collapsed group holding the
   current mailbox takes the current look (`data-current`) and says so in screen-reader text. Marker colours are still
   assigned in the api's order, so grouping never changes a mailbox's colour.
-- `MailShell`: a `?mailbox=` the user does not have is replaced by All inboxes; the list waits for `/mailboxes` first.
+- Group view (TASK-035-2, ADR-049): a group header has two controls: the chevron (`button`, `aria-expanded`, named
+  "Nabiralniki v <domain>", only opens and closes) and the domain with its unread sum (a link, `?domain=<domain>`, tooltip
+  "Pošta vseh nabiralnikov v <domain>", `aria-current` while shown; the header row takes the current look). `listHref`
+  and `scopeHref` carry `domain` (a mailbox wins), so folders, search, opened threads, reload and Back/Forward keep it.
+  `ThreadList` keys its cache by `@<domain>` and asks `GET /threads|/search?domain=`; rows show their mailbox chip as
+  in All inboxes; Empty Trash sends `{ domain }` and drops the group's rows at once. Counts: `useScopeCounts` sums the
+  group's `GET /folders?mailboxId` counts (`sumViewCounts`; no starred count, as for one mailbox); `useScopeMailboxes` /
+  `mailboxesInDomain` give its mailboxes. The list header shows the group's squares, the domain, "N nabiralnikov" and
+  "Vsi nabiralniki". Reply uses the thread's mailbox; a new message starts from the default identity (as All inboxes).
+- `MailShell`: a `?mailbox=` or `?domain=` the user does not have is replaced by All inboxes; the list waits for
+  `/mailboxes` first.
   The new-message buttons pass the scoped mailbox as `init.mailboxId` (the composer falls back to the default identity).
 - Adding a mailbox and a new password (TASK-033-2): `MailboxDialog.tsx`, one native modal `<dialog>` mounted in the
   shell, opened through `useMailboxDialog` from the switcher ("Dodaj nabiralnik"; "Vnesi novo geslo" under a mailbox in
@@ -189,6 +213,17 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   Messages open at opening time
   stay open after mark-read; focus goes to the subject (h2); closing replaces the history entry. "Prikaži slike" asks for
   `images=shown`: remote images then load through the signed same-origin proxy.
+
+## Sender name (TASK-037, ADR-050)
+- "⋯" (`MailboxMenu`) starts with "Ime pošiljatelja" for every mailbox (primary too; it takes focus when the menu opens,
+  and the drawer scrolls the whole panel into view), then Remove or the primary explanation.
+- It opens `MailboxDialog` kind `name` (`NameForm`): the mailbox chip, an intro, one field "Ime" (max 200, prefilled,
+  hint "Prazno polje: prejemniki vidijo samo naslov."), "Shrani ime". `_lib/sender-name.ts` `senderNameInput` trims,
+  maps empty to null and refuses control characters before any request (same rule as the api); a 400 on
+  `displayName` shows the same message on the field. Save = `PATCH /mailboxes/:id { displayName }`, then mailboxes and
+  identities are refetched; toast "Ime pošiljatelja za {address} je shranjeno." / "… je odstranjeno.".
+- Composer "Od": `senderLabel` = `Name <address>` or the address alone, for the single-identity line and every option.
+  The Zadeva row has the same divider as Od and Za.
 
 ## Composer (TASK-018)
 - `_lib/compose-store.ts` (Zustand): open windows, at most 3 (`MAX_WINDOWS`; the oldest gives way, its draft is

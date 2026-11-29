@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsOptional, Matches, MaxLength, ValidateIf } from "class-validator";
-import { MessageMetaDto, ThreadSummaryDto } from "./mail.dto.js";
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf } from "class-validator";
+import { DOMAIN, MessageMetaDto, ThreadSummaryDto } from "./mail.dto.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -82,6 +82,14 @@ export class EmptyTrashBodyDto {
   @IsOptional()
   @Matches(UUID)
   mailboxId?: string;
+
+  @ApiPropertyOptional({ type: String, minLength: 1, maxLength: 253, description: "Only the Trash of the caller's mailboxes in this domain (a domain group, ADR-049); 404 when the caller has none there; not with mailboxId" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(253)
+  @Matches(DOMAIN)
+  domain?: string;
 }
 
 export class EmptyTrashResponseDto {

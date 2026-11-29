@@ -81,12 +81,23 @@ export function fixtureThreads(now: number): StoredThread[] {
 /** Stateful thread store behind the fake API and the e2e mock: same filtering, paging and actions as agreed. */
 export class ThreadStore {
   readonly threads: StoredThread[];
+  /**
+   * A mailbox's domain, as the api resolves `domain=` (ADR-049): set by the fake api and the e2e mock from their mailbox
+   * list. Unset, a domain scope matches nothing.
+   */
+  domainOf: (mailboxId: string) => string | undefined = () => undefined;
   constructor(now: number) {
     this.threads = fixtureThreads(now);
   }
-  list({ view, mailboxId, unread, cursor, limit = 50 }: ThreadQuery): Page<ThreadSummary> {
+  /** Whether a thread is in the scope: one mailbox, a domain group, or all. */
+  inScope(t: { mailboxId: string }, scope: { mailboxId?: string | undefined; domain?: string | undefined }): boolean {
+    if (scope.mailboxId) return t.mailboxId === scope.mailboxId;
+    if (scope.domain) return this.domainOf(t.mailboxId) === scope.domain.toLowerCase();
+    return true;
+  }
+  list({ view, mailboxId, domain, unread, cursor, limit = 50 }: ThreadQuery): Page<ThreadSummary> {
     const all = this.threads
-      .filter((t) => inView(view, t) && (!mailboxId || t.mailboxId === mailboxId) && (!unread || t.unreadCount > 0))
+      .filter((t) => inView(view, t) && this.inScope(t, { mailboxId, domain }) && (!unread || t.unreadCount > 0))
       .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt) || b.id.localeCompare(a.id));
     // Keyset, as the contract (api.md §Pagination): the cursor is the last row's (lastMessageAt, id).
     const after = cursor ? (JSON.parse(atob(cursor)) as { at: string; id: string }) : null;
@@ -101,12 +112,12 @@ export class ThreadStore {
    * the subject, snippet, a sender's name or address; operators are not understood; Trash and Spam are left out as by
    * the api. The real language is tested against the api (`apps/api/src/search`).
    */
-  search({ q, mailboxId, cursor, limit = 50 }: SearchQuery): Page<ThreadSummary> {
+  search({ q, mailboxId, domain, cursor, limit = 50 }: SearchQuery): Page<ThreadSummary> {
     const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
     const words = fold(q).split(/\s+/).filter(Boolean);
     if (!words.length) return { items: [], nextCursor: null };
     const hits = this.threads.filter((t) => {
-      if (t.location === "trash" || t.location === "junk" || (mailboxId && t.mailboxId !== mailboxId)) return false;
+      if (t.location === "trash" || t.location === "junk" || !this.inScope(t, { mailboxId, domain })) return false;
       const text = fold([t.subject ?? "", t.snippet ?? "", ...t.participants.flatMap((p) => [p.name ?? "", p.address])].join(" "));
       return words.every((w) => text.includes(w));
     });
@@ -182,9 +193,9 @@ export class ThreadStore {
   viewCounts(): ViewCount[] {
     return fixtureViews.map((v) => (v.view === "trash" ? { ...v, totalCount: this.trashMessages() } : v));
   }
-  /** `POST /views/trash/empty`: every thread in Trash of one mailbox, or of all; answers how many went. */
-  emptyTrash(mailboxId?: string): { removed: number } {
-    return { removed: this.remove((t) => t.location === "trash" && (!mailboxId || t.mailboxId === mailboxId)) };
+  /** `POST /views/trash/empty`: every thread in Trash of one mailbox, a domain group, or all; answers how many went. */
+  emptyTrash(scope: { mailboxId?: string | undefined; domain?: string | undefined } = {}): { removed: number } {
+    return { removed: this.remove((t) => t.location === "trash" && this.inScope(t, scope)) };
   }
   /** A removed mailbox's threads go with it (the api hides them at once; the worker purges them). */
   removeMailbox(mailboxId: string): number {
@@ -370,7 +381,9 @@ export class MailboxStore {
       if (input.password !== FIXTURE_MAILBOX_PASSWORD) return fail(400, "validation_failed", "password", "invalid_credentials");
       Object.assign(m, { syncState: "ok", lastSyncedAt: new Date().toISOString() });
     }
-    if (input.displayName !== undefined) m.displayName = input.displayName;
+    // As the api (TASK-037): one line only, trimmed, empty is no name.
+    if (typeof input.displayName === "string" && /[\p{Cc}\u2028\u2029]/u.test(input.displayName)) return fail(400, "validation_failed", "displayName", "single_line");
+    if (input.displayName !== undefined) m.displayName = input.displayName?.trim() || null;
     return { ...m };
   }
 }

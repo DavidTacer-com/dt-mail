@@ -42,6 +42,7 @@ const paths = {
   reply: ["M10 7l-5 5 5 5", "M5 12h9a6 6 0 0 1 6 6"],
   replyAll: ["M11 7l-5 5 5 5", "M7 7l-5 5 5 5", "M6 12h8a6 6 0 0 1 6 6"],
   forward: ["M14 7l5 5-5 5", "M19 12h-9a6 6 0 0 0-6 6"],
+  person: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M4.5 20a7.5 7.5 0 0 1 15 0"],
 } as const;
 
 export type IconName = keyof typeof paths;

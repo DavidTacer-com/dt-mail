@@ -1,7 +1,7 @@
 import type { Page, Route } from "@playwright/test";
 import { DraftStore, MailboxStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
 import type { DraftInput, Mailbox } from "../app/_lib/api/types";
-import { MOVES, type ThreadAction } from "../app/_lib/api/threads";
+import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
 
 export interface MockOptions {
   /** Start signed in (default true). */
@@ -83,7 +83,7 @@ export interface MockState {
   /** Bodies of POST /threads/actions, with their CSRF header. */
   actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; csrf: string | null }[];
   /** Bodies of POST /views/trash/empty, with their CSRF header. */
-  trashEmpties: { body: { mailboxId?: string }; csrf: string | null }[];
+  trashEmpties: { body: { mailboxId?: string; domain?: string }; csrf: string | null }[];
   drafts: DraftStore;
   /** Every draft write: method, id (PUT/DELETE), body, CSRF header. */
   draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null; key: string | null }[];
@@ -139,6 +139,14 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       clock.skew = ms;
     },
   };
+  // `domain=` as the api resolves it (ADR-049): the user's mailboxes in that domain; none there is 404.
+  const domainOfBox = (id: string) => {
+    const address = state.mailboxes.mailboxes.find((m) => m.id === id)?.address;
+    return address === undefined ? undefined : domainOf(address);
+  };
+  state.threads.domainOf = domainOfBox;
+  const knownScope = (mailboxId: string | null, domain: string | null) =>
+    (!mailboxId || state.mailboxes.mailboxes.some((m) => m.id === mailboxId)) && (!domain || state.mailboxes.mailboxes.some((m) => domainOf(m.address) === domain.toLowerCase()));
   // Purged after 7 days paused (TASK-023-3): no threads left for it, as on the server.
   for (const m of state.mailboxes.list()) if (m.cachePurged) state.threads.removeMailbox(m.id);
   // Idempotency as the api (api.md §Idempotency): the same key replays the stored response.
@@ -229,11 +237,13 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (path === "/api/v1/threads" && req.method() === "GET") {
       const q = new URL(req.url()).searchParams;
       state.listQueries.push(q);
+      if (!knownScope(q.get("mailboxId"), q.get("domain"))) return error(route, 404, "not_found");
       if (options.noThreads) return route.fulfill({ json: { items: [], nextCursor: null } });
       if (options.failNextPages && q.get("cursor")) return error(route, 503, "unavailable");
       const page = state.threads.list({
         view: q.get("view") as never,
         mailboxId: q.get("mailboxId") ?? undefined,
+        domain: q.get("domain") ?? undefined,
         unread: q.get("unread") === "true",
         cursor: q.get("cursor"),
         limit: Number(q.get("limit") ?? 50),
@@ -243,7 +253,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (path === "/api/v1/search" && req.method() === "GET") {
       const q = new URL(req.url()).searchParams;
       state.searchQueries.push(q);
-      const page = state.threads.search({ q: q.get("q") ?? "", mailboxId: q.get("mailboxId") ?? undefined, cursor: q.get("cursor"), limit: Number(q.get("limit") ?? 50) });
+      if (!knownScope(q.get("mailboxId"), q.get("domain"))) return error(route, 404, "not_found");
+      const page = state.threads.search({ q: q.get("q") ?? "", mailboxId: q.get("mailboxId") ?? undefined, domain: q.get("domain") ?? undefined, cursor: q.get("cursor"), limit: Number(q.get("limit") ?? 50) });
       return route.fulfill({ json: page });
     }
     if (path.startsWith("/api/v1/attachments/") && path.endsWith("/content") && new URL(req.url()).searchParams.get("disposition") === "inline") {
@@ -293,11 +304,11 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       }
     }
     if (path === "/api/v1/views/trash/empty" && req.method() === "POST") {
-      const body = (req.postDataJSON() ?? {}) as { mailboxId?: string };
+      const body = (req.postDataJSON() ?? {}) as { mailboxId?: string; domain?: string };
       state.trashEmpties.push({ body, csrf: req.headers()["x-csrf-token"] ?? null });
       if (options.actionsFail) return error(route, 500, "internal");
-      if (body.mailboxId && !mailboxes.some((m) => m.id === body.mailboxId)) return error(route, 404, "not_found");
-      return route.fulfill({ json: state.threads.emptyTrash(body.mailboxId) });
+      if (!knownScope(body.mailboxId ?? null, body.domain ?? null)) return error(route, 404, "not_found");
+      return route.fulfill({ json: state.threads.emptyTrash(body) });
     }
     if (path === "/api/v1/identities") {
       const own = new Set(mailboxes.map((m) => m.id));

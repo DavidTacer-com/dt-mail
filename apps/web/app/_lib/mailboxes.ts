@@ -68,12 +68,8 @@ export function mailboxViewCounts(folders: Pick<Folder, "specialUse" | "unreadCo
   return [...counts.values()];
 }
 
-/** The domain of an address (after the last `@`), lower-cased: the grouping key of the switcher. */
-export const domainOf = (address: string) =>
-  address
-    .slice(address.lastIndexOf("@") + 1)
-    .trim()
-    .toLowerCase();
+import { domainOf } from "./api/threads";
+export { domainOf };
 /** The local part as typed (before the last `@`): the visible name of a row inside a group. */
 export const localPartOf = (address: string) => address.slice(0, Math.max(0, address.lastIndexOf("@"))) || address;
 
@@ -105,4 +101,23 @@ export function groupByDomain<M extends Pick<Mailbox, "id" | "address" | "isPrim
       mailboxes: [...list].sort((a, b) => byText(a.address.toLowerCase(), b.address.toLowerCase()) || byText(a.id, b.id)),
     }))
     .sort((a, b) => Number(b.domain === first) - Number(a.domain === first) || byText(a.domain, b.domain));
+}
+
+/** The user's mailboxes in a domain group (TASK-035-2), in the switcher's order (address, then id). */
+export function mailboxesInDomain<M extends Pick<Mailbox, "id" | "address" | "isPrimary">>(mailboxes: M[], domain: string): M[] {
+  return groupByDomain(mailboxes).find((g) => g.domain === domain.toLowerCase())?.mailboxes ?? [];
+}
+
+/**
+ * View counts of several mailboxes summed per view (a domain group, TASK-035-2), the same as `GET /views` sums every
+ * mailbox. A view no mailbox has a count for (starred is not a folder) has none in the sum.
+ */
+export function sumViewCounts(lists: ViewCount[][]): ViewCount[] {
+  const sum = new Map<ApiView, ViewCount>();
+  for (const list of lists)
+    for (const c of list) {
+      const s = sum.get(c.view) ?? { view: c.view, unreadCount: 0, totalCount: 0 };
+      sum.set(c.view, { view: c.view, unreadCount: s.unreadCount + c.unreadCount, totalCount: s.totalCount + c.totalCount });
+    }
+  return [...sum.values()];
 }

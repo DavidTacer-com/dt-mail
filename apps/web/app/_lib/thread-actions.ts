@@ -1,6 +1,6 @@
 "use client";
 import { useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
-import { ApiError, applyAction, countView, staysInView, type Page, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
+import { ApiError, applyAction, countView, staysInView, type Page, type TrashScope, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
 import { useApi } from "./api-context";
 import { useT } from "./i18n";
 import type { MessageKey } from "@dt-mail/i18n";
@@ -46,14 +46,16 @@ export function quickActions(view: View, unread: boolean): ThreadAction[] {
 }
 
 /**
- * The Trash lists after emptying Trash (optimistic, TASK-023-1): one mailbox's rows go, or every row with no older page
- * left (All inboxes). The refetch that follows brings what reached Trash after the request.
+ * The Trash lists after emptying Trash (optimistic, TASK-023-1): the rows of the emptied mailboxes go (one mailbox's,
+ * or a domain group's, TASK-035-2), or every row with no older page left (All inboxes: `mailboxIds` undefined). The
+ * refetch that follows brings what reached Trash after the request.
  */
-export function emptiedTrash(data: ThreadPages, mailboxId: string | undefined): ThreadPages {
+export function emptiedTrash(data: ThreadPages, mailboxIds: readonly string[] | undefined): ThreadPages {
+  const gone = mailboxIds && new Set(mailboxIds);
   return {
     ...data,
     pages: data.pages.map((p) =>
-      mailboxId ? { ...p, items: p.items.filter((th) => th.mailboxId !== mailboxId) } : { items: [], nextCursor: null },
+      gone ? { ...p, items: p.items.filter((th) => !gone.has(th.mailboxId)) } : { items: [], nextCursor: null },
     ),
   };
 }
@@ -202,9 +204,9 @@ export function useThreadAction(view: View, list?: ActionList) {
 }
 
 /**
- * Empties Trash (TASK-023-1) after the user confirmed: one mailbox's (`mailboxId`, mailbox scope) or every Trash (All
- * inboxes). The rows go at once; the toast has no undo (none exists); a failure shows the error toast and the refetch
- * brings the rows back.
+ * Empties Trash (TASK-023-1) after the user confirmed: one mailbox's (`mailboxId`, mailbox scope), a domain group's
+ * (`domain` with its mailboxes' ids, TASK-035-2) or every Trash (All inboxes). The rows go at once; the toast has no undo
+ * (none exists); a failure shows the error toast and the refetch brings the rows back.
  */
 export function useEmptyTrash() {
   const api = useApi();
@@ -212,14 +214,15 @@ export function useEmptyTrash() {
   const { t } = useT();
   const toast = useToast();
   const mutation = useMutation({
-    mutationFn: (mailboxId: string | undefined) => api.emptyTrash(mailboxId),
-    onMutate: async (mailboxId) => {
+    mutationFn: ({ scope }: { scope: TrashScope; mailboxIds: string[] | undefined }) => api.emptyTrash(scope),
+    onMutate: async ({ mailboxIds }) => {
       await queryClient.cancelQueries({ queryKey: ["threads", "trash"] });
-      queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", "trash"] }, (data) => data && emptiedTrash(data, mailboxId));
+      queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", "trash"] }, (data) => data && emptiedTrash(data, mailboxIds));
     },
     onError: () => toast.show({ message: t("toast.failed"), error: true }),
     onSuccess: () => toast.show({ message: t("trash.empty.done") }),
     onSettled: () => refetchMail(queryClient),
   });
-  return (mailboxId: string | undefined) => mutation.mutate(mailboxId);
+  /** `mailboxIds`: the mailboxes whose rows go at once (undefined: all). */
+  return (scope: TrashScope, mailboxIds: string[] | undefined) => mutation.mutate({ scope, mailboxIds });
 }

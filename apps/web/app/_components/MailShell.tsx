@@ -17,18 +17,20 @@ import { Sidebar } from "./Sidebar";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { MailboxDialog } from "./MailboxDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
+import { useMailboxes, useScopeCounts, useScopeMailboxes } from "../_lib/use-mailboxes";
+import { domainOf } from "../_lib/mailboxes";
 import { listHref, SEARCH_DEBOUNCE_MS, searchNavigation } from "../_lib/search";
+import { advancePlan, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
 import { SendTracker } from "./SendTracker";
 import { Toaster } from "./Toaster";
 
 /** Leaves search: back to the view's list in the same scope (a new history entry, so Back returns to the results). */
-function useLeaveSearch(view: View, mailboxId: string | undefined) {
+function useLeaveSearch(view: View, mailboxId: string | undefined, domain: string | undefined) {
   const router = useRouter();
   return () => {
-    router.push(listHref({ view, mailboxId, q: null }));
+    router.push(listHref({ view, mailboxId, domain, q: null }));
     requestAnimationFrame(() => document.getElementById("list-title")?.focus());
   };
 }
@@ -37,11 +39,11 @@ function useLeaveSearch(view: View, mailboxId: string | undefined) {
  * Search entry (TASK-020): typing updates the results after a short pause, Enter at once; the query is the URL's `q`
  * (`_lib/search.ts`), so Back/Forward and reload keep it. Escape leaves the search.
  */
-function SearchField({ view, mailboxId, className = "" }: { view: View; mailboxId: string | undefined; className?: string }) {
+function SearchField({ view, mailboxId, domain, className = "" }: { view: View; mailboxId: string | undefined; domain: string | undefined; className?: string }) {
   const { t } = useT();
   const router = useRouter();
   const q = useSearchParams().get("q");
-  const leave = useLeaveSearch(view, mailboxId);
+  const leave = useLeaveSearch(view, mailboxId, domain);
   const [text, setText] = useState(q ?? "");
   const current = useRef(q);
   current.current = q;
@@ -60,7 +62,7 @@ function SearchField({ view, mailboxId, className = "" }: { view: View; mailboxI
     const how = searchNavigation(current.current, value);
     if (!how) return;
     sent.current = value;
-    router[how](listHref({ view, mailboxId, q: value }));
+    router[how](listHref({ view, mailboxId, domain, q: value }));
   };
   return (
     <form
@@ -101,7 +103,7 @@ function SearchField({ view, mailboxId, className = "" }: { view: View; mailboxI
 }
 
 /** Off-canvas sidebar for narrow screens: Escape and the backdrop close it, focus moves in and back. */
-function Drawer({ view, mailboxId }: { view: View; mailboxId: string | undefined }) {
+function Drawer({ view, mailboxId, domain }: { view: View; mailboxId: string | undefined; domain: string | undefined }) {
   const { t } = useT();
   const searching = useSearchParams().get("q") !== null;
   const { drawerOpen, setDrawerOpen } = useUi();
@@ -122,7 +124,7 @@ function Drawer({ view, mailboxId }: { view: View; mailboxId: string | undefined
     <div className="fixed inset-0 z-30 md:hidden">
       <button type="button" aria-label={t("shell.closeMenu")} className="absolute inset-0 bg-[rgb(30_28_23/0.45)] dark:bg-black/60" onClick={() => setDrawerOpen(false)} />
       <div ref={panel} role="dialog" aria-modal="true" aria-label={t("shell.menu")} className="absolute inset-y-0 left-0 w-[min(300px,85vw)] border-r border-line shadow-2xl">
-        <Sidebar current={view} mailboxId={mailboxId} searching={searching} onNavigate={() => setDrawerOpen(false)} />
+        <Sidebar current={view} mailboxId={mailboxId} domain={domain} searching={searching} onNavigate={() => setDrawerOpen(false)} />
       </div>
     </div>
   );
@@ -132,20 +134,21 @@ function Drawer({ view, mailboxId }: { view: View; mailboxId: string | undefined
  * `scopePending`: a mailbox is asked for but the mailbox list is not loaded yet (it may not be the user's). `search`
  * (not null): the list shows search results with their own header and a way out.
  */
-function ListPane({ view, mailboxId, openId, scopePending, search }: { view: View; mailboxId: string | undefined; openId: string | undefined; scopePending: boolean; search: string | null }) {
+function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRemove }: { view: View; mailboxId: string | undefined; domain: string | undefined; openId: string | undefined; scopePending: boolean; search: string | null; onRemove: OnRemove }) {
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
   const { query: mailboxes, byId, list } = useMailboxes();
-  const scoped = useMailboxCounts(mailboxId && byId.has(mailboxId) ? [mailboxId] : []);
-  const unread = ((mailboxId ? scoped.get(mailboxId) : counts.data) ?? []).find((c) => c.view === countView(view))?.unreadCount ?? 0;
+  const inScope = useScopeMailboxes({ mailboxId, domain });
+  const scopeCounts = useScopeCounts({ mailboxId, domain }, inScope.map((m) => m.id));
+  const unread = (scopeCounts ?? []).find((c) => c.view === countView(view))?.unreadCount ?? 0;
   const failed = counts.isError || mailboxes.isError;
   const mailbox = mailboxId ? byId.get(mailboxId) : undefined;
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
-  const leave = useLeaveSearch(view, mailboxId);
+  const leave = useLeaveSearch(view, mailboxId, domain);
   return (
     <section aria-labelledby="list-title" className={`min-h-0 flex-col bg-surface md:border-r md:border-line ${openId ? "hidden xl:flex" : "flex"}`}>
-      <SearchField view={view} mailboxId={mailboxId} className="mx-4 mt-4 mb-2 hidden md:flex" />
+      <SearchField view={view} mailboxId={mailboxId} domain={domain} className="mx-4 mt-4 mb-2 hidden md:flex" />
       <div className="relative">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 pt-4 pb-3 md:px-5 md:pt-2.5">
         <h1 id="list-title" tabIndex={-1} className="font-read text-[26px] font-semibold outline-none">{search !== null ? t(search.trim() ? "search.title" : "search.titleBlank") : t(`view.${view}`)}</h1>
@@ -177,6 +180,17 @@ function ListPane({ view, mailboxId, openId, scopePending, search }: { view: Vie
               </Link>
             )}
           </span>
+        ) : domain ? (
+          // A domain group (TASK-035-2): its mailboxes' squares, the domain as the scope and how many mailboxes it holds.
+          <span className="flex basis-full items-center gap-2 text-sm text-muted">
+            <AllMarker markers={inScope.map((m) => m.marker)} />
+            <span className="truncate font-semibold text-ink" data-scope-domain>{domain}</span>
+            <span aria-hidden>·</span>
+            <span className="shrink-0">{tn("list.groupMailboxes", inScope.length)}</span>
+            <Link href={listHref({ view, q: search })} className="ml-auto shrink-0 font-semibold text-ink underline underline-offset-4">
+              {t("list.allMailboxes")}
+            </Link>
+          </span>
         ) : (
           list.length > 1 && (
             <span className="flex basis-full items-center gap-2 text-sm text-muted">
@@ -207,18 +221,18 @@ function ListPane({ view, mailboxId, openId, scopePending, search }: { view: Vie
       {scopePending ? (
         <p className="border-t border-line px-5 py-6 text-muted">{t("list.loading")}</p>
       ) : (
-        <ThreadList key={`${view}-${mailboxId ?? "all"}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} barSlot={barSlot} openId={openId} search={search} />
+        <ThreadList key={`${view}-${mailboxId ?? (domain ? `@${domain}` : "all")}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} domain={domain} barSlot={barSlot} openId={openId} search={search} onRemove={onRemove} />
       )}
     </section>
   );
 }
 
-function ReadingPane({ view, openId, onClose }: { view: View; openId: string | undefined; onClose: () => void }) {
+function ReadingPane({ view, openId, onClose, onRemove, searching }: { view: View; openId: string | undefined; onClose: () => void; onRemove: OnRemove; searching: boolean }) {
   const { t } = useT();
   if (openId)
     return (
       <section aria-label={t("read.region")} className="flex min-h-0 flex-col bg-surface">
-        <ThreadView key={openId} id={openId} view={view} onClose={onClose} />
+        <ThreadView key={openId} id={openId} view={view} onClose={onClose} onRemove={onRemove} searching={searching} />
       </section>
     );
   return (
@@ -228,6 +242,28 @@ function ReadingPane({ view, openId, onClose }: { view: View; openId: string | u
       <p className="text-muted">{t("read.empty.body")}</p>
     </section>
   );
+}
+
+/** Threads that are leaving the list by an action: true when the open one was among them and the shell moved on. */
+export type OnRemove = (removed: string[]) => boolean;
+
+/**
+ * After an action takes the open conversation out of the list (TASK-035-1): side by side the next thread opens (the
+ * one below, else the one above; the empty reading state when none is left), in a single pane the list comes back. The
+ * URL follows (`replace`, like closing). Keyboard focus goes to the row of the next thread (`useListOrder.focus`).
+ */
+function useAdvance(location: { view: View; mailboxId: string | undefined; domain: string | undefined; q: string | null; openId: string | undefined }): OnRemove {
+  const router = useRouter();
+  return (removed) => {
+    const order = useListOrder.getState();
+    const plan = advancePlan(order.ids, location.openId, removed, window.matchMedia(SIDE_BY_SIDE).matches);
+    if (!plan) return false;
+    order.setFocus(plan.focus);
+    order.setAdvanced(plan.open);
+    order.setLeaving(location.openId ?? null);
+    router.replace(listHref({ view: location.view, mailboxId: location.mailboxId, domain: location.domain, q: location.q, thread: plan.open ?? undefined }));
+    return true;
+  };
 }
 
 /**
@@ -254,22 +290,33 @@ export function MailShell({ view }: { view: View }) {
   const covered = useComposerCoversPage();
   const params = useSearchParams();
   const asked = params.get("mailbox") ?? undefined;
+  // A domain group (TASK-035-2, `?domain=`); a mailbox in the URL wins. Domains compare lower case.
+  const askedDomain = asked ? undefined : params.get("domain")?.trim().toLowerCase() || undefined;
   const openId = params.get("thread") ?? undefined;
   const search = params.get("q");
   const router = useRouter();
   const { query: mailboxes } = useMailboxes();
   // A mailbox that is not (or no longer) the user's: back to All inboxes instead of a list that cannot load.
-  const unknownMailbox = !!asked && !!mailboxes.data && !mailboxes.data.some((m) => m.id === asked);
+  const unknownMailbox =
+    (!!asked && !!mailboxes.data && !mailboxes.data.some((m) => m.id === asked)) ||
+    (!!askedDomain && !!mailboxes.data && !mailboxes.data.some((m) => domainOf(m.address) === askedDomain));
   useSyncFinished(mailboxes.data);
   useLiveSync();
-  const scopePending = !!asked && !mailboxes.data;
+  const scopePending = (!!asked || !!askedDomain) && !mailboxes.data;
   // Links and Back keep the asked scope while it is pending; data is only requested once it is confirmed.
   const mailboxId = unknownMailbox ? undefined : asked;
+  const domain = unknownMailbox ? undefined : askedDomain;
   useEffect(() => {
     if (unknownMailbox) router.replace(listHref({ view, q: search, thread: openId }));
   }, [unknownMailbox, router, view, openId, search]);
   // Replace, not push: browser Back after closing must not reopen the conversation. Search results stay.
-  const closeThread = () => router.replace(listHref({ view, mailboxId, q: search }));
+  const closeThread = () => router.replace(listHref({ view, mailboxId, domain, q: search }));
+  const advance = useAdvance({ view, mailboxId, domain, q: search, openId });
+  // Once the URL names another conversation (or none), the one left behind may fetch again if it is opened later.
+  useEffect(() => {
+    const order = useListOrder.getState();
+    if (order.leaving && order.leaving !== openId) order.setLeaving(null);
+  }, [openId]);
   if (useRequireSession()) return null;
   return (
     <>
@@ -281,18 +328,18 @@ export function MailShell({ view }: { view: View }) {
           <Tooltip label={t("shell.menu")}><button type="button" aria-label={t("shell.menu")} onClick={() => setDrawerOpen(true)} className="-m-2 p-2">
             <Icon name="menu" />
           </button></Tooltip>
-          <SearchField view={view} mailboxId={mailboxId} className="flex-1 border-transparent" />
+          <SearchField view={view} mailboxId={mailboxId} domain={domain} className="flex-1 border-transparent" />
           <DtMark />
         </header>
         <aside className="hidden min-h-0 md:block">
-          <Sidebar current={view} mailboxId={mailboxId} searching={search !== null} />
+          <Sidebar current={view} mailboxId={mailboxId} domain={domain} searching={search !== null} />
         </aside>
         <main id="main" tabIndex={-1} className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
-          <ListPane view={view} mailboxId={mailboxId} openId={openId} scopePending={scopePending} search={search} />
-          <ReadingPane view={view} openId={openId} onClose={closeThread} />
+          <ListPane view={view} mailboxId={mailboxId} domain={domain} openId={openId} scopePending={scopePending} search={search} onRemove={advance} />
+          <ReadingPane view={view} openId={openId} onClose={closeThread} onRemove={advance} searching={search !== null} />
         </main>
       </div>
-      <Drawer view={view} mailboxId={mailboxId} />
+      <Drawer view={view} mailboxId={mailboxId} domain={domain} />
       <MailboxDialog />
       <ConfirmDialog />
       <ComposeDock />

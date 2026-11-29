@@ -83,6 +83,12 @@ Built on TASK-026. Can start as soon as thread view (TASK-016) and compose (TASK
 | TASK-028 | Thread summary and composer assist | Summary on demand, draft reply from instruction, rewrite / tone / translate, streaming UI | E2E with fake provider; context size cap test |
 | TASK-029 | Assistant with tools | Assistant panel, `search_mail`, `get_thread`, `list_labels`, `prepare_draft`, confirmation UI for suggested actions | Hostile-mail fixture set causes no side effect; user B's mail unreachable from user A's assistant |
 
+## Planned (Owner requests)
+
+| ID | Title | Scope | Proof |
+|---|---|---|---|
+| TASK-036 | Change the primary mailbox | Owner request 2026-11-29: the account's sign-in mailbox (primary, ADR-037) can be switched to one of its own further mailboxes in settings. Confirm with the target mailbox's password; the old primary becomes a further mailbox and keeps its data; `is_primary` and `users.primary_mailbox_id` move in one transaction. Refused if another account already has that address as its primary (ADR-037 unique primary per address) — the UI explains it. Sessions stay valid; the sidebar footer and group order follow the new primary. | Integration: after the switch, sign-in with the new address enters the same account; another account's primary is never taken over. Owner decision 2026-11-29 (option B): after the switch the old primary address keeps signing in to this same account (both addresses are sign-in identities of the account); the spec records it in an ADR amending ADR-037 |
+
 ## After MVP
 
 Snooze / undo send UI / scheduled send · Sieve filters · white-label switch-on and tenant

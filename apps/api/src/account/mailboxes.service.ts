@@ -184,6 +184,8 @@ export class MailboxesService {
               username: target.username,
               credential_id: credentialId,
               display_name: input.displayName?.trim() || null,
+              // A name given here is never replaced by the worker's one-time seed from Sent (ADR-050); without one it seeds.
+              ...(input.displayName?.trim() ? { display_name_seeded_at: sql<Date>`now()` } : {}),
               manual: target.manual,
             })
             .returning("id")
@@ -250,7 +252,8 @@ export class MailboxesService {
         .updateTable("mailboxes")
         .set({
           updated_at: sql`now()`,
-          ...(input.displayName !== undefined ? { display_name: input.displayName?.trim() || null } : {}),
+          // Set or cleared by the user: the worker's one-time seed from Sent never touches it again (ADR-050).
+          ...(input.displayName !== undefined ? { display_name: input.displayName?.trim() || null, display_name_seeded_at: sql<Date>`now()` } : {}),
           // The server took this password: a mailbox paused for a refused one syncs again (the worker takes it, ADR-029).
           // A cache purged while paused (TASK-023-3) is synced again from scratch.
           ...(password ? { status: "active" as const, paused_at: null, cache_purged_at: null } : {}),

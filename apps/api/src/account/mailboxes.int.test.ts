@@ -385,6 +385,35 @@ describe("review fixes", () => {
 });
 
 describe("PATCH /api/v1/mailboxes/:id", () => {
+  it("sender name (TASK-037): one line only, trimmed, max 200; any name the user sends stops the seed from Sent", async () => {
+    const s = await signIn();
+    const added = await add(s, { email: fresh("name"), password: mailEnv.password });
+    const id = String(added.body.id);
+    const seeded = () => t.t.db.selectFrom("mailboxes").select(["display_name", "display_name_seeded_at"]).where("id", "=", id).executeTakeFirstOrThrow();
+    // Added without a name: the worker may seed it once.
+    expect(await seeded()).toEqual({ display_name: null, display_name_seeded_at: null });
+
+    for (const bad of ["A\r\nBcc: x@dt-mail.test", "A\nB", "A\rB", "A\tB", "A\u0000B", "A\u007fB", "A\u0085B", "A\u2028B", "A\u2029B"]) {
+      const r = await call(s, "PATCH", `mailboxes/${id}`, { displayName: bad });
+      expect(r.status, JSON.stringify(bad)).toBe(400);
+      expect(r.body).toMatchObject({ error: { code: "validation_failed", details: [{ field: "displayName", issue: "single_line" }] } });
+    }
+    expect(await seeded()).toEqual({ display_name: null, display_name_seeded_at: null }); // refused: nothing changed
+    expect((await call(s, "PATCH", `mailboxes/${id}`, { displayName: "a".repeat(201) })).body).toMatchObject({ error: { details: [{ field: "displayName", issue: "max_length" }] } });
+
+    const ok = await call(s, "PATCH", `mailboxes/${id}`, { displayName: "  Tacer Šimić  " });
+    expect(ok.status).toBe(200);
+    expect(ok.body.displayName).toBe("Tacer Šimić");
+    expect((await call(s, "PATCH", `mailboxes/${id}`, { displayName: "a".repeat(200) })).status).toBe(200);
+    expect((await call(s, "PATCH", `mailboxes/${id}`, { displayName: "   " })).body.displayName).toBeNull();
+    expect(await seeded()).toEqual({ display_name: null, display_name_seeded_at: expect.any(Date) });
+
+    // At add time too: refused with a control character; a given name marks it as seeded.
+    expect((await add(s, { email: fresh("name2"), password: mailEnv.password, displayName: "X\r\nY" })).status).toBe(400);
+    const named = await add(s, { email: fresh("name3"), password: mailEnv.password, displayName: "PetPrep" });
+    expect((await t.t.db.selectFrom("mailboxes").select("display_name_seeded_at").where("id", "=", String(named.body.id)).executeTakeFirstOrThrow()).display_name_seeded_at).toBeInstanceOf(Date);
+  });
+
   it("renames; a new password is checked, stored and resumes a paused mailbox; wrong one changes nothing", async () => {
     const s = await signIn();
     const added = await add(s, { email: fresh("patch"), password: mailEnv.password });

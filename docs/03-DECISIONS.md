@@ -1106,3 +1106,48 @@ Decision:
 Consequences: A delete-forever not yet written to the server (ADR-045) is dropped with the purge; after a resync the
 message is back on the next sync if the server still has it. A mailbox paused just under 7 days ago is purged up to an
 hour late. The owner of the address is still not told about attachments (ADR-037, open).
+
+## ADR-049 — A domain group is a list scope: `domain=` on threads, search and Empty Trash, resolved from the caller's own mailboxes
+Date: 2026-11-29 · Status: Accepted (agent; Owner feedback on prod 2026-11-29, relayed by the coordinator) · Refines:
+ADR-027 (thread views), ADR-043 (search), ADR-045 (Empty Trash); TASK-033-3 ("the header is only a toggle")
+
+Context: The Owner groups 5–6 domains of mailboxes in the sidebar (TASK-033-3) and wants a group's header to show the
+mail of all its mailboxes together, like All inboxes but limited to the group, with folders, search and counts. The
+api knew two scopes: one mailbox (`mailboxId`) and all of them.
+Decision:
+- The api takes `domain=<domain>` (query on `GET /threads` and `GET /search`, body on `POST /views/trash/empty`), not a
+  list of mailbox ids. The group is defined by the domain, so the client sends what the user chose; the URL stays short
+  and readable (`/mail/inbox?domain=example.com`) and needs no rule for "some ids foreign". The server applies the web's
+  grouping rule (after the last `@`, trimmed, lower case) to the caller's own mailboxes only (`scopeOf`): another
+  user's mailbox in the same domain is never in scope.
+- A domain the caller has no mailbox in is 404 `not_found`, like a foreign `mailboxId` (not an empty list: a typo or a
+  removed mailbox should not look like "no mail"). Whether someone else has mailboxes there makes no difference.
+  `domain` with `mailboxId` is 400. Format: 1–253 characters without space, `@` or `/`.
+- Pagination is All inboxes' per-mailbox keyset merge over the group's mailboxes; the cursor is unchanged.
+- Counts need no endpoint: the client sums the group's `GET /folders?mailboxId` counts (it already loads them for the
+  sidebar). As for one mailbox, there is no starred count.
+- The web keeps the scope in the URL (`?domain=`; a mailbox wins when both are given; an unknown domain falls back to
+  All inboxes). The group header gets two controls: the chevron toggles, the name selects the group view.
+Consequences: Any group of mailboxes that is not a domain (custom groups) would need another parameter. A mailbox
+whose address changes domain moves to another group by itself. No migration: the per-mailbox list index serves it.
+
+
+## ADR-050 — Sender name: one line per mailbox, set from the "⋯" menu; an empty one is seeded once from Sent
+Date: 2026-11-29 · Status: Accepted (agent; Owner feedback 2026-11-29, relayed by the coordinator) · Refines: TASK-007
+(`mailboxes.display_name`), TASK-019-2 (From header)
+
+Context: Recipients saw only "david": `display_name` was empty and nothing in the app set it. The Owner wants a name per
+mailbox ("David Tacer", "PetPrep"), and a sensible default for new mailboxes.
+Decision:
+- The name stays `mailboxes.display_name` (≤ 200), set with the existing `PATCH /mailboxes/:id` from a dialog in the
+  mailbox row's "⋯" menu. Trimmed; empty = no name (the From is the bare address).
+- It must be one line: control characters (`\p{Cc}`) and U+2028/U+2029 are refused with 400 `single_line` on add and
+  PATCH, and dropped by the seed. `@dt-mail/mime` already refuses multi-line header values, so this turns a send-time
+  failure into an input error. Non-ASCII is RFC 2047-encoded by nodemailer's MailComposer.
+- Default: once per mailbox, the worker copies the From name of the newest message in Sent that was sent from the
+  mailbox's own address, after Sent's first newest-first batch is stored (not after the whole initial pass, which can
+  take hours). A foreign From (alias, delegate) is never used. `display_name_seeded_at` (migration 0030) records that
+  the seed ran or that the user set or cleared the name; the update is conditional on both being null, so the user's
+  choice always wins, also against a concurrent seed. Existing mailboxes without a name get the seed once after release.
+Consequences: Clearing the name is final (no refill). A mailbox whose newest Sent message was nameless stays nameless
+until the user sets one. Signatures and per-identity names (aliases) remain future work.

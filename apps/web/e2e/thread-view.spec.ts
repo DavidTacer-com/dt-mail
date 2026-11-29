@@ -78,14 +78,15 @@ test("focus lands on the subject when a conversation opens, and Back does not re
   await expect(close).toBeVisible();
 });
 
-test("archive from the conversation closes it and removes the row", async ({ page, api, isMobile }) => {
-  test.skip(isMobile, "same code path; list hidden behind the reader on phones");
+test("archive from the conversation opens the next one and removes the row (TASK-035-1)", async ({ page, api, isMobile }) => {
+  test.skip(isMobile, "phones go back to the list (open-next.spec.ts)");
   await page.goto("/mail/inbox");
   const first = rows(page).first();
   const id = await first.getAttribute("data-thread-id");
+  const next = await rows(page).nth(1).getAttribute("data-thread-id");
   await first.getByRole("link").click();
   await reader(page).getByRole("button", { name: "Arhiviraj" }).click();
-  await expect(page).not.toHaveURL(/thread=/);
+  await expect(page).toHaveURL(new RegExp(`thread=${next}$`));
   await expect(page.locator(`li[data-thread-id="${id}"]`)).toHaveCount(0);
   expect(api.threads.threads.find((t) => t.id === id)!.location).toBe("archive");
 });
