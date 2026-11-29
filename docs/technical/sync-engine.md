@@ -281,7 +281,7 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
 - Folder purge or reset (`detachFolders`): pending moves from or to those folders go back first, so a purged target
   never takes the only local copy of a message that is still in its source on the server.
 
-### Delete forever (TASK-023-1, ADR-042)
+### Delete forever (TASK-023-1, ADR-043)
 - Local first: `expungeLocally` (`@dt-mail/db`, called by the api's `deleteForever` and empty Trash) removes the
   locations under the mailbox's exclusive envelope lock and thread lock, deletes messages left without a location (body
   and attachment rows cascade), refreshes threads and returns the change records. Each server copy becomes a

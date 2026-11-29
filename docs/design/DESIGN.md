@@ -44,7 +44,7 @@ directions considered: `BRIEF.md`. Implemented by TASK-014 (tokens in `packages/
 | notice | `#F1ECDF` | `#24231E` | Banners (image blocking) |
 | inverse | `#FBF9F4` | `#161512` | Text on ink |
 | brand | `#92F90A` | `#92F90A` | **Only** the unread block and the logo |
-| danger | `#A3261B` | `#F08A7E` | Errors |
+| danger | `#A3261B` | `#F08A7E` | Errors; fill of the one destructive confirm button and hover/focus colour of the delete-forever icon (TASK-023-1); nowhere else |
 
 Contrast (tested in `packages/tokens/src/index.test.ts`, all ≥ 4.5:1): ink on paper 14.8 / 14.8 (dark), muted on
 surface 6.5 / 6.9, muted on selected 5.8 / 5.8, chip ink on chip 7.6 / 8.9. The lime block is 1.3:1 on paper: in the

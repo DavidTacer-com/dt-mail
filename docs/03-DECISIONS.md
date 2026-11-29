@@ -860,7 +860,7 @@ more index entry when a thread becomes unread or read). The kept rows are only a
 a change made elsewhere to a kept thread shows when the view is opened again. The Unread count counts unread messages
 (as the Inbox does), not threads, so it can be higher than the number of rows.
 
-## ADR-042 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
+## ADR-043 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-031, ADR-033, ADR-041 ("no delete forever yet")
 
