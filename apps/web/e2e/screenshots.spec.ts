@@ -378,3 +378,27 @@ test.describe("remove mailbox", () => {
     });
   }
 });
+
+// TASK-023-3: the new-password dialog of a mailbox whose cache was purged after 7 days paused (2×; SHOT_DIR overrides).
+test.describe("purged mailbox", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`purged mailbox ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      const prodaja = "00000000-0000-4000-8000-000000000103";
+      await mockApi(page, { mailboxes: (b) => b.map((m) => (m.id === prodaja ? { ...m, syncState: "error" as const, cachePurged: true } : m)) });
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-023-3"}/${info.project.name}-${scheme}`;
+      await page.goto("/mail/inbox");
+      await page.getByRole("list", { name: "Prejeto" }).getByRole("listitem").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      if (info.project.name === "mobile") await page.getByRole("button", { name: "Meni" }).click();
+      const scope = info.project.name === "mobile" ? page.getByRole("dialog", { name: "Meni" }) : page.locator("aside");
+      await page.screenshot({ path: `${dir}-switcher.png` });
+      await scope.getByRole("button", { name: "Vnesi novo geslo: prodaja@primer.si" }).click();
+      await page.getByRole("dialog", { name: "Novo geslo za nabiralnik" }).waitFor();
+      await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished)));
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: `${dir}-password.png` });
+    });
+  }
+});
