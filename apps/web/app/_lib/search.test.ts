@@ -19,3 +19,21 @@ describe("searchNavigation", () => {
     expect(searchNavigation("ab", "ab")).toBeNull();
   });
 });
+
+describe("matchWords and markMatches", () => {
+  it("takes bare words, phrases and subject: values; not negations or other operators", async () => {
+    const { matchWords } = await import("./search");
+    expect(matchWords('Pošta "weekly report" -spam from:ana subject:Ponudba is:unread x in:trash')).toEqual(["posta", "weekly", "report", "ponudba"]);
+    expect(matchWords('subject:"Letni načrt"')).toEqual(["letni", "nacrt"]);
+    expect(matchWords("")).toEqual([]);
+  });
+
+  it("marks word starts without regard to diacritics or case, keeping the original text", async () => {
+    const { markMatches } = await import("./search");
+    const parts = markMatches("Pošta za Ano: POSTAJA, kompost", ["posta"]);
+    expect(parts.map((p) => p.text).join("")).toBe("Pošta za Ano: POSTAJA, kompost");
+    expect(parts.filter((p) => p.hit).map((p) => p.text)).toEqual(["Pošta", "POSTA"]);
+    expect(markMatches("nič", [])).toEqual([{ text: "nič", hit: false }]);
+    expect(markMatches("", ["a"])).toEqual([{ text: "", hit: false }]);
+  });
+});

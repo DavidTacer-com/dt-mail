@@ -42,3 +42,61 @@ export function browserTimeZone(): string | undefined {
     return undefined;
   }
 }
+
+const FIELD = /^(subject):/i;
+const OPERATOR = /^[a-z]+:/i;
+
+/**
+ * The words a row marks as matched: bare words and quoted phrases (split into words) and `subject:` values; not
+ * negated terms or other operators (their matches are not in the visible text, or not words at all).
+ */
+export function matchWords(q: string): string[] {
+  const words: string[] = [];
+  for (const m of q.matchAll(/(-?)(?:([a-z]+:)?"([^"]*)"?|(\S+))/gi)) {
+    if (m[1]) continue;
+    const op = m[2];
+    const raw = m[3] ?? m[4] ?? "";
+    if (op && !FIELD.test(op)) continue;
+    const value = !op && !m[3] && OPERATOR.test(raw) ? (FIELD.test(raw) ? raw.replace(FIELD, "") : "") : raw;
+    for (const w of value.split(/[^\p{L}\p{N}]+/u)) if (w.length >= 2) words.push(w);
+  }
+  return [...new Set(words.map(fold))];
+}
+
+/** Lower case without diacritics, as the api compares (unaccent). */
+export function fold(s: string): string {
+  return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** `text` cut into parts, `hit` where a word starts (diacritics and case ignored; a word also matches as a prefix). */
+export function markMatches(text: string, words: readonly string[]): { text: string; hit: boolean }[] {
+  if (!words.length || !text) return [{ text, hit: false }];
+  // Folded text with, per folded character, the index of the original character it came from.
+  let folded = "";
+  const from: number[] = [];
+  [...text].reduce((at, ch) => {
+    const f = fold(ch);
+    for (const c of f) {
+      folded += c;
+      from.push(at);
+    }
+    return at + ch.length;
+  }, 0);
+  const hits = new Array<boolean>(text.length).fill(false);
+  for (const w of words) {
+    for (let i = folded.indexOf(w); i !== -1; i = folded.indexOf(w, i + 1)) {
+      // Only at the start of a word (as the index matches words and prefixes, not inner parts).
+      if (i > 0 && /[\p{L}\p{N}]/u.test(folded[i - 1]!)) continue;
+      const start = from[i]!;
+      const end = i + w.length < from.length ? from[i + w.length]! : text.length;
+      for (let k = start; k < end; k++) hits[k] = true;
+    }
+  }
+  const parts: { text: string; hit: boolean }[] = [];
+  for (let k = 0; k < text.length; k++) {
+    const last = parts.at(-1);
+    if (last && last.hit === hits[k]) last.text += text[k];
+    else parts.push({ text: text[k]!, hit: hits[k]! });
+  }
+  return parts;
+}

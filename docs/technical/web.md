@@ -220,11 +220,15 @@ original-colours toggle. No `title` is left on those controls.
   search is a new history entry, refining it replaces the entry (`searchNavigation`), leaving pushes the view's list:
   Back goes from refined results to the list and Forward back again; reload keeps the results; a result opens with `q`
   kept and closing it returns to the results. A new query closes an open conversation. Sidebar links drop `q`.
-- **List** (`ThreadList` with `search`): header "Rezultati iskanja" / "Search results" with × instead of the unread
-  count, the scope line as in every view (one mailbox or All inboxes, mailbox cues); `GET /search` with `mailboxId`
-  in a mailbox scope and the browser's time zone (`tz`). `q` present but blank: the empty state with the operators;
-  no rows: "Ni zadetkov za »q«." with a hint (`role="status"`). While a refined query loads, the previous results stay,
-  dimmed (`aria-busy`).
+- **List** (`ThreadList` with `search`): header "Rezultati iskanja" / "Search results" ("Iskanje" while the query is
+  blank) with × (44 px, tooltip) instead of the unread count, the query ("Za »q«") and the scope line as in every view
+  (one mailbox or All inboxes, mailbox cues); `GET /search` with `mailboxId` in a mailbox scope and the browser's time
+  zone (`tz`). Blank `q`: a hint and the operators, one per row (Source Sans, operator semibold ink). No rows: "Ni
+  zadetkov." with a hint and "Išči tudi v Smetnjaku" (adds `in:trash`; `role="status"`). Both states share
+  `SearchState`. Searched words (bare words, phrases, `subject:` values: `matchWords`) are marked in subject and snippet
+  (`markMatches`: diacritics and case ignored, word starts only), semibold ink, underlined on unread rows. While a
+  refined query loads, the previous results stay, dimmed (`aria-busy`). No folder in the sidebar is current during a
+  search; the field has no native clear button. Design review: `docs/tasks/TASK-020/design-review.md`.
 - **Freshness**: results are cached under `["threads", "search", scope, q]`, so the change stream (`useLiveSync`) and
   every action's settle invalidate them like the thread lists: new matching mail and read/star changes show without a
   reload. Rows offer the Inbox's actions (archive, delete, read/unread, star, spam in the bulk bar); optimistically only

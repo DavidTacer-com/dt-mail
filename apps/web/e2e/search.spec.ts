@@ -30,6 +30,8 @@ test("typing searches after a pause, the URL keeps q, Back and Forward move betw
   await expect(page).toHaveURL(/\/mail\/inbox\?q=obracun$/);
   await expect(title(page)).toHaveText("Rezultati iskanja");
   await expect(results(page)).not.toHaveCount(0);
+  // The searched word is marked (diacritics ignored), in ink and weight only.
+  await expect(results(page).first().locator("mark").first()).toHaveText(/^obračun$/i);
   for (const subject of await results(page).allInnerTexts()) expect(subject.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()).toContain("obracun");
   // Debounced: one request for the whole word, not one per letter; the browser's zone goes along.
   await expect.poll(() => api.searchQueries.map((q) => q.get("q"))).toEqual(["obracun"]);
@@ -73,11 +75,14 @@ test("no results and the empty state with the operators; Escape leaves", async (
   await page.goto("/mail/inbox");
   await field(page).fill("zzzneobstaja");
   await field(page).press("Enter");
-  await expect(page.getByRole("status").filter({ hasText: "Ni zadetkov za »zzzneobstaja«." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Ni zadetkov." })).toBeVisible();
+  await expect(page.getByText("Za »zzzneobstaja«")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Išči tudi v Smetnjaku" })).toHaveAttribute("href", "/mail/inbox?q=zzzneobstaja+in%3Atrash");
   await field(page).fill("");
   await field(page).press("Enter");
   await expect(page).toHaveURL(/\?q=$/);
   await expect(page.getByText("Kaj iščete?")).toBeVisible();
+  await expect(title(page)).toHaveText("Iskanje");
   await expect(page.getByText(/from:ana/)).toBeVisible();
   await field(page).press("Escape");
   await expect(title(page)).toHaveText("Prejeto");
@@ -129,6 +134,7 @@ test("English", async ({ page }) => {
   await field(page, "Search mail").fill("zzznothing");
   await field(page, "Search mail").press("Enter");
   await expect(title(page)).toHaveText("Search results");
-  await expect(page.getByText("No results for “zzznothing”.")).toBeVisible();
+  await expect(page.getByText("No results.")).toBeVisible();
+  await expect(page.getByText("For “zzznothing”")).toBeVisible();
   await expect(page.getByRole("button", { name: "Close search" })).toBeVisible();
 });

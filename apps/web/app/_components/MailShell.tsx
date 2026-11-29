@@ -91,7 +91,8 @@ function SearchField({ view, mailboxId, className = "" }: { view: View; mailboxI
             clearTimeout(timer.current);
             leave();
           }}
-          className="w-full min-w-0 bg-transparent text-ink outline-none placeholder:text-muted"
+          // No native clear button (browser blue, a second ×): the header's × leaves the search.
+          className="w-full min-w-0 bg-transparent text-ink outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:appearance-none"
         />
       </label>
     </form>
@@ -101,6 +102,7 @@ function SearchField({ view, mailboxId, className = "" }: { view: View; mailboxI
 /** Off-canvas sidebar for narrow screens: Escape and the backdrop close it, focus moves in and back. */
 function Drawer({ view, mailboxId }: { view: View; mailboxId: string | undefined }) {
   const { t } = useT();
+  const searching = useSearchParams().get("q") !== null;
   const { drawerOpen, setDrawerOpen } = useUi();
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -119,7 +121,7 @@ function Drawer({ view, mailboxId }: { view: View; mailboxId: string | undefined
     <div className="fixed inset-0 z-30 md:hidden">
       <button type="button" aria-label={t("shell.closeMenu")} className="absolute inset-0 bg-[rgb(30_28_23/0.45)] dark:bg-black/60" onClick={() => setDrawerOpen(false)} />
       <div ref={panel} role="dialog" aria-modal="true" aria-label={t("shell.menu")} className="absolute inset-y-0 left-0 w-[min(300px,85vw)] border-r border-line shadow-2xl">
-        <Sidebar current={view} mailboxId={mailboxId} onNavigate={() => setDrawerOpen(false)} />
+        <Sidebar current={view} mailboxId={mailboxId} searching={searching} onNavigate={() => setDrawerOpen(false)} />
       </div>
     </div>
   );
@@ -145,16 +147,18 @@ function ListPane({ view, mailboxId, openId, scopePending, search }: { view: Vie
       <SearchField view={view} mailboxId={mailboxId} className="mx-4 mt-4 mb-2 hidden md:flex" />
       <div className="relative">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 pt-4 pb-3 md:px-5 md:pt-2.5">
-        <h1 id="list-title" tabIndex={-1} className="font-read text-[26px] font-semibold outline-none">{search !== null ? t("search.title") : t(`view.${view}`)}</h1>
+        <h1 id="list-title" tabIndex={-1} className="font-read text-[26px] font-semibold outline-none">{search !== null ? t(search.trim() ? "search.title" : "search.titleBlank") : t(`view.${view}`)}</h1>
         {search !== null ? (
           <Tooltip label={t("search.close")}>
-            <button type="button" aria-label={t("search.close")} onClick={leave} className="-mr-2 grid size-10 shrink-0 place-items-center self-center rounded-control text-muted hover:bg-hover hover:text-ink">
+            <button type="button" aria-label={t("search.close")} onClick={leave} className="-mr-2.5 grid size-11 shrink-0 place-items-center self-center rounded-control text-muted hover:bg-hover hover:text-ink">
               <Icon name="close" size={20} />
             </button>
           </Tooltip>
         ) : (
           unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>
         )}
+        {/* What was searched, so the header says it without the field (which is out of view on phones when scrolled). */}
+        {search !== null && search.trim() && <p className="basis-full truncate text-[15px] text-ink">{t("search.for", { q: search.trim() })}</p>}
         {/* The scope, always under the title (also on phones, where the switcher is in the drawer). */}
         {mailbox ? (
           <span className="flex basis-full items-center gap-2 text-sm text-muted">
@@ -167,7 +171,7 @@ function ListPane({ view, mailboxId, openId, scopePending, search }: { view: Vie
               </>
             )}
             {list.length > 1 && (
-              <Link href={`/mail/${view}`} className="ml-auto shrink-0 font-semibold text-ink underline underline-offset-4">
+              <Link href={listHref({ view, q: search })} className="ml-auto shrink-0 font-semibold text-ink underline underline-offset-4">
                 {t("list.allMailboxes")}
               </Link>
             )}
@@ -280,7 +284,7 @@ export function MailShell({ view }: { view: View }) {
           <DtMark />
         </header>
         <aside className="hidden min-h-0 md:block">
-          <Sidebar current={view} mailboxId={mailboxId} />
+          <Sidebar current={view} mailboxId={mailboxId} searching={search !== null} />
         </aside>
         <main id="main" tabIndex={-1} className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
           <ListPane view={view} mailboxId={mailboxId} openId={openId} scopePending={scopePending} search={search} />

@@ -58,7 +58,7 @@ test.describe("without a live stream", () => {
 
 test("open search results refresh with the stream: new matching mail appears (TASK-020)", async ({ page, api }) => {
   await page.goto("/mail/inbox?q=zivo");
-  await expect(page.getByText("Ni zadetkov za »zivo«.")).toBeVisible();
+  await expect(page.getByText("Ni zadetkov.")).toBeVisible();
   await expect.poll(() => api.streamOpens).toBeGreaterThan(0);
   const template = api.threads.threads[0]!;
   api.threads.threads.push({ ...template, id: NEW_ID, subject: "Sinhronizirano v živo", location: "inbox", lastMessageAt: new Date().toISOString(), unreadCount: 1, flagged: false });
