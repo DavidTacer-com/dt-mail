@@ -37,6 +37,16 @@ export type Upload = Schemas["UploadDto"];
 export type SendResult = Schemas["SendResultDto"];
 export type Outbox = Schemas["OutboxDto"];
 export type Undo = Schemas["UndoDto"];
+export type EmptyTrashResult = Schemas["EmptyTrashResponseDto"];
+export type Change = Schemas["ChangeDto"];
+export type SyncPage = Schemas["SyncResponseDto"];
+
+/** The part of the browser's EventSource the live sync uses (tests pass a fake). */
+export interface EventSourceLike {
+  readonly readyState: number;
+  addEventListener(type: string, listener: (event: { data?: string }) => void): void;
+  close(): void;
+}
 /** A thread action's answer: the threads after it and the server's undo token (null when nothing changed). */
 export interface ActionResult {
   items: ThreadSummary[];
@@ -64,6 +74,10 @@ export function isUnauthenticated(error: unknown): boolean {
 
 export interface MailApi {
   me(): Promise<Me>;
+  /** The caller's change records after `cursor` (`GET /sync`, TASK-017). */
+  sync(cursor: string): Promise<SyncPage>;
+  /** The change event stream (`GET /sync/events`); null when the api has none (the fake). */
+  liveEvents(): EventSourceLike | null;
   mailboxes(): Promise<Mailbox[]>;
   /** Unified counts over all mailboxes. */
   viewCounts(): Promise<ViewCount[]>;
@@ -77,12 +91,23 @@ export interface MailApi {
   addMailbox(input: AddMailboxInput, idempotencyKey?: string): Promise<Mailbox>;
   /** New password (checked against the server, resumes a paused mailbox) or display name; same errors as above. */
   updateMailbox(id: string, input: UpdateMailboxInput): Promise<Mailbox>;
+  /**
+   * Removes a further mailbox from the account (TASK-023-2): 204, gone from every endpoint at once; the server's mail is
+   * untouched. 409 `id`/`primary_mailbox` for the sign-in mailbox; 404 when unknown or already removed. Adding the
+   * address again answers 409 `email`/`removing` while its data is purged (a few seconds).
+   */
+  removeMailbox(id: string): Promise<void>;
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;
   threadAction(threadIds: string[], action: ThreadAction): Promise<ActionResult>;
   /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
   restoreThreads(undoToken: string): Promise<ThreadSummary[]>;
+  /**
+   * Empties Trash for good (TASK-023-1): one mailbox's (`mailboxId`) or every Trash of the caller (none given). No undo;
+   * 404 for a mailbox that is not the caller's.
+   */
+  emptyTrash(mailboxId?: string): Promise<EmptyTrashResult>;
   thread(id: string): Promise<ThreadDetail>;
   messageBody(id: string, images: "blocked" | "shown"): Promise<MessageBody>;
   identities(): Promise<Identity[]>;

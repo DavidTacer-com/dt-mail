@@ -52,6 +52,8 @@ export class AccountController {
       .where("m.status", "<>", "removing")
       .where("f.missing_since", "is", null)
       .where("f.selectable", "=", true)
+      // A role folder the server refused to create is not shown; one still being created is (ADR-044).
+      .where((eb) => eb.or([eb("f.server_create", "is", null), eb("f.server_create", "=", "pending")]))
       .groupBy(["f.id", "f.mailbox_id", "f.name", "f.path", "f.parent_path", "f.special_use"])
       .orderBy("f.mailbox_id")
       .orderBy("f.path");

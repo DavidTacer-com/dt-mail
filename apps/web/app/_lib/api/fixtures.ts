@@ -49,13 +49,16 @@ const SAMPLES: [name: string, address: string, subject: string, snippet: string]
   ["Eva Kos", "eva.kos@zgled-studio.si", "Zapisnik sestanka", "Povzetek dogovorov in naloge do naslednjega tedna so v dokumentu."],
 ];
 
-/** 120 synthetic threads, newest first; the first 4 unread; spread over the three fixture mailboxes. */
+/**
+ * 126 synthetic threads, newest first; the first 4 unread; spread over the three fixture mailboxes. 100 in the Inbox,
+ * 20 in Archive, the oldest 6 in Trash (one of them unread).
+ */
 export function fixtureThreads(now: number): StoredThread[] {
   const boxes = fixtureMailboxes(now).map((m) => m.id);
-  return Array.from({ length: 120 }, (_, i) => {
+  return Array.from({ length: 126 }, (_, i) => {
     const [name, address, subject, snippet] = SAMPLES[i % SAMPLES.length]!;
     const round = Math.floor(i / SAMPLES.length);
-    const location: Location = i >= 100 ? "archive" : "inbox";
+    const location: Location = i >= 120 ? "trash" : i >= 100 ? "archive" : "inbox";
     return {
       id: `00000000-0000-4000-8000-${String(1000 + i).padStart(12, "0")}`,
       mailboxId: boxes[i % boxes.length]!,
@@ -63,7 +66,7 @@ export function fixtureThreads(now: number): StoredThread[] {
       snippet,
       lastMessageAt: new Date(now - (i * 3 + 1) * 3_600_000 - i * 60_000).toISOString(),
       messageCount: 1 + (i % 3),
-      unreadCount: i < 4 ? 1 : 0,
+      unreadCount: i < 4 || i === 121 ? 1 : 0,
       draftCount: i === 9 ? 1 : 0,
       flagged: i % 11 === 4,
       hasAttachments: i % 4 === 0,
@@ -109,6 +112,7 @@ export class ThreadStore {
   private undoSeq = 0;
   /** `POST /threads/actions` as the api answers it: the new state and an undo token when something changed. */
   perform(threadIds: string[], action: ThreadAction, now = Date.now()): ActionResult {
+    if (action === "deleteForever") return { items: this.expunge(threadIds), undo: null };
     const before = threadIds.map((id) => this.threads.find((t) => t.id === id)).filter((t): t is StoredThread => !!t).map((t) => ({ ...t }));
     const items = this.act(threadIds, action);
     const changed = before.flatMap((b) => {
@@ -134,6 +138,38 @@ export class ThreadStore {
       Object.assign(t, fields);
       return strip(t);
     });
+  }
+  /**
+   * Delete forever (TASK-023-1): the Trash copies go for good, nothing to undo. A fixture thread has one location, so a
+   * thread in Trash goes entirely; one elsewhere is unchanged (the api keeps copies outside Trash). Answers what is left.
+   */
+  expunge(threadIds: string[]): ThreadSummary[] {
+    const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
+    if (found.some((t) => !t)) throw new Error("not_found");
+    this.remove((t) => t.location === "trash" && threadIds.includes(t.id));
+    return (found as StoredThread[]).filter((t) => this.threads.includes(t)).map(strip);
+  }
+  /** Messages in Trash (one mailbox's or all), the count the api gives as Trash's `totalCount` (TASK-023-1). */
+  trashMessages(mailboxId?: string): number {
+    return this.threads.filter((t) => t.location === "trash" && (!mailboxId || t.mailboxId === mailboxId)).reduce((n, t) => n + t.messageCount, 0);
+  }
+  /** `GET /views` from the fixtures, Trash's total following the store. */
+  viewCounts(): ViewCount[] {
+    return fixtureViews.map((v) => (v.view === "trash" ? { ...v, totalCount: this.trashMessages() } : v));
+  }
+  /** `POST /views/trash/empty`: every thread in Trash of one mailbox, or of all; answers how many went. */
+  emptyTrash(mailboxId?: string): { removed: number } {
+    return { removed: this.remove((t) => t.location === "trash" && (!mailboxId || t.mailboxId === mailboxId)) };
+  }
+  /** A removed mailbox's threads go with it (the api hides them at once; the worker purges them). */
+  removeMailbox(mailboxId: string): number {
+    return this.remove((t) => t.mailboxId === mailboxId);
+  }
+  private remove(match: (t: StoredThread) => boolean): number {
+    const before = this.threads.length;
+    const kept = this.threads.filter((t) => !match(t));
+    this.threads.splice(0, this.threads.length, ...kept);
+    return before - kept.length;
   }
   act(threadIds: string[], action: ThreadAction): ThreadSummary[] {
     const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
@@ -282,12 +318,25 @@ export class MailboxStore {
       if (input.manual.imap.host.startsWith("nedosegljiv.")) return fail(503, "unavailable", "imap", "unreachable");
     }
     if (input.password !== FIXTURE_MAILBOX_PASSWORD) return fail(400, "validation_failed", "password", "invalid_credentials");
+    if ((this.removing.get(email) ?? 0) > Date.now()) return fail(409, "conflict", "email", "removing");
     if (this.mailboxes.some((m) => m.address.toLowerCase() === email)) return fail(409, "conflict", "email", "already_added");
     const id = `00000000-0000-4000-8000-${String(900 + ++this.seq).padStart(12, "0")}`;
     const mailbox: Mailbox = { id, address: email, displayName: input.displayName ?? null, syncState: "syncing", lastSyncedAt: null, isPrimary: false, cachePurged: false };
     this.mailboxes.push(mailbox);
     this.pending.set(id, this.syncAfter);
     return { ...mailbox };
+  }
+  /** Addresses removed a moment ago (TASK-023-2): adding one again answers 409 `email`/`removing` until the purge ends. */
+  private readonly removing = new Map<string, number>();
+  /** `DELETE /mailboxes/:id`: never the primary (409 `id`/`primary_mailbox`); unknown or removed → 404. */
+  remove(id: string, purgeMs = 5_000): true | FixtureError {
+    const m = this.mailboxes.find((x) => x.id === id);
+    if (!m) return fail(404, "not_found", "id", "not_found");
+    if (m.isPrimary) return fail(409, "conflict", "id", "primary_mailbox");
+    this.mailboxes.splice(this.mailboxes.indexOf(m), 1);
+    this.pending.delete(id);
+    this.removing.set(m.address.toLowerCase(), Date.now() + purgeMs);
+    return true;
   }
   update(id: string, input: { password?: string; displayName?: string | null }): Mailbox | FixtureError {
     const m = this.mailboxes.find((x) => x.id === id);
@@ -315,7 +364,7 @@ export function fixtureFolders(mailboxId: string, store: ThreadStore): Folder[] 
     parentPath: null,
     specialUse: role,
     unreadCount: role === "drafts" ? 0 : store.list({ view: role, mailboxId, unread: true, limit: 1000 }).items.length,
-    totalCount: store.list({ view: role, mailboxId, limit: 1000 }).items.length,
+    totalCount: role === "trash" ? store.trashMessages(mailboxId) : store.list({ view: role, mailboxId, limit: 1000 }).items.length,
   }));
 }
 

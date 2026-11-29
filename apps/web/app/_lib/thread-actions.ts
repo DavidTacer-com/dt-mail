@@ -1,12 +1,13 @@
 "use client";
-import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { ApiError, applyAction, countView, staysInView, type Page, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
 import { useApi } from "./api-context";
 import { useT } from "./i18n";
+import type { MessageKey } from "@dt-mail/i18n";
 import { useToast } from "./toast";
 import { useKept } from "./unread-view";
 
-type ThreadPages = InfiniteData<Page<ThreadSummary>, string | null>;
+export type ThreadPages = InfiniteData<Page<ThreadSummary>, string | null>;
 
 export interface RunOptions {
   /** Offer undo in the toast (default true). */
@@ -23,7 +24,7 @@ export function actionsFor(view: View, anyUnread: boolean, allFlagged: boolean):
     case "archive":
       return ["moveToInbox", "trash", read, star];
     case "trash":
-      return ["untrash", read];
+      return ["untrash", "deleteForever", read];
     case "junk":
       return ["notSpam", "trash"];
     default:
@@ -37,11 +38,51 @@ export function quickMove(view: View): ThreadAction {
 }
 
 /**
- * A row's hover actions (TASK-034), in this order: the view's move, Delete (to Trash; not in Trash itself, which has no
- * "delete forever" yet), mark read or unread.
+ * A row's hover actions (TASK-034), in this order: the view's move, Delete (to Trash; in Trash itself Delete forever,
+ * TASK-023-1, after a confirm), mark read or unread.
  */
 export function quickActions(view: View, unread: boolean): ThreadAction[] {
-  return [quickMove(view), ...(view === "trash" ? [] : (["trash"] as const)), unread ? "markRead" : "markUnread"];
+  return [quickMove(view), view === "trash" ? "deleteForever" : "trash", unread ? "markRead" : "markUnread"];
+}
+
+/**
+ * The Trash lists after emptying Trash (optimistic, TASK-023-1): one mailbox's rows go, or every row with no older page
+ * left (All inboxes). The refetch that follows brings what reached Trash after the request.
+ */
+export function emptiedTrash(data: ThreadPages, mailboxId: string | undefined): ThreadPages {
+  return {
+    ...data,
+    pages: data.pages.map((p) =>
+      mailboxId ? { ...p, items: p.items.filter((th) => th.mailboxId !== mailboxId) } : { items: [], nextCursor: null },
+    ),
+  };
+}
+
+const ISSUE_KEYS: Readonly<Record<string, MessageKey>> = {
+  trash_folder_not_created: "toast.error.trashNotCreated",
+  archive_folder_not_created: "toast.error.archiveNotCreated",
+  junk_folder_not_created: "toast.error.junkNotCreated",
+  no_trash_folder: "toast.error.noTrash",
+  no_archive_folder: "toast.error.noArchive",
+  no_junk_folder: "toast.error.noJunk",
+  no_inbox_folder: "toast.error.noInbox",
+};
+
+/**
+ * The toast text for a failed thread action: a specific message for every error the api explains (a role folder the
+ * server refused to create or that cannot exist, ADR-044; a thread gone meanwhile), the generic one only for the rest
+ * (network, server errors, anything unknown).
+ */
+export function actionErrorKey(error: unknown): MessageKey {
+  if (!(error instanceof ApiError)) return "toast.failed";
+  if (error.status === 409) {
+    for (const d of error.details) {
+      const key = d.field === "action" ? ISSUE_KEYS[d.issue] : undefined;
+      if (key) return key;
+    }
+  }
+  if (error.status === 404 && error.code === "not_found") return "toast.error.gone";
+  return "toast.failed";
 }
 
 /** Change of the view's unread count when `action` hits these threads (optimistic; the server count follows). */
@@ -50,6 +91,11 @@ export function unreadDelta(view: View, action: ThreadAction, threads: ThreadSum
   if (action === "markRead") return -unread;
   if (action === "markUnread") return threads.length - unread;
   return staysInView(view, action) ? 0 : -unread;
+}
+
+/** Counts, lists and open conversations refetched after a change to mail. */
+function refetchMail(queryClient: QueryClient) {
+  for (const key of ["views", "folders", "threads", "thread"]) void queryClient.invalidateQueries({ queryKey: [key] });
 }
 
 /**
@@ -99,8 +145,8 @@ export function useThreadAction(view: View) {
           counts?.map((c) => (c.view === countView(view) ? { ...c, unreadCount: Math.max(0, c.unreadCount + delta) } : c)),
         );
     },
-    onError: (_e, { silent }) => {
-      if (!silent) toast.show({ message: t("toast.failed"), error: true });
+    onError: (error, { silent }) => {
+      if (!silent) toast.show({ message: t(actionErrorKey(error)), error: true });
     },
     onSuccess: (result, { action, undoable, silent }) => {
       replace(result.items);
@@ -110,13 +156,8 @@ export function useThreadAction(view: View) {
       const token = result.undo?.token;
       toast.show({ message: t(`done.${action}`), ...(undoable && token ? { undo: () => void restore(token) } : {}) });
     },
-    onSettled: () => {
-      // Other views (and this one, after an undo or a failure) catch up with the server.
-      void queryClient.invalidateQueries({ queryKey: ["views"] });
-      void queryClient.invalidateQueries({ queryKey: ["folders"] });
-      void queryClient.invalidateQueries({ queryKey: ["threads"] });
-      void queryClient.invalidateQueries({ queryKey: ["thread"] });
-    },
+    // Other views (and this one, after an undo or a failure) catch up with the server.
+    onSettled: () => refetchMail(queryClient),
   });
 
   /** Rows of the current view's lists replaced by the server's answer. */
@@ -137,10 +178,7 @@ export function useThreadAction(view: View) {
       // 404: the token was used (undone elsewhere) or is older than 10 minutes.
       toast.show({ message: t(error instanceof ApiError && error.status === 404 ? "toast.undoExpired" : "toast.failed"), error: true });
     } finally {
-      void queryClient.invalidateQueries({ queryKey: ["views"] });
-      void queryClient.invalidateQueries({ queryKey: ["folders"] });
-      void queryClient.invalidateQueries({ queryKey: ["threads"] });
-      void queryClient.invalidateQueries({ queryKey: ["thread"] });
+      refetchMail(queryClient);
     }
   }
 
@@ -148,4 +186,27 @@ export function useThreadAction(view: View) {
     if (ids.length) mutation.mutate({ ids, action, undoable, silent });
   }
   return run;
+}
+
+/**
+ * Empties Trash (TASK-023-1) after the user confirmed: one mailbox's (`mailboxId`, mailbox scope) or every Trash (All
+ * inboxes). The rows go at once; the toast has no undo (none exists); a failure shows the error toast and the refetch
+ * brings the rows back.
+ */
+export function useEmptyTrash() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const { t } = useT();
+  const toast = useToast();
+  const mutation = useMutation({
+    mutationFn: (mailboxId: string | undefined) => api.emptyTrash(mailboxId),
+    onMutate: async (mailboxId) => {
+      await queryClient.cancelQueries({ queryKey: ["threads", "trash"] });
+      queryClient.setQueriesData<ThreadPages>({ queryKey: ["threads", "trash"] }, (data) => data && emptiedTrash(data, mailboxId));
+    },
+    onError: () => toast.show({ message: t("toast.failed"), error: true }),
+    onSuccess: () => toast.show({ message: t("trash.empty.done") }),
+    onSettled: () => refetchMail(queryClient),
+  });
+  return (mailboxId: string | undefined) => mutation.mutate(mailboxId);
 }

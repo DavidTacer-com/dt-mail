@@ -7,6 +7,7 @@ import { countView, type Mailbox, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { useRequireSession } from "../_lib/auth";
+import { useLiveSync } from "../_lib/use-live-sync";
 import { useUi } from "../_lib/ui-store";
 import { DtMark } from "./BrandMark";
 import { Icon } from "./Icon";
@@ -15,6 +16,7 @@ import { ComposeDock, useComposerCoversPage, useOpenCompose } from "./Composer";
 import { Sidebar } from "./Sidebar";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { MailboxDialog } from "./MailboxDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
@@ -150,7 +152,7 @@ function ReadingPane({ view, openId, onClose }: { view: View; openId: string | u
 
 /**
  * A mailbox that finishes its first sync (or resumes after a new password) brings its mail: lists and counts are
- * refetched then. Until live push (TASK-017) the mailbox list is polled while one is syncing (`useMailboxes`).
+ * refetched then. The mailbox list is polled while one is syncing (`useMailboxes`); other changes arrive live (`useLiveSync`).
  */
 function useSyncFinished(mailboxes: Mailbox[] | undefined) {
   const queryClient = useQueryClient();
@@ -178,6 +180,7 @@ export function MailShell({ view }: { view: View }) {
   // A mailbox that is not (or no longer) the user's: back to All inboxes instead of a list that cannot load.
   const unknownMailbox = !!asked && !!mailboxes.data && !mailboxes.data.some((m) => m.id === asked);
   useSyncFinished(mailboxes.data);
+  useLiveSync();
   const scopePending = !!asked && !mailboxes.data;
   // Links and Back keep the asked scope while it is pending; data is only requested once it is confirmed.
   const mailboxId = unknownMailbox ? undefined : asked;
@@ -213,6 +216,7 @@ export function MailShell({ view }: { view: View }) {
       </div>
       <Drawer view={view} mailboxId={mailboxId} />
       <MailboxDialog />
+      <ConfirmDialog />
       <ComposeDock />
       <Toaster />
       <SendTracker />

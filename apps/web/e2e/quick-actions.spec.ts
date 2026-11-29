@@ -1,7 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { mockApi, type MockOptions, type MockState } from "./mock-api";
 
-/** TASK-034: Delete among a row's hover actions, the Unread view, instant tooltips. */
+/** TASK-034: Delete among a row's hover actions, the Unread view, instant tooltips. Delete forever: delete-forever.spec.ts. */
 const test = base.extend<{ errors: string[]; api: MockState; mockOptions: MockOptions }>({
   mockOptions: [{}, { option: true }],
   api: [async ({ page, mockOptions }, use) => use(await mockApi(page, mockOptions)), { auto: true }],
@@ -57,7 +57,7 @@ test.describe("hover actions", () => {
     await expect(page.getByRole("status")).toContainText("Razveljavljeno.");
   });
 
-  test("rows in Trash have no Delete (no delete forever yet): Restore and the read state only", async ({ page }) => {
+  test("rows in Trash have no Delete (to Trash) but Delete forever (TASK-023-1) between Restore and the read state", async ({ page }) => {
     await page.goto("/mail/inbox");
     const id = (await rows(page).first().getAttribute("data-thread-id"))!;
     await rows(page).first().hover();
@@ -65,7 +65,7 @@ test.describe("hover actions", () => {
     await page.goto("/mail/trash");
     const row = page.locator(`li[data-thread-id="${id}"]`);
     await row.hover();
-    expect(await row.locator("button[data-action]").evaluateAll((els) => els.map((e) => e.getAttribute("data-action")))).toEqual(["untrash", "markRead"]);
+    expect(await row.locator("button[data-action]").evaluateAll((els) => els.map((e) => e.getAttribute("data-action")))).toEqual(["untrash", "deleteForever", "markRead"]);
   });
 });
 

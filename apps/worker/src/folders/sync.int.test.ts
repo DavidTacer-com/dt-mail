@@ -190,6 +190,45 @@ describe("saveFolders", () => {
     }
   });
 
+  it("role folders the app created (ADR-044): pending ones are not missing, listed ones become ordinary rows, a clash yields the role", async () => {
+    const ref = testAccount("unused");
+    await createTestMailbox(t.db, { id: ref.mailboxId, tenantId: ref.tenantId });
+    await saveFolders(t.db, ref, base);
+    const add = (path: string, role: "trash" | "junk", state: "pending" | "refused") =>
+      t.db.insertInto("folders").values({ tenant_id: ref.tenantId, mailbox_id: ref.mailboxId, path, name: path, special_use: role, special_use_source: "name", server_create: state, server_create_at: new Date() }).execute();
+    await add("Trash", "trash", "pending");
+    await add("Junk", "junk", "refused");
+    const state = async () =>
+      (await t.db.selectFrom("folders").select(["path", "special_use", "server_create", "missing_since"]).where("mailbox_id", "=", ref.mailboxId).where("path", "in", ["Trash", "Junk", "Bin"]).orderBy("path").execute()).map(
+        (r) => [r.path, r.special_use, r.server_create, r.missing_since === null ? "listed" : "missing"],
+      );
+    // Not on the server: the pending row stays as it is; the refused one is like any unlisted folder.
+    await saveFolders(t.db, ref, base);
+    expect(await state()).toEqual([
+      ["Junk", null, "refused", "missing"],
+      ["Trash", "trash", "pending", "listed"],
+    ]);
+    // The server now gives \Trash to another folder: the pending row yields the role, no unique violation.
+    const bin = mapFolderList([
+      { path: "INBOX", name: "INBOX", delimiter: "/", parentPath: "", flags: new Set(), subscribed: true, specialUse: "\\Inbox", specialUseSource: "name" },
+      { path: "Bin", name: "Bin", delimiter: "/", parentPath: "", flags: new Set(), subscribed: true, specialUse: "\\Trash", specialUseSource: "extension" },
+    ] as never);
+    await saveFolders(t.db, ref, [...base, ...bin.filter((f) => f.path === "Bin")]);
+    expect(await state()).toEqual([
+      ["Bin", "trash", null, "listed"],
+      ["Junk", null, "refused", "missing"],
+      ["Trash", null, "pending", "listed"],
+    ]);
+    // Listed by the server (created meanwhile): an ordinary row now.
+    const trash = { path: "Trash", name: "Trash", parentPath: null, delimiter: "/", specialUse: null, specialUseSource: null, subscribed: true, selectable: true };
+    await saveFolders(t.db, ref, [...base, ...bin.filter((f) => f.path === "Bin"), trash]);
+    expect(await state()).toEqual([
+      ["Bin", "trash", null, "listed"],
+      ["Junk", null, "refused", "missing"],
+      ["Trash", null, null, "listed"],
+    ]);
+  });
+
   it("refuses a list without INBOX and keeps every stored folder", async () => {
     const ref = testAccount("unused");
     await createTestMailbox(t.db, { id: ref.mailboxId, tenantId: ref.tenantId });

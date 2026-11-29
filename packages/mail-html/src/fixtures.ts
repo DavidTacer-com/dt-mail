@@ -83,3 +83,38 @@ ${["Pulover Mehko · 69 €", "Odeja Lan · 89 €"]
 <tr><td align="center" style="padding: 16px 32px 28px"><a href="https://shop.example/kolekcija" style="display: inline-block; padding: 12px 28px; background-color: #2b2622; color: #ffffff; font-family: Helvetica, Arial; font-size: 15px; font-weight: bold; text-decoration: none; border-radius: 4px">Oglej si kolekcijo</a></td></tr>
 <tr><td style="padding: 16px 32px; border-top: 1px solid #e4ded3; font-family: Helvetica, Arial; font-size: 12px; color: #8c857d">Hiša Lan d.o.o. · Prejemate, ker ste naročeni na novice. <a href="https://shop.example/odjava" style="color: #8a5a2b">Odjava</a></td></tr>
 </table></td></tr></table></body></html>`;
+
+/** Alt texts of the blocked logos in `BRAND_NEWSLETTER`, with the ground each one sits on as sent (TASK-016f). */
+export const BRAND_LOGOS = {
+  "Orbita": "#000000",
+  "Orbita Pro": "#e30613",
+  "Orbita Cloud": "#4b3bd8",
+  "Orbita Sun": "#ffd400",
+  "Orbita Doma": "#ffffff",
+  "Orbita Teal": "#00857c",
+  "Orbita Noč": "#1a1a1a",
+} as const;
+
+/**
+ * A commercial newsletter (TASK-016f): a 640 px centred layout whose blocked logos sit on a black header band, brand
+ * colour bands, a gradient with a fallback colour (the sanitiser keeps only the colour), white and a near-black footer.
+ * The header logo's ground is set on an ancestor table, not its own cell. Brand and text are invented.
+ */
+export const BRAND_NEWSLETTER = `<!doctype html><html>${head}
+<body style="margin: 0; background-color: #ffffff; font-family: Arial, Helvetica, sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
+<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="width: 640px">
+<tr><td><table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#000000"><tr><td style="padding: 20px 24px"><img src="https://img.orbita.example/logo.png" alt="Orbita" width="150" height="40" style="display: block"></td>
+<td align="right" style="padding: 20px 24px; color: #ffffff; font-size: 13px">Novice · november</td></tr></table></td></tr>
+<tr><td style="padding: 28px 24px; background-color: #e30613; color: #ffffff"><img src="https://img.orbita.example/pro.png" alt="Orbita Pro" width="180" height="48" style="display: block">
+<p style="margin: 16px 0 0; font-size: 24px; font-weight: bold">Delajte hitreje na vseh napravah</p></td></tr>
+<tr><td style="padding: 28px 24px; background: linear-gradient(90deg, #6a11cb, #2575fc); background-color: #4b3bd8; color: #ffffff"><img src="https://img.orbita.example/cloud.png" alt="Orbita Cloud" width="180" height="48" style="display: block">
+<p style="margin: 16px 0 0; font-size: 16px">Vaše datoteke povsod, kjer jih potrebujete.</p></td></tr>
+<tr><td style="padding: 28px 24px; background-color: #ffd400; color: #1a1a1a"><img src="https://img.orbita.example/sun.png" alt="Orbita Sun" width="180" height="48" style="display: block">
+<p style="margin: 16px 0 0; font-size: 16px">Popust 30 % do konca meseca.</p></td></tr>
+<tr><td style="padding: 28px 24px; color: #333333; font-size: 16px; line-height: 1.5"><img src="https://img.orbita.example/doma.png" alt="Orbita Doma" width="180" height="48" style="display: block">
+<p style="margin: 16px 0 0">Preizkusite brezplačno 14 dni. Brez kartice, brez obveznosti, odpoved kadarkoli.</p></td></tr>
+<tr><td style="padding: 28px 24px; background-color: #00857c; color: #ffffff"><img src="https://img.orbita.example/teal.png" alt="Orbita Teal" width="180" height="48" style="display: block"></td></tr>
+<tr><td style="padding: 20px 24px; background-color: #1a1a1a; color: #bbbbbb; font-size: 12px"><img src="https://img.orbita.example/noc.png" alt="Orbita Noč" width="120" height="32" style="display: block">
+<p style="margin: 12px 0 0">Orbita d.o.o. · Prejemate, ker ste naročeni na novice. <a href="https://orbita.example/odjava" style="color: #ffffff">Odjava</a></p></td></tr>
+</table></td></tr></table></body></html>`;

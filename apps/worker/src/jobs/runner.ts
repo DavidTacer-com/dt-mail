@@ -104,7 +104,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
     const result =
       job.kind === SEND_KIND ? await runSendJob({ db, submit: deps.submit ?? nodemailerSubmit }, client, account, job)
       : job.kind === WRITEBACK_FLAGS ? await runFlagWriteback(db, client, account, job)
-      : job.kind === WRITEBACK_MOVES ? await runMoveWriteback(db, client, account, job)
+      : job.kind === WRITEBACK_MOVES ? await runMoveWriteback(db, client, account, job, log)
       : job.kind === WRITEBACK_EXPUNGE ? await runExpungeWriteback(db, client, account, job)
       : await runDraftJob(db, client, account, job);
     await completeJob(db, job);

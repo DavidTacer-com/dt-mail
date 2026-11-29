@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ADAPTED_ATTR, adaptMailDocument, type Adapted, imageNeedsBacking, matchPlaceholderOutlines, padFlushBlocks, unstackNarrowText } from "../_lib/mail-adapt";
+import { ADAPTED_ATTR, adaptMailDocument, type Adapted, colourPlaceholders, coverScrollEdges, imageNeedsBacking, matchPlaceholderOutlines, padFlushBlocks, unstackNarrowText } from "../_lib/mail-adapt";
 import { parseColour } from "../_lib/mail-colours";
 import { appFontFaces, fitScale, MAIL_ROOT_ID, mailLook, mailSrcdoc, prepareMailHtml } from "../_lib/mail-frame";
 import { useAppTheme } from "../_lib/use-app-theme";
@@ -32,7 +32,7 @@ const adaptedDocs = new WeakMap<Document, Adapted>();
  * its content and adapt its colours; no `allow-scripts`, no `allow-forms`, no top navigation; links are forced to a new
  * tab without opener or referrer (`normalizeLinks`); outermost tables scroll sideways by themselves (`prepareMailHtml`).
  * The frame is part of the message, not a widget (TASK-016b, ADR-034): no border, as tall as its content (the thread
- * pane is the only scroller), in the message's 560 px column. Mail without colours follows the app theme; mail with its
+ * pane is the only scroller), as wide as the reading pane (TASK-016f). Mail without colours follows the app theme; mail with its
  * own colours is adapted to the dark theme (TASK-016c, ADR-036) unless `original` asks for its own colours on light
  * paper (as in the light theme). The frame stays hidden until its document is prepared, so the unadapted version never
  * flashes. `onColours` reports whether the mail sets colours (the header shows the toggle then).
@@ -113,6 +113,8 @@ export function MailFrame({
         const natural = Math.max(root.scrollWidth, ...[...root.querySelectorAll<HTMLElement>(".dt-scroll")].map((b) => b.scrollWidth));
         const scale = fitScale(natural, root.clientWidth);
         if (scale !== 1) root.style.zoom = String(scale);
+        // Alt text of blocked images keeps its 12 px on screen (TASK-016f): read by the placeholder CSS.
+        root.style.setProperty("--dt-unzoom", String(1 / scale));
       }
       // A mail's own fixed `height` or negative margins can make the wrapper's box smaller than what it holds: grow
       // the box to its scroll height (in the wrapper's own, unscaled units) so nothing is cut off, then measure.
@@ -142,6 +144,8 @@ export function MailFrame({
       }
       try {
         unstackNarrowText(root);
+        colourPlaceholders(root, surface);
+        coverScrollEdges(root, surface);
         matchPlaceholderOutlines(root);
         for (const img of d.images) backing(img);
         // Light paper inside the dark app shows as a box of its own; elsewhere only the mail's own boxes can.
@@ -200,7 +204,7 @@ export function MailFrame({
       srcDoc={srcDoc}
       data-look={look.mode}
       style={{ height: height || 120 }}
-      className="block w-full max-w-[560px] border-0"
+      className="block w-full border-0"
     />
   );
 }

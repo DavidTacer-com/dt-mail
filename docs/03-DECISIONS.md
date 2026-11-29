@@ -860,6 +860,202 @@ more index entry when a thread becomes unread or read). The kept rows are only a
 a change made elsewhere to a kept thread shows when the view is opened again. The Unread count counts unread messages
 (as the Inbox does), not threads, so it can be higher than the number of rows.
 
+## ADR-042 — Realtime: Postgres NOTIFY from `recordChange`, server-sent events from the api, the client replays `GET /sync`
+Date: 2026-11-29 · Status: Accepted (agent; TASK-017 priority set by the Owner 2026-11-29, brief from the coordinator) ·
+Refines: architecture §9 ("Redis pub/sub → WebSocket gateway"), architecture §10 ("the WebSocket stream")
+
+Context: An open tab learned about new mail, flag changes and moves made elsewhere (the worker's IMAP sync, another tab
+or device) only on a reload, a refocus or after `staleTime`. The data is already there: every change is a row in
+`changes`, written by `recordChange`/`recordChanges` in the transaction of the data change, and `GET /sync` replays them
+from a cursor. Missing is a signal "user X has changes up to seq N", sent at the right moment and to the right user only.
+The architecture named Redis pub/sub and a WebSocket gateway; no Redis client and no WebSocket server exist in the repo.
+Decision:
+- **The signal is Postgres NOTIFY, sent by `recordChange`/`recordChanges` themselves** (channel `dt_changes`, payload
+  `<tenant>:<user>:<seq>`, one per user and transaction with that user's highest seq). Never mail content, subjects or
+  addresses. Postgres delivers a notification only when its transaction commits, in commit order, and never for a
+  rollback, so a client that reacts can always read what it was told about; the per-user advisory lock already makes a
+  user's seqs commit in order. Every writer, api and worker, goes through these two functions, so no call site changes.
+  Redis pub/sub was the brief's default; it is not used because a publish from application code cannot be tied to the
+  commit without an after-commit hook at each of the 17 call sites in api and worker that record changes (a publish before
+  commit tells a client to read data it cannot see yet; one after can be lost on a crash between the two), and because
+  it would add the first Redis client dependency. Redis stays for queues and rate limits later. Cost: NOTIFY takes a
+  short global lock at commit, which serialises the commit step of transactions that record changes (fine at this
+  scale; revisit with many api writers).
+- **Each api process holds one LISTEN connection** (`listenChanges` in `@dt-mail/db`: outside the pool, reconnect with
+  1 s → 30 s backoff) and fans notices out in memory to the open streams of that tenant + user only (`RealtimeHub`).
+  After every (re)connect the hub sends `resync` to all open streams (notices may have been lost meanwhile).
+- **Transport: server-sent events, `GET /api/v1/sync/events`**, not a WebSocket. The traffic is one-way and tiny; SSE is
+  a plain GET, so: it passes the existing Caddy block unchanged (tested with Caddy 2.10.2 and the prod block, `encode
+  zstd gzip` included: events arrive at once and uncompressed), it needs no new dependency (`ws`/`@nestjs/websockets`)
+  and no upgrade handling, the session cookie, tenant-by-host and the global `AuthGuard` apply as to any route, a native
+  client can read it with any HTTP library (bearer token), and the browser's `EventSource` reconnects by itself. Over
+  HTTP/2 (Caddy) the browser's per-host connection limit does not apply.
+- **Rules of the stream:** auth by the `AuthGuard` (cookie or bearer; no CSRF token, it changes nothing); same-origin
+  only: `Sec-Fetch-Site: cross-site`, an `Origin: null` or an `Origin` of another host → 403, so another site cannot open
+  streams in a user's browser to use up the user's slots (the browser would not let it read them anyway: no CORS).
+  At most **8 open streams per user per api process**; one more → 429 `rate_limited`. `retry: 3000`, first event
+  `ready` with the user's head cursor, then `changes` `{seq}` or `resync`; a `: ping` comment every 25 s (proxies and
+  browsers keep it open); `Cache-Control: no-store, no-transform`, `X-Accel-Buffering: no`. Every 60 s the stream's
+  session is checked again (revoked, expired, device revoked, user inactive → the stream ends) without moving the
+  session's idle expiry: an open tab is not activity. A client that stops reading is cut at 64 KB buffered. On api
+  shutdown all streams end, so a deploy is not held up by open tabs.
+- **The web client** (`_lib/live-sync.ts`, mounted in the mail shell once `/me` answered): on the first `ready` it takes
+  the cursor and refetches the mail queries once (they were read before that cursor); on `changes`/`resync` it replays
+  `GET /sync` from its cursor (coalesced; up to 20 pages, more → refetch everything) and invalidates by entity: thread,
+  message, label → thread lists, view and folder counts, the open thread; mailbox → mailboxes, identities, counts.
+  Invalidations wait while a mutation is in flight, so a refetch never overwrites an optimistic update. While the stream
+  is down: the existing polling (replay every 30 s; before any cursor a refetch every 30 s), reconnect with backoff
+  2 s → 60 s after an HTTP error, a replay from the old cursor on reconnect; a 401 from the replay stops live sync.
+  Invalidate, not patch: the change records hold ids only, and the list and counts are server truths.
+Consequences: The api keeps one more Postgres connection per process. A notice lost while the listener is down is
+covered by `resync`; a stream that dies is covered by the client's polling and replay. The per-user cap is per api
+process (there is one on prod); several api processes would need a shared counter. Web Push for closed tabs (VAPID,
+architecture §9) is not part of this and stays planned. Drafts are not yet in `changes`, so a draft saved on another
+device does not appear live.
+
+## ADR-043 — Search: a weighted tsvector per message in `message_search`, 'simple' + unaccent, indexed by the worker
+Date: 2026-11-29 · Status: Accepted (agent; Owner chose TASK-020 on 2026-11-29, brief by the coordinator) ·
+Refines: ADR-002 (the cache is also the search index), ADR-011 (bodies older than 90 days are lazy)
+
+Context: TASK-020 asks for full-text search over subject, sender and recipient names and addresses and body text, with
+Gmail-style operators, p95 < 300 ms on 50k messages, for mail that is mostly Slovenian and English. Bodies live in
+`message_bodies` (text part and sanitised HTML, ADR-025/040), envelopes in `messages`; mail keeps arriving and bodies
+are fetched after their envelopes, some never (lazy beyond 90 days).
+Decision:
+- **Configuration**: `dt_search` = a copy of `simple` with `unaccent` before `simple` on every token type (migration
+  0025, extension `unaccent`, trusted since PostgreSQL 13). No stemming and no stop words: PostgreSQL has no Slovenian
+  stemmer, and an English one would mangle Slovenian words; "pošta" and "posta" are one lexeme, "Pošta" too. The last
+  bare word of a query matches as a prefix (`:*`), which also covers most inflected endings ("pošt" finds "pošta",
+  "pošti", "pošto").
+- **Where**: a separate table `message_search (message_id pk, tenant_id, mailbox_id, tsv, indexed_at)` with one GIN
+  index on (`mailbox_id`, `tsv`) (extension `btree_gin`, trusted too), so a search reads only the given mailboxes'
+  entries however many tenants share the table, and no other index on `mailbox_id`; not a column on `messages`: `messages` rows are read by every list and thread query and rewritten by every
+  flag change, and a tsvector (often over 2 KB) would widen them; the body text is in another table, so a generated
+  column cannot see it. The FK to `messages` cascades, so deleted mail leaves no search row.
+- **Document**: weights A subject, B From (names, addresses, local part, domain, address split at punctuation), C
+  To/Cc/Bcc (the same), D body text (the text part, else the visible text of the HTML without quoted replies, the
+  snippet builder's parser), body capped at 64 000 characters, address lists at 8 000 characters each.
+  `subject:`/`from:`/`to:` are weight-labelled tsquery terms (`'x':A`, `'x':*B`), so every text operator uses the one
+  GIN index. Built by `writeSearchDocuments` in `@dt-mail/db` (also used by tests and the load test).
+- **Maintenance**: `messages.search_version` (smallint, default 0: a metadata-only column, no table rewrite) holds the
+  rules version of the row's document (`SEARCH_VERSION`, now 1); storing a body (`storeBody`, a changed
+  `replaceSanitizedBody`) sets it to 0. The worker's sync cycle indexes rows below the current version, newest first,
+  250 per transaction, up to 20 batches per cycle, rows locked `for update skip locked` (a body being stored is taken by
+  a later batch, never marked indexed without its body). The same step is the backfill of existing mail after the
+  release and the re-index after a rules bump: resumable by construction, no job table. Envelope-only mail is indexed
+  at once and again when its body arrives. Logs carry counts only.
+- **Query** (`GET /api/v1/search`): every term applies to one message; a thread matches when one of its messages
+  matches all terms; results are threads newest first in the thread list's keyset order (no relevance ranking: mail is
+  read by date, and keyset paging over a rank would not be stable). Trash and Spam are left out unless `in:trash` or
+  `in:spam` asks for them (Gmail). The statement runs with a transaction-local `enable_seqscan = off`: the planner does
+  not count detoasting a vector, and for a common word chose to evaluate `@@` on every stored vector (TASK-020 load test:
+  p95 355 ms → 52 ms with the GIN path). `before:`/`after:` are days in the client's time zone (`tz`, default UTC); `after:`
+  includes the day. Values go into `to_tsquery` only as quoted literals, so no input changes the query syntax. The query
+  string is never logged (the api logs only route and status on 5xx; Caddy keeps no access log).
+Consequences: Search finds new mail one sync cycle after it arrives (a body fetched outside the cycle, by a lazy
+request, one cycle later). The first cycles after the release index existing mail from the database (no IMAP), 5 000
+messages per cycle per mailbox. Words past the first 64 000 characters of a body are not found. Without stemming, an
+English plural needs the prefix or the word as written ("report" finds "reports" only as the last, prefix word). The
+index costs about the size of the bodies' text again in Postgres (measured in TASK-020 feedback).
+
+## ADR-044 — A missing Trash, Archive or Junk is created on first use: locally at once, on the server before the MOVE
+Date: 2026-11-29 · Status: Accepted (agent; Owner bug report on prod 2026-11-29 relayed by the coordinator) ·
+Refines: ADR-031, ADR-033 (moves) · Fix: TASK-013c
+
+Context: In a mailbox added through "Dodaj nabiralnik" on the hosted server, Delete from the hover action failed with
+"Dejanje ni uspelo. Poskusite znova."; it worked in older mailboxes. A freshly created mailbox there has only INBOX:
+the server creates role folders on demand (as Outlook does), so the cache had no folder with role `trash` and
+`applyMove` answered 409 `no_trash_folder` (reproduced against the local Dovecot with an INBOX-only user). Archive and
+Spam failed the same way. Gmail and Outlook create a missing standard folder on first use.
+Decision:
+- `trash`, `archive` and `spam` in a mailbox without that role: the api creates the `folders` row in the action's
+  transaction (`server_create = 'pending'`, role set, `special_use_source = name`) and the move proceeds locally, so the
+  answer is as instant as before. Serialised by the mailbox's `folders:` advisory lock (the one folder discovery takes,
+  wider than mailbox+role, so discovery cannot insert the same path meanwhile): concurrent actions find the first one's
+  row. Change records are written after the thread locks (lock order).
+- Name: the most common name for the role among the top-level role folders of other mailboxes on the same server
+  profile, taken only from a fixed list of known names (Trash / Deleted Items / Deleted Messages / Deleted, Archive /
+  Archives, Junk / Junk Email / Junk E-mail / Spam — all mapped to the role by imapflow's LIST, so the role survives on
+  a server without SPECIAL-USE, and no name a user chose leaks to another mailbox); else Trash, Archive, Junk. A
+  role-less selectable folder of that name takes the role instead of a new row.
+- Worker: each `writeback.moves` run first creates the pending folders: under the personal namespace prefix, with
+  `USE (\Trash|\Archive|\Junk)` when the server has CREATE-SPECIAL-USE (fallback to a plain CREATE on `USEATTR`),
+  ALREADYEXISTS = success (that folder is ours), STATUS for its UIDVALIDITY, then the row takes the server's path.
+- A CREATE the server refuses (NO/BAD) marks the row `refused`; the moves into it are unwritable and go back at once.
+  The messages never left their folder on the server; locally they return with the full diff of the next pass. For
+  10 minutes the same action answers 409 `<role>_folder_not_created` (nothing changes), then the next action tries
+  again. Refused rows are hidden from `GET /folders`; folder discovery treats them as any unlisted folder.
+- The web maps every error code the api explains to its own toast (`actionErrorKey`, sl and en); the generic
+  "Dejanje ni uspelo." stays for network errors, 5xx and unknown codes.
+- `untrash`, `moveToInbox` and `notSpam` need only the Inbox (always present: folder discovery refuses a list without
+  it) and are unchanged; `no_<role>_folder` remains for a name taken by a folder that cannot hold the role.
+Consequences: Migration 0026 (two nullable columns, expand-only). The first action whose CREATE is refused shows as
+done; the thread returns to its folder seconds later (the live change stream of TASK-017 shows it) without a message
+(as ADR-031's reverted write-backs). Only the next action within 10 minutes gets the specific error. A server that later lists a
+role folder elsewhere takes the role over from a still pending row (rare: the row is pending for seconds). The
+local Dovecot has no CREATE-SPECIAL-USE, so that branch is unit-tested with a fake client only.
+
+## ADR-047 — The thread uses the reading pane's full width; blocked-image alt text takes its colours from its ground
+Date: 2026-11-29 · Status: Accepted (agent with the design reviewer; Owner feedback on prod) · Supersedes: ADR-034 /
+TASK-016b "the 560 px message column"; ADR-039 "a 1 px outline (ink at 15 % over the ground …) and the alt text in 12 px
+muted sans" (the colours only)
+
+Context: On prod (2026-11-29) the Owner saw a commercial newsletter stop at a 560 px column with a wide empty band on the
+right of the reading pane, while the toolbar spans the pane ("why not the whole width, like Outlook?"). In the light
+theme the alt text of a blocked logo on the mail's black header band was dark grey on black: the placeholder's colours
+came from the frame's ink, not from the ground actually behind it.
+Decision:
+- The thread (subject, sender header, image notice, draft row, body, attachments, reply buttons) uses the reading
+  pane's full width inside its gutters. **No wide-screen cap** (decided with the design reviewer, round 1: Outlook has
+  none, the toolbar spans the pane, and any cap brings the band back, about 600 px of it at 2560 px). A fixed-width
+  layout is centred or left as its own CSS says; one wider than the pane is still scaled (`fitScale`).
+- Running text is capped, not the column: plain-text mail and HTML mail without its own colours at 29 em (17 px Source
+  Sans 3: at most 72 characters per line, counted in the e2e test; design review rounds 2–3), left-aligned with the
+  header. The image notice's action follows its sentence.
+- A blocked image's placeholder computes its alt text and outline colours from the opaque ground behind it (nearest
+  ancestor with a background colour, composited, else the frame's background), after the dark-theme walk, in every look:
+  muted neutrals with a trace of the ground's hue, on the side away from the ground, found by an OKLab lightness search
+  (the method of ADR-036) — text aimed at 5.2:1, never below WCAG AA 4.5:1 (saturated mid-tones such as red or teal allow
+  no more than about 4.5:1), outline 1.5:1; plain white or black as the last resort. An outline lying on a card border
+  still takes the border's colour (ADR-039). The alt text keeps 12 px on screen when the layout is scaled
+  (`--dt-unzoom`). A gradient never reaches the frame (the sanitiser keeps `background` only as a colour), so its
+  fallback colour is the ground. A side-scroller's edge covers take the same ground, so a mail's own white page shows
+  no pale bands at the pane's edges.
+Consequences: On wide screens a 600–700 px newsletter sits in a wide pane with space on both sides (as in Outlook);
+plain text keeps a narrow column at the left. In the light theme a mail's own white page shows across the pane on our
+paper, as sent. The composer keeps its own 560 px width.
+
+## ADR-045 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
+Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
+ADR-031, ADR-033, ADR-041 ("no delete forever yet")
+
+Context: TASK-023-1 adds "Trajno izbriši" for Trash rows (hover and bulk) and "Izprazni smetnjak". As every user action
+(ADR-031), the list must change at once while IMAP stays the source of truth; but nothing can be undone, the message
+copy is gone locally before the server has expunged it, and the sync must not read it back meanwhile.
+Decision:
+- `POST /threads/actions` action `deleteForever` takes only the threads' locations in Trash (copies in other folders stay,
+  Gmail's rule in Trash); `POST /views/trash/empty` (`mailboxId` optional) takes every location that is in Trash when the
+  request starts, in transactions of 2000. Both call `expungeLocally` (`@dt-mail/db`) under the mailbox's exclusive
+  envelope lock and thread lock: the locations go, messages left without a location go (body and attachment rows
+  cascade), threads refresh, change records; no undo snapshot, `undo: null`.
+- Every server copy becomes a `pending_expunges` row (folder, UID, the folder's UIDVALIDITY); one `writeback.expunge` job
+  per mailbox (dedupe `expunge:<mailbox>`). A location that is a move not yet written (placeholder) queues its source and
+  the pending move goes; a COPY-fallback move whose source removal is left queues the copy and the source.
+- The sync does not bring a deleted copy back: its UID is below the folder's stored UIDNEXT, and the sync only removes
+  or updates stored locations below it (ADR-033's bound). A UIDVALIDITY reset re-reads the folder; the job then drops
+  rows of the old UIDVALIDITY unwritten (the UID names another message).
+- The job: per folder `UID STORE +FLAGS (\Deleted)` + `UID EXPUNGE <uids>` (UIDPLUS), 1000 UIDs per command. Without
+  UIDPLUS it sends a plain `EXPUNGE`, which also removes other messages of that folder that some client flagged
+  `\Deleted` and did not expunge. Accepted for Trash only (a flagged message in Trash is one somebody wanted gone);
+  counted as `plain` in the job's log line. Moves keep refusing a plain EXPUNGE (ADR-033).
+- Given up (last attempt): the rows stay and go with the next `writeback.expunge` job of the mailbox. There is no revert:
+  the local rows are gone; the user sees the message gone, the server keeps it until a later job succeeds.
+Consequences: One small table; no new sync condition. A move job that is already sending its MOVE when the user deletes
+the moved message forever puts it into Trash on the server under a new UID, and the sync reads it there as new mail
+(rare; the user deletes it again). Without UIDPLUS another client's pending deletions in Trash are completed early.
+Mail that reaches Trash after "empty" started stays. A refused expunge is only retried with the next delete in that
+mailbox (the message is hidden locally meanwhile).
+
 ## ADR-046 — Removing a mailbox: hidden and stopped at once, credential deleted at once, cache purged by the worker in batches
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-029 (leases), ADR-035, ADR-037

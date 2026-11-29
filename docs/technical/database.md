@@ -130,6 +130,7 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 | `messages` | `id`, `tenant_id`, `mailbox_id`, `identity_key`, `message_id_hdr`, `in_reply_to`, `references` (text[]), `subject`, `from_addrs`, `to_addrs`, `cc_addrs`, `bcc_addrs`, `reply_to_addrs` (jsonb arrays of `{name, address}`), `sent_at`, `received_at`, `size`, `has_attachments`, `seen`, `flagged`, `answered`, `draft`, `thread_id`, `created_at`, `updated_at` | unique (`mailbox_id`, `identity_key`) = de-duplication; flags derived from the locations; `thread_id` set by TASK-011; index (`mailbox_id`, `received_at` desc); unique (`tenant_id`, `id`) |
 | `message_locations` | `folder_id`, `uid`, `tenant_id`, `message_id`, `modseq`, `seen`, `flagged`, `answered`, `draft`, `keywords` (text[]), `created_at`, `updated_at` | primary key (`folder_id`, `uid`); UID 1…2³²−1; FK (`tenant_id`, `folder_id`) → folders and (`tenant_id`, `message_id`) → messages, both cascade (a location can never cross tenants) |
 | `folders` (added) | `initial_sync_floor`, `initial_synced_at` | progress of the initial newest-first pass (TASK-009) |
+| `folders` (added, `0026_folder_server_create`) | `server_create`, `server_create_at` | ADR-044: `pending` = a role folder the app created that is not on the server yet, `refused` = the server refused the CREATE; null for every folder the server listed; both or neither |
 
 ## Tables (`0008_message_bodies`, TASK-010)
 | Table | Columns | Rules |
@@ -201,6 +202,11 @@ creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailbox
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
 
+## `0027_pending_expunges` (TASK-023-1, ADR-045)
+| Table | Columns | Notes |
+|---|---|---|
+| `pending_expunges` | `folder_id`, `uid`, `uidvalidity`, `tenant_id`, `mailbox_id`, `seq`, `created_at` | a server copy deleted forever locally that the worker still has to expunge; PK (`folder_id`, `uid`); `uidvalidity` = the folder's when the user acted (another one now: dropped unwritten); FKs → mailboxes, folders (cascade); index (`mailbox_id`, `seq`) |
+
 ## `0028_mailbox_removal` (TASK-023-2, ADR-046)
 - `mailboxes.status` also takes `removing` (hidden, never synced, being purged); `credential_id` is nullable, with the
   check `credential_id is not null or status = 'removing'` (the credential goes with the removal request).
@@ -247,3 +253,16 @@ Migrations run on every deploy before any container is replaced (`deployment.md`
 | Table | Change |
 |---|---|
 | `threads` | partial index `threads_mailbox_unread (mailbox_id, last_message_at desc, id desc) where unread_count > 0`: `GET /threads?unread=true` (the Unread view) in keyset order without walking read threads (ADR-041) |
+
+## `0025_search` (TASK-020, ADR-043)
+| Object | Change |
+|---|---|
+| extensions | `unaccent`, `btree_gin` (contrib, trusted since PostgreSQL 13) |
+| text search configuration | `dt_search` = copy of `simple`, every token type mapped `with unaccent, simple` ("pošta" and "posta" are one lexeme; no stemming, no stop words) |
+| `message_search` (new) | `message_id` (pk), `tenant_id`, `mailbox_id`, `tsv` (tsvector: A subject, B from, C to/cc/bcc, D body), `indexed_at`; FK (`tenant_id`, `message_id`) → messages, cascade; GIN index `message_search_tsv (mailbox_id, tsv)` (btree_gin: a search reads only the given mailboxes' entries). No other index on `mailbox_id`: with one the planner filtered a mailbox's rows by detoasting every vector (load test). Holds mail text like `message_bodies`; written only by `writeSearchDocuments` |
+| `messages` (added) | `search_version` (smallint, default 0, ≥ 0): rules version of the row's search document (`SEARCH_VERSION` of `@dt-mail/db`); 0 = not indexed or the body changed since; index (`mailbox_id`, `search_version`) for the worker's indexing |
+
+Helpers (`src/search.ts`): `writeSearchDocuments(db, docs, version?)` (one insert … on conflict update + one version
+update; skips messages deleted meanwhile; call it in the transaction that locked the rows), `addressText(addrs)`
+(name, address, local part, domain and the address split at punctuation, ≤ 8 000 characters per list),
+`SEARCH_BODY_MAX` (64 000 characters of body text).

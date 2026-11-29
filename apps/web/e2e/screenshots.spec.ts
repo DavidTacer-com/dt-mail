@@ -1,6 +1,7 @@
 import { test } from "@playwright/test";
 import { mockApi } from "./mock-api";
-import { NEWSLETTER, NOTIFICATION } from "@dt-mail/mail-html/fixtures";
+import { manyMailboxes } from "./many-mailboxes";
+import { BRAND_NEWSLETTER, NEWSLETTER, NOTIFICATION } from "@dt-mail/mail-html/fixtures";
 import { sanitizeMailHtml } from "@dt-mail/mail-html";
 import { BRIGHT, FLUSH, newsletter, PLAIN_LONG, RECEIPT, WIDE_TABLE } from "./mail-bodies";
 
@@ -142,6 +143,30 @@ for (const scheme of ["light", "dark"] as const) {
     });
   }
 
+  // TASK-016f: reading pane width (tablet, desktop, wide, very wide; phones in the mobile project) and the contrast of
+  // blocked logos' alt text on the bands they sit on. SHOT_TAG=before|after.
+  const PLAIN = `Pozdravljeni,\n\n${"Na sestanku smo pregledali razpored del za prenovo pisarne in se dogovorili za nove roke. ".repeat(6)}\n\n> ${"Ali lahko pošljete posodobljen tloris do petka? ".repeat(3)}\n\nLep pozdrav,\nMojca`;
+  for (const [kind, options, marker] of [
+    ["brand", { htmlOverride: sanitizeMailHtml(BRAND_NEWSLETTER).html }, "Delajte hitreje na vseh napravah"],
+    ["plain", { textOverride: PLAIN }, "Pozdravljeni,"],
+  ] as const) {
+    test(`width ${kind} ${scheme}`, async ({ page }, info) => {
+      const sizes = info.project.name === "desktop" ? [834, 1280, 1920, 2560].map((w) => [String(w), w] as const) : [["mobile", 0] as const];
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page, options);
+      for (const [name, width] of sizes) {
+        if (width) await page.setViewportSize({ width, height: 1000 });
+        await page.goto("/mail/inbox");
+        await page.getByRole("list", { name: "Prejeto" }).getByRole("link").first().click();
+        const where = kind === "plain" ? page.getByRole("region", { name: "Pogovor" }) : page.frameLocator('iframe[title^="Vsebina sporočila"]').locator("body");
+        await where.getByText(marker, { exact: true }).first().waitFor();
+        await page.waitForTimeout(400);
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: `../../docs/tasks/TASK-016f/${name}-${scheme}-${kind}-${process.env.SHOT_TAG ?? "after"}.png` });
+      }
+    });
+  }
+
   test(`mailboxes ${scheme}`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: scheme });
     await mockApi(page, { mailboxes: (b) => b.map((m, i) => (i === 2 ? { ...m, syncState: "error" } : i === 1 ? { ...m, syncState: "syncing" } : m)) });
@@ -244,4 +269,112 @@ for (const scheme of ["light", "dark"] as const) {
       await page.screenshot({ path: `${dir}-drawer.png` });
     }
   });
+
+  test(`mailbox groups ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page, { mailboxes: (b) => manyMailboxes(b).map((m) => (m.address === "racuni@zgled-studio.si" ? { ...m, syncState: "error" as const } : m.address === "ana@vzorec.com" ? { ...m, syncState: "syncing" as const } : m)) });
+    const dir = `../../docs/tasks/TASK-033-3/${info.project.name}-${scheme}`;
+    const desktop = info.project.name === "desktop";
+    await page.goto("/mail/inbox?mailbox=00000000-0000-4000-8000-000000000102");
+    await page.getByRole("list", { name: "Prejeto" }).waitFor();
+    if (!desktop) {
+      await page.getByRole("button", { name: "Meni" }).click();
+      await page.getByRole("dialog").waitFor();
+    }
+    const side = desktop ? page.locator("aside") : page.getByRole("dialog", { name: "Meni" });
+    const nav = side.getByRole("navigation", { name: "Nabiralniki" });
+    await nav.getByRole("button", { name: /^vzorec\.com/ }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await nav.getByRole("heading").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${dir}-expanded.png` });
+    if (desktop) {
+      await nav.getByRole("link", { name: /^partners@/ }).hover();
+      await page.getByRole("tooltip").waitFor();
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: `${dir}-tooltip.png` });
+    }
+    // The current mailbox (eva) inside a collapsed group, and a second group collapsed.
+    await nav.getByRole("button", { name: /^zgled-studio\.si/ }).click();
+    await nav.getByRole("button", { name: /^test-trgovina\.si/ }).click();
+    await page.mouse.move(1, 1);
+    await nav.getByRole("heading").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${dir}-collapsed.png` });
+  });
 }
+
+// TASK-023-1: the confirm dialogs of Delete forever and Empty Trash, and the Trash bar (2× for design review;
+// SHOT_DIR overrides the folder).
+test.describe("delete forever", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`delete forever and empty Trash ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page);
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-023-1"}/${info.project.name}-${scheme}`;
+      await page.goto("/mail/trash");
+      const list = page.getByRole("list", { name: "Smetnjak" });
+      await list.getByRole("listitem").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const rows = list.getByRole("listitem");
+      if (info.project.name === "desktop") {
+        await rows.nth(1).hover();
+        await rows.nth(1).getByRole("button", { name: /^Trajno izbriši: / }).hover();
+        await page.getByRole("tooltip").waitFor();
+        await page.waitForTimeout(200); // past the 80 ms fade-in
+        await page.screenshot({ path: `${dir}-trash-hover.png` });
+        await rows.nth(1).getByRole("button", { name: /^Trajno izbriši: / }).click();
+      } else {
+        await page.screenshot({ path: `${dir}-trash.png` });
+        for (const i of [0, 1, 2]) await rows.nth(i).getByRole("checkbox").check();
+        await page.getByRole("toolbar", { name: "Dejanja" }).getByRole("button", { name: "Trajno izbriši" }).click();
+      }
+      await page.getByRole("alertdialog").waitFor();
+      await page.mouse.move(5, 5);
+      await page.screenshot({ path: `${dir}-delete-forever.png` });
+      await page.keyboard.press("Escape");
+      if (info.project.name === "mobile") await page.getByRole("toolbar", { name: "Dejanja" }).getByRole("button", { name: "Počisti izbor" }).click();
+      await page.getByRole("button", { name: "Izprazni smetnjak" }).click();
+      await page.getByRole("alertdialog").waitFor();
+      await page.screenshot({ path: `${dir}-empty-trash.png` });
+    });
+  }
+});
+
+// TASK-023-2: a mailbox row's "⋯" menu (further and primary mailbox) and the remove dialog (2×; SHOT_DIR overrides).
+test.describe("remove mailbox", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`remove mailbox ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page);
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-023-2"}/${info.project.name}-${scheme}`;
+      await page.goto("/mail/inbox");
+      await page.getByRole("list", { name: "Prejeto" }).getByRole("listitem").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const nav = async () => {
+        if (info.project.name === "mobile") {
+          await page.getByRole("button", { name: "Meni" }).click();
+          return page.getByRole("dialog", { name: "Meni" }).getByRole("navigation", { name: "Nabiralniki" });
+        }
+        return page.locator("aside").getByRole("navigation", { name: "Nabiralniki" });
+      };
+      let n = await nav();
+      await n.getByRole("button", { name: "Možnosti: info@zgled-studio.si" }).click();
+      await n.getByText(/^Prijavnega nabiralnika/).waitFor();
+      await page.screenshot({ path: `${dir}-menu-primary.png` });
+      await page.keyboard.press("Escape");
+      if (info.project.name === "mobile") await page.keyboard.press("Escape"); // the drawer too
+      n = await nav();
+      await n.getByRole("link", { name: /^eva@zgled-studio\.si/ }).hover();
+      await n.getByRole("button", { name: "Možnosti: eva@zgled-studio.si" }).click();
+      await n.getByRole("button", { name: "Odstrani nabiralnik" }).waitFor();
+      await page.screenshot({ path: `${dir}-menu.png` });
+      await n.getByRole("button", { name: "Odstrani nabiralnik" }).click();
+      await page.getByRole("alertdialog").waitFor();
+      await page.mouse.move(5, 5);
+      await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished)));
+      await page.waitForTimeout(300); // nothing left in motion (tooltip fade, focus)
+      await page.screenshot({ path: `${dir}-dialog.png` });
+    });
+  }
+});
