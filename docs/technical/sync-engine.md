@@ -281,6 +281,13 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
 - Folder purge or reset (`detachFolders`): pending moves from or to those folders go back first, so a purged target
   never takes the only local copy of a message that is still in its source on the server.
 
+## Removed mailboxes (TASK-023-2, ADR-043)
+`DELETE /mailboxes/:id` deletes the lease row and sets `removing`: the owning runner's next lease tick (5 s) no longer
+renews it, so the loop stops and closes its connections (IDLE included); `acquireLeases` takes only `active` rows and the
+directory refuses a row without a credential, so no worker takes it again. `startMaintenance` (`maintenance/purge.ts`,
+every worker, every 10 s) runs `purgeRemovedMailboxes` → `purgeMailboxData` per removed mailbox and logs
+`mailbox removed` with ids and counts only. Two workers skip each other's batches (`skip locked`).
+
 ## Bodies (TASK-010, ADR-011, ADR-025)
 - **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the
   last 90 days (eager rule) and fewer than 3 fetch attempts; with `messageIds` exactly those, any age (lazy fetch on open; the API → worker request
