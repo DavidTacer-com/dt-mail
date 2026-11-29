@@ -74,7 +74,9 @@ async function metrics(page: Page) {
   return m;
 }
 
-test("a long mail grows the frame to its content: no inner scrollbar, no card, no sideways scroll", async ({ page }) => {
+test("a long mail grows the frame to its content: no inner scrollbar, no card, no sideways scroll", async ({ page, isMobile }) => {
+  // The pane is full width since TASK-016f: at 1440 px it holds the 600 px layout unscaled; at 1280 px it must scale.
+  if (!isMobile) await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, { htmlOverride: (images, origin) => newsletter(origin, { images, rows: 40 }) }, "Pisarna Plus");
   await expect.poll(async () => (await metrics(page)).frameHeight).toBeGreaterThan(2500);
   const m = await metrics(page);
@@ -84,7 +86,7 @@ test("a long mail grows the frame to its content: no inner scrollbar, no card, n
   expect([m.border, m.radius, m.shadow]).toEqual(["0px", "0px", "none"]);
   expect(m.blockedShown).toBe(false); // the blocked hero draws no broken-image icon…
   expect(m.placeholders.length === 1 && m.placeholders[0]! > 0).toBe(true); // …but keeps its box (TASK-016d)
-  // The 600 px layout is scaled to the message column instead of being cut off.
+  // The 600 px layout is scaled to the reading pane instead of being cut off.
   expect(m.zoom).toBeLessThan(1);
   expect(m.zoom).toBeGreaterThanOrEqual(0.5);
   expect(m.tableScroll.every((x) => x <= 0)).toBe(true);

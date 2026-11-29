@@ -138,9 +138,18 @@ export interface FoldersTable {
   initial_synced_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** A full flag diff is due on the next incremental pass (a reverted write-back; TASK-013-1). */
   full_diff_requested_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /**
+   * Set on a role folder the app created locally (ADR-044): `pending` until the worker has created it on the server,
+   * `refused` when the server refused the CREATE. Null for every folder the server listed.
+   */
+  server_create: ColumnType<FolderServerCreate | null, FolderServerCreate | null | undefined, FolderServerCreate | null>;
+  /** When `server_create` was last set (a refusal is remembered for a while, then the next action tries again). */
+  server_create_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   created_at: CreatedAt;
   updated_at: Timestamp;
 }
+
+export type FolderServerCreate = "pending" | "refused";
 
 /** An address from the IMAP envelope; `name` is the decoded display name ("" when absent). */
 export interface MailAddress {
@@ -190,6 +199,11 @@ export interface MessagesTable {
    * and re-sanitised by the worker (ADR-040).
    */
   body_version: Generated<number>;
+  /**
+   * Search rules version of the message's `message_search` row (`SEARCH_VERSION`, ADR-043); 0 = not indexed yet, or the
+   * body was stored or replaced since. The worker indexes rows below the current version.
+   */
+  search_version: Generated<number>;
   body_state: Generated<BodyState>;
   /** Error kind/code of the last failed body fetch; never server or mail text. */
   body_error: string | null;
@@ -240,6 +254,16 @@ export interface MessageBodiesTable {
   /** A text part was longer than the stored limit. */
   truncated: Generated<boolean>;
   fetched_at: CreatedAt;
+}
+
+/** Full-text search document of one message (TASK-020, ADR-043); written only through `writeSearchDocuments`. */
+export interface MessageSearchTable {
+  message_id: string;
+  tenant_id: string;
+  mailbox_id: string;
+  /** Weighted tsvector over the `dt_search` configuration: A subject, B from, C to/cc/bcc, D body text. */
+  tsv: string;
+  indexed_at: CreatedAt;
 }
 
 export interface AttachmentsTable {
@@ -532,6 +556,7 @@ export interface Database {
   messages: MessagesTable;
   message_locations: MessageLocationsTable;
   message_bodies: MessageBodiesTable;
+  message_search: MessageSearchTable;
   attachments: AttachmentsTable;
   threads: ThreadsTable;
   thread_refs: ThreadRefsTable;
@@ -631,6 +656,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "initial_sync_floor",
     "initial_synced_at",
     "full_diff_requested_at",
+    "server_create",
+    "server_create_at",
   ],
   messages: [
     "id",
@@ -665,8 +692,10 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "draft_id",
     "snippet_version",
     "body_version",
+    "search_version",
   ],
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
+  message_search: ["message_id", "tenant_id", "mailbox_id", "tsv", "indexed_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
   threads: [
     "id",

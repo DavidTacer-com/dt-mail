@@ -1,6 +1,7 @@
 import { test } from "@playwright/test";
 import { mockApi } from "./mock-api";
-import { NEWSLETTER, NOTIFICATION } from "@dt-mail/mail-html/fixtures";
+import { manyMailboxes } from "./many-mailboxes";
+import { BRAND_NEWSLETTER, NEWSLETTER, NOTIFICATION } from "@dt-mail/mail-html/fixtures";
 import { sanitizeMailHtml } from "@dt-mail/mail-html";
 import { BRIGHT, FLUSH, newsletter, PLAIN_LONG, RECEIPT, WIDE_TABLE } from "./mail-bodies";
 
@@ -142,6 +143,30 @@ for (const scheme of ["light", "dark"] as const) {
     });
   }
 
+  // TASK-016f: reading pane width (tablet, desktop, wide, very wide; phones in the mobile project) and the contrast of
+  // blocked logos' alt text on the bands they sit on. SHOT_TAG=before|after.
+  const PLAIN = `Pozdravljeni,\n\n${"Na sestanku smo pregledali razpored del za prenovo pisarne in se dogovorili za nove roke. ".repeat(6)}\n\n> ${"Ali lahko pošljete posodobljen tloris do petka? ".repeat(3)}\n\nLep pozdrav,\nMojca`;
+  for (const [kind, options, marker] of [
+    ["brand", { htmlOverride: sanitizeMailHtml(BRAND_NEWSLETTER).html }, "Delajte hitreje na vseh napravah"],
+    ["plain", { textOverride: PLAIN }, "Pozdravljeni,"],
+  ] as const) {
+    test(`width ${kind} ${scheme}`, async ({ page }, info) => {
+      const sizes = info.project.name === "desktop" ? [834, 1280, 1920, 2560].map((w) => [String(w), w] as const) : [["mobile", 0] as const];
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page, options);
+      for (const [name, width] of sizes) {
+        if (width) await page.setViewportSize({ width, height: 1000 });
+        await page.goto("/mail/inbox");
+        await page.getByRole("list", { name: "Prejeto" }).getByRole("link").first().click();
+        const where = kind === "plain" ? page.getByRole("region", { name: "Pogovor" }) : page.frameLocator('iframe[title^="Vsebina sporočila"]').locator("body");
+        await where.getByText(marker, { exact: true }).first().waitFor();
+        await page.waitForTimeout(400);
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: `../../docs/tasks/TASK-016f/${name}-${scheme}-${kind}-${process.env.SHOT_TAG ?? "after"}.png` });
+      }
+    });
+  }
+
   test(`mailboxes ${scheme}`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: scheme });
     await mockApi(page, { mailboxes: (b) => b.map((m, i) => (i === 2 ? { ...m, syncState: "error" } : i === 1 ? { ...m, syncState: "syncing" } : m)) });
@@ -243,5 +268,36 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByRole("dialog").waitFor();
       await page.screenshot({ path: `${dir}-drawer.png` });
     }
+  });
+
+  test(`mailbox groups ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page, { mailboxes: (b) => manyMailboxes(b).map((m) => (m.address === "racuni@zgled-studio.si" ? { ...m, syncState: "error" as const } : m.address === "ana@vzorec.com" ? { ...m, syncState: "syncing" as const } : m)) });
+    const dir = `../../docs/tasks/TASK-033-3/${info.project.name}-${scheme}`;
+    const desktop = info.project.name === "desktop";
+    await page.goto("/mail/inbox?mailbox=00000000-0000-4000-8000-000000000102");
+    await page.getByRole("list", { name: "Prejeto" }).waitFor();
+    if (!desktop) {
+      await page.getByRole("button", { name: "Meni" }).click();
+      await page.getByRole("dialog").waitFor();
+    }
+    const side = desktop ? page.locator("aside") : page.getByRole("dialog", { name: "Meni" });
+    const nav = side.getByRole("navigation", { name: "Nabiralniki" });
+    await nav.getByRole("button", { name: /^vzorec\.com/ }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await nav.getByRole("heading").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${dir}-expanded.png` });
+    if (desktop) {
+      await nav.getByRole("link", { name: /^partners@/ }).hover();
+      await page.getByRole("tooltip").waitFor();
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: `${dir}-tooltip.png` });
+    }
+    // The current mailbox (eva) inside a collapsed group, and a second group collapsed.
+    await nav.getByRole("button", { name: /^zgled-studio\.si/ }).click();
+    await nav.getByRole("button", { name: /^test-trgovina\.si/ }).click();
+    await page.mouse.move(1, 1);
+    await nav.getByRole("heading").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${dir}-collapsed.png` });
   });
 }
