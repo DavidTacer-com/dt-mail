@@ -65,7 +65,9 @@ jobs:
     name: e2e
     needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The suite reached ~9 min on dev (2026-11-29) and one run was cancelled at the old 10-min limit with all tests
+    # passed. 20 min gives room; split or shard the suite when it nears that.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
