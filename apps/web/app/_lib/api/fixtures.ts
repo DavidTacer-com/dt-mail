@@ -1,4 +1,4 @@
-import { applyAction, inView, MOVES, type Location, type Page, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
+import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
 import type { ActionResult, AddMailboxInput, Draft, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
@@ -89,6 +89,31 @@ export class ThreadStore {
       .filter((t) => inView(view, t) && (!mailboxId || t.mailboxId === mailboxId) && (!unread || t.unreadCount > 0))
       .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt) || b.id.localeCompare(a.id));
     // Keyset, as the contract (api.md §Pagination): the cursor is the last row's (lastMessageAt, id).
+    const after = cursor ? (JSON.parse(atob(cursor)) as { at: string; id: string }) : null;
+    const rest = after ? all.filter((t) => t.lastMessageAt < after.at || (t.lastMessageAt === after.at && t.id < after.id)) : all;
+    const page = rest.slice(0, limit);
+    const last = page.at(-1);
+    const nextCursor = rest.length > limit && last ? btoa(JSON.stringify({ at: last.lastMessageAt, id: last.id })) : null;
+    return { items: page.map(strip), nextCursor };
+  }
+  /**
+   * A stand-in for `GET /search` (the fake api and the e2e mock): every word, without diacritics and case, must be in
+   * the subject, snippet, a sender's name or address; operators are not understood; Trash and Spam are left out as by
+   * the api. The real language is tested against the api (`apps/api/src/search`).
+   */
+  search({ q, mailboxId, cursor, limit = 50 }: SearchQuery): Page<ThreadSummary> {
+    const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+    const words = fold(q).split(/\s+/).filter(Boolean);
+    if (!words.length) return { items: [], nextCursor: null };
+    const hits = this.threads.filter((t) => {
+      if (t.location === "trash" || t.location === "junk" || (mailboxId && t.mailboxId !== mailboxId)) return false;
+      const text = fold([t.subject ?? "", t.snippet ?? "", ...t.participants.flatMap((p) => [p.name ?? "", p.address])].join(" "));
+      return words.every((w) => text.includes(w));
+    });
+    return this.page(hits, cursor, limit);
+  }
+  private page(rows: StoredThread[], cursor: string | null | undefined, limit: number): Page<ThreadSummary> {
+    const all = [...rows].sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt) || b.id.localeCompare(a.id));
     const after = cursor ? (JSON.parse(atob(cursor)) as { at: string; id: string }) : null;
     const rest = after ? all.filter((t) => t.lastMessageAt < after.at || (t.lastMessageAt === after.at && t.id < after.id)) : all;
     const page = rest.slice(0, limit);

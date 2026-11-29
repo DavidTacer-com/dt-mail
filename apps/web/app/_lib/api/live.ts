@@ -94,6 +94,13 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       if (cursor) query.cursor = cursor;
       return unwrap(client.GET("/api/v1/threads", { params: { query } }));
     },
+    async search({ q, mailboxId, cursor, limit = 50, tz }) {
+      const query: { q: string; limit: number; mailboxId?: string; cursor?: string; tz?: string } = { q, limit };
+      if (mailboxId) query.mailboxId = mailboxId;
+      if (cursor) query.cursor = cursor;
+      if (tz) query.tz = tz;
+      return unwrap(client.GET("/api/v1/search", { params: { query } }));
+    },
     async thread(id) {
       return unwrap(client.GET("/api/v1/threads/{id}", { params: { path: { id } } }));
     },
