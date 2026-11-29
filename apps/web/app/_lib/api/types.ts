@@ -37,6 +37,7 @@ export type Upload = Schemas["UploadDto"];
 export type SendResult = Schemas["SendResultDto"];
 export type Outbox = Schemas["OutboxDto"];
 export type Undo = Schemas["UndoDto"];
+export type EmptyTrashResult = Schemas["EmptyTrashResponseDto"];
 /** A thread action's answer: the threads after it and the server's undo token (null when nothing changed). */
 export interface ActionResult {
   items: ThreadSummary[];
@@ -83,6 +84,11 @@ export interface MailApi {
   threadAction(threadIds: string[], action: ThreadAction): Promise<ActionResult>;
   /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
   restoreThreads(undoToken: string): Promise<ThreadSummary[]>;
+  /**
+   * Empties Trash for good (TASK-023-1): one mailbox's (`mailboxId`) or every Trash of the caller (none given). No undo;
+   * 404 for a mailbox that is not the caller's.
+   */
+  emptyTrash(mailboxId?: string): Promise<EmptyTrashResult>;
   thread(id: string): Promise<ThreadDetail>;
   messageBody(id: string, images: "blocked" | "shown"): Promise<MessageBody>;
   identities(): Promise<Identity[]>;

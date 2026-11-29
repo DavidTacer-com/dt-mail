@@ -15,6 +15,7 @@ import { ComposeDock, useComposerCoversPage, useOpenCompose } from "./Composer";
 import { Sidebar } from "./Sidebar";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { MailboxDialog } from "./MailboxDialog";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
@@ -213,6 +214,7 @@ export function MailShell({ view }: { view: View }) {
       </div>
       <Drawer view={view} mailboxId={mailboxId} />
       <MailboxDialog />
+      <ConfirmDialog />
       <ComposeDock />
       <Toaster />
       <SendTracker />

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { ThreadStore } from "./fixtures";
-import { apiQuery, applyAction, changes, inView, inverseAction, MOVES, staysInView, threadActions, undoAction, type Location } from "./threads";
+import { apiQuery, applyAction, changes, inView, inverseAction, isReversible, MOVES, staysInView, threadActions, undoAction, type Location } from "./threads";
 import { countView, views } from "./types";
 
 describe("thread actions", () => {
   it("every action has an inverse that undoes it", () => {
-    for (const a of threadActions) expect(inverseAction[inverseAction[a]]).toBe(a);
+    for (const a of threadActions.filter(isReversible)) expect(inverseAction[inverseAction[a]]).toBe(a);
+    expect(isReversible("deleteForever")).toBe(false);
   });
 
   it("knows which actions remove a thread from a view", () => {
@@ -23,6 +24,11 @@ describe("thread actions", () => {
         for (const action of threadActions) {
           const before = { location, flagged: true, sent: true, draftCount: 1, unreadCount: 1 };
           if (!inView(view, before)) continue;
+          // Delete forever removes the Trash copy only: gone from Trash, still listed wherever else it is.
+          if (action === "deleteForever") {
+            expect(staysInView(view, action), `${view} ${location} ${action}`).toBe(view !== "trash");
+            continue;
+          }
           const after = { ...before, location: MOVES[action] ?? location, flagged: action === "unstar" ? false : before.flagged, unreadCount: action === "markRead" ? 0 : 1 };
           // The one deliberate difference: Unread keeps a thread read in it until the user leaves (ADR-041).
           const kept = view === "unread" && action === "markRead";

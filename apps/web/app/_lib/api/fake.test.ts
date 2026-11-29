@@ -50,4 +50,49 @@ describe("live api", () => {
     expect(await seen[0]!.json()).toEqual({ email: "a@b.si", password: "pw" });
     expect(seen[1]!.headers.get("X-CSRF-Token")).toBe("tok");
   });
+
+  it("empties Trash with the mailbox in a mailbox scope and an empty body for All inboxes", async () => {
+    const seen: Request[] = [];
+    const fetchMock = vi.fn(async (req: Request) => {
+      seen.push(req);
+      return req.url.endsWith("/sign-in") ? json(200, { userId: "u", mailboxId: "m", created: false, csrfToken: "tok" }) : json(200, { removed: 3 });
+    });
+    const api = createLiveApi("https://mail.test", fetchMock);
+    await api.signIn("a@b.si", "pw");
+    expect(await api.emptyTrash("00000000-0000-4000-8000-000000000102")).toEqual({ removed: 3 });
+    await api.emptyTrash();
+    for (const req of seen.slice(1)) {
+      expect([req.method, req.url, req.headers.get("X-CSRF-Token")]).toEqual(["POST", "https://mail.test/api/v1/views/trash/empty", "tok"]);
+      expect(req.headers.get("Idempotency-Key")).toBeTruthy();
+    }
+    expect(await seen[1]!.json()).toEqual({ mailboxId: "00000000-0000-4000-8000-000000000102" });
+    expect(await seen[2]!.json()).toEqual({});
+  });
+});
+
+describe("fake api: delete forever and empty Trash (TASK-023-1)", () => {
+  const EVA = "00000000-0000-4000-8000-000000000102";
+  it("deletes only Trash threads for good, with no undo", async () => {
+    const api = createFakeApi();
+    const trash = (await api.threads({ view: "trash" })).items;
+    const inbox = (await api.threads({ view: "inbox" })).items[0]!;
+    expect(trash).toHaveLength(6);
+    const r = await api.threadAction([trash[0]!.id, inbox.id], "deleteForever");
+    expect(r.undo).toBeNull();
+    expect(r.items.map((t) => t.id)).toEqual([inbox.id]); // outside Trash nothing changes
+    expect((await api.threads({ view: "trash" })).items.map((t) => t.id)).toEqual(trash.slice(1).map((t) => t.id));
+    expect((await api.threads({ view: "inbox" })).items[0]!.id).toBe(inbox.id);
+  });
+
+  it("empties one mailbox's Trash or every Trash; a foreign mailbox is 404", async () => {
+    const api = createFakeApi();
+    expect(await api.emptyTrash(EVA)).toEqual({ removed: 2 });
+    const left = (await api.threads({ view: "trash" })).items;
+    expect(left).toHaveLength(4);
+    expect(left.every((t) => t.mailboxId !== EVA)).toBe(true);
+    await expect(api.emptyTrash("00000000-0000-4000-8000-000000000999")).rejects.toMatchObject({ status: 404 });
+    expect(await api.emptyTrash()).toEqual({ removed: 4 });
+    expect((await api.threads({ view: "trash" })).items).toEqual([]);
+    expect((await api.threads({ view: "archive", limit: 100 })).items).toHaveLength(20);
+  });
 });
