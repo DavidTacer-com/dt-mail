@@ -67,6 +67,20 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   409 `no_<role>_folder`, 404 a thread gone meanwhile; ADR-044) and "Dejanje ni uspelo. Poskusite znova." only for the
   rest (network, 5xx, unknown codes). Keyboard focus moves to the next row (quick
   action) or the list title (bulk action). `actionsFor`, `quickMove`, `unreadDelta` are unit-tested.
+- Open next (TASK-035-1): when an action takes the **open** conversation out of the list (thread toolbar, a row's hover
+  action, the bulk bar, Empty Trash; also search results), `MailShell`'s `useAdvance` reads the list's order
+  (`_lib/open-next.ts` `useListOrder`, published by `ThreadList`) at the moment of the action and `nextOpen` picks the
+  thread below it, else the one above (skipping the action's other threads), else none. Side by side (≥ 1280 px,
+  `SIDE_BY_SIDE`) that thread opens with `router.replace` (`?thread=` follows, like closing); with none left the
+  reading pane shows "Izberite pogovor". In a single pane (phones and tablets below 1280 px) the list comes back instead,
+  as before. Keyboard focus goes to the next thread's row checkbox (`useListOrder.focus`, taken by the list once the row
+  is shown) or the list title, and the advanced-to `ThreadView` does not move focus to its subject. An action on a
+  thread that is not open changes nothing; undo brings rows back without opening, selecting or focusing them.
+- Hover bar (TASK-035-1): shown by the browser's `:hover`, by focus on the row's link or buttons, and by
+  `:focus-visible` on its checkbox, never by a script's focus after a mouse action, so a row that slides under the
+  pointer shows it exactly when `:hover` matches. It is hidden by opacity and `pointer-events: none`, not `display`,
+  so its buttons stay in the Tab order (a `:has()` rule that removes them while focus moves from the link drops focus
+  to <body> in Chromium).
 - Unread view (TASK-034, ADR-041): `/mail/unread`, the Inbox's unread threads (`apiQuery`: `view=inbox&unread=true`),
   under Prejeto in the sidebar with the Inbox's unread count (`countView`), scoped by `?mailbox=` like every view. A
   thread read in it (opening it, or "mark read") is kept in the list, read, until the user leaves the view:

@@ -19,6 +19,7 @@ import { MailboxDialog } from "./MailboxDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
 import { listHref, SEARCH_DEBOUNCE_MS, searchNavigation } from "../_lib/search";
+import { advancePlan, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
 import { SendTracker } from "./SendTracker";
@@ -132,7 +133,7 @@ function Drawer({ view, mailboxId }: { view: View; mailboxId: string | undefined
  * `scopePending`: a mailbox is asked for but the mailbox list is not loaded yet (it may not be the user's). `search`
  * (not null): the list shows search results with their own header and a way out.
  */
-function ListPane({ view, mailboxId, openId, scopePending, search }: { view: View; mailboxId: string | undefined; openId: string | undefined; scopePending: boolean; search: string | null }) {
+function ListPane({ view, mailboxId, openId, scopePending, search, onRemove }: { view: View; mailboxId: string | undefined; openId: string | undefined; scopePending: boolean; search: string | null; onRemove: OnRemove }) {
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
@@ -207,18 +208,18 @@ function ListPane({ view, mailboxId, openId, scopePending, search }: { view: Vie
       {scopePending ? (
         <p className="border-t border-line px-5 py-6 text-muted">{t("list.loading")}</p>
       ) : (
-        <ThreadList key={`${view}-${mailboxId ?? "all"}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} barSlot={barSlot} openId={openId} search={search} />
+        <ThreadList key={`${view}-${mailboxId ?? "all"}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} barSlot={barSlot} openId={openId} search={search} onRemove={onRemove} />
       )}
     </section>
   );
 }
 
-function ReadingPane({ view, openId, onClose }: { view: View; openId: string | undefined; onClose: () => void }) {
+function ReadingPane({ view, openId, onClose, onRemove, searching }: { view: View; openId: string | undefined; onClose: () => void; onRemove: OnRemove; searching: boolean }) {
   const { t } = useT();
   if (openId)
     return (
       <section aria-label={t("read.region")} className="flex min-h-0 flex-col bg-surface">
-        <ThreadView key={openId} id={openId} view={view} onClose={onClose} />
+        <ThreadView key={openId} id={openId} view={view} onClose={onClose} onRemove={onRemove} searching={searching} />
       </section>
     );
   return (
@@ -228,6 +229,27 @@ function ReadingPane({ view, openId, onClose }: { view: View; openId: string | u
       <p className="text-muted">{t("read.empty.body")}</p>
     </section>
   );
+}
+
+/** Threads that are leaving the list by an action: true when the open one was among them and the shell moved on. */
+export type OnRemove = (removed: string[]) => boolean;
+
+/**
+ * After an action takes the open conversation out of the list (TASK-035-1): side by side the next thread opens (the
+ * one below, else the one above; the empty reading state when none is left), in a single pane the list comes back. The
+ * URL follows (`replace`, like closing). Keyboard focus goes to the row of the next thread (`useListOrder.focus`).
+ */
+function useAdvance(location: { view: View; mailboxId: string | undefined; q: string | null; openId: string | undefined }): OnRemove {
+  const router = useRouter();
+  return (removed) => {
+    const order = useListOrder.getState();
+    const plan = advancePlan(order.ids, location.openId, removed, window.matchMedia(SIDE_BY_SIDE).matches);
+    if (!plan) return false;
+    order.setFocus(plan.focus);
+    order.setAdvanced(plan.open);
+    router.replace(listHref({ view: location.view, mailboxId: location.mailboxId, q: location.q, thread: plan.open ?? undefined }));
+    return true;
+  };
 }
 
 /**
@@ -270,6 +292,7 @@ export function MailShell({ view }: { view: View }) {
   }, [unknownMailbox, router, view, openId, search]);
   // Replace, not push: browser Back after closing must not reopen the conversation. Search results stay.
   const closeThread = () => router.replace(listHref({ view, mailboxId, q: search }));
+  const advance = useAdvance({ view, mailboxId, q: search, openId });
   if (useRequireSession()) return null;
   return (
     <>
@@ -288,8 +311,8 @@ export function MailShell({ view }: { view: View }) {
           <Sidebar current={view} mailboxId={mailboxId} searching={search !== null} />
         </aside>
         <main id="main" tabIndex={-1} className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
-          <ListPane view={view} mailboxId={mailboxId} openId={openId} scopePending={scopePending} search={search} />
-          <ReadingPane view={view} openId={openId} onClose={closeThread} />
+          <ListPane view={view} mailboxId={mailboxId} openId={openId} scopePending={scopePending} search={search} onRemove={advance} />
+          <ReadingPane view={view} openId={openId} onClose={closeThread} onRemove={advance} searching={search !== null} />
         </main>
       </div>
       <Drawer view={view} mailboxId={mailboxId} />
