@@ -1,5 +1,7 @@
 import { test } from "@playwright/test";
 import { mockApi } from "./mock-api";
+import { NEWSLETTER, NOTIFICATION } from "@dt-mail/mail-html/fixtures";
+import { sanitizeMailHtml } from "@dt-mail/mail-html";
 import { BRIGHT, FLUSH, newsletter, PLAIN_LONG, RECEIPT, WIDE_TABLE } from "./mail-bodies";
 
 /** Proof screenshots for docs/tasks (run with SCREENSHOTS=1); skipped in CI. */
@@ -118,6 +120,25 @@ for (const scheme of ["light", "dark"] as const) {
         await page.screenshot({ path: `../../docs/tasks/TASK-016c/${info.project.name}-${scheme}-${kind}-original.png` });
         await toggle.click(); // forget the sender again for the next shots
       }
+    });
+  }
+
+  // TASK-016d: fidelity of real-world layouts (raw synthetic mail through the server's sanitiser, images blocked).
+  for (const [kind, raw, marker] of [
+    ["notification", NOTIFICATION, "Vaš profil si je ogledalo 4 ljudi"],
+    ["newsletter", NEWSLETTER, "Jesenska kolekcija"],
+    ["fontless", `<p>Pozdravljeni,</p><p>${"Na sestanku smo pregledali razpored del za prenovo pisarne. ".repeat(4)}</p><p>Lep pozdrav,<br>Mojca</p>`, "Pozdravljeni,"],
+  ] as const) {
+    test(`fidelity ${kind} ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page, { htmlOverride: sanitizeMailHtml(raw).html });
+      await page.goto("/mail/inbox");
+      await page.getByRole("list", { name: "Prejeto" }).getByRole("link").first().click();
+      const frame = page.frameLocator('iframe[title^="Vsebina sporočila"]');
+      await frame.locator("body").getByText(marker, { exact: true }).first().waitFor();
+      await page.waitForTimeout(400);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: `../../docs/tasks/TASK-016d/${info.project.name}-${scheme}-${kind}-${process.env.SHOT_TAG ?? "after"}.png` });
     });
   }
 

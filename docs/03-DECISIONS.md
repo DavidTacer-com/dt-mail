@@ -724,3 +724,108 @@ password can attach it without the owner being told; after a password change tha
 its cached copy. Telling the owner and purging paused attachments are open product questions (TASK-007c feedback). A
 user who attached an address and later signs in with it gets a second, separate account (no account merge).
 `is_primary` and `users.primary_mailbox_id` must change together; sign-in requires both.
+
+## ADR-038 — Snippets: one shared builder, preheader first, a rules version per row and a rebuild in the worker
+Date: 2026-11-29 · Status: Accepted (agent; Owner feedback on prod 2026-11-29 relayed by the coordinator) ·
+Refines: ADR-025 (what is stored per message)
+
+Context: The Owner saw raw HTML (a text/plain part that carried HTML), long tracking URLs, separator lines and the
+sender's brand in list previews, where Outlook shows the human text or the hidden preheader. Snippets are stored on
+`messages` and `threads` (TASK-010/011), so new rules alone would leave every existing row as it is.
+Decision:
+- `buildSnippet({ text, html, fromName })` in `@dt-mail/mail-html` is the only snippet builder: the hidden preheader at
+  the top of the HTML first, else the visible HTML text (read with the sanitiser's parser), else the text/plain part,
+  read as HTML when it looks like HTML. Quotes, signatures, URLs, URL-only parentheses, separator lines and a leading
+  copy of the sender's name are dropped; ≤ 200 characters; never a tag. At fetch time it reads the received HTML (before
+  sanitising), so every hiding style counts.
+- `messages.snippet_version` (migration 0022, default 0) holds the rules version a snippet was built with
+  (`SNIPPET_VERSION`, now 1). The worker's sync cycle rebuilds fetched rows below the current version from
+  `message_bodies`, 200 per transaction, up to 10 batches per cycle, under the mailbox's thread lock. Progress lives in
+  the rows, so the rebuild is resumable and needs no job table or BullMQ queue; a row whose snippet does not change gets
+  only the new version (no change record). Logs carry counts, never snippet text.
+- A later rules change bumps `SNIPPET_VERSION`; the index (`mailbox_id`, `snippet_version`) where fetched serves any
+  version.
+Consequences: Existing rows are rebuilt from the sanitised HTML, which keeps `display` but not `max-height`, `opacity`
+or `visibility`: an old row whose preheader was hidden only by those gets the preheader followed by the first visible
+text (still human text). Messages whose body was never fetched get the new rules when it is. The first cycle after the
+release parses every stored body once per mailbox (database and CPU only, no IMAP).
+
+## ADR-039 — HTML mail fidelity: hidden stays hidden, borders and image boxes stay, the mail's own font, our sans otherwise
+Date: 2026-11-29 · Status: Accepted (agent with the design reviewer; Owner feedback on prod) · Refines: ADR-025, ADR-034
+· Supersedes: ADR-036 "a light grey outline around a box whose ground merged … takes the ground's colour"; DESIGN.md
+"Message body: Literata"
+
+Context: On prod (2026-11-29, dark theme) the Owner compared a social-network notification in DT Mail and in Outlook.
+DT Mail showed the hidden preheader as a narrow column with one letter per line, lost the cards' borders and the boxes
+of blocked images, and set the body in our serif where Outlook used the mail's own system sans. Causes: the sanitiser
+dropped `overflow`, `opacity`, `visibility`, `mso-hide` and `max-height`, so a preheader kept only `width: 0`, which
+with `overflow-wrap: break-word` wraps letter by letter; it kept no border longhands or per-corner radii; any value over
+200 characters was dropped, which removed the usual system font stack; `<body>` (with its font and background) was
+discarded; blocked images were `display: none`; in the dark theme ADR-036 painted a card's light grey frame in the
+card's ground on purpose; the frame's default font was Literata.
+Decision:
+- Hidden on purpose = `display: none`, `visibility: hidden|collapse`, `opacity: 0`, `mso-hide: all`, the `hidden`
+  attribute, a zero `width`/`max-width`, a zero `height`/`max-height` with `overflow: hidden` or hidden text
+  (`font-size: 0`, `line-height: 0`, transparent colour), or `font-size: 0` with hidden text (`isHiddenStyle`,
+  `@dt-mail/mail-html/hidden`; the snippet builder of ADR-038 uses the same rule, so text in a `font-size: 0`
+  column wrapper now counts as visible there too). The sanitiser reduces such an element's style to exactly `display: none` (its content stays,
+  so the snippet builder still finds a preheader in stored HTML, ADR-038), deciding on the raw style before unsafe
+  properties go; the web client removes it before rendering. `font-size: 0` alone stays (layouts set it on cells that hold inline-block columns). The web
+  client applies the same rule to bodies stored before (what the old allow-list left: zero sizes, transparent text),
+  and after layout any box narrower than about one character whose text stacks into a tall column is hidden (≤ 2 px)
+  or given the width its words need.
+- Shape: border side longhands (`border-top-color` …) and per-corner radii are kept. In the dark theme every border keeps
+  its width and style and only its colour is remapped (light grey → `line`), card frames included.
+- Blocked remote images: replaced in the client by a `<span>` placeholder with the image's inline style, its width and
+  aspect ratio (from width/height attributes or inline pixel sizes), a 1 px outline (ink at 15 % over the ground, or the colour of the card border it lies on, so the two make
+  one line) and the alt text in
+  12 px muted sans: Outlook's look, without Chrome's broken-image icon. Trackers (≤ 2 px) and images with neither a size
+  nor alt text take no room. Showing images still replaces the body (proxy, ADR-028).
+- Font: the mail's own `font-family` is kept whenever it is a list of family names (≤ 600 characters, no `url()`;
+  `@font-face` and remote fonts cannot survive: `<style>` is dropped and the frame's CSP loads fonts only from our
+  origin). A stack without a generic family gets one (`serif` for known serifs, `monospace` for known monospaced fonts,
+  else `sans-serif`), so it never falls back to the browser's default serif. `<body>` becomes a `<div>`, so its font
+  and background apply. Plain-text mail and HTML without a font read in Source Sans 3, 17 px / 1.6 (then the system
+  sans stack), not Literata: mail clients set mail in sans, and our sans keeps it calm next to the UI (design review).
+  Literata stays for titles and subjects.
+Consequences: Mail looks as its sender (and Outlook) shows it in more cases. A designed layout that hid desktop or mobile
+alternates with classes in `<style>` was already shown in full and still is. Hidden text stays in the stored HTML only under
+`display: none`, which also lets a snippet rebuild from stored bodies (ADR-038) recognise preheaders hidden by any
+technique. Bodies stored before keep what the old sanitiser removed (long
+font stacks, border longhands, `<body>` styles) until they are fetched again; their hidden remnants are removed in the
+client. Plain-text mail changes face from serif to sans.
+
+## ADR-040 — Stored bodies follow the sanitiser: a rules version per row, re-fetched over IMAP in throttled batches
+Date: 2026-11-29 · Status: Accepted (agent; coordinator brief after TASK-016d, Owner judges the fix on mail he has) ·
+Refines: ADR-025 (bodies stored sanitised), ADR-038 (snippet versions), ADR-039
+
+Context: ADR-025 stores only the sanitised HTML. TASK-016d (ADR-039) changed the sanitiser (hidden preheaders, borders,
+fonts, `<body>`), but bodies already stored keep what the old rules produced, and the raw HTML is not kept, so they
+cannot be re-sanitised from the database. The Owner's existing mail on prod would keep its broken font and borders.
+Decision:
+- `BODY_VERSION` in `@dt-mail/mail-html` is the sanitiser's rules version (1 = TASK-016d); `messages.body_version`
+  (migration 0023, default 0) records the version a stored body was made with; every new store writes the current one.
+  A later rules change bumps the constant and the same machinery runs again.
+- The worker (`resanitizeBodies`, one batch per sync cycle, at most every 60 s per mailbox, until none are left)
+  re-fetches HTML bodies below the version over IMAP and stores them re-sanitised. Rate: 25 messages per batch over one
+  connection, newest mail first, folders read-only, text parts only (as the body sync, ADR-011): at most 1 500
+  messages an hour per mailbox, a few seconds of IMAP work a minute; a 20 000-message mailbox catches up in about a
+  day, the mail a reader opens first within minutes. Normal sync always runs first in the cycle.
+- Rows that need no IMAP are settled in the database (current version, body unchanged): no stored HTML (text-only mail
+  does not depend on the sanitiser), no copy left on the server (no location, or only a pending-move placeholder), or
+  three transient failures (`body_attempts`, reset when settled).
+- A message gone from the server (no message under its UID), without structure or undecodable keeps its stored body
+  and is settled; a transient error counts an attempt; a lost connection ends the batch (next cycle continues).
+- Replacement (`replaceSanitizedBody`): text, HTML, remote-image count, truncation and snippet (with the current
+  `SNIPPET_VERSION`), in one transaction under the thread lock, only for a row still `fetched` and below the version, so
+  a newer store (lazy fetch, reset) wins. **Attachments are left alone**: their rows and ids are in clients' signed
+  links and the re-fetch does not need them. Only rows whose body or snippet changed get change records (message, and
+  thread when the snippet changed); clients load the new body the next time they open the message (30 s stale time),
+  the sync feed (TASK-017) will refresh open ones.
+- `SNIPPET_VERSION` is not bumped: the re-fetch rebuilds the snippet of every HTML row it replaces from the received
+  HTML, which is better than a rebuild from stored HTML; text-only rows do not depend on the sanitiser.
+- Logs carry counts and error kinds only, never body text, subjects or addresses.
+Consequences: Each existing HTML body is downloaded once more (bandwidth and IMAP load spread over hours per mailbox).
+Mail deleted on the server meanwhile keeps the old rendering. Mail that a transient server problem blocks three times
+keeps it too. A bump of `BODY_VERSION` costs a full re-fetch of every mailbox, so it is reserved for changes a reader
+sees.

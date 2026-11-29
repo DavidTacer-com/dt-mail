@@ -15,6 +15,7 @@
     "@dt-mail/api-client": "workspace:*",
     "@dt-mail/core": "workspace:*",
     "@dt-mail/i18n": "workspace:*",
+    "@dt-mail/mail-html": "workspace:*",
     "@dt-mail/tokens": "workspace:*",
     "@fontsource/literata": "^5.3.0",
     "@fontsource/source-sans-3": "^5.3.1",

@@ -18,8 +18,10 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/envelopes/sync.ts` | `syncEnvelopes(deps, mailboxId, { batchSize?, onBatch? })` → `{ folders, batches, messages, locations, resets }` |
 | `src/envelopes/incremental.ts` | `storeNewMail` (phase A), `applyServerChanges` (phase B), `syncMailboxIncremental` → `{ folders, failedFolders, resets, newMessages, flagChanges, expunged, threadingFailures, modes }` (TASK-012-1) |
 | `src/bodies/structure.ts` | `planBody(bodyStructure)`: which text parts to download, attachment metadata |
-| `src/bodies/sanitize.ts` | `sanitizeMailHtml(html)` → `{ html, remoteImages }` (sanitize-html, ADR-025) |
-| `src/bodies/fetch.ts` | `fetchBody(client, uid)`, `makeSnippet(text)`, `BodyGoneError` |
+| `src/bodies/sanitize.ts` | `sanitizeMailHtml(html)` → `{ html, remoteImages }` (sanitize-html, ADR-025; since TASK-016d / ADR-039 it reduces content hidden on purpose to `display: none`, keeps `<body>` as a `<div>`, border longhands and long font stacks, and adds a generic family to a stack without one) |
+| `src/bodies/fetch.ts` | `fetchBody(client, uid, fromName?)`, `BodyGoneError` |
+| `src/bodies/resanitize.ts` | `resanitizeBodies(deps, mailboxId, { limit? })` → `{ settled, refetched, changed, kept, retried, remaining }`: bodies stored with older sanitiser rules fetched again (TASK-016e, ADR-040) |
+| `src/bodies/snippets.ts` | `rebuildSnippets(deps, mailboxId, { limit? })` → `{ scanned, changed }`: rebuild of snippets built with older rules (TASK-011b, ADR-038) |
 | `src/bodies/store.ts` | `storeBody`, `markBodyFailed` |
 | `src/bodies/sync.ts` | `syncBodies(deps, mailboxId, { limit?, days?, now?, messageIds? })` → `{ fetched, failed, skippedFolders }` |
 | `src/bodies/corpus.test-util.ts` | Test-only regression corpus of awkward MIME |
@@ -158,7 +160,8 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
   The job runner claims jobs (drafts, `outbox.send`) only of owned mailboxes that are not busy (`busy()`), and runs
   them under the same lock, so a job never waits behind a whole initial pass and never overlaps a sync step:
   1. a cycle: folder discovery (first cycle, then every 10 min) → initial pass of incomplete folders → incremental pass
-     (again the initial pass after a UIDVALIDITY reset) → eager body runs (up to 20 × 500), each its own step;
+     (again the initial pass after a UIDVALIDITY reset) → eager body runs (up to 20 × 500) → snippet rebuild of rows
+     built with older rules (up to 10 × 200, database only, TASK-011b), each its own step;
   2. the cycle runs at once on an IDLE event and every 2 min otherwise (folders other than INBOX are polled);
   3. every 3 s: a body requested by a client (`body_requested_at`, pending, fewer than 3 attempts) → a body run of 50;
      a run that fetched nothing (folder not selectable) is not repeated for 5 min.
@@ -303,10 +306,18 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
   `rel="noopener noreferrer nofollow"` (relative links lose their `href`), remote images moved to
   `data-dt-src` and counted in `remote_images`, `cid:` and small `data:image` kept. Scripts, handlers, forms, frames,
   objects, `<style>`, `<meta>`, SVG are removed.
-- **Snippet**: first 200 characters of the text without quoted lines, attribution lines (English and Slovenian
-  Gmail forms) and anything after a signature or an Outlook "Original Message" separator.
+- **Snippet** (TASK-011b, ADR-038): `buildSnippet({ text, html, fromName })` of `@dt-mail/mail-html`, from the received
+  HTML (before sanitising) and the text: the hidden preheader at the top of the HTML first (`display:none`,
+  `max-height:0`, `opacity:0`, `mso-hide:all`, `font-size:0` …, padding characters removed), else the visible HTML text
+  (sanitize-html as the parser: no tags, no `style`/`head` content, no hidden elements, no `blockquote` / Gmail quote and
+  signature / Outlook reply header, no image `alt`), else the text/plain part (read as HTML when it carries HTML). Per
+  line: stop at a signature, an "Original/Forwarded message" separator, an Outlook `____` line or `From:` + `Sent:`
+  block; skip `>` quotes and attribution lines (English and Slovenian Gmail forms); drop URLs, URL-only parentheses and
+  separator-only lines. Then no tag survives (also one cut off at the end), whitespace collapses, a leading copy of the
+  sender's display name goes (when ≥ 20 characters remain), and the result is cut at 200 characters with `…`.
+  `messages.snippet_version` records the rules version (`SNIPPET_VERSION`).
 - **Storage**: `message_bodies` (text, sanitised HTML), `attachments` (part id, name, type, encoded size, Content-ID,
-  inline flag, `storage_key` null), `messages.snippet` / `body_state` / `body_error` — one transaction per message.
+  inline flag, `storage_key` null), `messages.snippet` / `snippet_version` / `body_state` / `body_error` — one transaction per message.
 - **Failures**: every fetch is counted in `body_attempts` before it starts. Permanent failures set `failed` at once:
   `gone` (no message under the UID), `structure` (no BODYSTRUCTURE), `parse:<name>`, `db:<sqlstate>` of class
   22/23/54. Transient failures (`imap:<response code>` for NO/BAD, other SQLSTATEs, `conn:*`) leave the message
@@ -314,6 +325,27 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
   ends the run but its attempt is already counted, so it is given up after 3 runs instead of stalling the mailbox.
   The eager run never picks failed messages (no loop); a lazy request by id tries again and never overwrites a body
   that is already stored.
+
+### Snippet rebuild (TASK-011b, ADR-038)
+`rebuildSnippets` brings fetched messages with `snippet_version < SNIPPET_VERSION` to the current rules from their
+stored body (`message_bodies`: text and sanitised HTML), 200 per transaction under the thread lock (ordered by id, rows
+locked). Only changed snippets are written as change records and refresh their threads; a row without a stored body
+keeps its snippet. Resumable by construction (progress is the version in each row). The sanitised HTML keeps `display`
+but no other hiding style, so an old row whose preheader was hidden by `max-height:0` or `opacity:0` gets the preheader
+followed by the first visible text. Log line: `{"msg":"snippets rebuilt","mailboxId":"…","scanned":200,"changed":143,"ms":310}`.
+
+### Body re-sanitise (TASK-016e, ADR-040)
+`resanitizeBodies` brings fetched messages with `body_version < BODY_VERSION` (the sanitiser's rules version) up to
+date. Per batch: first, database only, up to 500 rows without stored HTML, without a location on the server, or with
+`MAX_RESANITIZE_ATTEMPTS` (3) transient failures keep what they have and get the current version; then up to 25 HTML
+bodies, newest first, are fetched again over one connection (folders read-only, one location each, INBOX first, text
+parts only) and stored by `replaceSanitizedBody`: text, HTML, remote-image count, truncation and snippet replaced in one
+transaction under the thread lock, attachments untouched, only a row still `fetched` and below the version (a newer
+store wins). A message gone from the server, without structure or undecodable keeps its stored body; a transient error
+counts an attempt; a lost connection ends the batch. The runner runs one batch per cycle at most every 60 s per
+mailbox (`RESANITIZE_GAP_MS`) until `remaining` is 0. Only changed bodies get change records. Log lines carry counts and
+error kinds: `{"msg":"bodies resanitized","mailboxId":"…","settled":12,"refetched":25,"changed":21,"kept":1,"retried":0,"remaining":840,"ms":2300}`,
+`{"msg":"body kept","mailboxId":"…","kind":"gone"}`.
 
 ## Threading (TASK-011, architecture §4.5)
 - `threadMessages` gives every unthreaded message of a mailbox its thread, oldest first, 500 per transaction, under
@@ -428,6 +460,8 @@ unthreaded message (right after its first store, or when threading failed) never
 |---|---|
 | `threadMessages` | `message` upsert for newly threaded messages and messages moved by a merge; `thread` upsert for every refreshed thread, delete for merged and emptied threads |
 | `storeEnvelopeBatch` | `message` upsert for threaded messages whose location was added or changed or whose derived flags changed (a location stored again unchanged is not rewritten: the upsert's `where … is distinct from excluded`); their threads are refreshed in the same transaction and upserted. New messages are recorded when threading gives them a thread |
+| `rebuildSnippets` | `message` upsert for threaded messages whose snippet changed and `thread` upsert for their refreshed threads; a row brought to the new version with the same snippet records nothing |
+| `replaceSanitizedBody` (`resanitizeBodies`) | `message` upsert for threaded messages whose body or snippet changed, `thread` upsert when the snippet changed; a row brought to the new version unchanged records nothing |
 | `storeBody`, `markBodyFailed`, `markBodyRetry` | `message` upsert (snippet, `bodyState`) and the refreshed thread; only a pending → failed change counts as a failure; a retry that stays pending records nothing |
 | `detachFolders` (UIDVALIDITY reset in `beginFolderPass`, purge in `saveFolders`) | `message` delete for threaded messages left without a location, upsert for threaded ones that keep one; `thread` upsert/delete from the refresh |
 | `saveFolders` | `label` upsert for added, changed and newly missing folders, delete for purged ones; `thread` upsert for threads in folders that went missing or came back (thread `folderIds` skip missing folders) |
@@ -467,11 +501,11 @@ user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17;
 
 ## Tests
 - Unit (`pnpm test`): `folders/discover.test.ts`, `imap/connect.test.ts`.
-- Unit: `envelopes/parse.test.ts`, `bodies/bodies.test.ts` (part selection, sanitiser attack list, snippet),
+- Unit: `envelopes/parse.test.ts`, `bodies/bodies.test.ts` (part selection, sanitiser attack list), `mail-html/src/snippet.test.ts` (snippet rules),
   `threads/subject.test.ts`.
 - Integration (`pnpm test:int`, needs `pnpm env:up`): `folders/sync.int.test.ts`, `envelopes/sync.int.test.ts` (fixture
   mailbox, cross-folder de-duplication, 10 000-message resume after a simulated crash, the same batch twice, two
-  concurrent runs, UIDVALIDITY reset, purge with orphan cleanup), `bodies/sync.int.test.ts` (14-message regression
+  concurrent runs, UIDVALIDITY reset, purge with orphan cleanup), `bodies/snippets.int.test.ts` (snippets at fetch time, rebuild of old rows), `bodies/sync.int.test.ts` (14-message regression
   corpus, fixture mailbox, 90-day rule, vanished message, lazy fetch by id), `threads/assign.int.test.ts` (arrival
   orders, merge, subject fallback, mailbox isolation, aggregates, concurrency, the fixture conversation end to end),
   `envelopes/incremental.int.test.ts` (each in QRESYNC, CONDSTORE and full mode: new mail, flags and keywords added and removed,

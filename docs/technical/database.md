@@ -138,6 +138,17 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 | `message_bodies` | `message_id` (PK), `tenant_id`, `text_body`, `html_body` (sanitised, ADR-025), `remote_images`, `truncated`, `fetched_at` | FK (`tenant_id`, `message_id`) → messages, cascade |
 | `attachments` | `id`, `tenant_id`, `message_id`, `part_id`, `filename`, `mime`, `size` (encoded, bigint), `content_id`, `inline`, `storage_key` | unique (`message_id`, `part_id`); `part_id` like `2` or `1.2`; `storage_key` null = fetch from IMAP on demand; FK cascade |
 
+
+## Columns (`0022_snippet_version`, TASK-011b, ADR-038)
+| Table | Columns | Rules |
+|---|---|---|
+| `messages` (added) | `snippet_version` (smallint, default 0) | rules version the snippet was built with (`SNIPPET_VERSION` of `@dt-mail/mail-html`); the worker rebuilds fetched rows below it; index (`mailbox_id`, `snippet_version`) where `body_state = 'fetched'` |
+
+## Columns (`0023_body_version`, TASK-016e, ADR-040)
+| Table | Columns | Rules |
+|---|---|---|
+| `messages` (added) | `body_version` (smallint, default 0) | sanitiser rules version the stored body was made with (`BODY_VERSION` of `@dt-mail/mail-html`); the worker re-fetches and re-sanitises fetched rows below it; index (`mailbox_id`, `body_version`) where `body_state = 'fetched'`. `body_attempts` also counts transient re-fetch failures of fetched rows (reset to 0 when settled) |
+
 ## Tables (`0011_threads`, TASK-011)
 | Table | Columns | Rules |
 |---|---|---|

@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-28 13:00 CET
+# Handoff — state as of 2026-11-29 10:30 CET
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -166,21 +166,27 @@ contacts, background AI agents, Stripe billing for the AI plan, desktop app, Exp
 
 ## Next
 **Beta live on prod since 2026-11-28** (release PR #68, eb78d05). Second release #74 (e2f664f): drafts show at once,
-native-looking message body. Release candidate on dev 918677f (#75–#80): several mailboxes per account with a
-switcher and All inboxes, add-mailbox dialog, Outlook-like dark mode for HTML mail, favicon, shared addresses
-(ADR-037). Release checks on 918677f (all passed): stack E2E 7/7; local prod-compose upgrade from prod e2f664f (migrations
-0020–0021), rollback to e2f664f and forward again, all services healthy. Before that release the Owner runs `select count(*) from users where primary_mailbox_id is null` on prod
-(expected 0; TASK-007c feedback).
-Open from TASK-007c (Owner to decide): whoever knows a mailbox password can attach it to another account without
-the owner knowing; after a password change that attachment pauses but keeps its cache. Proposal: purge paused
-attachments' caches after a grace period; later, notify the primary owner.
+native-looking message body. Third release #82 (63f887f, *Deploy prod* run 46186930959: migrations 0020–0021,
+smoke OK): several mailboxes per account with a switcher and All inboxes, add-mailbox dialog, Outlook-like dark mode
+for HTML mail, favicon, shared addresses (ADR-037). Release checks passed on 918677f (stack E2E 7/7; local
+prod-compose upgrade, rollback, forward). Owner checked `users.primary_mailbox_id is null` on prod before the merge:
+0 rows.
+Owner feedback 2026-11-29 (LinkedIn-style notification vs Outlook): merged #84 TASK-011b clean preview snippets
+(0022, ADR-038; old snippets rebuilt in the sync cycle), #85 TASK-016d HTML mail fidelity (hidden preheaders stay
+hidden, borders and radii, blocked images as sized boxes, the mail's own font stack; ADR-039), #86 TASK-016e stored
+bodies re-fetched and re-sanitised with the current rules (0023, ADR-040; 25 per batch, at most every 60 s per
+mailbox, newest first: extra IMAP traffic for some hours after the release). Release checks on 593fbee passed: stack
+E2E 7/7; local prod-compose upgrade from 63f887f (0022–0023), rollback, forward.
+Owner decision 2026-11-28 (TASK-007c follow-up): attaching a mailbox to another account with its password is accepted,
+as with any mail client on several computers; no notice to the primary owner. Small task to plan: purge the cache of
+an attachment paused by a password change after 7 days.
 Then: rollback and restore drills (TASK-003 open items); 70k-purge integration test flake (statement timeout in
 `refreshThreads` under load, seen twice) needs a small fix task; after the beta: TASK-017 realtime push, TASK-020
 search, TASK-022 PWA, AI (TASK-026+).
 Next time the deploy hook changes for another reason: start postgres with `up -d --wait --no-recreate postgres` before
 `run --no-deps migrate` (TASK-004b feedback).
 Latest TASK number: 033 (spec files TASK-001…019, 030, 030a, 030c, 031, 032, 033, plus 007b/007c, 012c, 016b/016c).
-Latest ADR: ADR-037. Latest migration: 0021.
+Latest ADR: ADR-040. Latest migration: 0023.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.

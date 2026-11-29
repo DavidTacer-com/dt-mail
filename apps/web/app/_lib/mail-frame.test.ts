@@ -59,7 +59,8 @@ describe("mail look (TASK-016b)", () => {
     const doc = mailSrcdoc("<p>x</p>", "https://o");
     expect(doc).toMatch(/html, body \{[^}]*overflow: hidden/);
     expect(doc).toMatch(/#dt-mail \{[^}]*overflow-x: auto/);
-    // A blocked image stays hidden even when the mail styles it `display: block` inline.
+    // A blocked image is drawn as an outlined placeholder box (TASK-016d); the image itself never (no broken icon).
+    expect(doc).toMatch(/\.dt-ph \{[^}]*outline: 1px solid color-mix\(in srgb, #[0-9a-f]+ 15%, #[0-9a-f]+\); outline-offset: 0/i);
     expect(doc).toContain("img[data-dt-src] { display: none !important; }");
   });
 });
@@ -72,11 +73,21 @@ describe("fit and type (TASK-016b design review)", () => {
     expect(fitScale(1200, 372)).toBe(MIN_FIT);
   });
   it("sets uncoloured mail in our reading measure and takes only our @font-face rules", () => {
-    const face = '@font-face { font-family: Literata; src: url("https://o/_next/static/media/l.woff2"); font-weight: 400; }';
+    const face = '@font-face { font-family: "Source Sans 3"; src: url("https://o/_next/static/media/s.woff2"); font-weight: 400; }';
     const doc = mailSrcdoc("<p>x</p>", "https://o", mailLook(false, "light"), face);
     expect(doc).toContain(face);
     expect(doc).toMatch(/#dt-mail \{[^}]*max-width: 31em/);
     expect(mailSrcdoc("x", "https://o", mailLook(false, "light"), "</style><img src=x>")).not.toContain("</style><img");
     expect(mailSrcdoc("x", "https://o", mailLook(true, "dark", {}, true))).not.toMatch(/#dt-mail \{[^}]*max-width/);
   });
+});
+
+describe("fidelity (TASK-016d)", () => {
+  it("reads in the app's sans with the system stack behind it, never in our serif", () => {
+    const doc = mailSrcdoc("<p>x</p>", "https://o", mailLook(false, "dark"));
+    expect(doc).toMatch(/#dt-mail \{[^}]*font: 17px\/1\.6 "Source Sans 3", -apple-system, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;/);
+    expect(doc).not.toContain("Literata");
+  });
+
+  // The DOM passes (hidden remnants, blocked image boxes, narrow text) run on real Chromium: e2e/mail-fidelity.spec.ts.
 });

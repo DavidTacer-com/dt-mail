@@ -40,6 +40,7 @@ export interface BodySyncResult {
 
 interface Pending {
   id: string;
+  from_addrs: { name: string }[];
   uid: string;
   folder_id: string;
   path: string;
@@ -97,7 +98,7 @@ export async function syncBodies(deps: BodySyncDeps, mailboxId: string, options:
             .as("loc"),
         (join) => join.onTrue(),
       )
-      .select(["m.id", "loc.uid", "loc.folder_id", "loc.path", "loc.uidvalidity"])
+      .select(["m.id", "m.from_addrs", "loc.uid", "loc.folder_id", "loc.path", "loc.uidvalidity"])
       .where("m.tenant_id", "=", account.tenantId)
       .where("m.mailbox_id", "=", account.mailboxId);
     q = options.messageIds
@@ -143,7 +144,7 @@ export async function syncBodies(deps: BodySyncDeps, mailboxId: string, options:
             // MAX_BODY_ATTEMPTS instead of dying on it forever.
             await countBodyAttempt(deps.db, account, item.id);
             try {
-              const body = await fetchBody(client, Number(item.uid));
+              const body = await fetchBody(client, Number(item.uid), item.from_addrs[0]?.name);
               if (await storeBody(deps.db, account, item.id, body)) result.fetched++;
             } catch (error) {
               const { kind, transient } = classifyBodyError(error);

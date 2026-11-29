@@ -1,0 +1,85 @@
+/**
+ * Synthetic raw mail HTML (as senders send it, before sanitising) for the fidelity tests and screenshots (TASK-016d).
+ * Shaped like real notification and newsletter mail: `<head>` with `<style>` and a remote `@font-face`, a long system
+ * font stack on `<body>`, a hidden preheader, bordered cards and remote images with width and height. Every name,
+ * address and text is invented; no real mail is used.
+ */
+
+/** The system sans stack notification mail usually sets on `<body>` (longer than 200 characters on purpose). */
+export const SYSTEM_STACK =
+  "-apple-system, system-ui, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', 'Fira Sans', Ubuntu, Oxygen, 'Oxygen Sans', Cantarell, 'Droid Sans', 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Lucida Grande', Helvetica, Arial, sans-serif";
+
+/** Text a preheader carries; it must never be visible in the frame. */
+export const PREHEADER_TEXT = "Ana Novak in trije drugi so si ta teden ogledali vaš profil";
+
+/** Each technique senders use to hide a preheader, as one inline style (plus the `hidden` attribute). */
+export const HIDING_STYLES: Record<string, string> = {
+  "display:none": "display: none",
+  "display:none !important": "display:none !important; mso-hide: all",
+  "visibility:hidden": "visibility: hidden",
+  "opacity:0": "opacity: 0",
+  "mso-hide:all": "mso-hide: all",
+  "max-height:0 + overflow:hidden": "max-height: 0px; overflow: hidden",
+  "height:0 + overflow:hidden": "height: 0; overflow: hidden",
+  "width:0": "width: 0",
+  "max-width:0": "max-width: 0px",
+  "font-size:0 + line-height:0": "font-size: 0; line-height: 0",
+  "font-size:0 + color:transparent": "font-size: 0px; color: transparent",
+  "notification preheader": "overflow:hidden;color:transparent;visibility:hidden;mso-hide:all;width:0;font-size:0;opacity:0;height:0",
+};
+
+const head = `<head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<style>@font-face { font-family: 'Brand Sans'; src: url(https://static.network.example/brand.woff2); }
+.hide { display: none !important; } @media (max-width: 600px) { .card { width: 100% !important; } }</style></head>`;
+
+/** A social-network notification: hidden preheader in a `td`, logo as a blocked image, bordered cards, avatar boxes. */
+export const NOTIFICATION = `<!doctype html><html lang="sl">${head}
+<body style="margin: 0; padding: 0; background-color: #f3f2ef; font-family: ${SYSTEM_STACK}">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #f3f2ef"><tr>
+<td style="overflow:hidden;color:transparent;visibility:hidden;mso-hide:all;width:0;max-width:0;opacity:0;max-height:0">${PREHEADER_TEXT}&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;</td>
+<td align="center" style="padding: 24px 8px">
+<table role="presentation" class="card" width="512" cellpadding="0" cellspacing="0" style="width: 512px; background-color: #ffffff; border: 1px solid #e0dfdc; border-radius: 8px">
+<tr><td style="padding: 20px 24px 12px; border-bottom: 1px solid #e8e8e8">
+<a href="https://www.network.example/feed"><img src="https://static.network.example/logo.png" alt="Mreža" width="84" height="21" style="width: 84px; height: 21px; border: 0; display: block"></a></td></tr>
+<tr><td style="padding: 20px 24px 8px; font-size: 20px; line-height: 1.3; font-weight: 600; color: #191919">Vaš profil si je ogledalo 4 ljudi</td></tr>
+<tr><td style="padding: 0 24px 16px; font-size: 14px; line-height: 1.45; color: #666666">Poglejte, kdo se zanima za vaše delo, in se povežite.</td></tr>
+${["Ana Novak · Vodja projektov", "Marko Kralj · Razvijalec", "Tina Zupan · Oblikovalka"]
+  .map(
+    (who, i) => `<tr><td style="padding: 0 24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border: 1px solid #e0dfdc; border-radius: 8px; border-collapse: separate"><tr>
+<td width="56" style="padding: 12px 0 12px 12px; vertical-align: top"><img src="https://media.network.example/avatar-${i}.jpg" alt="" width="48" height="48" style="width: 48px; height: 48px; border-radius: 50%; display: block"></td>
+<td style="padding: 12px; font-size: 14px; line-height: 1.4; color: #191919"><strong>${who.split(" · ")[0]}</strong><br><span style="color: #666666; font-size: 13px">${who.split(" · ")[1]}</span></td>
+<td align="right" style="padding: 12px"><a href="https://www.network.example/in/${i}" style="display: inline-block; padding: 6px 16px; border: 1px solid #0a66c2; border-radius: 24px; color: #0a66c2; font-size: 14px; font-weight: 600; text-decoration: none">Poveži</a></td>
+</tr></table></td></tr>`,
+  )
+  .join("\n")}
+<tr><td style="padding: 8px 24px 24px"><a href="https://www.network.example/me/views" style="display: inline-block; padding: 10px 24px; background-color: #0a66c2; border-radius: 24px; color: #ffffff; font-size: 16px; font-weight: 600; text-decoration: none">Poglej vse oglede</a></td></tr>
+</table>
+<table role="presentation" width="512" cellpadding="0" cellspacing="0" style="width: 512px"><tr><td style="padding: 16px 24px; font-size: 12px; line-height: 1.4; color: #666666">
+To obvestilo je bilo poslano na naslov uporabnika omrežja. <a href="https://www.network.example/settings" style="color: #0a66c2">Nastavitve obvestil</a> · <a href="https://www.network.example/unsub" style="color: #0a66c2">Odjava</a><br>© 2026 Mreža d.o.o., Dunajska 1, Ljubljana</td></tr></table>
+</td></tr></table>
+<img src="https://www.network.example/track/open.gif" width="1" height="1" alt="" style="display: block; width: 1px; height: 1px">
+</body></html>`;
+
+/** A retail newsletter: span preheader with filler, serif headings, sans text without a generic family, product cards. */
+export const NEWSLETTER = `<!doctype html><html>${head}
+<body style="margin: 0; background-color: #f4f1ec" bgcolor="#f4f1ec">
+<span style="display: none !important; visibility: hidden; opacity: 0; color: transparent; height: 0; width: 0; max-height: 0; max-width: 0; overflow: hidden; mso-hide: all">Nova jesenska kolekcija je tu: brezplačna dostava ves vikend.${"&zwnj;&nbsp;".repeat(30)}</span>
+<div style="font-size: 0; line-height: 0; max-height: 0; overflow: hidden">Skrito besedilo za predogled</div>
+<table width="100%" cellpadding="0" cellspacing="0" bgcolor="#f4f1ec"><tr><td align="center" style="padding: 24px 8px">
+<table width="600" cellpadding="0" cellspacing="0" style="width: 600px; background-color: #ffffff; border: 1px solid #e4ded3; border-radius: 6px">
+<tr><td align="center" style="padding: 24px"><img src="https://img.shop.example/logo.png" alt="Hiša Lan" width="140" height="40" style="display: block"></td></tr>
+<tr><td style="padding: 0 32px 8px; font-family: Georgia, 'Times New Roman', serif; font-size: 28px; line-height: 1.25; color: #2b2622">Jesenska kolekcija</td></tr>
+<tr><td style="padding: 0 32px 20px; font-family: Helvetica, Arial; font-size: 15px; line-height: 1.55; color: #4a443e">Mehki puloverji iz merino volne, odeje iz lanu in skodelice, ki ohranijo toplino. Ves vikend z brezplačno dostavo.</td></tr>
+<tr><td style="padding: 0 24px 8px"><table width="100%" cellpadding="0" cellspacing="0"><tr>
+${["Pulover Mehko · 69 €", "Odeja Lan · 89 €"]
+  .map(
+    (item, i) => `<td width="50%" style="padding: 8px; vertical-align: top"><table width="100%" cellpadding="0" cellspacing="0" style="border: 1px solid #e4ded3; border-radius: 6px; border-collapse: separate; overflow: hidden">
+<tr><td><img src="https://img.shop.example/p${i}.jpg" alt="${item.split(" · ")[0]}" width="260" height="180" style="display: block; width: 100%; height: auto; border-top-left-radius: 6px; border-top-right-radius: 6px"></td></tr>
+<tr><td style="padding: 12px 14px; font-family: Helvetica, Arial; font-size: 15px; color: #2b2622"><strong>${item.split(" · ")[0]}</strong><br><span style="color: #8a5a2b">${item.split(" · ")[1]}</span></td></tr></table></td>`,
+  )
+  .join("")}
+</tr></table></td></tr>
+<tr><td align="center" style="padding: 16px 32px 28px"><a href="https://shop.example/kolekcija" style="display: inline-block; padding: 12px 28px; background-color: #2b2622; color: #ffffff; font-family: Helvetica, Arial; font-size: 15px; font-weight: bold; text-decoration: none; border-radius: 4px">Oglej si kolekcijo</a></td></tr>
+<tr><td style="padding: 16px 32px; border-top: 1px solid #e4ded3; font-family: Helvetica, Arial; font-size: 12px; color: #8c857d">Hiša Lan d.o.o. · Prejemate, ker ste naročeni na novice. <a href="https://shop.example/odjava" style="color: #8a5a2b">Odjava</a></td></tr>
+</table></td></tr></table></body></html>`;

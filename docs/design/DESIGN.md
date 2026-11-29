@@ -59,7 +59,7 @@ Why: Literata was drawn for long reading on screens; Source Sans 3 is a calm hum
 |---|---|---|---|
 | View title (list) | Literata | 600 | 26 px |
 | Thread subject (reading) | Literata | 600 | 28 px / 1.25 |
-| Message body | Literata | 400 | 17 px / 1.65, max 31 em (≈ 65 characters) |
+| Message body (plain text, mail without a font) | Source Sans 3 (then the system sans stack) | 400 | 17 px / 1.6, max 31 em (≈ 70 characters); HTML mail keeps its own font stack (ADR-039) |
 | UI | Source Sans 3 | 400/600/700 | 15.5 px / 1.45 |
 | Small (snippets, meta) | Source Sans 3 | 400 | 14–15 px |
 
@@ -81,11 +81,13 @@ No uppercase micro labels, no monospace outside code.
   signal (label text, accessible "Nabiralnik <address>").
 - Preferences: segmented controls for theme (system/light/dark) and language (SL/EN) at the sidebar foot.
 - Message body (TASK-016b, ADR-034): no card around it, in the 560 px message column. Mail without its own colours reads
-  like our text (app theme, Literata, 31 em); mail with its own colours keeps them on light paper in the light theme, a
+  like our text (app theme, Source Sans 3, 31 em; ADR-039); mail with its own colours keeps them on light paper in the light theme, a
   wider layout scaled to fit. In the dark theme (TASK-016c, ADR-036) its colours are adapted like Outlook's dark mode:
   white and light grey grounds become our surface, dark text our ink, buttons keep their fill, links their hue (text ≥ 6:1 where possible, never below 4.5:1), images untouched (a dark transparent logo sits on a soft ink tile);
   a sun/moon icon button at the end of the message header shows the original colours (on paper). Boxes whose text
-  touches their edge get 12/16 px inner padding. Wide tables scroll by themselves with an edge shadow.
+  touches their edge get 12/16 px inner padding. Card borders and radii stay (light grey → `line` in the dark); a
+  blocked remote image keeps its size as an empty box with a 1 px outline (ink at 24 %) and its alt text in 12 px muted
+  sans, like Outlook (TASK-016d). Wide tables scroll by themselves with an edge shadow.
 - Image-blocking notice (TASK-016): notice background, ink underlined action at the right.
 - Focus: 2 px ink outline, offset 2 px, everywhere.
 
