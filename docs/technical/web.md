@@ -46,7 +46,10 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   shows the full error. `?mailbox=<id>` filters to one mailbox (sidebar links; "Vsi nabiralniki" clears it).
 - Row: one 40 px leading slot (unread block at rest; checkbox on hover, focus or while a selection exists; the whole
   slot is the touch target), sender + message count, star/attachment marks and date on one line, subject, snippet.
-  Quick actions (move out of the view, read/unread) on hover or focus, desktop only. Checkboxes use `.dt-check`.
+  Quick actions on hover or focus, desktop only (`quickActions`, TASK-034): the view's move (Archive; Move to Inbox in
+  Archive, Restore in Trash, Not spam in Junk), Delete (to Trash, with the server-token undo toast; none in Trash, which
+  has no "delete forever"), Mark read / unread. Checkboxes use `.dt-check`. There are no keyboard thread actions (# or
+  Delete); the only list shortcut is `z` for undo.
 - Contract types and pure rules in `_lib/api/threads.ts`: `inView` (one membership rule shared with the fake store),
   `staysInView`, `applyAction`, `changes`, `undoAction` (moves go back to the view they came from: delete in Junk →
   undo = `spam`). `GET /threads` goes through the generated client (`ThreadSummaryDto`, TASK-031-1; null subjects show
@@ -61,6 +64,12 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   After every action all thread lists and view counts are refetched; a failure refetches instead of restoring a snapshot
   (a snapshot could undo a concurrent action) and shows an error toast. Keyboard focus moves to the next row (quick
   action) or the list title (bulk action). `actionsFor`, `quickMove`, `unreadDelta` are unit-tested.
+- Unread view (TASK-034, ADR-041): `/mail/unread`, the Inbox's unread threads (`apiQuery`: `view=inbox&unread=true`),
+  under Prejeto in the sidebar with the Inbox's unread count (`countView`), scoped by `?mailbox=` like every view. A
+  thread read in it (opening it, or "mark read") is kept in the list, read, until the user leaves the view:
+  `_lib/unread-view.ts` `useKept` holds those summaries (set by `useThreadAction` for view `unread`; dropped by a move out
+  of the Inbox, updated by later actions) and `withKept` puts them back in list order among the server's rows (while
+  more pages exist, only up to the last loaded row). `ThreadList` clears it on unmount (another view or scope).
 - `_lib/toast.ts` + `Toaster.tsx`: one toast, bottom left of the content area (never over the sidebar); 8 s with undo,
   5 s without, paused while hovered or focused; `z` runs the undo outside text fields.
 - Dates: `listDate` from `@dt-mail/core` (today → time, yesterday by calendar day, day + month, full date).
@@ -179,6 +188,19 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   alert mark and a bold lead and live in a `role="alert"` region; the rest in the polite `role="status"`.
   Below 768 px the toast spans the gutters (a failure: text above the actions); controls are 44 px there.
 
+## Tooltips (TASK-034)
+`Tooltip.tsx` wraps one control (`<Tooltip label shortcut?>`) and replaces the browser's `title`, which shows after
+about a second: shown at once on mouse/pen enter (`pointerType` not `touch`) and on keyboard focus (`:focus-visible`),
+hidden on leave, blur, press, scroll, resize and Escape (caught in the capture phase, so it does not also close the
+composer or dialog under it). It renders in a portal (the control's `<dialog>` when inside one, which is in the top
+layer, else `<body>`), `role="tooltip"`, below the control or above when there is no room, kept 8 px inside the
+viewport (`_lib/tooltip.ts` `placeTooltip`). While shown, the control's `aria-describedby` points to it; icon buttons
+keep their `aria-label`. An 80 ms fade only without `prefers-reduced-motion`. `shortcut` keys: "Mod" = ⌘ on Apple
+devices, else Ctrl (`shortcutText`). Used on the row hover actions, the bulk bar, the thread toolbar (below 1280 px,
+where its labels are hidden), theme and language switches, the phone menu button, the composer's window buttons
+(close: Esc), attach and discard, the editor toolbar (bold ⌘B, italic ⌘I, underline ⌘U), the dialog close (Esc) and the
+original-colours toggle. No `title` is left on those controls.
+
 ## Theme
 - Tokens come from `@dt-mail/tokens`; `globals.css` maps them to Tailwind colours (`bg-paper`, `text-muted`, …),
   fonts (`font-ui`, `font-read`) and `rounded-control`.
@@ -207,7 +229,10 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   in the browser by `e2e/mock-api.ts` (same fixtures as the fake), so no backend is needed. Every test fails on a
   console or page error. Threads (`threads.spec.ts`): order and unread marks, infinite scroll without duplicates,
   bulk archive + undo with server state, optimistic counts, Junk undo target, `z` undo, read state, rollback on 500,
-  failed next page, select all, mailbox filter, quick action with focus, empty view. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
+  failed next page, select all, mailbox filter, quick action with focus, empty view. Quick actions, Unread and
+  tooltips (`quick-actions.spec.ts`): hover order and Delete + undo, no Delete in Trash, Unread in All inboxes and one
+  mailbox with counts, read-while-open kept until leaving, English name, tooltip within 100 ms on hover, on keyboard
+  focus, Escape, inside the viewport, shortcut, none on touch. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
   (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Dark mail (`mail-dark.spec.ts`): adapted transactional fixtures with every text ≥ 4.5:1 against its computed ground, no frame in which an unadapted coloured mail is visible (rAF sampler), logo backing, re-adaptation after "Prikaži slike" and a theme switch, the toggle with per-sender memory across a reload, padding of flush boxes. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required

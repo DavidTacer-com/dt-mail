@@ -22,6 +22,7 @@ import * as m0020 from "./0020_added_mailboxes.js";
 import * as m0021 from "./0021_shared_addresses.js";
 import * as m0022 from "./0022_snippet_version.js";
 import * as m0023 from "./0023_body_version.js";
+import * as m0024 from "./0024_thread_unread_list.js";
 
 // Static registry (no file-system scanning, ADR-020). Add each new migration here; names sort by prefix.
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -48,4 +49,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   "0021_shared_addresses": m0021,
   "0022_snippet_version": m0022,
   "0023_body_version": m0023,
+  "0024_thread_unread_list": m0024,
 };

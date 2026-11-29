@@ -4112,7 +4112,7 @@
             }
           },
           {
-            "description": "true: only threads with unread mail; false: only fully read threads",
+            "description": "true: only threads with unread mail (view=inbox + unread=true is the web's Unread view, served by a partial index); false: only fully read threads",
             "in": "query",
             "name": "unread",
             "required": false,

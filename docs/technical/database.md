@@ -232,3 +232,8 @@ submission never submits again), `sent_at`, `last_error_code`. Unique: one `sche
 
 ## Production
 Migrations run on every deploy before any container is replaced (`deployment.md` §Migrations on deploy).
+
+## `0024_thread_unread_list` (TASK-034)
+| Table | Change |
+|---|---|
+| `threads` | partial index `threads_mailbox_unread (mailbox_id, last_message_at desc, id desc) where unread_count > 0`: `GET /threads?unread=true` (the Unread view) in keyset order without walking read threads (ADR-041) |

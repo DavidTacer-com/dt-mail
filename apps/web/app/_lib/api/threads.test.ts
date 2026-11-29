@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ThreadStore } from "./fixtures";
-import { applyAction, changes, inView, inverseAction, MOVES, staysInView, threadActions, undoAction, type Location } from "./threads";
-import { views } from "./types";
+import { apiQuery, applyAction, changes, inView, inverseAction, MOVES, staysInView, threadActions, undoAction, type Location } from "./threads";
+import { countView, views } from "./types";
 
 describe("thread actions", () => {
   it("every action has an inverse that undoes it", () => {
@@ -21,11 +21,24 @@ describe("thread actions", () => {
     for (const location of ["inbox", "archive", "trash", "junk"] as Location[])
       for (const view of views)
         for (const action of threadActions) {
-          const before = { location, flagged: true, sent: true, draftCount: 1 };
+          const before = { location, flagged: true, sent: true, draftCount: 1, unreadCount: 1 };
           if (!inView(view, before)) continue;
-          const after = { ...before, location: MOVES[action] ?? location, flagged: action === "unstar" ? false : before.flagged };
-          expect(inView(view, after), `${view} ${location} ${action}`).toBe(staysInView(view, action));
+          const after = { ...before, location: MOVES[action] ?? location, flagged: action === "unstar" ? false : before.flagged, unreadCount: action === "markRead" ? 0 : 1 };
+          // The one deliberate difference: Unread keeps a thread read in it until the user leaves (ADR-041).
+          const kept = view === "unread" && action === "markRead";
+          expect(inView(view, after), `${view} ${location} ${action}`).toBe(kept ? false : staysInView(view, action));
+          if (kept) expect(staysInView(view, action)).toBe(true);
         }
+  });
+
+  it("the Unread view asks the api for the Inbox's unread threads; other views pass through", () => {
+    expect(apiQuery({ view: "unread", mailboxId: "m1", cursor: "c" })).toEqual({ view: "inbox", unread: true, mailboxId: "m1", cursor: "c" });
+    expect(apiQuery({ view: "archive" })).toEqual({ view: "archive" });
+    expect(staysInView("unread", "archive")).toBe(false);
+    expect(staysInView("unread", "trash")).toBe(false);
+    expect(staysInView("unread", "markRead")).toBe(true);
+    expect(countView("unread")).toBe("inbox");
+    expect(countView("trash")).toBe("trash");
   });
 
   it("undo returns a thread to the view it came from", () => {
@@ -36,6 +49,7 @@ describe("thread actions", () => {
     expect(undoAction("trash", "untrash")).toBe("trash");
     expect(undoAction("inbox", "markRead")).toBe("markUnread");
     expect(undoAction("starred", "archive")).toBe("moveToInbox");
+    expect(undoAction("unread", "trash")).toBe("moveToInbox");
   });
 
   it("knows which threads an action changes", () => {

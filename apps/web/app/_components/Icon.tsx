@@ -1,6 +1,7 @@
 /** Stroke icons drawn for DT Mail (24×24 grid, 1.7 px stroke). Decorative unless `label` is given. */
 const paths = {
   inbox: ["M3 13l3-8h12l3 8v6H3z", "M3 13h5l1 3h6l1-3h5"],
+  unread: ["M14 6H4v12h16v-6", "M4 7l8 6 3.5-2.6", "M19 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"],
   starred: ["M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"],
   sent: ["M4 12l16-8-6 16-3-7z"],
   drafts: ["M6 3h9l4 4v14H6z", "M14 3v5h5"],

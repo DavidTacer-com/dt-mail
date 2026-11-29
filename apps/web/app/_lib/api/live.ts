@@ -1,5 +1,6 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
 import { ApiError, type ActionResult, type Draft, type Mailbox, type MailApi, type SendResult, type Upload } from "./types";
+import { apiQuery } from "./threads";
 
 /**
  * MailApi over the generated client. Same origin as the web app (Caddy routes /api/* in prod; `next dev` rewrites
@@ -83,7 +84,8 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       }
       csrfToken = null;
     },
-    async threads({ view, mailboxId, unread, cursor, limit = 50 }) {
+    async threads(page) {
+      const { view, mailboxId, unread, cursor, limit = 50 } = apiQuery(page);
       const query: { view: typeof view; limit: number; mailboxId?: string; unread?: boolean; cursor?: string } = { view, limit };
       if (mailboxId) query.mailboxId = mailboxId;
       if (unread) query.unread = true;

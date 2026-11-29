@@ -8,6 +8,7 @@ import { fileSize } from "../_lib/format";
 import { useOpenCompose } from "./Composer";
 import { useT } from "../_lib/i18n";
 import { Icon } from "./Icon";
+import { Tooltip } from "./Tooltip";
 import { MailFrame } from "./MailFrame";
 import { prefersOriginal, rememberOriginal } from "../_lib/colour-pref";
 import { useAppTheme } from "../_lib/use-app-theme";
@@ -218,16 +219,17 @@ export function MessageCard({ meta, open, thread }: { meta: MessageMeta; open: b
             </h3>
             <time dateTime={when} className="shrink-0 text-[13px] text-muted">{fullDate(when, locale)}</time>
             {coloured && theme === "dark" && (
+              <Tooltip label={t("read.colours.original")}>
               <button
                 type="button"
                 aria-pressed={original}
                 aria-label={t("read.colours.original")}
-                title={t("read.colours.original")}
                 onClick={toggleColours}
                 className="-my-2 grid size-9 shrink-0 place-items-center self-center rounded-control text-muted hover:bg-hover hover:text-ink aria-pressed:bg-selected aria-pressed:text-ink max-md:size-11"
               >
                 <Icon name={original ? "moon" : "sun"} size={18} />
               </button>
+              </Tooltip>
             )}
           </div>
           <p className="truncate text-sm text-muted">
