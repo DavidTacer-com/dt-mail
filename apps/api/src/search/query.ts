@@ -1,4 +1,4 @@
-// Search query language (TASK-020, ADR-042): words, "quoted phrases", -negation and Gmail-style operators. Pure: no
+// Search query language (TASK-020, ADR-043): words, "quoted phrases", -negation and Gmail-style operators. Pure: no
 // database, no clock. Every condition applies to one message; a thread matches when one of its messages matches all.
 
 export const SEARCH_FOLDERS = ["inbox", "sent", "drafts", "archive", "trash", "spam"] as const;

@@ -1,7 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import type { Database, MailAddress } from "./schema.js";
 
-// Full-text search documents (TASK-020, ADR-042). One weighted tsvector per message in `message_search`, over the
+// Full-text search documents (TASK-020, ADR-043). One weighted tsvector per message in `message_search`, over the
 // `dt_search` configuration ('simple' + unaccent, migration 0025): A subject, B from, C to/cc/bcc, D body text. The
 // worker builds the texts and writes them here; the api's search matches the same weights (`subject:`, `from:`, `to:`).
 

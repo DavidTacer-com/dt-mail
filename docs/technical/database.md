@@ -238,7 +238,7 @@ Migrations run on every deploy before any container is replaced (`deployment.md`
 |---|---|
 | `threads` | partial index `threads_mailbox_unread (mailbox_id, last_message_at desc, id desc) where unread_count > 0`: `GET /threads?unread=true` (the Unread view) in keyset order without walking read threads (ADR-041) |
 
-## `0025_search` (TASK-020, ADR-042)
+## `0025_search` (TASK-020, ADR-043)
 | Object | Change |
 |---|---|
 | extensions | `unaccent`, `btree_gin` (contrib, trusted since PostgreSQL 13) |

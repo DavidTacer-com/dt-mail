@@ -10,7 +10,7 @@ Status: 020-1 DONE (index, worker, parser, API, load test) · 020-2 (web) next
 ## What I implemented (020-1)
 - Migration **0025_search**: extensions `unaccent` and `btree_gin`, text search configuration `dt_search` (`simple`
   with `unaccent` first on every token type), table `message_search` with GIN (`mailbox_id`, `tsv`), cascade from
-  `messages`; `messages.search_version` + index (ADR-042).
+  `messages`; `messages.search_version` + index (ADR-043).
 - `@dt-mail/db`: `writeSearchDocuments`, `addressText`, `SEARCH_VERSION` (1), `SEARCH_BODY_MAX` (64 000).
 - Worker: `indexSearch` (newest first, 250 per transaction, `for update skip locked`, up to 20 batches per cycle after
   the snippet rebuild); `storeBody` and a changed `replaceSanitizedBody` reset `search_version`. The same step backfills
@@ -28,7 +28,7 @@ Status: 020-1 DONE (index, worker, parser, API, load test) · 020-2 (web) next
   `app.module.ts` — module.
 - `packages/api-client/openapi.json`, `src/schema.ts` — regenerated.
 - `vitest.load.config.ts`, `package.json` — `test:load:search`.
-- Docs: `TASK-020-search.md`, ADR-042, `technical/database.md`, `api.md`, `sync-engine.md`, this file.
+- Docs: `TASK-020-search.md`, ADR-043, `technical/database.md`, `api.md`, `sync-engine.md`, this file.
 
 ## Deviations from the task (and why)
 - `GET /search` also takes `tz` (IANA zone of `before:`/`after:` dates, default UTC): a date has no instant without a
@@ -36,7 +36,7 @@ Status: 020-1 DONE (index, worker, parser, API, load test) · 020-2 (web) next
 - Results are ordered by recency only, no relevance tie-break (ties go by thread id as in the list): a rank in the
   keyset cursor would make pages unstable when mail changes. The task allowed it as optional.
 - The statement runs with a transaction-local `enable_seqscan = off` (found by the load test, see below). Recorded in
-  ADR-042 and `api.md`.
+  ADR-043 and `api.md`.
 - `has:attachment` uses `messages.has_attachments` (the envelope's BODYSTRUCTURE flag, TASK-009), like the list's
   paperclip.
 
@@ -117,11 +117,11 @@ all 1140 requests: p50 40.8 p95 75.9 max 331.2 ms
   terms). The numbers are from the session's container, not the prod server.
 
 ## Docs updated
-`docs/tasks/TASK-020-search.md`, `docs/03-DECISIONS.md` (ADR-042), `docs/technical/database.md` (§0025),
+`docs/tasks/TASK-020-search.md`, `docs/03-DECISIONS.md` (ADR-043), `docs/technical/database.md` (§0025),
 `docs/technical/api.md` (§Search, layout), `docs/technical/sync-engine.md` (§Search indexing, cycle, layout).
 
 ## Open questions / risks
 - Backfill after the release: 5 000 messages per cycle per mailbox (cycle every 2 min or on IDLE), database only. The
   Owner's mailboxes are indexed within minutes to an hour; search finds the rest as it goes.
-- Without stemming, English inflections match only through the prefix of the last word (ADR-042).
+- Without stemming, English inflections match only through the prefix of the last word (ADR-043).
 - Rate limiting of `/search` is not added (none of the read endpoints have one yet).

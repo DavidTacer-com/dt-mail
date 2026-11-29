@@ -15,7 +15,7 @@ export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messa
     await lockThreads(trx, mailbox.mailboxId);
     const updated = await trx
       .updateTable("messages")
-      // search_version 0: the search document is written again with the body (TASK-020, ADR-042).
+      // search_version 0: the search document is written again with the body (TASK-020, ADR-043).
       .set({ snippet: body.snippet, snippet_version: SNIPPET_VERSION, body_version: BODY_VERSION, search_version: 0, body_state: "fetched", body_error: null, body_attempts: 0, updated_at: sql<Date>`now()` })
       .where("id", "=", messageId)
       .where("tenant_id", "=", mailbox.tenantId)
@@ -105,7 +105,7 @@ export async function replaceSanitizedBody(db: Kysely<Database>, mailbox: Mailbo
         snippet_version: SNIPPET_VERSION,
         body_version: BODY_VERSION,
         body_attempts: 0,
-        // A changed body is indexed again (TASK-020, ADR-042).
+        // A changed body is indexed again (TASK-020, ADR-043).
         ...(changed ? { updated_at: sql<Date>`now()`, search_version: 0 } : {}),
       })
       .where("id", "=", messageId)

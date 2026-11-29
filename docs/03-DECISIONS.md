@@ -860,7 +860,7 @@ more index entry when a thread becomes unread or read). The kept rows are only a
 a change made elsewhere to a kept thread shows when the view is opened again. The Unread count counts unread messages
 (as the Inbox does), not threads, so it can be higher than the number of rows.
 
-## ADR-042 — Search: a weighted tsvector per message in `message_search`, 'simple' + unaccent, indexed by the worker
+## ADR-043 — Search: a weighted tsvector per message in `message_search`, 'simple' + unaccent, indexed by the worker
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose TASK-020 on 2026-11-29, brief by the coordinator) ·
 Refines: ADR-002 (the cache is also the search index), ADR-011 (bodies older than 90 days are lazy)
 

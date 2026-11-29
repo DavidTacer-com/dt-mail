@@ -20,7 +20,7 @@ export function searchBodyText(text: string | null, html: string | null): string
 
 /**
  * Writes the search documents of messages below `SEARCH_VERSION` (new mail, mail whose body was stored or replaced
- * since, everything after a rules bump), newest first, one batch per call in one transaction (TASK-020, ADR-042).
+ * since, everything after a rules bump), newest first, one batch per call in one transaction (TASK-020, ADR-043).
  * Database only, no IMAP. Resumable: progress lives in `messages.search_version`. Rows locked by another transaction (a
  * body being stored) are skipped and taken by a later batch, so a body stored meanwhile is never marked indexed.
  * Logs counts, never text.

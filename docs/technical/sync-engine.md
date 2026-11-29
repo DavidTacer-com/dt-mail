@@ -23,7 +23,7 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/bodies/resanitize.ts` | `resanitizeBodies(deps, mailboxId, { limit? })` → `{ settled, refetched, changed, kept, retried, remaining }`: bodies stored with older sanitiser rules fetched again (TASK-016e, ADR-040) |
 | `src/bodies/snippets.ts` | `rebuildSnippets(deps, mailboxId, { limit? })` → `{ scanned, changed }`: rebuild of snippets built with older rules (TASK-011b, ADR-038) |
 | `src/bodies/store.ts` | `storeBody`, `markBodyFailed` (both body stores reset `search_version`) |
-| `src/search/index-messages.ts` | `indexSearch(deps, mailboxId, { limit? })` → `{ indexed }`, `searchBodyText(text, html)`: search documents of rows below `SEARCH_VERSION` (TASK-020, ADR-042) |
+| `src/search/index-messages.ts` | `indexSearch(deps, mailboxId, { limit? })` → `{ indexed }`, `searchBodyText(text, html)`: search documents of rows below `SEARCH_VERSION` (TASK-020, ADR-043) |
 | `src/bodies/sync.ts` | `syncBodies(deps, mailboxId, { limit?, days?, now?, messageIds? })` → `{ fetched, failed, skippedFolders }` |
 | `src/bodies/corpus.test-util.ts` | Test-only regression corpus of awkward MIME |
 | `src/threads/subject.ts` | `normalizeSubject(subject)` |
@@ -349,7 +349,7 @@ mailbox (`RESANITIZE_GAP_MS`) until `remaining` is 0. Only changed bodies get ch
 error kinds: `{"msg":"bodies resanitized","mailboxId":"…","settled":12,"refetched":25,"changed":21,"kept":1,"retried":0,"remaining":840,"ms":2300}`,
 `{"msg":"body kept","mailboxId":"…","kind":"gone"}`.
 
-### Search indexing (TASK-020, ADR-042)
+### Search indexing (TASK-020, ADR-043)
 `indexSearch` writes the search documents (`message_search`, `database.md` §0025) of messages with
 `search_version < SEARCH_VERSION`, newest first, 250 per transaction, rows locked `for update skip locked`: a row whose
 body is being stored is skipped and taken by a later batch, so a body is never missed. Document: subject (weight A),

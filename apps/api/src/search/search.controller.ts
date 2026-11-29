@@ -15,7 +15,7 @@ import { searchThreads } from "./search.queries.js";
 
 const THREAD_CURSOR = { lastMessageAt: cursorField.timestamp, id: cursorField.uuid } as const;
 
-/** Full-text search over the caller's mail (TASK-020, ADR-042). The query string is never logged. */
+/** Full-text search over the caller's mail (TASK-020, ADR-043). The query string is never logged. */
 @ApiTags("search")
 @ApiAuth()
 @Controller("search")

@@ -2,7 +2,7 @@ import { sql, type Database, type Kysely, type RawBuilder } from "@dt-mail/db";
 import { THREAD_COLUMNS } from "../mail/mail.queries.js";
 import { startOfDay, toTsQuery, type SearchFolder, type SearchTerm } from "./query.js";
 
-// The search query (TASK-020, ADR-042): messages matching every term (text through the GIN index of `message_search`,
+// The search query (TASK-020, ADR-043): messages matching every term (text through the GIN index of `message_search`,
 // operators over `messages` and `message_locations`), their threads newest first in the thread list's keyset order.
 // Scoped by tenant and the given mailboxes (the caller's), on threads, messages and the search rows alike.
 

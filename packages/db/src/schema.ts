@@ -191,7 +191,7 @@ export interface MessagesTable {
    */
   body_version: Generated<number>;
   /**
-   * Search rules version of the message's `message_search` row (`SEARCH_VERSION`, ADR-042); 0 = not indexed yet, or the
+   * Search rules version of the message's `message_search` row (`SEARCH_VERSION`, ADR-043); 0 = not indexed yet, or the
    * body was stored or replaced since. The worker indexes rows below the current version.
    */
   search_version: Generated<number>;
@@ -247,7 +247,7 @@ export interface MessageBodiesTable {
   fetched_at: CreatedAt;
 }
 
-/** Full-text search document of one message (TASK-020, ADR-042); written only through `writeSearchDocuments`. */
+/** Full-text search document of one message (TASK-020, ADR-043); written only through `writeSearchDocuments`. */
 export interface MessageSearchTable {
   message_id: string;
   tenant_id: string;

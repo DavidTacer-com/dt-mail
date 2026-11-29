@@ -72,7 +72,7 @@ const REQUEST_RETRY_MS = 5 * 60_000;
 const BODY_RUNS = 20;
 /** Snippet rebuild batches per cycle (ADR-038); the rest continues in the next cycle. */
 const SNIPPET_RUNS = 10;
-/** Search index batches per cycle (ADR-042): 5 000 messages; a large mailbox's backfill continues in later cycles. */
+/** Search index batches per cycle (ADR-043): 5 000 messages; a large mailbox's backfill continues in later cycles. */
 const SEARCH_RUNS = 20;
 
 class MailboxLoop {

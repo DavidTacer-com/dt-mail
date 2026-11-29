@@ -223,7 +223,7 @@ unknown id is 404 `not_found`, a malformed id 400.
   writers do). A requested body whose message has no location in a listed, selectable folder stays `pending` (the body
   run cannot reach it); `body_requested_at` is not cleared after the fetch.
 
-## Search (TASK-020, ADR-042)
+## Search (TASK-020, ADR-043)
 `GET /api/v1/search?q=&mailboxId=&tz=&limit=&cursor=` (`apps/api/src/search`) → `{ items: ThreadSummary[], nextCursor }`,
 the same summaries, order (`lastMessageAt` desc, `id` desc) and cursor as `GET /threads`; `Cache-Control: no-store`.
 - `q` 1–500 characters (400 otherwise); `mailboxId` one of the caller's (another user's → 404, omitted = All inboxes);

@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 
-// TASK-020 search (ADR-042): a weighted tsvector per message in its own table with a GIN index (mailbox_id, tsv), the text search
+// TASK-020 search (ADR-043): a weighted tsvector per message in its own table with a GIN index (mailbox_id, tsv), the text search
 // configuration `dt_search` ('simple' plus unaccent, so "pošta" and "posta" are one lexeme), and
 // `messages.search_version` (0 = not indexed yet or the body changed; the worker indexes rows below `SEARCH_VERSION` in
 // batches, newest first). Both new `messages` columns are metadata-only changes (no table rewrite). Never edit after merge.

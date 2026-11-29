@@ -1,7 +1,7 @@
 # TASK-020 — Search
 Depends on: TASK-009/010/011 (messages, bodies, threads), TASK-031 (`GET /threads`, `ThreadSummary`), TASK-033 (mailbox
 scope), TASK-011b/016e (worker rebuild pattern: a rules version per row, batches in the sync cycle)
-Read first: docs/00-MANIFEST.md, docs/03-DECISIONS.md (ADR-002, ADR-011, ADR-013, ADR-025, ADR-038, ADR-040, ADR-042),
+Read first: docs/00-MANIFEST.md, docs/03-DECISIONS.md (ADR-002, ADR-011, ADR-013, ADR-025, ADR-038, ADR-040, ADR-043),
 docs/technical/database.md, api.md §Threads and messages, sync-engine.md §Snippet rebuild, web.md §Thread list
 
 ## Goal
@@ -14,7 +14,7 @@ recipients and body, with or without diacritics, and narrows it with Gmail-style
   the design review.
 
 ## Scope
-### 1. Index (migration 0025, ADR-042)
+### 1. Index (migration 0025, ADR-043)
 - Extensions `unaccent` and `btree_gin`; text search configuration `dt_search` = `simple` with `unaccent` first on every
   token type ("pošta" = "posta"; no stemming, no stop words: Slovenian and English mail).
 - Table `message_search (message_id pk, tenant_id, mailbox_id, tsv, indexed_at)`, FK (`tenant_id`, `message_id`) →
@@ -55,7 +55,7 @@ recipients and body, with or without diacritics, and narrows it with Gmail-style
 
 ## Decisions already made (do not re-decide)
 - PostgreSQL full-text search (fixed stack); no external search engine.
-- Results by recency (the thread list's order), no relevance ranking (ADR-042).
+- Results by recency (the thread list's order), no relevance ranking (ADR-043).
 - No new dependency: `unaccent` and `btree_gin` are PostgreSQL contrib extensions in the official image.
 
 ## Tests
