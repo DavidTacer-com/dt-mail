@@ -43,6 +43,9 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
   const me = tenantTokens ? { ...fixtureMe, tenant: { ...fixtureMe.tenant, theme: { logoUrl: null, tokens: tenantTokens } } } : fixtureMe;
   return {
     me: () => respond(() => me),
+    // No server, no other writers: nothing to sync, no live stream.
+    sync: (cursor) => respond(() => ({ changes: [], cursor, hasMore: false })),
+    liveEvents: () => null,
     mailboxes: () => respond(() => boxes.list()),
     addMailbox: (input) => respond(() => mailboxResult(boxes.add(input))),
     updateMailbox: (id, input) => respond(() => mailboxResult(boxes.update(id, input))),

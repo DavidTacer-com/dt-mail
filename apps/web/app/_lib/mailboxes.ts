@@ -43,7 +43,14 @@ export function shortLabels(mailboxes: Pick<Mailbox, "id" | "address">[]): Map<s
 }
 
 /** Views a folder role counts for; starred is not a folder, so a single mailbox has no starred count. */
-const ROLE_VIEW: Record<string, ApiView> = { inbox: "inbox", sent: "sent", drafts: "drafts", archive: "archive", junk: "junk", trash: "trash" };
+const ROLE_VIEW: Record<string, ApiView> = {
+  inbox: "inbox",
+  sent: "sent",
+  drafts: "drafts",
+  archive: "archive",
+  junk: "junk",
+  trash: "trash",
+};
 
 /** One mailbox's view counts from its folders (`GET /folders?mailboxId`), the same rule as `GET /views` per role. */
 export function mailboxViewCounts(folders: Pick<Folder, "specialUse" | "unreadCount" | "totalCount">[]): ViewCount[] {
@@ -52,7 +59,50 @@ export function mailboxViewCounts(folders: Pick<Folder, "specialUse" | "unreadCo
     const view = f.specialUse ? ROLE_VIEW[f.specialUse] : undefined;
     if (!view) continue;
     const c = counts.get(view) ?? { view, unreadCount: 0, totalCount: 0 };
-    counts.set(view, { view, unreadCount: c.unreadCount + f.unreadCount, totalCount: c.totalCount + f.totalCount });
+    counts.set(view, {
+      view,
+      unreadCount: c.unreadCount + f.unreadCount,
+      totalCount: c.totalCount + f.totalCount,
+    });
   }
   return [...counts.values()];
+}
+
+/** The domain of an address (after the last `@`), lower-cased: the grouping key of the switcher. */
+export const domainOf = (address: string) =>
+  address
+    .slice(address.lastIndexOf("@") + 1)
+    .trim()
+    .toLowerCase();
+/** The local part as typed (before the last `@`): the visible name of a row inside a group. */
+export const localPartOf = (address: string) => address.slice(0, Math.max(0, address.lastIndexOf("@"))) || address;
+
+export interface MailboxGroup<M> {
+  /** Lower-cased domain. */
+  domain: string;
+  /** Sorted by address (case-insensitive, then id). */
+  mailboxes: M[];
+}
+
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The switcher's groups (TASK-033-3): mailboxes grouped by the domain after `@` (case-insensitive). The group of the
+ * primary mailbox (`isPrimary`) comes first, then the other domains alphabetically; inside a group the mailboxes are
+ * sorted by address. A group of one is still returned; the sidebar shows it as a plain row.
+ */
+export function groupByDomain<M extends Pick<Mailbox, "id" | "address" | "isPrimary">>(mailboxes: M[]): MailboxGroup<M>[] {
+  const groups = new Map<string, M[]>();
+  for (const m of mailboxes) {
+    const d = domainOf(m.address);
+    groups.set(d, [...(groups.get(d) ?? []), m]);
+  }
+  const primary = mailboxes.find((m) => m.isPrimary);
+  const first = primary ? domainOf(primary.address) : undefined;
+  return [...groups]
+    .map(([domain, list]) => ({
+      domain,
+      mailboxes: [...list].sort((a, b) => byText(a.address.toLowerCase(), b.address.toLowerCase()) || byText(a.id, b.id)),
+    }))
+    .sort((a, b) => Number(b.domain === first) - Number(a.domain === first) || byText(a.domain, b.domain));
 }

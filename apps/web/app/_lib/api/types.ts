@@ -38,6 +38,15 @@ export type SendResult = Schemas["SendResultDto"];
 export type Outbox = Schemas["OutboxDto"];
 export type Undo = Schemas["UndoDto"];
 export type EmptyTrashResult = Schemas["EmptyTrashResponseDto"];
+export type Change = Schemas["ChangeDto"];
+export type SyncPage = Schemas["SyncResponseDto"];
+
+/** The part of the browser's EventSource the live sync uses (tests pass a fake). */
+export interface EventSourceLike {
+  readonly readyState: number;
+  addEventListener(type: string, listener: (event: { data?: string }) => void): void;
+  close(): void;
+}
 /** A thread action's answer: the threads after it and the server's undo token (null when nothing changed). */
 export interface ActionResult {
   items: ThreadSummary[];
@@ -65,6 +74,10 @@ export function isUnauthenticated(error: unknown): boolean {
 
 export interface MailApi {
   me(): Promise<Me>;
+  /** The caller's change records after `cursor` (`GET /sync`, TASK-017). */
+  sync(cursor: string): Promise<SyncPage>;
+  /** The change event stream (`GET /sync/events`); null when the api has none (the fake). */
+  liveEvents(): EventSourceLike | null;
   mailboxes(): Promise<Mailbox[]>;
   /** Unified counts over all mailboxes. */
   viewCounts(): Promise<ViewCount[]>;

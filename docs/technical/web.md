@@ -25,7 +25,7 @@ origin as the page: in prod Caddy routes `/api/*`, in `next dev` set `DT_API_ORI
 `next.config.ts` rewrites `/api/v1/*` there. The session is the `__Host-dt_session` cookie; the CSRF token from
 sign-in or `/me` is sent as `X-CSRF-Token` on mutations. Errors become `ApiError(status, code)`; a 401 sends the
 visitor to `/sign-in?next=<path>` and is never retried. Server state lives in TanStack Query (`["me"]`, `["views"]`,
-`["mailboxes"]`); sign-in and sign-out clear the cache. `/sync` changes will invalidate these keys (TASK-017).
+`["mailboxes"]`); sign-in and sign-out clear the cache. Changes made elsewhere arrive live (§Live updates).
 - The shell renders nothing until the first `/me` answer (so a signed-out visitor never sees an empty shell); later
   refetches never hide it again.
 - Sign-out fetches the CSRF token first when it is not known yet (after a reload); a 401 means already signed out.
@@ -111,6 +111,16 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - Sidebar "Nabiralniki" (`nav`): "Vsi nabiralniki" (more than one mailbox) and each mailbox with inbox unread count and
   sync state ("Sinhronizacija …", "Potrebno je novo geslo"); current scope `aria-current="true"`. `scopeHref(view,
   mailboxId)` builds every sidebar link, so the folders keep `?mailbox=`.
+- Domain groups (TASK-033-3): `groupByDomain` (`_lib/mailboxes.ts`) groups by the domain after the last `@`
+  (lower-cased); the primary mailbox's domain first, then the other domains alphabetically; addresses sorted
+  case-insensitively inside (id breaks ties). A domain with two or more mailboxes gets `MailboxGroup`: a header `button`
+  (`aria-expanded`, `aria-controls`) with chevron, domain and the sum of its inbox unread counts, and a `ul` named by the
+  domain (`hidden` when collapsed). Rows inside show the local part, with the full address as screen-reader text and in
+  the `Tooltip`. A domain with one mailbox stays a plain row (full address). Collapsed state: `_lib/mailbox-groups.ts`
+  (Zustand, shared by the desktop sidebar and the phone drawer), localStorage `dt.mailboxGroups.<userId>` = FNV-1a
+  hashes of the collapsed domains; default expanded; every storage access in try/catch. A collapsed group holding the
+  current mailbox takes the current look (`data-current`) and says so in screen-reader text. Marker colours are still
+  assigned in the api's order, so grouping never changes a mailbox's colour.
 - `MailShell`: a `?mailbox=` the user does not have is replaced by All inboxes; the list waits for `/mailboxes` first.
   The new-message buttons pass the scoped mailbox as `init.mailboxId` (the composer falls back to the default identity).
 - Adding a mailbox and a new password (TASK-033-2): `MailboxDialog.tsx`, one native modal `<dialog>` mounted in the
@@ -224,6 +234,19 @@ where its labels are hidden), theme and language switches, the phone menu button
 (close: Esc), attach and discard, the editor toolbar (bold ⌘B, italic ⌘I, underline ⌘U), the dialog close (Esc) and the
 original-colours toggle. No `title` is left on those controls.
 
+## Live updates (TASK-017, ADR-042)
+`useLiveSync()` (in `MailShell`, once `/me` answered; anew for another user) runs `LiveSync` (`_lib/live-sync.ts`):
+- Opens `EventSource('/api/v1/sync/events')` (`MailApi.liveEvents()`; the fake api has none, then nothing runs).
+- First `ready`: keeps its cursor and refetches the mail queries once (they were read before that cursor).
+- `changes` / `resync`: replays `GET /sync` from the cursor (`MailApi.sync`), through `hasMore`, coalescing events that
+  come during a replay into one more; more than 20 pages → refetch everything. `invalidationKeys`: thread, message,
+  label → `["threads"]`, `["views"]`, `["folders"]`, `["thread"]`; mailbox → `["mailboxes"]`, `["identities"]`,
+  `["views"]`, `["folders"]`. Only active queries refetch (TanStack). Bodies are not refetched.
+- While a mutation runs, invalidations wait until none does, so an optimistic update is never overwritten.
+- Stream down: the replay every 30 s (no cursor yet: refetch every 30 s); a closed stream (HTTP error: 401, 429, 5xx)
+  is reopened after 2 s doubling to 60 s, a dropped one by the browser itself (`retry: 3000`); on the next `ready`
+  the replay runs from the old cursor. A 401 from the replay stops live sync (the shell handles the sign-out).
+
 ## Theme
 - Tokens come from `@dt-mail/tokens`; `globals.css` maps them to Tailwind colours (`bg-paper`, `text-muted`, …),
   fonts (`font-ui`, `font-read`) and `rounded-control`.
@@ -255,7 +278,7 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   failed next page, select all, mailbox filter, quick action with focus, empty view. Quick actions, Unread and
   tooltips (`quick-actions.spec.ts`): hover order and Delete + undo, Delete forever instead of Delete in Trash, Unread in All inboxes and one
   mailbox with counts, read-while-open kept until leaving, English name, tooltip within 100 ms on hover, on keyboard
-  focus, Escape, inside the viewport, shortcut, none on touch. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
+  focus, Escape, inside the viewport, shortcut, none on touch. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailbox groups (`mailbox-groups.spec.ts`, 15 mailboxes over 6 example domains): order, sums, collapse persisting across reload, blocked storage, switching inside a group and the collapsed current header, keyboard, tooltip, states inside a group. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
   (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Dark mail (`mail-dark.spec.ts`): adapted transactional fixtures with every text ≥ 4.5:1 against its computed ground, no frame in which an unadapted coloured mail is visible (rAF sampler), logo backing, re-adaptation after "Prikaži slike" and a theme switch, the toggle with per-sender memory across a reload, padding of flush boxes. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required
@@ -265,6 +288,8 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   offered elsewhere, bulk with the plural title, Empty Trash in one mailbox and in All inboxes, Escape and focus return,
   no bar on an empty Trash, failure, English, dialog size at phone width, scope and count texts, subject on one line,
   focus ring and Enter = cancel, danger colour on hover, 44 px hit area at 390 px.
+  header, an outside `next` ignored. Realtime (`realtime.spec.ts`, mock option `live`): new mail and a read elsewhere
+  reach the open tab without a navigation, counts follow, replays from the cursor; without a stream (204) nothing breaks.
   Covers redirect, nav and counts, view switching, theme persistence, system theme, no theme flip during load,
   radio groups with arrow keys, tenant colours in both themes, language switch, error state with retry (both
   layouts), skip link moving focus to `#main`, 404, mobile drawer (Esc, focus return, navigation closes it, content

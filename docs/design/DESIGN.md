@@ -79,6 +79,11 @@ No uppercase micro labels, no monospace outside code.
   ≥ 3:1 on every list surface, never lime or danger red) + address; "Vsi nabiralniki" uses a 2×2 block of the first
   four colours. In All inboxes the row's snippet line starts with the square + a short label; colour is never the only
   signal (label text, accessible "Nabiralnik <address>").
+- Mailbox domain groups (TASK-033-3): header = chevron (muted, in the 20 px icon column; down open, right closed, no
+  animation) + domain at UI size, semibold + unread sum. Rows inside are indented 27 px so their squares start on the
+  header's text edge, and show only the local part (full address in the tooltip). A domain with one mailbox is a plain
+  row with the full address, no header. A collapsed header holding the current mailbox takes the current look
+  (selected fill + 3 px ink bar).
 - Preferences: segmented controls for theme (system/light/dark) and language (SL/EN) at the sidebar foot.
 - Message body (TASK-016b, ADR-034): no card around it, in the 560 px message column. Mail without its own colours reads
   like our text (app theme, Source Sans 3, 31 em; ADR-039); mail with its own colours keeps them on light paper in the light theme, a
