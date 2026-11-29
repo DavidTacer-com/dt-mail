@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type Draft, type Mailbox, type MailApi, type SendResult, type Upload } from "./types";
+import { ApiError, type ActionResult, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type SendResult, type Upload } from "./types";
 import { apiQuery } from "./threads";
 
 /**
@@ -105,6 +105,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     async restoreThreads(undoToken) {
       return (await send<ActionResult>("POST", "/api/v1/threads/actions", { action: "restore", undoToken })).items;
     },
+    emptyTrash: (mailboxId) => send<EmptyTrashResult>("POST", "/api/v1/views/trash/empty", mailboxId ? { mailboxId } : {}),
     async identities() {
       return (await unwrap(client.GET("/api/v1/identities"))).items;
     },

@@ -29,12 +29,15 @@ export function apiQuery(query: ThreadQuery): Omit<ThreadQuery, "view"> & { view
 }
 
 export const threadActions = [
-  "markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "trash", "untrash", "spam", "notSpam",
+  "markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "trash", "untrash", "spam", "notSpam", "deleteForever",
 ] as const;
 export type ThreadAction = (typeof threadActions)[number];
+/** Every action but `deleteForever` (TASK-023-1), which removes the threads' Trash copies for good: no undo exists. */
+export type ReversibleAction = Exclude<ThreadAction, "deleteForever">;
+export const isReversible = (action: ThreadAction): action is ReversibleAction => action !== "deleteForever";
 
 /** The action that undoes `action` (undo = the client sends the inverse, agreed with the coordinator). */
-export const inverseAction: Record<ThreadAction, ThreadAction> = {
+export const inverseAction: Record<ReversibleAction, ReversibleAction> = {
   markRead: "markUnread",
   markUnread: "markRead",
   star: "unstar",
@@ -81,6 +84,8 @@ export function inView(view: View, t: { location: Location; flagged: boolean; se
  * the view (Gmail; `unread-view.ts`).
  */
 export function staysInView(view: View, action: ThreadAction): boolean {
+  // Delete forever takes only the Trash copies; a thread listed elsewhere keeps its other copies there.
+  if (action === "deleteForever") return view !== "trash";
   const target = MOVES[action];
   if (target) {
     if (view === "unread") return target === "inbox";
@@ -95,9 +100,9 @@ export function staysInView(view: View, action: ThreadAction): boolean {
  * deleted from Junk goes back to Junk, not to the Inbox); flag changes are reversed. For starred, sent and drafts the
  * previous location is not known on the client, so a move is reversed by its inverse.
  */
-export function undoAction(view: View, action: ThreadAction): ThreadAction {
+export function undoAction(view: View, action: ReversibleAction): ReversibleAction {
   if (MOVES[action]) {
-    const back: Partial<Record<View, ThreadAction>> = { inbox: "moveToInbox", unread: "moveToInbox", archive: "archive", trash: "trash", junk: "spam" };
+    const back: Partial<Record<View, ReversibleAction>> = { inbox: "moveToInbox", unread: "moveToInbox", archive: "archive", trash: "trash", junk: "spam" };
     return back[view] ?? inverseAction[action];
   }
   return inverseAction[action];

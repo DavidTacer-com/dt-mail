@@ -1,5 +1,5 @@
 import type { Page, Route } from "@playwright/test";
-import { DraftStore, MailboxStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, fixtureViews, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
+import { DraftStore, MailboxStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
 import type { DraftInput, Mailbox } from "../app/_lib/api/types";
 import { MOVES, type ThreadAction } from "../app/_lib/api/threads";
 
@@ -15,7 +15,7 @@ export interface MockOptions {
   signInError?: { status: number; code: string } | "network";
   /** Sign-out answers 500. */
   signOutFails?: boolean;
-  /** Thread actions answer 500 (to test rollback). */
+  /** Thread actions and emptying Trash answer 500 (to test rollback). */
   actionsFail?: boolean;
   /** Moves answer 400 `not_supported`, as the api does before TASK-013-2. */
   movesNotSupported?: boolean;
@@ -65,6 +65,8 @@ export interface MockState {
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
   actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; csrf: string | null }[];
+  /** Bodies of POST /views/trash/empty, with their CSRF header. */
+  trashEmpties: { body: { mailboxId?: string }; csrf: string | null }[];
   drafts: DraftStore;
   /** Every draft write: method, id (PUT/DELETE), body, CSRF header. */
   draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null; key: string | null }[];
@@ -95,7 +97,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], folderQueries: [],
-    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxWriteError: options.mailboxWriteError ?? null, actions: [], imageLoads: [],
+    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     get skew() {
@@ -159,8 +161,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return route.fulfill({ json: { items: (id ? [id] : mailboxes.map((m) => m.id)).flatMap((m) => fixtureFolders(m, state.threads)) } });
     }
     if (path === "/api/v1/views") {
-      // Unread counts follow the store, as the real server's do; totals stay as in the fixtures.
-      const items = fixtureViews.map((v) => ({ ...v, unreadCount: v.view === "drafts" ? 0 : state.threads.list({ view: v.view, unread: true, limit: 1000 }).items.length }));
+      // Unread counts follow the store, as the real server's do; totals stay as in the fixtures (Trash's follows the store).
+      const items = state.threads.viewCounts().map((v) => ({ ...v, unreadCount: v.view === "drafts" ? 0 : state.threads.list({ view: v.view, unread: true, limit: 1000 }).items.length }));
       return route.fulfill({ json: { items } });
     }
     if (path === "/api/v1/threads" && req.method() === "GET") {
@@ -219,6 +221,13 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       } catch {
         return error(route, 404, "not_found");
       }
+    }
+    if (path === "/api/v1/views/trash/empty" && req.method() === "POST") {
+      const body = (req.postDataJSON() ?? {}) as { mailboxId?: string };
+      state.trashEmpties.push({ body, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (options.actionsFail) return error(route, 500, "internal");
+      if (body.mailboxId && !mailboxes.some((m) => m.id === body.mailboxId)) return error(route, 404, "not_found");
+      return route.fulfill({ json: state.threads.emptyTrash(body.mailboxId) });
     }
     if (path === "/api/v1/identities") {
       const own = new Set(mailboxes.map((m) => m.id));

@@ -4202,6 +4202,75 @@
         ]
       }
     },
+    "/api/v1/sync/events": {
+      "get": {
+        "operationId": "SyncEventsController_events",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "`text/event-stream`. First `event: ready` with `data: {\"cursor\"}` (the caller's newest change; use it as the `GET /sync` cursor). Then `event: changes` with `data: {\"seq\"}` when new change records exist, `event: resync` when notices may have been lost (replay from the cursor), and a `: ping` comment every 25 s. Same-origin only; at most 8 open streams per user (429)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "sync"
+        ]
+      }
+    },
     "/api/v1/threads": {
       "get": {
         "operationId": "ThreadsController_list",
