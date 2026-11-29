@@ -1,4 +1,5 @@
 import sanitizeHtml from "sanitize-html";
+import { isHiddenStyle } from "./hidden.js";
 
 /**
  * Server-side HTML sanitising of mail bodies (TASK-010, ADR-025). Allow-list only: formatting, tables, lists, links,
@@ -7,6 +8,9 @@ import sanitizeHtml from "sanitize-html";
  * Remote images keep their URL in `data-dt-src` instead of `src`, so a renderer loads nothing until the user (or a
  * per-sender rule, TASK-016) allows it, through the image proxy. `cid:` and small inline `data:image` stay.
  * The client still renders the result in a sandboxed iframe (TASK-016); this is the first of two layers.
+ * Fidelity (TASK-016d, ADR-039): content the sender hides on purpose (preheaders) keeps only `display: none`; `<body>`
+ * becomes a `<div>` so its background and font stay; border longhands and the long system font stacks of notification
+ * mail are kept; a font stack without a generic family gets one, so it never falls back to the browser's serif.
  */
 
 const TAGS = [
@@ -27,16 +31,38 @@ const COMMON = ["align", "valign", "dir", "lang", "title", "width", "height", "b
 const VIEWPORT_UNIT = String.raw`\d\s*(?:[dsl]?v(?:h|w|i|b|min|max)|cq(?:h|w|i|b|min|max))\b`;
 const SAFE_VALUE = new RegExp(String.raw`^(?!.*(url\s*\(|expression|javascript:|@import|\\|${VIEWPORT_UNIT}))[-#%.,()/\w\s"']{0,200}$`, "i");
 /** `background` only as a colour (the shorthand could carry an image). */
+/** A font stack: family names only (quoted or not), long enough for the system stacks notification mail uses. */
+const FONT_FAMILY = /^(?!.*(url\s*\(|expression|javascript:|\\))[-\w\s"',.]{1,600}$/i;
 const COLOUR = /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\([\d\s.,%]{5,40}\)|hsla?\([\d\s.,%deg]{5,40}\))$/i;
 const STYLE_PROPS = [
   "background-color", "border", "border-bottom", "border-collapse", "border-color", "border-left", "border-radius",
-  "border-right", "border-spacing", "border-style", "border-top", "border-width", "color", "direction", "display",
-  "font", "font-family", "font-size", "font-style", "font-variant", "font-weight", "height", "letter-spacing",
+  "border-right", "border-spacing", "border-style", "border-top", "border-width",
+  ...["top", "right", "bottom", "left"].flatMap((side) => ["color", "style", "width"].map((p) => `border-${side}-${p}`)),
+  "border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius",
+  "color", "direction", "display", "font", "font-size", "font-style", "font-variant", "font-weight", "height", "letter-spacing",
   "line-height", "list-style-type", "margin", "margin-bottom", "margin-left", "margin-right", "margin-top",
   "max-width", "min-width", "padding", "padding-bottom", "padding-left", "padding-right", "padding-top",
   "text-align", "text-decoration", "text-indent", "text-transform", "vertical-align", "white-space", "width",
   "word-break", "word-wrap",
 ];
+
+/** Generic families (and system-ui): a stack that ends in none of them gets one. */
+const GENERIC = /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|math|emoji)$/i;
+const SERIF = /^(georgia|times|times new roman|garamond|palatino|palatino linotype|book antiqua|cambria|baskerville|constantia)$/i;
+const MONO = /^(courier|courier new|consolas|monaco|menlo|lucida console|andale mono)$/i;
+
+/**
+ * A font stack that names no generic family falls back to the browser's default font (a serif) wherever none of its
+ * fonts is installed: add the generic family its fonts belong to (`Helvetica, Arial` → `…, sans-serif`).
+ */
+export function withGenericFamily(stack: string): string {
+  const names = stack.split(",").map((n) => n.trim().replace(/^["']|["']$/g, "").trim()).filter(Boolean);
+  if (names.length === 0 || names.some((n) => GENERIC.test(n))) return stack.trim();
+  const generic = names.some((n) => MONO.test(n)) ? "monospace" : names.some((n) => SERIF.test(n)) ? "serif" : "sans-serif";
+  return `${stack.trim()}, ${generic}`;
+}
+
+const FONT_DECL = /(^|;)(\s*font-family\s*:)([^;]*)/gi;
 
 const MAX_DATA_IMAGE = 100_000; // characters of a data: URL kept inline
 
@@ -76,13 +102,30 @@ export function sanitizeMailHtml(input: string, options: SanitizeOptions = {}): 
       blockquote: [...COMMON, "cite"],
       time: [...COMMON, "datetime"],
     },
-    allowedStyles: { "*": { ...Object.fromEntries(STYLE_PROPS.map((p) => [p, [SAFE_VALUE]])), background: [COLOUR] } },
+    allowedStyles: {
+      "*": { ...Object.fromEntries(STYLE_PROPS.map((p) => [p, [SAFE_VALUE]])), "font-family": [FONT_FAMILY], background: [COLOUR] },
+    },
     allowedSchemes: ["http", "https", "mailto", "tel"],
     allowedSchemesByTag: { img: keepRemote ? ["cid", "data", "http", "https"] : ["cid", "data"] },
     allowedSchemesAppliedToAttributes: ["href", "src", "cite"],
     allowProtocolRelative: false,
     disallowedTagsMode: "discard",
     transformTags: {
+      // The body's own background and font apply to the whole mail; as a div they survive (TASK-016d).
+      body: (_tagName, attribs) => ({ tagName: "div", attribs }),
+      "*": (tagName, attribs) => {
+        const next = { ...attribs };
+        if (next.style)
+          next.style = next.style.replace(FONT_DECL, (_m, sep: string, prop: string, value: string) => {
+            const important = /!\s*important\s*$/i.test(value);
+            const stack = withGenericFamily(value.replace(/!\s*important\s*$/i, ""));
+            return `${sep}${prop} ${stack}${important ? " !important" : ""}`;
+          });
+        // Hidden on purpose (decided on the raw style, before unsafe properties go): only `display: none` stays, so it
+        // never renders while the snippet builder can still read a preheader from the stored HTML (ADR-038).
+        if (isHiddenStyle(attribs.style, attribs.hidden !== undefined)) next.style = "display:none";
+        return { tagName, attribs: next };
+      },
       a: (tagName, attribs) => {
         // Only absolute links (and in-page anchors): a relative URL would resolve against the app inside the
         // sandboxed iframe and open an app URL with the user's cookies (review round 1).

@@ -8,6 +8,16 @@
       "@dt-mail/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./hidden": {
+      "@dt-mail/source": "./src/hidden.ts",
+      "types": "./dist/hidden.d.ts",
+      "default": "./dist/hidden.js"
+    },
+    "./fixtures": {
+      "@dt-mail/source": "./src/fixtures.ts",
+      "types": "./dist/fixtures.d.ts",
+      "default": "./dist/fixtures.js"
     }
   },
   "files": [

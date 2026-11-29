@@ -115,8 +115,10 @@ describe("snippets (TASK-011b)", () => {
     expect(results.reduce((n, r) => n + r.changed, 0)).toBe(2);
 
     const after = Object.fromEntries((await rows(account.mailboxId)).map((r) => [r.subject ?? "", r] as const));
-    // Stored HTML is sanitised: `max-height:0` is gone (only `display` survives), so the old preheader leads the text.
-    expect(after.preheader!.snippet).toBe(`${PREHEADER} Weekly digest Hello reader.`);
+    // Stored HTML is sanitised; since TASK-016d (ADR-039) a preheader hidden by any technique keeps exactly
+    // `display:none` there, so the rebuild finds it as the fetch did (before, `max-height:0` was lost and the first
+    // visible text followed the preheader).
+    expect(after.preheader!.snippet).toBe(PREHEADER);
     expect(after.noisy!.snippet).toBe("Next steps based on the new position.");
     expect(after.plain!.snippet).toBe("Hi, the meeting moved to Friday.");
     expect(after.plain!.updated_at).toEqual(plainUpdated);

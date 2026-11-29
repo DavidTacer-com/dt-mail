@@ -59,8 +59,9 @@ const probe = (page: Page) =>
       // Bottom of the lowest element, in the frame's coordinates (unscrolled): the frame must reach it.
       lowest: Math.max(...[...root.querySelectorAll("*")].map((e) => e.getBoundingClientRect().bottom + root.scrollTop + doc.documentElement.scrollTop)),
       wrapperScrolled: root.scrollTop,
-      literata: [...doc.fonts].some((f) => f.family.replace(/"/g, "") === "Literata" && f.status === "loaded"),
+      sans: [...doc.fonts].some((f) => f.family.replace(/"/g, "") === "Source Sans 3" && f.status === "loaded"),
       blockedShown: [...doc.querySelectorAll("img[data-dt-src]")].some((i) => i.getBoundingClientRect().height > 0),
+      placeholders: [...doc.querySelectorAll(".dt-ph")].map((p) => p.getBoundingClientRect().height),
       look: f.dataset.look,
     };
   }, FRAME);
@@ -81,7 +82,8 @@ test("a long mail grows the frame to its content: no inner scrollbar, no card, n
   expect(m.innerScroll).toBeLessThanOrEqual(0);
   expect(m.overflowY).toBe("hidden");
   expect([m.border, m.radius, m.shadow]).toEqual(["0px", "0px", "none"]);
-  expect(m.blockedShown).toBe(false); // the blocked hero leaves no broken-image box
+  expect(m.blockedShown).toBe(false); // the blocked hero draws no broken-image icon…
+  expect(m.placeholders.length === 1 && m.placeholders[0]! > 0).toBe(true); // …but keeps its box (TASK-016d)
   // The 600 px layout is scaled to the message column instead of being cut off.
   expect(m.zoom).toBeLessThan(1);
   expect(m.zoom).toBeGreaterThanOrEqual(0.5);
@@ -111,7 +113,8 @@ test("height follows the content after images load", async ({ page }) => {
 test("height follows the content when the width changes", async ({ page, isMobile }) => {
   test.skip(isMobile, "resizes the desktop window");
   // Fluid text with its own colour (paper, no column limit): a narrower pane makes it taller.
-  await open(page, { htmlOverride: `<div style="color: #222222">${PLAIN_LONG}</div>` }, "Pozdravljeni");
+  // 19 px: the identical paragraphs must reflow between the two widths (they did not at 17 px in our sans, TASK-016d).
+  await open(page, { htmlOverride: `<div style="color: #222222; font-size: 19px">${PLAIN_LONG}</div>` }, "Pozdravljeni");
   const wide = (await metrics(page)).frameHeight;
   await page.setViewportSize({ width: 1300, height: 900 });
   await expect.poll(async () => {
@@ -126,7 +129,7 @@ test("uncoloured mail reads in the app theme; mail with its own colours is adapt
   let m = await metrics(page);
   expect(m.look).toBe("theme");
   expect([m.background, m.color]).toEqual(["rgb(29, 28, 24)", "rgb(236, 231, 220)"]); // dark surface + ink
-  await expect.poll(async () => (await metrics(page)).literata).toBe(true); // our reading face, self-hosted
+  await expect.poll(async () => (await metrics(page)).sans).toBe(true); // our sans, self-hosted (TASK-016d, ADR-039)
   expect(m.innerScroll).toBeLessThanOrEqual(0);
 
   await page.unrouteAll({ behavior: "ignoreErrors" });

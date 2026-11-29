@@ -1,4 +1,4 @@
-import { adaptBackground, adaptBorder, adaptText, contrast, css, type DarkTarget, isLightGrey, MIN_CONTRAST, over, parseColour, type Rgba } from "./mail-colours";
+import { adaptBackground, adaptBorder, adaptText, contrast, css, type DarkTarget, MIN_CONTRAST, over, parseColour, type Rgba } from "./mail-colours";
 
 /**
  * The walk over the frame document (TASK-016c, ADR-036). Runs in the parent (the frame has no scripts, ADR-028): reads
@@ -54,7 +54,8 @@ export function adaptMailDocument(root: HTMLElement, target: DarkTarget): Adapte
     const sentUnder = (parent && sent.get(parent)) ?? white;
     let here = under;
     let sentHere = sentUnder;
-    const media = MEDIA.has(el.tagName.toUpperCase());
+    // A blocked image's placeholder is drawn by our own CSS in the frame's ink (TASK-016d): never recoloured.
+    const media = MEDIA.has(el.tagName.toUpperCase()) || !!el.closest(".dt-ph");
     const own = parseColour(bg);
     if (own && own.a > 0) {
       sentHere = over(own, sentUnder);
@@ -78,12 +79,11 @@ export function adaptMailDocument(root: HTMLElement, target: DarkTarget): Adapte
       const kept = css(here) === css(sentHere) && contrast(over(fg, sentHere), sentHere) >= MIN_CONTRAST;
       writes.push([el, "color", kept ? css(fg) : css(adaptText(fg, here, target))]);
     }
-    const sides = borders.map((value) => (value === null ? null : parseColour(value)));
-    // A light grey outline around a box whose ground merged with what is behind it (a white card on a grey page, both
-    // now the surface) would draw the card back as a frame: it takes the ground's colour (same width, nothing moves).
-    const outline = sides.every((b) => b && b.a > 0 && isLightGrey(b)) && contrast(here, under) < 1.02;
-    sides.forEach((b, i) => {
-      if (b && b.a > 0) writes.push([el, `border-${SIDES[i]}-color`, css(outline ? here : adaptBorder(b, target))]);
+    // Borders keep their shape in the dark (TASK-016d, ADR-039): a card's light grey frame becomes our `line`, as in
+    // Outlook, also when the card's white ground merged with the page (ADR-036 hid that frame; the Owner wants it).
+    borders.forEach((value, i) => {
+      const b = value === null ? null : parseColour(value);
+      if (b && b.a > 0) writes.push([el, `border-${SIDES[i]}-color`, css(adaptBorder(b, target))]);
     });
   }
 
@@ -192,4 +192,64 @@ export function padFlushBlocks(root: HTMLElement, frameBox: boolean, outside: Rg
   pad(pads);
   // The body itself only after the mail's own boxes: padded inside their own ground, they need no second band.
   if (frameBox && flush(root)) pad([root]);
+}
+
+/**
+ * No text ever stands one letter per line (TASK-016d): a box narrower than about one character whose own text wraps
+ * into a tall column is either hidden on purpose (2 px or less: not drawn) or squeezed by its layout (it is given the
+ * width its text needs and words stay whole). Reads every box before the first write.
+ */
+export function unstackNarrowText(root: HTMLElement): void {
+  const win = root.ownerDocument.defaultView!;
+  const found: Array<[HTMLElement, boolean]> = [];
+  for (const el of [root, ...root.querySelectorAll<HTMLElement>("*")]) {
+    if (MEDIA.has(el.tagName.toUpperCase())) continue;
+    const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent ?? "").join("").trim();
+    if (text.length < 3) continue;
+    const box = el.getBoundingClientRect();
+    const cs = win.getComputedStyle(el);
+    const size = parseFloat(cs.fontSize) || 16;
+    const line = parseFloat(cs.lineHeight) || size * 1.3;
+    if (box.width < size * 1.5 && box.height > line * 2.5) found.push([el, box.width <= 2]);
+  }
+  for (const [el, gone] of found) {
+    if (gone) el.style.setProperty("display", "none", "important");
+    else {
+      // The box takes the width its text needs (a block the full width, a cell or inline-block its content's).
+      el.style.setProperty("width", "auto", "important");
+      el.style.setProperty("max-width", "none", "important");
+      el.style.setProperty("overflow-wrap", "normal", "important");
+      el.style.setProperty("word-break", "normal", "important");
+    }
+  }
+}
+
+/**
+ * A blocked image's placeholder outline (TASK-016d) that lies on the border of a box around it (a product image flush
+ * with its card) takes that border's colour, so the two lines are one line of one colour, not a darker stroke where they
+ * overlap. Reads every box before the first write.
+ */
+export function matchPlaceholderOutlines(root: HTMLElement): void {
+  const win = root.ownerDocument.defaultView!;
+  const writes: Array<[HTMLElement, string]> = [];
+  for (const box of root.querySelectorAll<HTMLElement>(".dt-ph")) {
+    const r = box.getBoundingClientRect();
+    for (let at = box.parentElement; at && at !== root; at = at.parentElement) {
+      const cs = win.getComputedStyle(at);
+      const a = at.getBoundingClientRect();
+      const touches = (["top", "left", "right"] as const).find((side) => {
+        if (cs.getPropertyValue(`border-${side}-style`) === "none" || !(parseFloat(cs.getPropertyValue(`border-${side}-width`)) > 0)) return false;
+        const w = parseFloat(cs.getPropertyValue(`border-${side}-width`));
+        const inner = side === "top" ? a.top + w : side === "left" ? a.left + w : a.right - w;
+        const edge = side === "top" ? r.top : side === "left" ? r.left : r.right;
+        return Math.abs(edge - inner) <= 1.5;
+      });
+      if (touches) {
+        const colour = parseColour(cs.getPropertyValue(`border-${touches}-color`));
+        if (colour && colour.a >= 1) writes.push([box, css(colour)]);
+        break;
+      }
+    }
+  }
+  for (const [box, colour] of writes) box.style.setProperty("outline-color", colour, "important");
 }

@@ -99,6 +99,9 @@ importers:
       '@dt-mail/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
+      '@dt-mail/mail-html':
+        specifier: workspace:*
+        version: link:../../packages/mail-html
       '@dt-mail/tokens':
         specifier: workspace:*
         version: link:../../packages/tokens

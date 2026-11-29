@@ -159,3 +159,15 @@ describe("htmlText", () => {
     expect(r.preheader).toBe("");
   });
 });
+
+describe("one hidden rule shared with the sanitiser (TASK-016d, ADR-039)", () => {
+  it("text in a font-size:0 column wrapper is visible (hybrid layouts give each column its own size)", () => {
+    const html = '<table><tr><td style="font-size:0"><div style="display:inline-block;font-size:14px">Your order has shipped.</div></td></tr></table>';
+    expect(buildSnippet({ html })).toBe("Your order has shipped.");
+  });
+
+  it("a preheader hidden only by width:0 and transparent text still leads", () => {
+    const html = '<div style="color:transparent;width:0">Your weekly summary.</div><p>Hello there.</p>';
+    expect(buildSnippet({ html })).toBe("Your weekly summary.");
+  });
+});

@@ -1,4 +1,5 @@
 import sanitizeHtml from "sanitize-html";
+import { isHiddenStyle } from "./hidden.js";
 
 /**
  * List preview ("snippet") of a message (TASK-011b): the human text a reader sees first, never markup, URLs or
@@ -28,24 +29,8 @@ const NON_TEXT = ["script", "style", "textarea", "option", "noscript", "title", 
 /** Quoted earlier messages in replies: not the new text. */
 const QUOTE_CLASS = /\b(gmail_quote|gmail_attr|gmail_signature|moz-cite-prefix|yahoo_quoted|OutlookMessageHeader)\b/i;
 
-/** Inline styles that hide an element (preheaders, mobile-only copies, tracking blocks). */
-function hides(attribs: Record<string, string>): boolean {
-  if ("hidden" in attribs) return true;
-  const style = (attribs.style ?? "").toLowerCase().replace(/\s+/g, "");
-  if (!style) return false;
-  const decl = (prop: string) => new RegExp(`(?:^|;)${prop}:([^;]*)`).exec(style)?.[1]?.replace(/!important$/, "");
-  const zero = (v: string | undefined) => v !== undefined && /^0(?:\.0+)?(?:px|pt|em|rem|%)?$/.test(v);
-  return (
-    decl("display") === "none" ||
-    decl("visibility") === "hidden" ||
-    decl("mso-hide") === "all" ||
-    zero(decl("opacity")) ||
-    zero(decl("max-height")) ||
-    zero(decl("max-width")) ||
-    zero(decl("font-size")) ||
-    (decl("overflow") === "hidden" && (zero(decl("height")) || zero(decl("width"))))
-  );
-}
+/** Inline styles that hide an element (preheaders, mobile-only copies, tracking blocks): the one shared rule (ADR-039). */
+const hides = (attribs: Record<string, string>): boolean => isHiddenStyle(attribs.style, "hidden" in attribs);
 
 const unescape = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 
