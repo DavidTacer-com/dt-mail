@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { tokens } from "@dt-mail/tokens";
-import { adaptBackground, adaptBorder, adaptText, COMFORT_CONTRAST, contrast, css, fromOklab, luminance, MIN_CONTRAST, over, parseColour, type Rgba, toOklab } from "./mail-colours";
+import { adaptBackground, adaptBorder, adaptText, COMFORT_CONTRAST, contrast, css, fromOklab, luminance, MIN_CONTRAST, over, parseColour, PLACEHOLDER_OUTLINE_CONTRAST, PLACEHOLDER_TEXT_CONTRAST, placeholderInk, type Rgba, toOklab } from "./mail-colours";
 
 const c = (v: string) => parseColour(v)!;
 const dark = { surface: c(tokens.color.dark.surface), ink: c(tokens.color.dark.ink) };
@@ -80,5 +80,43 @@ describe("dark adaptation (TASK-016c)", () => {
     expect(adaptBorder(c("#eeeeee"), { ...dark, line })).toEqual(line);
     expect(contrast(adaptBorder(c("#eeeeee"), dark), dark.surface)).toBeGreaterThan(1.2); // without a line token
     expect(toOklab(adaptBorder(c("#000"), dark)).l).toBeGreaterThan(0.7);
+  });
+});
+
+describe("blocked image placeholder ink (TASK-016f)", () => {
+  // Grounds a logo box sits on: the mail's black band, white, brand colours (mid-tones included), the fallback colour of
+  // a gradient, a near-black footer, our own light and dark surfaces, and every grey step.
+  const grounds = [
+    "#000000", "#ffffff", "#e30613", "#4b3bd8", "#ffd400", "#00857c", "#1a1a1a", "#808080", "#777777", "#ff6600",
+    "#0078d4", "#7f7f7f", tokens.color.light.surface, tokens.color.dark.surface, "#f3f2ef", "#2b2622",
+    ...Array.from({ length: 52 }, (_, i) => `rgb(${i * 5}, ${i * 5}, ${i * 5})`),
+  ];
+  it.each(grounds)("alt text reads at WCAG AA and the outline shows on %s", (g) => {
+    const ground = c(g);
+    const { text, outline } = placeholderInk(ground);
+    expect(text.a).toBe(1);
+    expect([text.r, text.g, text.b].every(Number.isInteger)).toBe(true); // what CSS gets is what was checked
+    expect(contrast(text, ground)).toBeGreaterThanOrEqual(PLACEHOLDER_TEXT_CONTRAST);
+    expect(contrast(outline, ground)).toBeGreaterThanOrEqual(PLACEHOLDER_OUTLINE_CONTRAST);
+  });
+  it("is light on black and dark on white, and muted rather than pure", () => {
+    const onBlack = placeholderInk(c("#000000"));
+    expect(toOklab(onBlack.text).l).toBeGreaterThan(0.5);
+    expect(toOklab(onBlack.outline).l).toBeGreaterThan(toOklab(c("#000000")).l);
+    expect(css(onBlack.text)).not.toBe("rgb(255, 255, 255)");
+    const onWhite = placeholderInk(c("#ffffff"));
+    expect(toOklab(onWhite.text).l).toBeLessThan(0.6);
+    expect(css(onWhite.text)).not.toBe("rgb(0, 0, 0)");
+    // The quietest readable colour: not far above the target (a calm label, not a headline).
+    expect(contrast(onWhite.text, c("#ffffff"))).toBeLessThan(6.5);
+    expect(contrast(onWhite.outline, c("#ffffff"))).toBeLessThan(2);
+  });
+  it("falls back to the side that can reach AA on mid-tone brand colours", () => {
+    const red = c("#e30613"); // white 4.6:1, black 4.4:1: only the light side reaches AA
+    expect(contrast(placeholderInk(red).text, red)).toBeGreaterThanOrEqual(MIN_CONTRAST);
+    expect(toOklab(placeholderInk(red).text).l).toBeGreaterThan(0.9);
+  });
+  it("ignores the ground's alpha (the caller composites it first)", () => {
+    expect(placeholderInk({ r: 0, g: 0, b: 0, a: 0.4 })).toEqual(placeholderInk(c("#000000")));
   });
 });
