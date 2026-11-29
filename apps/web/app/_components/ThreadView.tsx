@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { isUnauthenticated, staysInView, type ThreadAction, type View } from "../_lib/api";
+import { isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { quickMove, useThreadAction } from "../_lib/thread-actions";
@@ -12,6 +12,9 @@ import { Tooltip } from "./Tooltip";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { InlineComposers } from "./Composer";
 import { useCompose } from "../_lib/compose-store";
+import { useListOrder } from "../_lib/open-next";
+import type { OnRemove } from "./MailShell";
+import { SEARCH_LIST } from "./ThreadList";
 
 const ICON: Partial<Record<ThreadAction, IconName>> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", notSpam: "inbox", markUnread: "read", star: "starred", unstar: "starred",
@@ -34,11 +37,17 @@ function ActionButton({ action, onClick }: { action: ThreadAction; onClick: () =
   );
 }
 
-/** The open conversation: actions, subject, messages (the latest and unread ones open, older read ones collapsed). */
-export function ThreadView({ id, view, onClose }: { id: string; view: View; onClose: () => void }) {
+/**
+ * The open conversation: actions, subject, messages (the latest and unread ones open, older read ones collapsed). An
+ * action that takes it out of the list hands over to the shell (`onRemove`: the next thread, TASK-035-1). Opened from
+ * search results (`searching`), its actions are the results' (the Inbox's, ADR-043), as on their rows.
+ */
+export function ThreadView({ id, view, onClose, onRemove = () => false, searching = false }: { id: string; view: View; onClose: () => void; onRemove?: OnRemove; searching?: boolean }) {
   const { t, tn } = useT();
   const api = useApi();
-  const act = useThreadAction(view);
+  const actionView: View = searching ? "inbox" : view;
+  const act = useThreadAction(actionView, searching ? SEARCH_LIST : undefined);
+  const stays = (a: ThreadAction) => (searching ? staysInSearch(a) : staysInView(view, a));
   const { list: mailboxes, byId } = useMailboxes();
   const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1 });
   const heading = useRef<HTMLHeadingElement>(null);
@@ -62,8 +71,12 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
 
   // Focus the subject once it is there, so keyboard and screen-reader users land in the conversation.
   const loaded = thread.isSuccess;
+  // Opened by an advance (the previous one left the list), focus stays on its row in the list (TASK-035-1).
   useEffect(() => {
-    if (loaded) heading.current?.focus();
+    if (!loaded) return;
+    const order = useListOrder.getState();
+    if (order.advanced === id) order.setAdvanced(null);
+    else heading.current?.focus();
   }, [id, loaded]);
 
   if (thread.isPending) return <p className="p-8 text-muted">{t("read.loading")}</p>;
@@ -82,10 +95,12 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
   const mailbox = mailboxes.length > 1 ? byId.get(d.mailboxId) : undefined;
   const replyTo = [...d.messages].reverse().find((m) => !m.draft)?.id;
   const flagged = d.messages.some((m) => m.flagged);
-  const move = quickMove(view);
+  const move = quickMove(actionView);
   const run = (a: ThreadAction) => {
     act([id], a);
-    if (!staysInView(view, a) || a === "markUnread") onClose();
+    if (!stays(a)) {
+      if (!onRemove([id])) onClose();
+    } else if (a === "markUnread") onClose();
   };
 
   return (
@@ -96,7 +111,7 @@ export function ThreadView({ id, view, onClose }: { id: string; view: View; onCl
           <span className="max-sm:sr-only">{t("read.back")}</span>
         </button>
         <ActionButton action={move} onClick={() => run(move)} />
-        {view !== "trash" && <ActionButton action="trash" onClick={() => run("trash")} />}
+        {actionView !== "trash" && <ActionButton action="trash" onClick={() => run("trash")} />}
         <span className="flex-1" />
         <ActionButton action="markUnread" onClick={() => run("markUnread")} />
         <ActionButton action={flagged ? "unstar" : "star"} onClick={() => run(flagged ? "unstar" : "star")} />

@@ -15,6 +15,8 @@ import { useConfirm } from "./ConfirmDialog";
 import { Icon, type IconName } from "./Icon";
 import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
+import { useListOrder } from "../_lib/open-next";
+import type { OnRemove } from "./MailShell";
 
 const ACTION_ICON: Record<ThreadAction, IconName> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", markRead: "opened",
@@ -76,7 +78,8 @@ function SearchState({ title, children, live = false }: { title: string; childre
   );
 }
 
-function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act, stays, words = [] }: {
+function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act, stays, onRemove, words = [] }: {
+  onRemove: OnRemove;
   /** Searched words, marked in the subject and snippet. */
   words?: readonly string[];
   th: ThreadSummary;
@@ -112,13 +115,13 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
           checked={selected}
           onChange={onToggle}
           aria-label={`${t("list.select")}: ${subjectOf(th, t)}`}
-          className={`dt-check relative z-10 ${showBox ? "" : "opacity-0 focus:opacity-100 md:group-hover:opacity-100"}`}
+          className={`dt-check relative z-10 ${showBox ? "" : "opacity-0 focus-visible:opacity-100 md:group-hover:opacity-100"}`}
         />
         {unread && (
           <span
             role="img"
             aria-label={t("list.unreadMark")}
-            className={`absolute top-[18px] size-2.5 bg-brand outline outline-1 outline-ink dark:outline-0 ${showBox ? "invisible" : "group-focus-within:invisible md:group-hover:invisible"}`}
+            className={`absolute top-[18px] size-2.5 bg-brand outline outline-1 outline-ink dark:outline-0 ${showBox ? "invisible" : "group-has-[input:focus-visible]:invisible md:group-hover:invisible"}`}
           />
         )}
       </label>
@@ -150,8 +153,13 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
         </p>
       </Link>
       {/* Quick actions on hover or keyboard focus (desktop), over the snippet's end; the time stays visible. Also while
-          one of them has a confirm dialog open, so focus can return to it. */}
-      <div className="absolute right-3 bottom-1 hidden items-center group-focus-within:flex group-hover:flex has-[[data-confirm-opener]]:flex max-md:!hidden">
+          one of them has a confirm dialog open, so focus can return to it. Focus on the row's link or a button shows
+          it; on the checkbox only keyboard focus (`:focus-visible`): after a mouse action focus moves to the next row's
+          checkbox (never to <body>), and that row must not show a bar where the pointer is not (TASK-035-1). `:hover`
+          is the browser's own, so it follows the pointer when the rows reflow under it. Hidden by opacity, not
+          `display`, so its buttons stay in the Tab order: a `:has()` condition that hides them while focus moves from
+          the link would drop the focus to <body>. Without the pointer it takes no clicks. */}
+      <div data-row-actions className="pointer-events-none absolute right-3 bottom-1 flex items-center opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[a:focus,button:focus,input:focus-visible]:opacity-100 has-[[data-confirm-opener]]:opacity-100 max-md:!hidden">
         {/* The snippet fades out under the buttons instead of being cut mid-letter. */}
         <span aria-hidden className="h-8 w-14 bg-gradient-to-r from-transparent to-hover to-70% group-data-selected:to-selected" />
         <div className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
@@ -164,7 +172,8 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
             onClick={(e) => {
               const li = e.currentTarget.closest("li");
               const run = () => {
-                if (!stays(a)) focusAfterRemoval(li);
+                // The open conversation leaving: the shell opens the next one and focuses its row (TASK-035-1).
+                if (!stays(a) && !onRemove([th.id])) focusAfterRemoval(li);
                 act([th.id], a, { undoable: a !== "deleteForever" });
               };
               if (a === "deleteForever") confirmDelete([th], run);
@@ -182,7 +191,7 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
   );
 }
 
-function BulkBar({ view, items, selected, setSelected, act }: { view: View; items: ThreadSummary[]; selected: Set<string>; setSelected: (s: Set<string>) => void; act: Act }) {
+function BulkBar({ view, items, selected, setSelected, act, stays, onRemove }: { view: View; items: ThreadSummary[]; selected: Set<string>; setSelected: (s: Set<string>) => void; act: Act; stays: (action: ThreadAction) => boolean; onRemove: OnRemove }) {
   const { t, tn } = useT();
   const confirmDelete = useDeleteForever();
   const chosen = items.filter((th) => selected.has(th.id));
@@ -213,9 +222,10 @@ function BulkBar({ view, items, selected, setSelected, act }: { view: View; item
           onClick={() => {
             const ids = [...selected];
             const run = () => {
+              const advanced = !stays(a) && onRemove(ids);
               act(ids, a, { undoable: a !== "deleteForever" });
               setSelected(new Set());
-              requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+              if (!advanced) requestAnimationFrame(() => document.getElementById("list-title")?.focus());
             };
             if (a === "deleteForever") confirmDelete(chosen, run);
             else run();
@@ -241,7 +251,7 @@ function BulkBar({ view, items, selected, setSelected, act }: { view: View; item
  * The count is Trash's `totalCount` (messages): `GET /views` in All inboxes, the mailbox's Trash folder otherwise; until
  * it is known the texts go without it.
  */
-function EmptyTrashBar({ mailboxId, address, several }: { mailboxId: string | undefined; address: string | undefined; several: boolean }) {
+function EmptyTrashBar({ mailboxId, address, several, onEmptied }: { mailboxId: string | undefined; address: string | undefined; several: boolean; onEmptied: () => boolean }) {
   const { t, tn } = useT();
   const api = useApi();
   const ask = useConfirm((s) => s.ask);
@@ -257,9 +267,10 @@ function EmptyTrashBar({ mailboxId, address, several }: { mailboxId: string | un
       body: count ? tn("trash.empty.bodyCount", count) : t("trash.empty.body"),
       confirmLabel: t("trash.empty"),
       onConfirm: () => {
+        const advanced = onEmptied();
         empty(mailboxId);
         // The button goes with the rows; focus goes to the list title, never to <body>.
-        requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+        if (!advanced) requestAnimationFrame(() => document.getElementById("list-title")?.focus());
       },
     });
   return (
@@ -275,13 +286,13 @@ function EmptyTrashBar({ mailboxId, address, several }: { mailboxId: string | un
 
 /** Search results (TASK-020): their own cache key (under "threads", so live changes and actions refresh them). */
 const SEARCH_KEY = ["threads", "search"] as const;
-const SEARCH_LIST = { key: SEARCH_KEY, stays: staysInSearch, counts: false };
+export const SEARCH_LIST = { key: SEARCH_KEY, stays: staysInSearch, counts: false };
 
 /**
  * `barSlot`: where the bulk bar renders (over the list header), so selecting never moves the rows. `search` (not
  * null): the list shows the results of this query instead of the view; rows offer the Inbox's actions.
  */
-export function ThreadList({ view, mailboxId, barSlot, openId, search = null }: { view: View; mailboxId: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; search?: string | null }) {
+export function ThreadList({ view, mailboxId, barSlot, openId, search = null, onRemove = () => false }: { view: View; mailboxId: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; search?: string | null; onRemove?: OnRemove }) {
   const searching = search !== null;
   const hrefFor = (id: string) => listHref({ view, mailboxId, q: search, thread: id });
   const { t } = useT();
@@ -319,6 +330,22 @@ export function ThreadList({ view, mailboxId, barSlot, openId, search = null }: 
     setSelected((prev) => ([...prev].every((id) => visible.has(id)) ? prev : new Set([...prev].filter((id) => visible.has(id)))));
   }, [items]);
   const current = selected;
+
+  // The order the shell's advance reads (TASK-035-1): the rows as shown, top to bottom; nothing once the list is gone.
+  const setOrder = useListOrder((s) => s.setIds);
+  useEffect(() => setOrder(items.map((th) => th.id)), [items, setOrder]);
+  useEffect(() => () => setOrder([]), [setOrder]);
+  // After an advance, keyboard focus goes to the next thread's row once it is shown (a single pane shows the list
+  // only after the conversation closed), or to the list title when nothing is left; never to <body>.
+  const focus = useListOrder((s) => s.focus);
+  const setFocus = useListOrder((s) => s.setFocus);
+  useEffect(() => {
+    if (!focus) return;
+    const el = focus === "title" ? document.getElementById("list-title") : document.querySelector<HTMLElement>(`li[data-thread-id="${CSS.escape(focus)}"] input`);
+    if (!el || !el.getClientRects().length) return;
+    el.focus();
+    setFocus(null);
+  }, [focus, setFocus, openId, items]);
 
   const sentinel = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
@@ -379,11 +406,11 @@ export function ThreadList({ view, mailboxId, barSlot, openId, search = null }: 
   };
   return (
     <div className="min-h-0 flex-1 overflow-y-auto pb-28 md:pb-6">
-      {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={setSelected} act={act} />, barSlot)}
-      {view === "trash" && !searching && <EmptyTrashBar mailboxId={mailboxId} address={mailboxId ? byId.get(mailboxId)?.address : undefined} several={mailboxes.length > 1} />}
+      {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={setSelected} act={act} stays={stays} onRemove={onRemove} />, barSlot)}
+      {view === "trash" && !searching && <EmptyTrashBar mailboxId={mailboxId} address={mailboxId ? byId.get(mailboxId)?.address : undefined} several={mailboxes.length > 1} onEmptied={() => onRemove(items.filter((th) => !mailboxId || th.mailboxId === mailboxId).map((th) => th.id))} />}
       <ul aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
         {items.map((th) => (
-          <Row key={th.id} th={th} words={words} mailbox={cues ? byId.get(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
+          <Row key={th.id} th={th} words={words} mailbox={cues ? byId.get(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
         ))}
       </ul>
       <div ref={sentinel} />

@@ -270,6 +270,28 @@ for (const scheme of ["light", "dark"] as const) {
     }
   });
 
+  test(`open next after an action ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page);
+    const dir = `../../docs/tasks/TASK-035/${info.project.name}-${scheme}`;
+    await page.goto("/mail/inbox");
+    const list = page.getByRole("list", { name: "Prejeto" });
+    await list.getByRole("link").first().click();
+    const reader = page.getByRole("region", { name: "Pogovor" });
+    await reader.getByRole("button", { name: "Odgovori", exact: true }).waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForLoadState("networkidle");
+    await page.screenshot({ path: `${dir}-before-archive.png` });
+    await reader.getByRole("button", { name: "Arhiviraj" }).click();
+    await page.getByRole("status").getByText("Arhivirano.").waitFor();
+    // Side by side the next conversation is open; on a phone the list is back with the row that took its place.
+    if (info.project.name === "desktop") await reader.getByRole("button", { name: "Odgovori", exact: true }).waitFor();
+    else await list.waitFor();
+    await page.waitForLoadState("networkidle");
+    await page.mouse.move(700, 880);
+    await page.screenshot({ path: `${dir}-after-archive.png` });
+  });
+
   test(`mailbox groups ${scheme}`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: scheme });
     await mockApi(page, { mailboxes: (b) => manyMailboxes(b).map((m) => (m.address === "racuni@zgled-studio.si" ? { ...m, syncState: "error" as const } : m.address === "ana@vzorec.com" ? { ...m, syncState: "syncing" as const } : m)) });

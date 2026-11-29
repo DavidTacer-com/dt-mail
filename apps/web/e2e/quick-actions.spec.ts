@@ -115,9 +115,15 @@ test.describe("Unread view", () => {
     await kept.getByRole("checkbox").check();
     await page.getByRole("toolbar", { name: "Dejanja" }).getByRole("button", { name: "Arhiviraj" }).click();
     await expect(kept).toHaveCount(0);
+    // Side by side the next conversation opens in its place (TASK-035-1), and opening it reads it (kept, read).
+    if (!isMobile) {
+      await expect(page).toHaveURL(new RegExp(`thread=${before[1]}$`));
+      await expect(page.locator(`li[data-thread-id="${before[1]}"]`)).not.toHaveAttribute("data-unread");
+    }
+    const left = isMobile ? before.slice(1) : before.slice(2);
 
     // Mark another read via selection, then leave and come back: only the unread ones remain.
-    const second = page.locator(`li[data-thread-id="${before[1]}"]`);
+    const second = page.locator(`li[data-thread-id="${left[0]}"]`);
     await second.getByRole("checkbox").check();
     await page.getByRole("toolbar", { name: "Dejanja" }).getByRole("button", { name: "Označi kot prebrano" }).click();
     await expect(page.getByRole("status")).toContainText("Označeno kot prebrano.");
@@ -126,8 +132,8 @@ test.describe("Unread view", () => {
     await (await folders(page, isMobile)).getByRole("link", { name: /^Prejeto/ }).click();
     await expect(page).toHaveURL(/\/mail\/inbox$/);
     await (await folders(page, isMobile)).getByRole("link", { name: /^Neprebrano/ }).click();
-    await expect(rows(page, "Neprebrano")).toHaveCount(2);
-    expect(await threadIds(page)).toEqual(before.slice(2));
+    await expect(rows(page, "Neprebrano")).toHaveCount(left.length - 1);
+    expect(await threadIds(page)).toEqual(left.slice(1));
   });
 
   test("English: the view is called Unread", async ({ page, isMobile }) => {
