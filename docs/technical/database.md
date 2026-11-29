@@ -201,6 +201,11 @@ creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailbox
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
 
+## `0025_pending_expunges` (TASK-023-1, ADR-042)
+| Table | Columns | Notes |
+|---|---|---|
+| `pending_expunges` | `folder_id`, `uid`, `uidvalidity`, `tenant_id`, `mailbox_id`, `seq`, `created_at` | a server copy deleted forever locally that the worker still has to expunge; PK (`folder_id`, `uid`); `uidvalidity` = the folder's when the user acted (another one now: dropped unwritten); FKs → mailboxes, folders (cascade); index (`mailbox_id`, `seq`) |
+
 ## Tables of `0013_drafts` (TASK-018)
 - `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the
   beta like bodies, ADR-025). Per user at most 250 MB stored (checked under a per-user advisory lock). Orphans (never
