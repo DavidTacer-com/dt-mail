@@ -2,6 +2,8 @@ import { migrateToLatest } from "@dt-mail/db";
 import { createTestDatabase, createTestMailbox, type TestDatabase } from "@dt-mail/db/test-util";
 import { connectImap, imapConnections } from "@dt-mail/test-mail";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { enqueueMailJob } from "@dt-mail/db";
+import { runNextJob } from "../jobs/runner.js";
 import { StaticMailboxDirectory, type MailboxAccount } from "../mailbox/account.js";
 import { startSyncRunner, type SyncRunner } from "../runner/sync-runner.js";
 import { freshUser, testAccount } from "../sync.test-util.js";
@@ -110,6 +112,17 @@ describe("removing a mailbox in a running worker (TASK-023-2)", () => {
     }
     await until("kept mailbox syncs", async () => (await messages(kept.account.mailboxId)) === 2, 10_000);
   }, 60_000);
+
+  it("a refused password seen after the removal does not turn `removing` back into a paused (visible) mailbox", async () => {
+    const { account } = await mailbox("rm-refused", []);
+    await enqueueMailJob(t.db, { tenantId: account.tenantId, mailboxId: account.mailboxId, kind: "writeback.flags", payload: {} });
+    await removeLikeTheApi(account.mailboxId);
+    // A job that started before the removal logs in with the old password, which the server now refuses.
+    const wrong = { ...account, password: "not-the-password" };
+    expect(await runNextJob({ db: t.db, directory: new StaticMailboxDirectory([wrong]), log: () => {} })).toBe(true);
+    expect(await t.db.selectFrom("mailboxes").select("status").where("id", "=", account.mailboxId).executeTakeFirstOrThrow()).toEqual({ status: "removing" });
+    expect(await purgeRemovedMailboxes(t.db, () => {})).toBe(1);
+  });
 
   it("purgeRemovedMailboxes leaves active and paused mailboxes alone and is a no-op without removed ones", async () => {
     const active = await createTestMailbox(t.db);
