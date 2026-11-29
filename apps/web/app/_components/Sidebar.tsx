@@ -1,10 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useId, useState, type JSX, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { countView, views, type Mailbox, type View } from "../_lib/api";
-import { useMailboxCounts, useMailboxes } from "../_lib/use-mailboxes";
+import { useMailboxCounts, useMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
+import { groupByDomain, localPartOf } from "../_lib/mailboxes";
+import { domainKey, useMailboxGroups } from "../_lib/mailbox-groups";
+import { Tooltip } from "./Tooltip";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { useMailboxDialog } from "./MailboxDialog";
 import { useApi } from "../_lib/api-context";
@@ -84,6 +87,44 @@ function Unread({ n }: { n: number }) {
   );
 }
 
+/**
+ * A domain group of the switcher (TASK-033-3): a header button (chevron, domain, sum of the inbox unread counts) that
+ * opens and closes its rows (no animation: DESIGN.md has no motion beyond hover and the tooltip fade). Rows are indented
+ * 27 px so their squares start on the header's text edge (20 px slot + 12 px gap, less the square's 5 px inset).
+ * Collapsed, the sum stays and, when the current mailbox is inside, the header takes the current look and says so to
+ * screen readers.
+ */
+function MailboxGroup({ domain, mailboxes, unread, hasCurrent, children }: { domain: string; mailboxes: MailboxInfo[]; unread: (m: MailboxInfo) => number; hasCurrent: boolean; children: ReactNode }) {
+  const { t } = useT();
+  const id = useId();
+  const collapsed = useMailboxGroups((s) => s.collapsed.has(domainKey(domain)));
+  const toggle = useMailboxGroups((s) => s.toggle);
+  const sum = mailboxes.reduce((n, m) => n + unread(m), 0);
+  const current = collapsed && hasCurrent;
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={!collapsed}
+        aria-controls={id}
+        data-current={current || undefined}
+        onClick={() => toggle(domain)}
+        className="flex min-h-11 w-full items-center gap-x-3 rounded-control px-3 py-1.5 text-left hover:bg-hover data-[current]:rounded-l-none data-[current]:bg-selected data-[current]:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:min-h-10"
+      >
+        <span className={`flex w-5 shrink-0 justify-center text-muted ${collapsed ? "-rotate-90" : ""}`}>
+          <Icon name="chevron" size={16} />
+        </span>
+        <span className="min-w-0 flex-1 truncate font-semibold">{domain}</span>
+        {current && <span className="sr-only">{t("shell.groupHasCurrent")}</span>}
+        <Unread n={sum} />
+      </button>
+      <ul id={id} hidden={collapsed} aria-label={domain} className="flex flex-col gap-0.5 pt-0.5 pl-[27px]">
+        {children}
+      </ul>
+    </li>
+  );
+}
+
 /** `/mail/<view>`, scoped to one mailbox with `?mailbox=` (unified without it). */
 export const scopeHref = (view: View, mailboxId?: string) => `/mail/${view}${mailboxId ? `?${new URLSearchParams({ mailbox: mailboxId })}` : ""}`;
 
@@ -100,10 +141,74 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
   const unified = counts.data?.find((c) => c.view === "inbox")?.unreadCount ?? 0;
   const nav = onNavigate ? { onClick: onNavigate } : {};
   const showDialog = useMailboxDialog((s) => s.show);
+  const userId = useQuery({ queryKey: ["me"], queryFn: () => api.me() }).data?.user.id;
+  const loadGroups = useMailboxGroups((s) => s.load);
+  useEffect(() => {
+    if (userId) loadGroups(userId);
+  }, [userId, loadGroups]);
   // The folder is the page (selected fill); the mailbox is the scope: bold with the ink bar the rows use, no fill.
   const item = "min-h-11 items-center gap-x-3 rounded-control px-3 py-1.5 hover:bg-hover aria-[current=true]:rounded-l-none aria-[current=true]:bg-selected aria-[current=true]:font-bold aria-[current=true]:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:min-h-10";
   // Squares sit in the folder icons' 20 px column, so every label starts on one edge.
   const slot = "flex w-5 shrink-0 justify-center";
+  const unreadOf = (id: string) => perMailbox.get(id)?.find((c) => c.view === "inbox")?.unreadCount ?? 0;
+  /** One mailbox row; `grouped`: inside a domain group (local part shown, full address in the tooltip). */
+  const row = (m: MailboxInfo, grouped: boolean) => {
+    const withTip = (link: JSX.Element) => (grouped ? <Tooltip label={m.displayName ? `${m.displayName} · ${m.address}` : m.address}>{link}</Tooltip> : link);
+    const unread = unreadOf(m.id);
+    return (
+      <li key={m.id}>
+        {/* Grid: square, address and count on the first line; the state runs under address and count. */}
+        {withTip(
+          <Link
+            href={scopeHref(current, m.id)}
+            {...nav}
+            aria-current={m.id === mailboxId || (list.length === 1 && !mailboxId) ? "true" : undefined}
+            title={grouped ? undefined : (m.displayName ?? undefined)}
+            className={`${item} grid grid-cols-[20px_minmax(0,1fr)_auto] gap-y-0.5`}
+          >
+            <span className={slot}>
+              <MailboxMarker marker={m.marker} />
+            </span>
+            {grouped ? (
+              // Inside a group only the local part is shown; the accessible name keeps the full address.
+              <span className="truncate text-sm">
+                <span aria-hidden data-name>
+                  {localPartOf(m.address)}
+                </span>
+                <span className="sr-only">{m.address}</span>
+              </span>
+            ) : (
+              <span className="truncate text-sm" data-name>
+                {m.address}
+              </span>
+            )}
+            <Unread n={unread} />
+            {m.syncState === "syncing" && <span className="col-span-2 col-start-2 text-[13px] font-normal text-muted">{t("shell.mailboxSyncing")}</span>}
+            {m.syncState === "error" && (
+              <span className="col-span-2 col-start-2 flex items-center gap-1 text-[13px] font-semibold whitespace-nowrap text-danger">
+                <Icon name="alert" size={14} />
+                {t("shell.mailboxNeedsPassword")}
+              </span>
+            )}
+          </Link>,
+        )}
+        {/* Not inside the link: its own control, under the state it fixes, on the text edge. */}
+        {m.syncState === "error" && (
+          <button
+            type="button"
+            onClick={() => {
+              onNavigate?.();
+              showDialog({ kind: "password", mailbox: { id: m.id, address: m.address } });
+            }}
+            aria-label={`${t("mailbox.password.action")}: ${m.address}`}
+            className="-mt-1.5 ml-[44px] min-h-8 text-sm font-semibold text-ink underline underline-offset-4 max-md:min-h-11"
+          >
+            {t("mailbox.password.action")}
+          </button>
+        )}
+      </li>
+    );
+  };
   return (
     <nav aria-labelledby="mailboxes-h">
       <h2 id="mailboxes-h" className="mb-1.5 px-3 text-sm font-semibold text-muted">
@@ -121,42 +226,15 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
             </Link>
           </li>
         )}
-        {list.map((m) => {
-          const unread = perMailbox.get(m.id)?.find((c) => c.view === "inbox")?.unreadCount ?? 0;
-          return (
-            <li key={m.id}>
-              {/* Grid: square, address and count on the first line; the state runs under address and count. */}
-              <Link href={scopeHref(current, m.id)} {...nav} aria-current={m.id === mailboxId || (list.length === 1 && !mailboxId) ? "true" : undefined} title={m.displayName ?? undefined} className={`${item} grid grid-cols-[20px_minmax(0,1fr)_auto] gap-y-0.5`}>
-                <span className={slot}>
-                  <MailboxMarker marker={m.marker} />
-                </span>
-                <span className="truncate text-sm">{m.address}</span>
-                <Unread n={unread} />
-                {m.syncState === "syncing" && <span className="col-span-2 col-start-2 text-[13px] font-normal text-muted">{t("shell.mailboxSyncing")}</span>}
-                {m.syncState === "error" && (
-                  <span className="col-span-2 col-start-2 flex items-center gap-1 text-[13px] font-semibold whitespace-nowrap text-danger">
-                    <Icon name="alert" size={14} />
-                    {t("shell.mailboxNeedsPassword")}
-                  </span>
-                )}
-              </Link>
-              {/* Not inside the link: its own control, under the state it fixes, on the text edge. */}
-              {m.syncState === "error" && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onNavigate?.();
-                    showDialog({ kind: "password", mailbox: { id: m.id, address: m.address } });
-                  }}
-                  aria-label={`${t("mailbox.password.action")}: ${m.address}`}
-                  className="-mt-1.5 ml-[44px] min-h-8 text-sm font-semibold text-ink underline underline-offset-4 max-md:min-h-11"
-                >
-                  {t("mailbox.password.action")}
-                </button>
-              )}
-            </li>
-          );
-        })}
+        {groupByDomain(list).map((g) =>
+          g.mailboxes.length === 1 ? (
+            row(g.mailboxes[0]!, false)
+          ) : (
+            <MailboxGroup key={`@${g.domain}`} domain={g.domain} mailboxes={g.mailboxes} unread={(m) => unreadOf(m.id)} hasCurrent={g.mailboxes.some((m) => m.id === mailboxId)}>
+              {g.mailboxes.map((m) => row(m, true))}
+            </MailboxGroup>
+          ),
+        )}
         <li>
           <button
             type="button"

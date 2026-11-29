@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { tokens } from "@dt-mail/tokens";
-import { mailboxViewCounts, markerIndexes, shortLabels } from "./mailboxes";
+import { domainOf, groupByDomain, localPartOf, mailboxViewCounts, markerIndexes, shortLabels } from "./mailboxes";
 
 const box = (n: number) => ({ id: `00000000-0000-4000-8000-${String(n).padStart(12, "0")}` });
 
@@ -66,5 +66,59 @@ describe("mailboxViewCounts", () => {
 
   it("is empty for a mailbox without folders", () => {
     expect(mailboxViewCounts([])).toEqual([]);
+  });
+});
+
+describe("groupByDomain", () => {
+  const mb = (id: string, address: string, isPrimary = false) => ({ id, address, isPrimary });
+  const shape = (groups: ReturnType<typeof groupByDomain<ReturnType<typeof mb>>>) => groups.map((g) => [g.domain, g.mailboxes.map((m) => m.address)]);
+
+  it("puts the primary mailbox's domain first, then the other domains alphabetically, addresses sorted inside", () => {
+    const groups = groupByDomain([
+      mb("1", "zeta@primer.org"),
+      mb("2", "partners@zgled.si"),
+      mb("3", "hello@zgled.si", true),
+      mb("4", "ana@alfa.example"),
+      mb("5", "info@primer.org"),
+      mb("6", "admin@zgled.si"),
+    ]);
+    expect(shape(groups)).toEqual([
+      ["zgled.si", ["admin@zgled.si", "hello@zgled.si", "partners@zgled.si"]],
+      ["alfa.example", ["ana@alfa.example"]],
+      ["primer.org", ["info@primer.org", "zeta@primer.org"]],
+    ]);
+  });
+
+  it("groups case-insensitively and sorts case-insensitively, keeping the address as typed", () => {
+    const groups = groupByDomain([mb("1", "Info@Zgled.SI"), mb("2", "ana@zgled.si"), mb("3", "Bor@ZGLED.si")]);
+    expect(shape(groups)).toEqual([["zgled.si", ["ana@zgled.si", "Bor@ZGLED.si", "Info@Zgled.SI"]]]);
+  });
+
+  it("keeps a primary group of one first and orders the rest alphabetically", () => {
+    const groups = groupByDomain([mb("1", "b@beta.example"), mb("2", "me@zulu.example", true), mb("3", "a@alfa.example")]);
+    expect(groups.map((g) => g.domain)).toEqual(["zulu.example", "alfa.example", "beta.example"]);
+  });
+
+  it("orders every domain alphabetically when no mailbox is primary", () => {
+    expect(groupByDomain([mb("1", "x@c.example"), mb("2", "x@a.example"), mb("3", "x@b.example")]).map((g) => g.domain)).toEqual(["a.example", "b.example", "c.example"]);
+  });
+
+  it("breaks a tie of equal addresses by id, so the order is stable", () => {
+    const groups = groupByDomain([mb("b", "x@a.example"), mb("a", "X@a.example")]);
+    expect(groups[0]!.mailboxes.map((m) => m.id)).toEqual(["a", "b"]);
+  });
+
+  it("is empty for no mailboxes and does not change its input", () => {
+    expect(groupByDomain([])).toEqual([]);
+    const input = [mb("1", "b@a.example"), mb("2", "a@a.example")];
+    groupByDomain(input);
+    expect(input.map((m) => m.id)).toEqual(["1", "2"]);
+  });
+
+  it("splits at the last @ for the domain and the local part", () => {
+    expect(domainOf("Hello@Zgled.SI")).toBe("zgled.si");
+    expect(localPartOf("Hello@Zgled.SI")).toBe("Hello");
+    expect(domainOf('"a@b"@primer.org')).toBe("primer.org");
+    expect(localPartOf('"a@b"@primer.org')).toBe('"a@b"');
   });
 });

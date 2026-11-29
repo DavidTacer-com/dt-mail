@@ -88,6 +88,16 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - Sidebar "Nabiralniki" (`nav`): "Vsi nabiralniki" (more than one mailbox) and each mailbox with inbox unread count and
   sync state ("Sinhronizacija …", "Potrebno je novo geslo"); current scope `aria-current="true"`. `scopeHref(view,
   mailboxId)` builds every sidebar link, so the folders keep `?mailbox=`.
+- Domain groups (TASK-033-3): `groupByDomain` (`_lib/mailboxes.ts`) groups by the domain after the last `@`
+  (lower-cased); the primary mailbox's domain first, then the other domains alphabetically; addresses sorted
+  case-insensitively inside (id breaks ties). A domain with two or more mailboxes gets `MailboxGroup`: a header `button`
+  (`aria-expanded`, `aria-controls`) with chevron, domain and the sum of its inbox unread counts, and a `ul` named by the
+  domain (`hidden` when collapsed). Rows inside show the local part, with the full address as screen-reader text and in
+  the `Tooltip`. A domain with one mailbox stays a plain row (full address). Collapsed state: `_lib/mailbox-groups.ts`
+  (Zustand, shared by the desktop sidebar and the phone drawer), localStorage `dt.mailboxGroups.<userId>` = FNV-1a
+  hashes of the collapsed domains; default expanded; every storage access in try/catch. A collapsed group holding the
+  current mailbox takes the current look (`data-current`) and says so in screen-reader text. Marker colours are still
+  assigned in the api's order, so grouping never changes a mailbox's colour.
 - `MailShell`: a `?mailbox=` the user does not have is replaced by All inboxes; the list waits for `/mailboxes` first.
   The new-message buttons pass the scoped mailbox as `init.mailboxId` (the composer falls back to the default identity).
 - Adding a mailbox and a new password (TASK-033-2): `MailboxDialog.tsx`, one native modal `<dialog>` mounted in the
@@ -232,7 +242,7 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   failed next page, select all, mailbox filter, quick action with focus, empty view. Quick actions, Unread and
   tooltips (`quick-actions.spec.ts`): hover order and Delete + undo, no Delete in Trash, Unread in All inboxes and one
   mailbox with counts, read-while-open kept until leaving, English name, tooltip within 100 ms on hover, on keyboard
-  focus, Escape, inside the viewport, shortcut, none on touch. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
+  focus, Escape, inside the viewport, shortcut, none on touch. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailbox groups (`mailbox-groups.spec.ts`, 15 mailboxes over 6 example domains): order, sums, collapse persisting across reload, blocked storage, switching inside a group and the collapsed current header, keyboard, tooltip, states inside a group. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
   (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Dark mail (`mail-dark.spec.ts`): adapted transactional fixtures with every text ≥ 4.5:1 against its computed ground, no frame in which an unadapted coloured mail is visible (rAF sampler), logo backing, re-adaptation after "Prikaži slike" and a theme switch, the toggle with per-sender memory across a reload, padding of flush boxes. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required

@@ -218,6 +218,7 @@
   "toast.undoExpired": "This can no longer be undone.",
   "shell.mailboxSyncing": "Syncing …",
   "shell.mailboxNeedsPassword": "New password needed",
+  "shell.groupHasCurrent": "The current mailbox is in this group",
   "list.inMailbox": "Mailbox {address}",
   "read.inMailbox": "In {address}",
   "mailbox.add": "Add mailbox",

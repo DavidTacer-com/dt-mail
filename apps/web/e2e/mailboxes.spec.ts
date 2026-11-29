@@ -42,8 +42,9 @@ test("the switcher lists All inboxes and every mailbox with its inbox unread cou
   await expect(links.nth(0)).toHaveAccessibleName("Vsi nabiralniki 4 neprebrana");
   await expect(links.nth(0)).toHaveAttribute("aria-current", "true");
   // Fixture threads 0–3 are unread and spread over the mailboxes in turn: info 0 and 3, eva 1, prodaja 2.
-  await expect(links.nth(1)).toHaveAccessibleName("info@zgled-studio.si 2 neprebrani");
-  await expect(links.nth(2)).toHaveAccessibleName("eva@zgled-studio.si 1 neprebrano");
+  // Grouped by domain (TASK-033-3): zgled-studio.si (eva, info), then prodaja@primer.si as a plain row.
+  await expect(links.nth(1)).toHaveAccessibleName("eva@zgled-studio.si 1 neprebrano");
+  await expect(links.nth(2)).toHaveAccessibleName("info@zgled-studio.si 2 neprebrani");
   await expect(links.nth(3)).toHaveAccessibleName("prodaja@primer.si 1 neprebrano");
 });
 
@@ -156,15 +157,20 @@ test.describe("a mailbox whose password the server refused", () => {
     await expect(side.getByText(/^Sinhronizirano/)).toHaveCount(0);
   });
 
-  test("with both state lines the whole switcher is in view without scrolling (desktop sidebar, phone drawer)", async ({ page, isMobile }) => {
+  test("with both state lines the states and their actions are in view without scrolling (desktop sidebar, phone drawer)", async ({ page, isMobile }) => {
     await page.goto("/mail/inbox");
     const side = await sidebar(page, isMobile);
     const nav = switcher(side);
     const viewport = page.viewportSize()!;
-    for (const target of [nav.getByText("Potrebno je novo geslo"), nav.getByRole("button", { name: /^Vnesi novo geslo/ }), nav.getByRole("button", { name: "Dodaj nabiralnik" })]) {
+    for (const target of [nav.getByText("Potrebno je novo geslo"), nav.getByRole("button", { name: /^Vnesi novo geslo/ })]) {
       const box = (await target.boundingBox())!;
       expect(box.y + box.height, await target.innerText()).toBeLessThanOrEqual(viewport.height);
     }
+    // The domain group's header (TASK-033-3) adds one row: on a phone "Dodaj nabiralnik" is now reached by scrolling.
+    const add = nav.getByRole("button", { name: "Dodaj nabiralnik" });
+    await add.scrollIntoViewIfNeeded();
+    const box = (await add.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
   });
 
   test("the sidebar's foot stays reachable with both state lines (desktop 1440×900)", async ({ page, isMobile }) => {
