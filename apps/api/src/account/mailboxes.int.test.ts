@@ -133,7 +133,7 @@ describe("POST /api/v1/mailboxes", () => {
     expect(r.body).toEqual({ id: expect.any(String), address: email, displayName: "Work", syncState: "syncing", lastSyncedAt: null, isPrimary: false });
     const row = await t.t.db.selectFrom("mailboxes").selectAll().where("id", "=", String(r.body.id)).executeTakeFirstOrThrow();
     expect(row).toMatchObject({ user_id: s.userId, username: email, manual: false, status: "active" });
-    expect(await readCredential(t.t.db, vault, { id: row.credential_id, tenantId: DEFAULT_TENANT_ID, userId: s.userId })).toBe(mailEnv.password);
+    expect(await readCredential(t.t.db, vault, { id: row.credential_id!, tenantId: DEFAULT_TENANT_ID, userId: s.userId })).toBe(mailEnv.password);
     const cred = await t.t.db.selectFrom("credentials").select("ciphertext").where("id", "=", row.credential_id).executeTakeFirstOrThrow();
     expect(cred.ciphertext.includes(Buffer.from(mailEnv.password))).toBe(false);
     expect(await t.t.db.selectFrom("audit_log").select("action").where("target", "=", `mailbox:${row.id}`).execute()).toEqual([{ action: "mailbox.created" }]);
@@ -407,7 +407,7 @@ describe("PATCH /api/v1/mailboxes/:id", () => {
     expect(ok.status).toBe(200);
     expect(ok.body.syncState).toBe("syncing");
     expect((await t.t.db.selectFrom("mailboxes").select("status").where("id", "=", id).executeTakeFirstOrThrow()).status).toBe("active");
-    expect(await readCredential(t.t.db, vault, { id: row.credential_id, tenantId: DEFAULT_TENANT_ID, userId: s.userId })).toBe(mailEnv.password);
+    expect(await readCredential(t.t.db, vault, { id: row.credential_id!, tenantId: DEFAULT_TENANT_ID, userId: s.userId })).toBe(mailEnv.password);
     expect(await t.t.db.selectFrom("audit_log").select("action").where("target", "=", `mailbox:${id}`).orderBy("at").execute()).toEqual([
       { action: "mailbox.created" },
       { action: "mailbox.updated" },

@@ -53,9 +53,20 @@ Status: **Built**. Code: `apps/api/src/account/mailboxes.service.ts`, `mailboxes
 paused (`auth_failed`) mailbox back to `active`, so the worker resumes it. The server and login name are never changed
 here. Another user's id → 404. Audit `mailbox.updated` / `mailbox.password_replaced`; change record `mailbox`/`upsert`.
 
-## Remove
-Not built: `DELETE /mailboxes/:id` (non-primary only: stop sync, delete cache in chunks, credential, change records)
-is TASK-023.
+## Remove (`DELETE /mailboxes/:id`, TASK-023-2, ADR-046)
+Further mailboxes only; the primary (sign-in identity, ADR-037) → 409 `id`/`primary_mailbox`, explained in the web
+menu. In one transaction: the row becomes `removing`, its credential row is deleted (`credential_id` null), its
+`mailbox_leases` row goes, audit `mailbox.removed`, change record `mailbox`/`delete`; 204. From then on the mailbox is
+in no endpoint (`/mailboxes`, `/me`, `/folders`, `/views`, `/threads`, `/identities`, drafts, attachment content:
+every query of the caller's mailboxes skips `removing`); `PATCH` and a second `DELETE` → 404; adding the address
+again → 409 `email`/`removing` until the purge is done. The worker that owned it stops on its next lease tick (≤ 5 s:
+the lease is gone, `removing` is never acquired), closing its IDLE connection. The worker's maintenance loop (every
+10 s) then runs `purgeMailboxData` (`@dt-mail/db`): outbox and mail jobs, pending write-backs, messages (locations,
+bodies, attachment rows cascade), threads, folders, drafts in batches of 500, each batch its own transaction holding
+the mailbox row `for update skip locked`; the change records of those entities go with them (index
+`changes_user_entity`); last the row, its manual server (a preconfigured one is shared), and the mailbox's own change
+records except the delete record. Nothing changes on the IMAP server. Another account's row for the same address is
+another mailbox and is untouched. Data export is a later part (not built).
 
 ## SSRF guard for manual servers
 - Ports: IMAP 993 (`tls`) / 143 (`starttls`), SMTP 465 / 587 / 25 only (DTO and again in `pinProfile`). TLS is always

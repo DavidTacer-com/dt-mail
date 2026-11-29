@@ -6,6 +6,8 @@ import { useT } from "../_lib/i18n";
 /** A question before an action that cannot be undone (TASK-023-1): delete forever, empty Trash. */
 export interface Confirm {
   title: string;
+  /** Part of the title kept on one line with what follows it (an address and its "?"): never broken at a hyphen. */
+  keepTogether?: string;
   /** May hold `{subject}`: replaced by `subject`, cut to one line with an ellipsis (the full text stays readable). */
   body: string;
   subject?: string;
@@ -29,6 +31,19 @@ export const useConfirm = create<{ open: Confirm | null; ask(c: Confirm): void; 
  */
 /** Both buttons: 44 px tall, the design's focus ring (2 px ink, 2 px offset) on every focus. */
 const button = "min-h-11 rounded-control font-semibold focus:outline-2 focus:outline-offset-2 focus:outline-ink";
+
+function Title({ text, keep }: { text: string; keep: string | undefined }) {
+  const at = keep ? text.lastIndexOf(keep) : -1;
+  if (at < 0) return text;
+  return (
+    <>
+      {text.slice(0, at)}
+      <span data-nowrap className="whitespace-nowrap">
+        {text.slice(at)}
+      </span>
+    </>
+  );
+}
 
 function Body({ text, subject }: { text: string; subject: string | undefined }) {
   const at = subject === undefined ? -1 : text.indexOf("{subject}");
@@ -91,7 +106,7 @@ export function ConfirmDialog() {
       {open && (
         <div className="flex flex-col gap-3 px-5 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-6 md:pt-6">
           <h2 id={titleId} className="font-read text-[22px] leading-tight font-semibold">
-            {open.title}
+            <Title text={open.title} keep={open.keepTogether} />
           </h2>
           {/* The subject is cut visually (an inline-block box); the description is the same sentence as plain text, so a
               screen reader hears it once and without the box's extra spaces. */}

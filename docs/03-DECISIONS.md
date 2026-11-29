@@ -1055,3 +1055,31 @@ the moved message forever puts it into Trash on the server under a new UID, and 
 (rare; the user deletes it again). Without UIDPLUS another client's pending deletions in Trash are completed early.
 Mail that reaches Trash after "empty" started stays. A refused expunge is only retried with the next delete in that
 mailbox (the message is hidden locally meanwhile).
+
+## ADR-046 — Removing a mailbox: hidden and stopped at once, credential deleted at once, cache purged by the worker in batches
+Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
+ADR-029 (leases), ADR-035, ADR-037
+
+Context: TASK-023-2 lets a user remove a further mailbox. Its cache can hold tens of thousands of messages: one
+cascading delete would hold row locks and pass the statement timeout (TASK-012-1 flake), and an api request that
+deletes for a minute can die halfway (deploy, timeout). The worker must stop syncing it at once; the IMAP server must
+not change. The primary mailbox is the account's sign-in identity (ADR-037).
+Decision:
+- `DELETE /mailboxes/:id` (further mailboxes only; primary → 409 `primary_mailbox`) in one transaction: status
+  `removing`, the credential row deleted (`credential_id` becomes nullable; a check keeps it set for every other status),
+  the lease row deleted, audit `mailbox.removed`, change `mailbox`/`delete`; 204. Every endpoint skips `removing` rows.
+- The owning worker stops on its next lease tick (≤ 5 s): renewal no longer finds the lease, the loop stops and closes
+  IDLE; `removing` is never acquired and has no credential to log in with.
+- Every worker runs a maintenance loop (10 s) that calls `purgeMailboxData`: jobs and sends, pending write-backs,
+  messages (cascades: locations, bodies, attachment rows), threads, folders, drafts, in batches of 500, each its own
+  transaction holding the mailbox row `for update skip locked` (crash-safe, two workers never wait on each other). The
+  change records of the removed entities are deleted with them (new index `changes_user_entity`); the row goes last
+  with its manual server (a preconfigured server is shared), and one `mailbox`/`delete` record stays for the clients.
+- The same function with `keepMailbox` purges a paused attachment (TASK-023-3).
+- Data export is a later part of TASK-023 (not built).
+Consequences: Rows stay in the database for seconds to minutes after the 204 (invisible to the user); adding the same
+address again answers 409 `removing` meanwhile. A sync step already running when the removal commits may write one more
+batch; the final delete cascades it. Clients that replay `GET /sync` from before the removal no longer see the removed
+entities' records, only the `mailbox` delete (they drop that mailbox's data). An index on `changes` costs a little on
+every change insert. The caller's stored idempotency answers of `/api/v1/mailboxes*` are deleted with the removal (they name the address);
+undo snapshots (10 min) may still name removed folder ids until they expire (no content; restore skips them).

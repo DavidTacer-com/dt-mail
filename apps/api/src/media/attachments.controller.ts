@@ -86,7 +86,7 @@ export class AttachmentsController {
     const row = await this.db
       .selectFrom("attachments as a")
       .innerJoin("messages as m", (j) => j.onRef("m.id", "=", "a.message_id").onRef("m.tenant_id", "=", "a.tenant_id"))
-      .innerJoin("mailboxes as mb", "mb.id", "m.mailbox_id")
+      .innerJoin("mailboxes as mb", (j) => j.onRef("mb.id", "=", "m.mailbox_id").on("mb.status", "<>", "removing"))
       .select(["a.message_id", "a.part_id", "a.filename", "a.mime", "mb.id as mailbox_id", "mb.mail_server_id", "mb.username", "mb.credential_id"])
       .where("a.id", "=", claims.attachmentId)
       .where("a.tenant_id", "=", claims.tenantId)
@@ -135,7 +135,7 @@ export class AttachmentsController {
       if (clientGone(req, res)) return; // waited in the queue while the client left
       let part: PartStream | null;
       try {
-        const password = await readCredential(this.db, this.vault.get(), { id: row.credential_id, tenantId: claims.tenantId, userId: claims.userId });
+        const password = await readCredential(this.db, this.vault.get(), { id: row.credential_id!, tenantId: claims.tenantId, userId: claims.userId });
         part = await this.openPart(profile.imap, row.username, password, { folderPath: location.path, uid: String(location.uid), uidvalidity: location.uidvalidity, partId: row.part_id });
       } catch {
         throw new ApiException("unavailable", "Service unavailable");

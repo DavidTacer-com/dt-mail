@@ -64,6 +64,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     },
     addMailbox: (input, key) => send<Mailbox>("POST", "/api/v1/mailboxes", input, key),
     updateMailbox: (id, input) => send<Mailbox>("PATCH", `/api/v1/mailboxes/${encodeURIComponent(id)}`, input),
+    removeMailbox: (id) => send<void>("DELETE", `/api/v1/mailboxes/${encodeURIComponent(id)}`),
     async signIn(email, password) {
       const result = await unwrap(client.POST("/api/v1/auth/sign-in", { body: { email, password } }));
       csrfToken = result.csrfToken;

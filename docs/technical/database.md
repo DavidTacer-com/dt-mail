@@ -207,6 +207,12 @@ Default tenant (inserted by the migration): id `00000000-0000-4000-8000-00000000
 |---|---|---|
 | `pending_expunges` | `folder_id`, `uid`, `uidvalidity`, `tenant_id`, `mailbox_id`, `seq`, `created_at` | a server copy deleted forever locally that the worker still has to expunge; PK (`folder_id`, `uid`); `uidvalidity` = the folder's when the user acted (another one now: dropped unwritten); FKs → mailboxes, folders (cascade); index (`mailbox_id`, `seq`) |
 
+## `0028_mailbox_removal` (TASK-023-2, ADR-046)
+- `mailboxes.status` also takes `removing` (hidden, never synced, being purged); `credential_id` is nullable, with the
+  check `credential_id is not null or status = 'removing'` (the credential goes with the removal request).
+- Index `changes_user_entity (user_id, entity_id)`: the purge deletes the change records of the removed entities.
+- `purgeMailboxData` (`src/mailbox-purge.ts`) deletes a mailbox's rows in batches of 500 (`accounts.md` §Remove).
+
 ## Tables of `0013_drafts` (TASK-018)
 - `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the
   beta like bodies, ADR-025). Per user at most 250 MB stored (checked under a per-user advisory lock). Orphans (never

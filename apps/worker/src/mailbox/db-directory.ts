@@ -23,7 +23,7 @@ export class DbMailboxDirectory implements MailboxDirectory {
       .select(["id", "tenant_id", "user_id", "mail_server_id", "username", "credential_id", "status"])
       .where("id", "=", mailboxId)
       .executeTakeFirst();
-    if (!row || row.status !== "active") throw new MailboxNotFoundError(mailboxId);
+    if (!row || row.status !== "active" || !row.credential_id) throw new MailboxNotFoundError(mailboxId);
     const stored = await getServerProfile(this.db, { id: row.mail_server_id, tenantId: row.tenant_id });
     if (!stored) throw new MailboxNotFoundError(mailboxId);
     const profile = await pinProfile(stored, this.pin);

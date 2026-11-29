@@ -49,6 +49,12 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     mailboxes: () => respond(() => boxes.list()),
     addMailbox: (input) => respond(() => mailboxResult(boxes.add(input))),
     updateMailbox: (id, input) => respond(() => mailboxResult(boxes.update(id, input))),
+    removeMailbox: (id) =>
+      respond(() => {
+        const r = boxes.remove(id);
+        if (r !== true) throw new ApiError(r.status, r.code, r.details);
+        store.removeMailbox(id);
+      }),
     viewCounts: () => respond(() => store.viewCounts()),
     folders: (mailboxId) => respond(() => fixtureFolders(mailboxId, store)),
     signIn: () => respond(() => ({ userId: me.userId, mailboxId: me.mailboxes[0]!.id, created: false, csrfToken: me.csrfToken ?? "" })),

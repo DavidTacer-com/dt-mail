@@ -186,6 +186,10 @@ export class ThreadStore {
   emptyTrash(mailboxId?: string): { removed: number } {
     return { removed: this.remove((t) => t.location === "trash" && (!mailboxId || t.mailboxId === mailboxId)) };
   }
+  /** A removed mailbox's threads go with it (the api hides them at once; the worker purges them). */
+  removeMailbox(mailboxId: string): number {
+    return this.remove((t) => t.mailboxId === mailboxId);
+  }
   private remove(match: (t: StoredThread) => boolean): number {
     const before = this.threads.length;
     const kept = this.threads.filter((t) => !match(t));
@@ -339,12 +343,25 @@ export class MailboxStore {
       if (input.manual.imap.host.startsWith("nedosegljiv.")) return fail(503, "unavailable", "imap", "unreachable");
     }
     if (input.password !== FIXTURE_MAILBOX_PASSWORD) return fail(400, "validation_failed", "password", "invalid_credentials");
+    if ((this.removing.get(email) ?? 0) > Date.now()) return fail(409, "conflict", "email", "removing");
     if (this.mailboxes.some((m) => m.address.toLowerCase() === email)) return fail(409, "conflict", "email", "already_added");
     const id = `00000000-0000-4000-8000-${String(900 + ++this.seq).padStart(12, "0")}`;
     const mailbox: Mailbox = { id, address: email, displayName: input.displayName ?? null, syncState: "syncing", lastSyncedAt: null, isPrimary: false };
     this.mailboxes.push(mailbox);
     this.pending.set(id, this.syncAfter);
     return { ...mailbox };
+  }
+  /** Addresses removed a moment ago (TASK-023-2): adding one again answers 409 `email`/`removing` until the purge ends. */
+  private readonly removing = new Map<string, number>();
+  /** `DELETE /mailboxes/:id`: never the primary (409 `id`/`primary_mailbox`); unknown or removed → 404. */
+  remove(id: string, purgeMs = 5_000): true | FixtureError {
+    const m = this.mailboxes.find((x) => x.id === id);
+    if (!m) return fail(404, "not_found", "id", "not_found");
+    if (m.isPrimary) return fail(409, "conflict", "id", "primary_mailbox");
+    this.mailboxes.splice(this.mailboxes.indexOf(m), 1);
+    this.pending.delete(id);
+    this.removing.set(m.address.toLowerCase(), Date.now() + purgeMs);
+    return true;
   }
   update(id: string, input: { password?: string; displayName?: string | null }): Mailbox | FixtureError {
     const m = this.mailboxes.find((x) => x.id === id);

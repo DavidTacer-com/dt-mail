@@ -70,6 +70,7 @@ export async function mailboxDtos(db: Kysely<Database>, p: Principal, id?: strin
     ])
     .where("m.tenant_id", "=", p.tenantId)
     .where("m.user_id", "=", p.userId)
+    .where("m.status", "<>", "removing")
     .groupBy(["m.id", "m.address", "m.display_name", "m.status", "m.created_at", "u.primary_mailbox_id"])
     .orderBy("m.created_at")
     .orderBy("m.id");
@@ -115,8 +116,8 @@ export class MailboxesService {
     if (!normalized) throw invalid("email", "invalid");
     const lower = normalized.address.toLowerCase();
     // The caller's own data, no password tested: answered before the limiter.
-    const own = await this.db.selectFrom("mailboxes").select(["id"]).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
-    if (await this.ownsAddress(this.db, p, lower)) throw new ApiException("conflict", "Mailbox already added", [{ field: "email", issue: "already_added" }]);
+    const own = await this.db.selectFrom("mailboxes").select(["id"]).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("status", "<>", "removing").execute();
+    await this.assertNotOwned(this.db, p, lower);
     if (own.length >= MAX_MAILBOXES_PER_USER) throw invalid("email", "too_many_mailboxes");
 
     // The address key is the identity the password is tested for: on a manual server the login name at that host, so
@@ -146,7 +147,7 @@ export class MailboxesService {
       mailboxId = await this.db.transaction().execute(async (trx) => {
         // Same lock as sign-in's first sign-in of this address: the two cannot both create a mailbox for it.
         await sql`select pg_advisory_xact_lock(hashtextextended(${`signin:${p.tenantId}:${lower}`}, 0))`.execute(trx);
-        if (await this.ownsAddress(trx, p, lower)) throw new ApiException("conflict", "Mailbox already added", [{ field: "email", issue: "already_added" }]);
+        await this.assertNotOwned(trx, p, lower);
         // Another account may hold the same address (as its primary or a further mailbox): allowed (ADR-037, Owner
         // 2026-11-28). Whoever knows the password may attach it; each row syncs on its own and sees only its own data.
         let serverId = target.profile.id;
@@ -208,8 +209,10 @@ export class MailboxesService {
       .where("id", "=", id)
       .where("tenant_id", "=", p.tenantId)
       .where("user_id", "=", p.userId)
+      .where("status", "<>", "removing")
       .executeTakeFirst();
-    if (!row) throw new ApiException("not_found", "Mailbox not found");
+    if (!row || !row.credential_id) throw new ApiException("not_found", "Mailbox not found");
+    const credentialId = row.credential_id;
 
     let password: { keys: RateKeys; reservation: Reservation; vault: NonNullable<ReturnType<MailboxesService["vaultOr503"]>> } | undefined;
     if (input.password !== undefined) {
@@ -238,9 +241,9 @@ export class MailboxesService {
     }
 
     await this.db.transaction().execute(async (trx) => {
-      const locked = await trx.selectFrom("mailboxes").select("id").where("id", "=", id).where("user_id", "=", p.userId).forUpdate().executeTakeFirst();
+      const locked = await trx.selectFrom("mailboxes").select("id").where("id", "=", id).where("user_id", "=", p.userId).where("status", "<>", "removing").forUpdate().executeTakeFirst();
       if (!locked) throw new ApiException("not_found", "Mailbox not found");
-      if (password) await replaceCredential(trx, password.vault, { id: row.credential_id, tenantId: p.tenantId, userId: p.userId }, input.password!);
+      if (password) await replaceCredential(trx, password.vault, { id: credentialId, tenantId: p.tenantId, userId: p.userId }, input.password!);
       await trx
         .updateTable("mailboxes")
         .set({
@@ -258,15 +261,48 @@ export class MailboxesService {
     return (await mailboxDtos(this.db, p, id))[0]!;
   }
 
-  private ownsAddress(db: Kysely<Database> | Transaction<Database>, p: Principal, lower: string): Promise<boolean> {
-    return db
+  /**
+   * Removes a further mailbox from the account (TASK-023-2, ADR-046): at once the row becomes `removing` (hidden from
+   * every endpoint, never synced again), its credential is deleted from the vault and its sync lease goes (the owning
+   * worker drops it on its next lease tick, ≤ 5 s, closing IDLE); the worker then purges the cached data in batches and
+   * deletes the row. The IMAP server is not touched. The primary mailbox (sign-in identity, ADR-037) → 409.
+   */
+  async remove(p: Principal, id: string): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      const row = await trx
+        .selectFrom("mailboxes as m")
+        .innerJoin("users as u", "u.id", "m.user_id")
+        .select(["m.id", "m.credential_id", "m.is_primary", "u.primary_mailbox_id"])
+        .where("m.id", "=", id)
+        .where("m.tenant_id", "=", p.tenantId)
+        .where("m.user_id", "=", p.userId)
+        .where("m.status", "<>", "removing")
+        .forUpdate("m")
+        .executeTakeFirst();
+      if (!row) throw new ApiException("not_found", "Mailbox not found");
+      if (row.is_primary || row.primary_mailbox_id === row.id) throw new ApiException("conflict", "The primary mailbox cannot be removed", [{ field: "id", issue: "primary_mailbox" }]);
+      await trx.updateTable("mailboxes").set({ status: "removing", credential_id: null, updated_at: sql`now()` }).where("id", "=", id).execute();
+      if (row.credential_id) await trx.deleteFrom("credentials").where("id", "=", row.credential_id).where("tenant_id", "=", p.tenantId).execute();
+      await trx.deleteFrom("mailbox_leases").where("mailbox_id", "=", id).execute();
+      // Stored answers of the mailbox endpoints name the address (24 h replay window): they go too.
+      await trx.deleteFrom("idempotency_keys").where("tenant_id", "=", p.tenantId).where("principal", "=", `user:${p.userId.toLowerCase()}`).where("route", "like", "/api/v1/mailboxes%").execute();
+      await trx.insertInto("audit_log").values({ tenant_id: p.tenantId, user_id: p.userId, action: "mailbox.removed", target: `mailbox:${id}` }).execute();
+      await recordChange(trx, { tenantId: p.tenantId, userId: p.userId, entity: "mailbox", entityId: id, op: "delete" });
+    });
+  }
+
+  /** 409 when the caller already has this address; `removing` while the worker is still purging a removed one. */
+  private async assertNotOwned(db: Kysely<Database> | Transaction<Database>, p: Principal, lower: string): Promise<void> {
+    const row = await db
       .selectFrom("mailboxes")
-      .select("id")
+      .select("status")
       .where("tenant_id", "=", p.tenantId)
       .where("user_id", "=", p.userId)
       .where(sql`lower(address)`, "=", lower)
-      .executeTakeFirst()
-      .then((r) => !!r);
+      .executeTakeFirst();
+    if (!row) return;
+    if (row.status === "removing") throw new ApiException("conflict", "Mailbox is being removed", [{ field: "email", issue: "removing" }]);
+    throw new ApiException("conflict", "Mailbox already added", [{ field: "email", issue: "already_added" }]);
   }
 
   private async reserve(tenantId: string, keys: RateKeys): Promise<Reservation> {

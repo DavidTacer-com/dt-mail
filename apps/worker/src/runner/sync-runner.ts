@@ -289,6 +289,8 @@ class MailboxLoop {
         .updateTable("mailboxes")
         .set({ status: "auth_failed", updated_at: sql`now()` })
         .where("id", "=", this.mailboxId)
+        // Only an active mailbox pauses: a removed one (TASK-023-2) stays `removing`.
+        .where("status", "=", "active")
         .execute()
         .catch(() => undefined);
       deps.log({ msg: "mailbox sync stopped", mailboxId: this.mailboxId, reason: "auth_failed" });

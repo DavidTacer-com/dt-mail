@@ -16,7 +16,8 @@ export interface Scope {
 }
 
 export async function scopeOf(db: Kysely<Database>, p: Principal): Promise<Scope> {
-  const rows = await db.selectFrom("mailboxes").select(["id", "address"]).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
+  // A mailbox being removed (TASK-023-2) is gone for its user at once, while the worker purges its rows.
+  const rows = await db.selectFrom("mailboxes").select(["id", "address"]).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("status", "<>", "removing").execute();
   return { mailboxIds: rows.map((r) => r.id), self: new Set(rows.map((r) => r.address.toLowerCase())) };
 }
 
