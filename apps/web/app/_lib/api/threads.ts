@@ -28,6 +28,24 @@ export function apiQuery(query: ThreadQuery): Omit<ThreadQuery, "view"> & { view
   return view === "unread" ? { ...rest, view: "inbox", unread: true } : { ...rest, view };
 }
 
+/** `GET /search` (TASK-020): words and operators in `q`; `tz` is the IANA zone of `before:`/`after:` dates. */
+export interface SearchQuery {
+  q: string;
+  mailboxId?: string | undefined;
+  cursor?: string | null | undefined;
+  limit?: number | undefined;
+  tz?: string | undefined;
+}
+
+/**
+ * Whether a thread found by a search stays in the results after `action`: the search leaves out Trash and Spam
+ * (ADR-043), so only moves there take it out; the refetch that follows every action settles the rest.
+ */
+export function staysInSearch(action: ThreadAction): boolean {
+  const target = MOVES[action];
+  return target !== "trash" && target !== "junk";
+}
+
 export const threadActions = [
   "markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "trash", "untrash", "spam", "notSpam", "deleteForever",
 ] as const;

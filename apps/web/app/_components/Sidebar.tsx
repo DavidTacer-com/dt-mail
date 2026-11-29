@@ -262,7 +262,8 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
   );
 }
 
-export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mailboxId?: string | undefined; onNavigate?: () => void }) {
+/** `searching`: the list shows search results, so no view is marked current (the header says what is shown). */
+export function Sidebar({ current, mailboxId, onNavigate, searching = false }: { current: View; mailboxId?: string | undefined; onNavigate?: () => void; searching?: boolean }) {
   const { t } = useT();
   const api = useApi();
   const openCompose = useOpenCompose();
@@ -303,7 +304,7 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
                 <Link
                   href={scopeHref(v, mailboxId)}
                   {...(onNavigate ? { onClick: onNavigate } : {})}
-                  aria-current={v === current ? "page" : undefined}
+                  aria-current={v === current && !searching ? "page" : undefined}
                   className="flex items-center gap-3 rounded-control px-3 py-2.5 hover:bg-hover aria-[current=page]:bg-selected aria-[current=page]:font-bold"
                 >
                   <Icon name={v} />

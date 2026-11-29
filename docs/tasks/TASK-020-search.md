@@ -9,9 +9,9 @@ The Owner (who chose this task on 2026-11-29) types in "Išči po pošti" and fi
 recipients and body, with or without diacritics, and narrows it with Gmail-style operators, in one mailbox or All inboxes.
 
 ## Split (ADR-023, PRs ≤ ~1500 lines)
-- **020-1** (this PR): index, worker indexing and backfill, operator parser, `GET /api/v1/search`, api-client, load test.
+- **020-1** (#93, merged): index, worker indexing and backfill, operator parser, `GET /api/v1/search`, api-client, load test.
 - **020-2**: the web search UI (list area, URL state, empty and no-results states, both locales), e2e, screenshots and
-  the design review.
+  the design review. Spec of the UI: `docs/technical/web.md` §Search; review: `docs/tasks/TASK-020/design-review.md`.
 
 ## Scope
 ### 1. Index (migration 0025, ADR-043)
