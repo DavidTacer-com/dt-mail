@@ -15,6 +15,7 @@ idempotency, auth guard, sync — built, not yet released).
 | `common/cursor.ts`, `common/page.ts` | Cursor codec, `PageQueryDto`, `toPage`, `@ApiPage(ItemDto)` |
 | `auth/` | `Principal`, `PRINCIPAL_SOURCE` (nobody until TASK-007), global `AuthGuard`, `@Public()`, `@CurrentPrincipal()`, `@ApiAuth()` |
 | `idempotency/` | Global `IdempotencyInterceptor` |
+| `search/` | `GET /api/v1/search`: `query.ts` (operator parser, pure), `search.queries.ts` (the SQL), `search.load.ts` (load test, `pnpm test:load:search`) |
 | `sync/` | `GET /api/v1/sync`, `GET /api/v1/sync/events` (SSE) and `RealtimeHub` (TASK-017) |
 | `openapi.ts`, `openapi-cli.ts` | Document builder, deterministic JSON, CLI used by `pnpm api:generate` |
 | `test-app.test-util.ts` | Test-only: the real app with the database faked (or real with `realDb`); `principal` option, `headerPrincipal` (`X-Test-Principal: <tenantId>/<userId>`) |
@@ -222,6 +223,26 @@ unknown id is 404 `not_found`, a malformed id 400.
 - Known limits: the cursor carries milliseconds; it relies on `last_message_at` being written from JS dates (all
   writers do). A requested body whose message has no location in a listed, selectable folder stays `pending` (the body
   run cannot reach it); `body_requested_at` is not cleared after the fetch.
+
+## Search (TASK-020, ADR-043)
+`GET /api/v1/search?q=&mailboxId=&tz=&limit=&cursor=` (`apps/api/src/search`) → `{ items: ThreadSummary[], nextCursor }`,
+the same summaries, order (`lastMessageAt` desc, `id` desc) and cursor as `GET /threads`; `Cache-Control: no-store`.
+- `q` 1–500 characters (400 otherwise); `mailboxId` one of the caller's (another user's → 404, omitted = All inboxes);
+  `tz` an IANA zone for `before:`/`after:` (default UTC, unknown → 400 `tz invalid`).
+- Language (`query.ts`, pure, unit-tested): words (the last bare word also as a prefix), `"phrases"`, `-` negation,
+  `from:`, `to:` (To/Cc/Bcc), `subject:`, `has:attachment`, `is:unread`, `is:starred`,
+  `in:inbox|sent|drafts|archive|trash|spam`, `before:`/`after:YYYY-MM-DD` (`after:` includes the day); unknown
+  operators and values are text; an operator without a value is ignored; at most 30 terms. Text terms become one
+  `to_tsquery('dt_search', …)` of quoted literals (no input changes its syntax), weight-labelled for
+  `subject:`/`from:`/`to:`; a query without lexemes and without operators is an empty page.
+- Semantics (`search.queries.ts`): every term applies to one message; a thread is listed when one of its messages (of
+  the thread's own mailbox) matches all terms. Trash and Spam only with `in:trash`/`in:spam`; `in:drafts` as the Drafts
+  view. Scoped by tenant and mailboxes on `threads`, `messages` and `message_search`.
+- Plan: the text part walks the GIN index (`mailbox_id`, `tsv`); the statement runs with `enable_seqscan = off`
+  (transaction-local), because the planner does not count detoasting a vector and otherwise evaluates `@@` on every
+  stored vector for a common word (343 ms on the 50k fixture → 77 ms). Load test: `pnpm test:load:search`.
+- Privacy: `q` is never logged (the error filter logs route and status only; Caddy keeps no access log); Postgres logs
+  statements with `$n` placeholders on error, never parameters.
 
 ## Thread and message actions (TASK-013-1, ADR-031)
 | Endpoint | What |

@@ -22,7 +22,8 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/bodies/fetch.ts` | `fetchBody(client, uid, fromName?)`, `BodyGoneError` |
 | `src/bodies/resanitize.ts` | `resanitizeBodies(deps, mailboxId, { limit? })` → `{ settled, refetched, changed, kept, retried, remaining }`: bodies stored with older sanitiser rules fetched again (TASK-016e, ADR-040) |
 | `src/bodies/snippets.ts` | `rebuildSnippets(deps, mailboxId, { limit? })` → `{ scanned, changed }`: rebuild of snippets built with older rules (TASK-011b, ADR-038) |
-| `src/bodies/store.ts` | `storeBody`, `markBodyFailed` |
+| `src/bodies/store.ts` | `storeBody`, `markBodyFailed` (both body stores reset `search_version`) |
+| `src/search/index-messages.ts` | `indexSearch(deps, mailboxId, { limit? })` → `{ indexed }`, `searchBodyText(text, html)`: search documents of rows below `SEARCH_VERSION` (TASK-020, ADR-043) |
 | `src/bodies/sync.ts` | `syncBodies(deps, mailboxId, { limit?, days?, now?, messageIds? })` → `{ fetched, failed, skippedFolders }` |
 | `src/bodies/corpus.test-util.ts` | Test-only regression corpus of awkward MIME |
 | `src/threads/subject.ts` | `normalizeSubject(subject)` |
@@ -161,7 +162,8 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
   them under the same lock, so a job never waits behind a whole initial pass and never overlaps a sync step:
   1. a cycle: folder discovery (first cycle, then every 10 min) → initial pass of incomplete folders → incremental pass
      (again the initial pass after a UIDVALIDITY reset) → eager body runs (up to 20 × 500) → snippet rebuild of rows
-     built with older rules (up to 10 × 200, database only, TASK-011b), each its own step;
+     built with older rules (up to 10 × 200, database only, TASK-011b) → search indexing (up to 20 × 250, database
+     only, TASK-020) → one re-sanitise batch at most every 60 s (TASK-016e), each its own step;
   2. the cycle runs at once on an IDLE event and every 2 min otherwise (folders other than INBOX are polled);
   3. every 3 s: a body requested by a client (`body_requested_at`, pending, fewer than 3 attempts) → a body run of 50;
      a run that fetched nothing (folder not selectable) is not repeated for 5 min.
@@ -366,6 +368,17 @@ counts an attempt; a lost connection ends the batch. The runner runs one batch p
 mailbox (`RESANITIZE_GAP_MS`) until `remaining` is 0. Only changed bodies get change records. Log lines carry counts and
 error kinds: `{"msg":"bodies resanitized","mailboxId":"…","settled":12,"refetched":25,"changed":21,"kept":1,"retried":0,"remaining":840,"ms":2300}`,
 `{"msg":"body kept","mailboxId":"…","kind":"gone"}`.
+
+### Search indexing (TASK-020, ADR-043)
+`indexSearch` writes the search documents (`message_search`, `database.md` §0025) of messages with
+`search_version < SEARCH_VERSION`, newest first, 250 per transaction, rows locked `for update skip locked`: a row whose
+body is being stored is skipped and taken by a later batch, so a body is never missed. Document: subject (weight A),
+`addressText` of From (B) and of To + Cc + Bcc (C), body text (D): the text part, else the HTML's visible text without
+quoted replies (`htmlText`), a text part that carries HTML read as HTML. Envelope-only rows (body pending, lazy beyond
+90 days) are indexed at once; `storeBody` and a changed `replaceSanitizedBody` set `search_version = 0`, so the body is
+indexed in the next cycle. The runner runs up to 20 batches per cycle (5 000 messages), which is also the backfill of
+existing mail after the release and the re-index after a bump of `SEARCH_VERSION` (database only, no IMAP; resumable).
+No change records (nothing a client shows changes). Log line: `{"msg":"search indexed","mailboxId":"…","indexed":250,"ms":180}`.
 
 ## Threading (TASK-011, architecture §4.5)
 - `threadMessages` gives every unthreaded message of a mailbox its thread, oldest first, 500 per transaction, under

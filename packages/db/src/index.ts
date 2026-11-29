@@ -11,6 +11,7 @@ export { migrations } from "./migrations/index.js";
 export { CHANGES_CHANNEL, parseChangeNotice, recordChange, recordChanges, type ChangeInput, type ChangeNotice } from "./changes.js";
 export { listenChanges, type ChangeListener, type ChangeListenerOptions } from "./listener.js";
 export { deleteExpiredIdempotencyKeys } from "./idempotency.js";
+export { addressText, SEARCH_ADDRESSES_MAX, SEARCH_BODY_MAX, SEARCH_VERSION, writeSearchDocuments, type SearchDocument } from "./search.js";
 export { enqueueMailJob, type MailJobInput } from "./mail-jobs.js";
 export * from "./mail-state.js";
 export * from "./moves.js";
@@ -18,4 +19,4 @@ export * from "./expunge.js";
 export * from "./mailbox-purge.js";
 export * from "./schema.js";
 // Re-exported so consumers use the same Kysely as this package (one version in the tree).
-export { sql, type Kysely, type Transaction } from "kysely";
+export { sql, type Kysely, type RawBuilder, type Transaction } from "kysely";

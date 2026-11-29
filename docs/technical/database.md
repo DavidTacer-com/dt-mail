@@ -248,3 +248,16 @@ Migrations run on every deploy before any container is replaced (`deployment.md`
 | Table | Change |
 |---|---|
 | `threads` | partial index `threads_mailbox_unread (mailbox_id, last_message_at desc, id desc) where unread_count > 0`: `GET /threads?unread=true` (the Unread view) in keyset order without walking read threads (ADR-041) |
+
+## `0025_search` (TASK-020, ADR-043)
+| Object | Change |
+|---|---|
+| extensions | `unaccent`, `btree_gin` (contrib, trusted since PostgreSQL 13) |
+| text search configuration | `dt_search` = copy of `simple`, every token type mapped `with unaccent, simple` ("pošta" and "posta" are one lexeme; no stemming, no stop words) |
+| `message_search` (new) | `message_id` (pk), `tenant_id`, `mailbox_id`, `tsv` (tsvector: A subject, B from, C to/cc/bcc, D body), `indexed_at`; FK (`tenant_id`, `message_id`) → messages, cascade; GIN index `message_search_tsv (mailbox_id, tsv)` (btree_gin: a search reads only the given mailboxes' entries). No other index on `mailbox_id`: with one the planner filtered a mailbox's rows by detoasting every vector (load test). Holds mail text like `message_bodies`; written only by `writeSearchDocuments` |
+| `messages` (added) | `search_version` (smallint, default 0, ≥ 0): rules version of the row's search document (`SEARCH_VERSION` of `@dt-mail/db`); 0 = not indexed or the body changed since; index (`mailbox_id`, `search_version`) for the worker's indexing |
+
+Helpers (`src/search.ts`): `writeSearchDocuments(db, docs, version?)` (one insert … on conflict update + one version
+update; skips messages deleted meanwhile; call it in the transaction that locked the rows), `addressText(addrs)`
+(name, address, local part, domain and the address split at punctuation, ≤ 8 000 characters per list),
+`SEARCH_BODY_MAX` (64 000 characters of body text).
