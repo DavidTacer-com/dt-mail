@@ -36,7 +36,16 @@ const REQUIRED = ["PGHOST", "PGDATABASE"] as const;
  * PGPASSWORD and PGDATABASE (ADR-020); there is no localhost default.
  */
 export function createDb(options: CreateDbOptions = {}): Kysely<Database> {
-  const env = options.env ?? process.env;
+  const config: pg.PoolConfig = { ...connectionConfig(options.env ?? process.env), max: options.max ?? 5 };
+  const statementTimeout = options.statementTimeoutMs ?? 30_000;
+  if (statementTimeout > 0) config.statement_timeout = statementTimeout;
+  const pool = new pg.Pool(config);
+  pool.on("error", options.onIdleError ?? logIdleError);
+  return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
+}
+
+/** Connection settings from the libpq variables (shared by the pool and the change listener). */
+export function connectionConfig(env: NodeJS.ProcessEnv): pg.ClientConfig {
   const missing = REQUIRED.filter((name) => !env[name]);
   if (missing.length > 0) {
     throw new DbConfigError(`database connection not configured: set ${missing.join(" and ")}`);
@@ -45,20 +54,9 @@ export function createDb(options: CreateDbOptions = {}): Kysely<Database> {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new DbConfigError("PGPORT must be a port number");
   }
-  const config: pg.PoolConfig = {
-    host: env.PGHOST,
-    port,
-    database: env.PGDATABASE,
-    max: options.max ?? 5,
-    connectionTimeoutMillis: 10_000,
-  };
   // TCP keepalive: a connection to a host that stopped answering is detected and dropped by the OS.
-  config.keepAlive = true;
-  const statementTimeout = options.statementTimeoutMs ?? 30_000;
-  if (statementTimeout > 0) config.statement_timeout = statementTimeout;
+  const config: pg.ClientConfig = { host: env.PGHOST, port, database: env.PGDATABASE, connectionTimeoutMillis: 10_000, keepAlive: true };
   if (env.PGUSER) config.user = env.PGUSER;
   if (env.PGPASSWORD !== undefined) config.password = env.PGPASSWORD;
-  const pool = new pg.Pool(config);
-  pool.on("error", options.onIdleError ?? logIdleError);
-  return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
+  return config;
 }
