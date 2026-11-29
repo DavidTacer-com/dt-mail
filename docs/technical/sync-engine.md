@@ -281,7 +281,7 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
 - Folder purge or reset (`detachFolders`): pending moves from or to those folders go back first, so a purged target
   never takes the only local copy of a message that is still in its source on the server.
 
-## Removed mailboxes (TASK-023-2, ADR-043)
+## Removed mailboxes (TASK-023-2, ADR-044)
 `DELETE /mailboxes/:id` deletes the lease row and sets `removing`: the owning runner's next lease tick (5 s) no longer
 renews it, so the loop stops and closes its connections (IDLE included); `acquireLeases` takes only `active` rows and the
 directory refuses a row without a credential, so no worker takes it again. `startMaintenance` (`maintenance/purge.ts`,

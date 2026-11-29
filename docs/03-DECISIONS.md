@@ -860,7 +860,7 @@ more index entry when a thread becomes unread or read). The kept rows are only a
 a change made elsewhere to a kept thread shows when the view is opened again. The Unread count counts unread messages
 (as the Inbox does), not threads, so it can be higher than the number of rows.
 
-## ADR-043 — Removing a mailbox: hidden and stopped at once, credential deleted at once, cache purged by the worker in batches
+## ADR-044 — Removing a mailbox: hidden and stopped at once, credential deleted at once, cache purged by the worker in batches
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-029 (leases), ADR-035, ADR-037
 

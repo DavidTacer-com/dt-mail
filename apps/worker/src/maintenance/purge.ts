@@ -1,7 +1,7 @@
 import { purgeMailboxData, type Database, type Kysely } from "@dt-mail/db";
 import type { Log } from "../worker.js";
 
-// Background deletion of cached mail data (TASK-023-2, ADR-043). The api marks a removed mailbox `removing` and drops
+// Background deletion of cached mail data (TASK-023-2, ADR-044). The api marks a removed mailbox `removing` and drops
 // its lease and credential; this loop deletes its rows in batches (`purgeMailboxData`) and finally the row. Log lines
 // carry ids and counts only (DEVELOPMENT-RULES §17), never an address.
 

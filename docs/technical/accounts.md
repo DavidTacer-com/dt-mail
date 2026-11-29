@@ -53,7 +53,7 @@ Status: **Built**. Code: `apps/api/src/account/mailboxes.service.ts`, `mailboxes
 paused (`auth_failed`) mailbox back to `active`, so the worker resumes it. The server and login name are never changed
 here. Another user's id → 404. Audit `mailbox.updated` / `mailbox.password_replaced`; change record `mailbox`/`upsert`.
 
-## Remove (`DELETE /mailboxes/:id`, TASK-023-2, ADR-043)
+## Remove (`DELETE /mailboxes/:id`, TASK-023-2, ADR-044)
 Further mailboxes only; the primary (sign-in identity, ADR-037) → 409 `id`/`primary_mailbox`, explained in the web
 menu. In one transaction: the row becomes `removing`, its credential row is deleted (`credential_id` null), its
 `mailbox_leases` row goes, audit `mailbox.removed`, change record `mailbox`/`delete`; 204. From then on the mailbox is

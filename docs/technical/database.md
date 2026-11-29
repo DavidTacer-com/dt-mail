@@ -201,7 +201,7 @@ creates `mailboxes` adds `foreign key (tenant_id, mailbox_id) references mailbox
 Default tenant (inserted by the migration): id `00000000-0000-4000-8000-000000000001` (`DEFAULT_TENANT_ID`), name
 `DT Mail`, slug `dt`, domain `dtmail.davidtacer.com`, `is_default` true.
 
-## `0026_mailbox_removal` (TASK-023-2, ADR-043)
+## `0026_mailbox_removal` (TASK-023-2, ADR-044)
 - `mailboxes.status` also takes `removing` (hidden, never synced, being purged); `credential_id` is nullable, with the
   check `credential_id is not null or status = 'removing'` (the credential goes with the removal request).
 - Index `changes_user_entity (user_id, entity_id)`: the purge deletes the change records of the removed entities.

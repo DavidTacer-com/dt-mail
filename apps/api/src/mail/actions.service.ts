@@ -218,7 +218,7 @@ export class MailActions {
   }
 
   /**
-   * Delete forever (TASK-023-1, ADR-042): the threads' locations in Trash go locally at once (copies elsewhere stay, like
+   * Delete forever (TASK-023-1, ADR-043): the threads' locations in Trash go locally at once (copies elsewhere stay, like
    * Gmail's "Delete forever" in Trash), messages left without a location are deleted, and the worker expunges the server
    * copies (`writeback.expunge`). No undo: nothing is kept to put back.
    */
