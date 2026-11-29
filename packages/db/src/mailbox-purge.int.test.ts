@@ -159,6 +159,8 @@ describe("purgeMailboxData (TASK-023-2)", () => {
   it("keepMailbox empties the cache but keeps the row, its credential and its server; a second run finds nothing", async () => {
     const mb = await createTestMailbox(t.db);
     const ids = await fill(mb, 6);
+    // keepMailbox purges only a paused mailbox (TASK-023-3).
+    await t.db.updateTable("mailboxes").set({ status: "auth_failed" }).where("id", "=", mb).execute();
     const counts = await purgeMailboxData(t.db, mb, { keepMailbox: true, batch: 4 });
     expect(counts).toMatchObject({ messages: 6, threads: 6, folders: 2 });
     const left = await rowsReferencing(ids);
@@ -176,6 +178,7 @@ describe("purgeMailboxData (TASK-023-2)", () => {
       await trx.selectFrom("mailboxes").select("id").where("id", "=", mb).forUpdate().execute();
       expect(await purgeMailboxData(t.db, mb)).toBeNull();
     });
+    await t.db.updateTable("mailboxes").set({ status: "auth_failed" }).where("id", "=", mb).execute();
     expect(await purgeMailboxData(t.db, mb, { keepMailbox: true })).toMatchObject({ messages: 2 });
   });
 });
