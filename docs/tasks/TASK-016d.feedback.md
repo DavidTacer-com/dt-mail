@@ -43,6 +43,9 @@ Status: DONE (PR to `dev`, not merged by the stream).
 - `apps/web/e2e/mail-fidelity.spec.ts` (new), `mail-body.spec.ts` (blocked hero keeps a box; our sans loaded; 19 px in
   the reflow test because Source Sans 3's identical paragraphs did not reflow between the two widths at 17 px),
   `screenshots.spec.ts` (TASK-016d shots).
+- `packages/mail-html/src/snippet.ts`, `snippet.test.ts` (TASK-011b): its own `hides` replaced by `isHiddenStyle` (one
+  rule, coordinator's request); new tests: a `font-size: 0` column wrapper's text is visible, a `width: 0` preheader
+  still leads. `SNIPPET_VERSION` not bumped: only those rare cases differ, and only for bodies fetched from now on.
 - `apps/worker/src/bodies/snippets.int.test.ts` (TASK-011b): the rebuilt snippet of a stored mail is now the preheader
   alone, as at fetch time — the old expectation pinned the limitation that stored HTML lost `max-height:0`.
 - Docs: ADR-039, DESIGN.md, technical docs, spec, this file, `docs/tasks/TASK-016d/*.png`.
@@ -63,7 +66,7 @@ Status: DONE (PR to `dev`, not merged by the stream).
 None (`@dt-mail/mail-html` is a workspace package, now also used by `apps/web`).
 
 ## How to verify (command — expected result)
-- `pnpm --filter @dt-mail/mail-html exec vitest run` → 121 passed (with TASK-011b's snippet tests)
+- `pnpm --filter @dt-mail/mail-html exec vitest run` → 123 passed (with TASK-011b's snippet tests)
 - `pnpm build && pnpm --filter @dt-mail/web exec playwright test e2e/mail-fidelity.spec.ts --trace off` → 20 passed
 - `SCREENSHOTS=1 SHOT_TAG=after pnpm --filter @dt-mail/web exec playwright test screenshots -g fidelity --trace off`
 
@@ -79,7 +82,7 @@ pnpm test:int                                                         → Test F
 
 ## Deliberate breaks (what was broken → failing output → restored → passing output)
 1. Sanitiser hiding off (the `display:none` rewrite in the `*` transform disabled) → `Tests 46 failed | 75 passed (121)` →
-   restored → `Tests 121 passed (121)`.
+   restored → `Tests 121 passed (121)` (123 with the two shared-rule snippet tests added afterwards).
 2. Client removal of stored hidden remnants off, and `unstackNarrowText` not called → desktop `✘ … a body stored by the
    older sanitiser still hides its preheader remnants`, `✘ … no text stands one letter per line in a squeezed column`
    (4 failed, 6 passed) → restored → `20 passed`.

@@ -767,7 +767,8 @@ Decision:
 - Hidden on purpose = `display: none`, `visibility: hidden|collapse`, `opacity: 0`, `mso-hide: all`, the `hidden`
   attribute, a zero `width`/`max-width`, a zero `height`/`max-height` with `overflow: hidden` or hidden text
   (`font-size: 0`, `line-height: 0`, transparent colour), or `font-size: 0` with hidden text (`isHiddenStyle`,
-  `@dt-mail/mail-html/hidden`). The sanitiser reduces such an element's style to exactly `display: none` (its content stays,
+  `@dt-mail/mail-html/hidden`; the snippet builder of ADR-038 uses the same rule, so text in a `font-size: 0`
+  column wrapper now counts as visible there too). The sanitiser reduces such an element's style to exactly `display: none` (its content stays,
   so the snippet builder still finds a preheader in stored HTML, ADR-038), deciding on the raw style before unsafe
   properties go; the web client removes it before rendering. `font-size: 0` alone stays (layouts set it on cells that hold inline-block columns). The web
   client applies the same rule to bodies stored before (what the old allow-list left: zero sizes, transparent text),
