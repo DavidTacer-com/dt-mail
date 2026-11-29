@@ -210,6 +210,24 @@ test("quick actions on a row (desktop)", async ({ page, api, isMobile }) => {
   await expect(page.locator(`li[data-thread-id="${nextId}"] input[type=checkbox]`)).toBeFocused();
 });
 
+test.describe("a Trash folder the server refused to create (ADR-044)", () => {
+  test.use({ mockOptions: { trashRefused: true } });
+  test("hover Delete says why, not the generic failure, and the row comes back", async ({ page, isMobile, errors }) => {
+    test.skip(isMobile, "hover actions are desktop only");
+    await page.goto("/mail/inbox");
+    const first = rows(page).first();
+    const subject = await first.locator("p").nth(1).innerText();
+    const id = await first.getAttribute("data-thread-id");
+    await first.hover();
+    await first.getByRole("button", { name: `Izbriši: ${subject}`, exact: true }).click();
+    const alert = page.getByRole("alert").filter({ hasText: "Mape Smetnjak ni bilo mogoče ustvariti na strežniku" });
+    await expect(alert).toBeVisible();
+    await expect(page.getByText("Dejanje ni uspelo.")).toHaveCount(0);
+    await expect(page.locator(`li[data-thread-id="${id}"]`)).toHaveCount(1);
+    errors.length = 0; // the browser logs the 409
+  });
+});
+
 test("empty view", async ({ page }) => {
   await page.unrouteAll();
   await mockApi(page, { noThreads: true });

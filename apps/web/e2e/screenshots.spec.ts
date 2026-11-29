@@ -1,7 +1,7 @@
 import { test } from "@playwright/test";
 import { mockApi } from "./mock-api";
 import { manyMailboxes } from "./many-mailboxes";
-import { NEWSLETTER, NOTIFICATION } from "@dt-mail/mail-html/fixtures";
+import { BRAND_NEWSLETTER, NEWSLETTER, NOTIFICATION } from "@dt-mail/mail-html/fixtures";
 import { sanitizeMailHtml } from "@dt-mail/mail-html";
 import { BRIGHT, FLUSH, newsletter, PLAIN_LONG, RECEIPT, WIDE_TABLE } from "./mail-bodies";
 
@@ -140,6 +140,30 @@ for (const scheme of ["light", "dark"] as const) {
       await page.waitForTimeout(400);
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({ path: `../../docs/tasks/TASK-016d/${info.project.name}-${scheme}-${kind}-${process.env.SHOT_TAG ?? "after"}.png` });
+    });
+  }
+
+  // TASK-016f: reading pane width (tablet, desktop, wide, very wide; phones in the mobile project) and the contrast of
+  // blocked logos' alt text on the bands they sit on. SHOT_TAG=before|after.
+  const PLAIN = `Pozdravljeni,\n\n${"Na sestanku smo pregledali razpored del za prenovo pisarne in se dogovorili za nove roke. ".repeat(6)}\n\n> ${"Ali lahko pošljete posodobljen tloris do petka? ".repeat(3)}\n\nLep pozdrav,\nMojca`;
+  for (const [kind, options, marker] of [
+    ["brand", { htmlOverride: sanitizeMailHtml(BRAND_NEWSLETTER).html }, "Delajte hitreje na vseh napravah"],
+    ["plain", { textOverride: PLAIN }, "Pozdravljeni,"],
+  ] as const) {
+    test(`width ${kind} ${scheme}`, async ({ page }, info) => {
+      const sizes = info.project.name === "desktop" ? [834, 1280, 1920, 2560].map((w) => [String(w), w] as const) : [["mobile", 0] as const];
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page, options);
+      for (const [name, width] of sizes) {
+        if (width) await page.setViewportSize({ width, height: 1000 });
+        await page.goto("/mail/inbox");
+        await page.getByRole("list", { name: "Prejeto" }).getByRole("link").first().click();
+        const where = kind === "plain" ? page.getByRole("region", { name: "Pogovor" }) : page.frameLocator('iframe[title^="Vsebina sporočila"]').locator("body");
+        await where.getByText(marker, { exact: true }).first().waitFor();
+        await page.waitForTimeout(400);
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: `../../docs/tasks/TASK-016f/${name}-${scheme}-${kind}-${process.env.SHOT_TAG ?? "after"}.png` });
+      }
     });
   }
 

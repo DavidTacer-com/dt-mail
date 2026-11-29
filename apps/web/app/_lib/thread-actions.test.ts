@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { actionsFor, emptiedTrash, quickActions, quickMove, unreadDelta, type ThreadPages } from "./thread-actions";
-import { views, type ThreadSummary } from "./api";
+import { actionErrorKey, actionsFor, emptiedTrash, quickActions, quickMove, unreadDelta, type ThreadPages } from "./thread-actions";
+import { ApiError, views, type ThreadSummary } from "./api";
 
 describe("actionsFor", () => {
   it("offers what fits the view and the selection", () => {
@@ -71,5 +71,28 @@ describe("emptiedTrash (TASK-023-1)", () => {
     expect(out.pages.map((p) => p.items.map((x) => x.id))).toEqual([["b"], ["d"]]);
     expect(out.pages.map((p) => p.nextCursor)).toEqual(["c1", "c2"]);
     expect(data.pages[0]!.items).toHaveLength(2); // not changed in place
+  });
+});
+
+describe("actionErrorKey (ADR-044)", () => {
+  const conflict = (issue: string) => new ApiError(409, "conflict", [{ field: "action", issue }]);
+  it("names the folder the server refused to create, or that cannot exist", () => {
+    expect(actionErrorKey(conflict("trash_folder_not_created"))).toBe("toast.error.trashNotCreated");
+    expect(actionErrorKey(conflict("archive_folder_not_created"))).toBe("toast.error.archiveNotCreated");
+    expect(actionErrorKey(conflict("junk_folder_not_created"))).toBe("toast.error.junkNotCreated");
+    expect(actionErrorKey(conflict("no_trash_folder"))).toBe("toast.error.noTrash");
+    expect(actionErrorKey(conflict("no_archive_folder"))).toBe("toast.error.noArchive");
+    expect(actionErrorKey(conflict("no_junk_folder"))).toBe("toast.error.noJunk");
+    expect(actionErrorKey(conflict("no_inbox_folder"))).toBe("toast.error.noInbox");
+  });
+  it("a thread gone meanwhile", () => {
+    expect(actionErrorKey(new ApiError(404, "not_found"))).toBe("toast.error.gone");
+  });
+  it("the generic text only for what the api does not explain", () => {
+    expect(actionErrorKey(new ApiError(500, "internal"))).toBe("toast.failed");
+    expect(actionErrorKey(new ApiError(409, "conflict", [{ field: "action", issue: "something_new" }]))).toBe("toast.failed");
+    expect(actionErrorKey(new ApiError(409, "conflict", [{ field: "folderId", issue: "no_trash_folder" }]))).toBe("toast.failed");
+    expect(actionErrorKey(new ApiError(400, "validation_failed", [{ field: "action", issue: "not_supported" }]))).toBe("toast.failed");
+    expect(actionErrorKey(new TypeError("Failed to fetch"))).toBe("toast.failed");
   });
 });

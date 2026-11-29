@@ -24,6 +24,7 @@ import * as m0022 from "./0022_snippet_version.js";
 import * as m0023 from "./0023_body_version.js";
 import * as m0024 from "./0024_thread_unread_list.js";
 import * as m0025 from "./0025_search.js";
+import * as m0026 from "./0026_folder_server_create.js";
 import * as m0027 from "./0027_pending_expunges.js";
 import * as m0028 from "./0028_mailbox_removal.js";
 
@@ -54,6 +55,7 @@ export const migrations: Readonly<Record<string, Migration>> = {
   "0023_body_version": m0023,
   "0024_thread_unread_list": m0024,
   "0025_search": m0025,
+  "0026_folder_server_create": m0026,
   "0027_pending_expunges": m0027,
   "0028_mailbox_removal": m0028,
 };

@@ -15,6 +15,7 @@ export { addressText, SEARCH_ADDRESSES_MAX, SEARCH_BODY_MAX, SEARCH_VERSION, wri
 export { enqueueMailJob, type MailJobInput } from "./mail-jobs.js";
 export * from "./mail-state.js";
 export * from "./moves.js";
+export * from "./role-folders.js";
 export * from "./expunge.js";
 export * from "./mailbox-purge.js";
 export * from "./schema.js";

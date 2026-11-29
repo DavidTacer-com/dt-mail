@@ -261,8 +261,16 @@ the same summaries, order (`lastMessageAt` desc, `id` desc) and cursor as `GET /
   | `spam` | Inbox, Archive, ordinary folders | Junk |
   | `notSpam` | Junk | Inbox |
   | `move` + `folderId` | everything but Sent and Drafts | `folderId` (selectable, of the threads' mailbox) |
-  The target folder of a role is the mailbox's folder with that role; a mailbox in the request without it → 409
-  `conflict` (`action` / `no_<role>_folder`) and nothing changes. `move` without `folderId` → 400 (`required`), an
+  The target folder of a role is the mailbox's folder with that role. A mailbox without a Trash, Archive or Junk gets
+  one on first use (ADR-044): the row is created at once (`folders.server_create = 'pending'`, listed by
+  `GET /folders`, a `label` change record), the move proceeds locally, the worker creates the folder on the server
+  before its MOVE. Name: the most common known name for the role among other mailboxes on the same server ("Deleted
+  Items", "Junk Email", …), else Trash / Archive / Junk; an existing role-less folder of that name takes the role.
+  Serialised by the mailbox's folders lock: concurrent actions make one row. 409 `conflict` and nothing changes for
+  the whole request when: the server refused to create it less than 10 minutes ago (`action` /
+  `<role>_folder_not_created`; after that the next action tries again), or the name is taken by a folder that cannot
+  hold the role, or the mailbox has no Inbox (`action` / `no_<role>_folder`). `untrash`, `moveToInbox`, `notSpam` need
+  only the Inbox and are unchanged. `move` without `folderId` → 400 (`required`), an
   unknown or foreign folder → 400 (`unknown`), threads of another mailbox → 400 (`other_mailbox`). The undo of a move
   moves back exactly the copy the action moved (its placeholder UID, or the newest location of the message in that
 folder once the worker gave it its real UID); before the write-back this cancels the IMAP move.

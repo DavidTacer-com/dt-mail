@@ -138,9 +138,18 @@ export interface FoldersTable {
   initial_synced_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** A full flag diff is due on the next incremental pass (a reverted write-back; TASK-013-1). */
   full_diff_requested_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /**
+   * Set on a role folder the app created locally (ADR-044): `pending` until the worker has created it on the server,
+   * `refused` when the server refused the CREATE. Null for every folder the server listed.
+   */
+  server_create: ColumnType<FolderServerCreate | null, FolderServerCreate | null | undefined, FolderServerCreate | null>;
+  /** When `server_create` was last set (a refusal is remembered for a while, then the next action tries again). */
+  server_create_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   created_at: CreatedAt;
   updated_at: Timestamp;
 }
+
+export type FolderServerCreate = "pending" | "refused";
 
 /** An address from the IMAP envelope; `name` is the decoded display name ("" when absent). */
 export interface MailAddress {
@@ -662,6 +671,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "initial_sync_floor",
     "initial_synced_at",
     "full_diff_requested_at",
+    "server_create",
+    "server_create_at",
   ],
   messages: [
     "id",

@@ -225,3 +225,44 @@ export function adaptText(fg: Rgba, bg: Rgba, target: DarkTarget, min = MIN_CONT
   const black = { r: 0, g: 0, b: 0, a: 1 };
   return contrast(white, bg) >= contrast(black, bg) ? white : black;
 }
+
+/** Alt text of a blocked image is small (12 px): WCAG AA for normal text. */
+export const PLACEHOLDER_TEXT_CONTRAST = MIN_CONTRAST;
+/** The placeholder's outline is a quiet frame, yet must show on any ground (Outlook's look). */
+export const PLACEHOLDER_OUTLINE_CONTRAST = 1.5;
+
+/**
+ * Text and outline colours for a blocked image's placeholder (TASK-016f) on `ground`, the opaque colour actually behind
+ * it: muted neutrals with a trace of the ground's hue, on the side away from the ground (light on dark grounds, dark on
+ * light ones). Lightness is searched in OKLab (as `adaptText`, ADR-036) for the lowest contrast that still reaches AA for
+ * the 12 px text (checked on the rounded RGB value) and a visible 1.5:1 for the outline; where one side cannot reach it
+ * (mid-tone brand colours) the other side is tried, and plain white or black is the last resort.
+ */
+export function placeholderInk(ground: Rgba): { text: Rgba; outline: Rgba } {
+  const g = toOklab({ ...ground, a: 1 });
+  const tint = { a: g.a * 0.15, b: g.b * 0.15 };
+  const at = (l: number) => rounded(fromOklab({ l, ...tint }, 1));
+  const solid = { ...ground, a: 1 };
+  const towards = (want: number, end: number) => {
+    const ok = (l: number) => contrast(at(l), solid) >= want;
+    if (!ok(end)) return null;
+    // From the ground's own lightness to `end`: the first lightness that reaches `want` (quietest readable colour).
+    let [lo, hi] = [g.l, end];
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (ok(mid)) hi = mid;
+      else lo = mid;
+    }
+    return at(hi);
+  };
+  const pick = (want: number, margin: number) => {
+    const first = g.l < 0.6 ? 1 : 0;
+    const found = towards(want * margin, first) ?? towards(want * margin, 1 - first) ?? towards(want, first) ?? towards(want, 1 - first);
+    if (found) return found;
+    const white = { r: 255, g: 255, b: 255, a: 1 };
+    const black = { r: 0, g: 0, b: 0, a: 1 };
+    return contrast(white, solid) >= contrast(black, solid) ? white : black;
+  };
+  // A little above the floor so the text reads calmly, not on the edge of AA.
+  return { text: pick(PLACEHOLDER_TEXT_CONTRAST, 1.15), outline: pick(PLACEHOLDER_OUTLINE_CONTRAST, 1) };
+}
