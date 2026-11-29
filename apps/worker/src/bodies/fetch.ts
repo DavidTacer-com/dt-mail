@@ -1,4 +1,5 @@
 import type { FetchBodyPartQuery, ImapFlow } from "imapflow";
+import { buildSnippet } from "@dt-mail/mail-html";
 import { simpleParser } from "mailparser";
 import { cleanText } from "../envelopes/parse.js";
 import { sanitizeMailHtml } from "./sanitize.js";
@@ -8,7 +9,6 @@ import { planBody, type AttachmentMeta, type TextPart } from "./structure.js";
 export const MAX_PART_BYTES = 1_000_000;
 /** Total encoded bytes downloaded for one message's text parts. */
 export const MAX_MESSAGE_BYTES = 2_000_000;
-const SNIPPET_LENGTH = 200;
 
 export interface FetchedBody {
   text: string | null;
@@ -50,23 +50,6 @@ export function capTags(html: string, max: number): string | null {
   return null;
 }
 
-/** List-preview text: quoted lines, attribution lines and signatures dropped, whitespace collapsed, ≤ 200 chars. */
-export function makeSnippet(text: string | null): string | null {
-  if (!text) return null;
-  const lines: string[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    if (/^-- ?$/.test(line)) break; // signature separator
-    if (/^-{2,}\s*(Original Message|Izvirno sporočilo|Prvotno sporočilo)\s*-{2,}\s*$/i.test(line)) break; // Outlook
-    if (/^_{10,}\s*$/.test(line)) break; // Outlook reply separator
-    if (/^\s*>/.test(line)) continue;
-    if (/^On .{5,300} wrote:\s*$/.test(line) || /napisal\(a\):\s*$/.test(line)) continue;
-    lines.push(line);
-  }
-  const s = lines.join(" ").replace(/\s+/g, " ").trim();
-  if (!s) return null;
-  return s.length > SNIPPET_LENGTH ? `${s.slice(0, SNIPPET_LENGTH - 1).trimEnd()}…` : s;
-}
-
 /** mailparser's HTML-to-text adds `[https://…]` after links and images; tracking URLs do not belong in the text. */
 function stripUrlMarkers(text: string): string {
   return text.replace(/[ \t]*\[(?:https?|mailto|cid|data):[^\]\s]*\]/gi, "");
@@ -91,9 +74,9 @@ async function decodePart(header: Buffer, body: Buffer): Promise<{ text: string 
 /**
  * Downloads and decodes the body of one message in the currently selected folder: BODYSTRUCTURE, then only the
  * chosen text parts (≤ 1 MB each, ≤ 2 MB per message, encoded). Attachments are listed from the structure, never
- * downloaded.
+ * downloaded. `fromName` (the sender's display name) only shapes the snippet (TASK-011b).
  */
-export async function fetchBody(client: ImapFlow, uid: number): Promise<FetchedBody> {
+export async function fetchBody(client: ImapFlow, uid: number, fromName?: string | null): Promise<FetchedBody> {
   const meta = await client.fetchOne(String(uid), { uid: true, bodyStructure: true }, { uid: true });
   if (!meta) throw new BodyGoneError();
   if (!meta.bodyStructure) throw new NoStructureError();
@@ -139,6 +122,8 @@ export async function fetchBody(client: ImapFlow, uid: number): Promise<FetchedB
   const text = cleanText(plainText || htmlAsText) || null;
 
   let sanitized: { html: string; remoteImages: number } | null = null;
+  // The received HTML (before sanitising, within the tag cap): the snippet reads its hidden preheader (TASK-011b).
+  let receivedHtml: string | null = null;
   if (hasHtml) {
     const html = plan.display
       .filter((p) => decoded.has(p.body))
@@ -151,14 +136,15 @@ export async function fetchBody(client: ImapFlow, uid: number): Promise<FetchedB
     const clean = cleanText(html);
     const capped = capTags(clean, MAX_HTML_TAGS);
     if (capped !== null) truncated = true;
-    sanitized = sanitizeMailHtml(capped ?? clean);
+    receivedHtml = capped ?? clean;
+    sanitized = sanitizeMailHtml(receivedHtml);
   }
   return {
     text,
     html: sanitized?.html || null,
     remoteImages: sanitized?.remoteImages ?? 0,
     truncated,
-    snippet: makeSnippet(text),
+    snippet: buildSnippet({ text, html: receivedHtml, fromName }),
     attachments: plan.attachments,
   };
 }

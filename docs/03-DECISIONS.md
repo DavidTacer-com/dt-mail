@@ -724,3 +724,28 @@ password can attach it without the owner being told; after a password change tha
 its cached copy. Telling the owner and purging paused attachments are open product questions (TASK-007c feedback). A
 user who attached an address and later signs in with it gets a second, separate account (no account merge).
 `is_primary` and `users.primary_mailbox_id` must change together; sign-in requires both.
+
+## ADR-038 — Snippets: one shared builder, preheader first, a rules version per row and a rebuild in the worker
+Date: 2026-11-29 · Status: Accepted (agent; Owner feedback on prod 2026-11-29 relayed by the coordinator) ·
+Refines: ADR-025 (what is stored per message)
+
+Context: The Owner saw raw HTML (a text/plain part that carried HTML), long tracking URLs, separator lines and the
+sender's brand in list previews, where Outlook shows the human text or the hidden preheader. Snippets are stored on
+`messages` and `threads` (TASK-010/011), so new rules alone would leave every existing row as it is.
+Decision:
+- `buildSnippet({ text, html, fromName })` in `@dt-mail/mail-html` is the only snippet builder: the hidden preheader at
+  the top of the HTML first, else the visible HTML text (read with the sanitiser's parser), else the text/plain part,
+  read as HTML when it looks like HTML. Quotes, signatures, URLs, URL-only parentheses, separator lines and a leading
+  copy of the sender's name are dropped; ≤ 200 characters; never a tag. At fetch time it reads the received HTML (before
+  sanitising), so every hiding style counts.
+- `messages.snippet_version` (migration 0022, default 0) holds the rules version a snippet was built with
+  (`SNIPPET_VERSION`, now 1). The worker's sync cycle rebuilds fetched rows below the current version from
+  `message_bodies`, 200 per transaction, up to 10 batches per cycle, under the mailbox's thread lock. Progress lives in
+  the rows, so the rebuild is resumable and needs no job table or BullMQ queue; a row whose snippet does not change gets
+  only the new version (no change record). Logs carry counts, never snippet text.
+- A later rules change bumps `SNIPPET_VERSION`; the index (`mailbox_id`, `snippet_version`) where fetched serves any
+  version.
+Consequences: Existing rows are rebuilt from the sanitised HTML, which keeps `display` but not `max-height`, `opacity`
+or `visibility`: an old row whose preheader was hidden only by those gets the preheader followed by the first visible
+text (still human text). Messages whose body was never fetched get the new rules when it is. The first cycle after the
+release parses every stored body once per mailbox (database and CPU only, no IMAP).

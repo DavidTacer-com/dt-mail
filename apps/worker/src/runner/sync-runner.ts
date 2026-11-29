@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 import type { ImapFlow } from "imapflow";
+import { rebuildSnippets, SNIPPET_REBUILD_BATCH } from "../bodies/snippets.js";
 import { syncBodies } from "../bodies/sync.js";
 import { syncMailboxIncremental } from "../envelopes/incremental.js";
 import { syncEnvelopes } from "../envelopes/sync.js";
@@ -67,6 +68,8 @@ const IDLE_MIN_LIFE_MS = 60_000;
 const REQUEST_RETRY_MS = 5 * 60_000;
 /** Eager body runs per cycle step (500 each). */
 const BODY_RUNS = 20;
+/** Snippet rebuild batches per cycle (ADR-038); the rest continues in the next cycle. */
+const SNIPPET_RUNS = 10;
 
 class MailboxLoop {
   private stopped = false;
@@ -178,7 +181,7 @@ class MailboxLoop {
     return this.runner.withMailbox(this.mailboxId, fn);
   }
 
-  /** Discovery when due, the initial pass of incomplete folders, the incremental pass, then eager bodies; step by step. */
+  /** Discovery when due, the initial pass of incomplete folders, the incremental pass, eager bodies, then snippet rebuilds; step by step. */
   private async cycle(discover: boolean): Promise<void> {
     const deps = this.depsFor();
     if (discover) {
@@ -192,6 +195,11 @@ class MailboxLoop {
     for (let i = 0; i < BODY_RUNS && !this.stopped; i++) {
       const b = await this.step(() => syncBodies(deps, this.mailboxId));
       if (!b || b.fetched + b.failed + b.retried < 500) break;
+    }
+    // Snippets built with older rules, rebuilt from stored bodies (TASK-011b); database only, a few batches per cycle.
+    for (let i = 0; i < SNIPPET_RUNS && !this.stopped; i++) {
+      const r = await this.step(() => rebuildSnippets(deps, this.mailboxId));
+      if (!r || r.scanned < SNIPPET_REBUILD_BATCH) break;
     }
   }
 

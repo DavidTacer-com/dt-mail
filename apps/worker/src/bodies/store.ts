@@ -1,4 +1,5 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { SNIPPET_VERSION } from "@dt-mail/mail-html";
 import { recordMailChanges } from "../changes.js";
 import type { MailboxRef } from "../folders/store.js";
 import { lockThreads, refreshThreads, threadsOf } from "../threads/assign.js";
@@ -14,7 +15,7 @@ export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messa
     await lockThreads(trx, mailbox.mailboxId);
     const updated = await trx
       .updateTable("messages")
-      .set({ snippet: body.snippet, body_state: "fetched", body_error: null, body_attempts: 0, updated_at: sql<Date>`now()` })
+      .set({ snippet: body.snippet, snippet_version: SNIPPET_VERSION, body_state: "fetched", body_error: null, body_attempts: 0, updated_at: sql<Date>`now()` })
       .where("id", "=", messageId)
       .where("tenant_id", "=", mailbox.tenantId)
       .where("mailbox_id", "=", mailbox.mailboxId)

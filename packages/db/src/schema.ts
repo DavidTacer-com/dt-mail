@@ -181,8 +181,10 @@ export interface MessagesTable {
   thread_id: string | null;
   created_at: CreatedAt;
   updated_at: Timestamp;
-  /** First words of the text body, for the list (TASK-010). */
+  /** List preview built from the body (TASK-010, rules TASK-011b). */
   snippet: string | null;
+  /** Rules version the snippet was built with (`SNIPPET_VERSION` of `@dt-mail/mail-html`); lower = rebuilt (ADR-038). */
+  snippet_version: Generated<number>;
   body_state: Generated<BodyState>;
   /** Error kind/code of the last failed body fetch; never server or mail text. */
   body_error: string | null;
@@ -656,6 +658,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "body_attempts",
     "body_requested_at",
     "draft_id",
+    "snippet_version",
   ],
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],

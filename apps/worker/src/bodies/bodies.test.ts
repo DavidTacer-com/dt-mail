@@ -1,7 +1,7 @@
 import { rewriteMailImages } from "@dt-mail/core";
 import type { MessageStructureObject } from "imapflow";
 import { describe, expect, it } from "vitest";
-import { capTags, makeSnippet, MAX_HTML_TAGS } from "./fetch.js";
+import { capTags, MAX_HTML_TAGS } from "./fetch.js";
 import { sanitizeMailHtml } from "./sanitize.js";
 import { planBody } from "./structure.js";
 
@@ -124,17 +124,6 @@ describe("sanitizeMailHtml", () => {
     expect(out).toContain('<td style="color:#333;padding:4px">x</td>');
     expect(out).toContain('<a href="https://ok.example/" target="_blank" rel="noopener noreferrer nofollow">y</a>');
     expect(out).toContain("<b>z</b>");
-  });
-});
-
-describe("makeSnippet", () => {
-  it("drops quotes, attribution lines and the signature, collapses whitespace, caps at 200", () => {
-    expect(makeSnippet("Hi Ana,\n\n  thanks!\nOn Mon, 2 Nov 2026 Bob wrote:\n> old text\n-- \nBob\nPhone")).toBe("Hi Ana, thanks!");
-    expect(makeSnippet("x".repeat(500))).toHaveLength(200);
-    expect(makeSnippet("> only quoted")).toBeNull();
-    expect(makeSnippet("Odgovor.\nV pon., 2. nov. 2026 je oseba Ana <a@h> napisal(a):\n> star")).toBe("Odgovor.");
-    expect(makeSnippet("Reply\n-----Original Message-----\nFrom: x")).toBe("Reply");
-    expect(makeSnippet(null)).toBeNull();
   });
 });
 

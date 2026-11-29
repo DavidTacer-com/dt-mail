@@ -20,6 +20,7 @@ import * as m0018 from "./0018_flag_writeback.js";
 import * as m0019 from "./0019_move_writeback.js";
 import * as m0020 from "./0020_added_mailboxes.js";
 import * as m0021 from "./0021_shared_addresses.js";
+import * as m0022 from "./0022_snippet_version.js";
 
 // Static registry (no file-system scanning, ADR-020). Add each new migration here; names sort by prefix.
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -44,4 +45,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   "0019_move_writeback": m0019,
   "0020_added_mailboxes": m0020,
   "0021_shared_addresses": m0021,
+  "0022_snippet_version": m0022,
 };
