@@ -958,7 +958,7 @@ messages per cycle per mailbox. Words past the first 64 000 characters of a body
 English plural needs the prefix or the word as written ("report" finds "reports" only as the last, prefix word). The
 index costs about the size of the bodies' text again in Postgres (measured in TASK-020 feedback).
 
-## ADR-044 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
+## ADR-045 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-031, ADR-033, ADR-041 ("no delete forever yet")
 
