@@ -794,3 +794,38 @@ alternates with classes in `<style>` was already shown in full and still is. Hid
 technique. Bodies stored before keep what the old sanitiser removed (long
 font stacks, border longhands, `<body>` styles) until they are fetched again; their hidden remnants are removed in the
 client. Plain-text mail changes face from serif to sans.
+
+## ADR-040 — Stored bodies follow the sanitiser: a rules version per row, re-fetched over IMAP in throttled batches
+Date: 2026-11-29 · Status: Accepted (agent; coordinator brief after TASK-016d, Owner judges the fix on mail he has) ·
+Refines: ADR-025 (bodies stored sanitised), ADR-038 (snippet versions), ADR-039
+
+Context: ADR-025 stores only the sanitised HTML. TASK-016d (ADR-039) changed the sanitiser (hidden preheaders, borders,
+fonts, `<body>`), but bodies already stored keep what the old rules produced, and the raw HTML is not kept, so they
+cannot be re-sanitised from the database. The Owner's existing mail on prod would keep its broken font and borders.
+Decision:
+- `BODY_VERSION` in `@dt-mail/mail-html` is the sanitiser's rules version (1 = TASK-016d); `messages.body_version`
+  (migration 0023, default 0) records the version a stored body was made with; every new store writes the current one.
+  A later rules change bumps the constant and the same machinery runs again.
+- The worker (`resanitizeBodies`, one batch per sync cycle, at most every 60 s per mailbox, until none are left)
+  re-fetches HTML bodies below the version over IMAP and stores them re-sanitised. Rate: 25 messages per batch over one
+  connection, newest mail first, folders read-only, text parts only (as the body sync, ADR-011): at most 1 500
+  messages an hour per mailbox, a few seconds of IMAP work a minute; a 20 000-message mailbox catches up in about a
+  day, the mail a reader opens first within minutes. Normal sync always runs first in the cycle.
+- Rows that need no IMAP are settled in the database (current version, body unchanged): no stored HTML (text-only mail
+  does not depend on the sanitiser), no copy left on the server (no location, or only a pending-move placeholder), or
+  three transient failures (`body_attempts`, reset when settled).
+- A message gone from the server (no message under its UID), without structure or undecodable keeps its stored body
+  and is settled; a transient error counts an attempt; a lost connection ends the batch (next cycle continues).
+- Replacement (`replaceSanitizedBody`): text, HTML, remote-image count, truncation and snippet (with the current
+  `SNIPPET_VERSION`), in one transaction under the thread lock, only for a row still `fetched` and below the version, so
+  a newer store (lazy fetch, reset) wins. **Attachments are left alone**: their rows and ids are in clients' signed
+  links and the re-fetch does not need them. Only rows whose body or snippet changed get change records (message, and
+  thread when the snippet changed); clients load the new body the next time they open the message (30 s stale time),
+  the sync feed (TASK-017) will refresh open ones.
+- `SNIPPET_VERSION` is not bumped: the re-fetch rebuilds the snippet of every HTML row it replaces from the received
+  HTML, which is better than a rebuild from stored HTML; text-only rows do not depend on the sanitiser.
+- Logs carry counts and error kinds only, never body text, subjects or addresses.
+Consequences: Each existing HTML body is downloaded once more (bandwidth and IMAP load spread over hours per mailbox).
+Mail deleted on the server meanwhile keeps the old rendering. Mail that a transient server problem blocks three times
+keeps it too. A bump of `BODY_VERSION` costs a full re-fetch of every mailbox, so it is reserved for changes a reader
+sees.

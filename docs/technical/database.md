@@ -144,6 +144,11 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 |---|---|---|
 | `messages` (added) | `snippet_version` (smallint, default 0) | rules version the snippet was built with (`SNIPPET_VERSION` of `@dt-mail/mail-html`); the worker rebuilds fetched rows below it; index (`mailbox_id`, `snippet_version`) where `body_state = 'fetched'` |
 
+## Columns (`0023_body_version`, TASK-016e, ADR-040)
+| Table | Columns | Rules |
+|---|---|---|
+| `messages` (added) | `body_version` (smallint, default 0) | sanitiser rules version the stored body was made with (`BODY_VERSION` of `@dt-mail/mail-html`); the worker re-fetches and re-sanitises fetched rows below it; index (`mailbox_id`, `body_version`) where `body_state = 'fetched'`. `body_attempts` also counts transient re-fetch failures of fetched rows (reset to 0 when settled) |
+
 ## Tables (`0011_threads`, TASK-011)
 | Table | Columns | Rules |
 |---|---|---|
