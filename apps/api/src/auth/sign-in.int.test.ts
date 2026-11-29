@@ -91,7 +91,7 @@ describe("POST /api/v1/auth/sign-in", () => {
     expect(user.primary_mailbox_id).toBe(r.body.mailboxId);
     const mailbox = await db.selectFrom("mailboxes").selectAll().where("id", "=", String(r.body.mailboxId)).executeTakeFirstOrThrow();
     expect(mailbox).toMatchObject({ address: email, username: email, status: "active", user_id: user.id });
-    expect(await readCredential(db, vault, { id: mailbox.credential_id, tenantId: DEFAULT_TENANT_ID, userId: user.id })).toBe(mailEnv.password);
+    expect(await readCredential(db, vault, { id: mailbox.credential_id!, tenantId: DEFAULT_TENANT_ID, userId: user.id })).toBe(mailEnv.password);
     const session = await db.selectFrom("sessions").selectAll().where("user_id", "=", user.id).executeTakeFirstOrThrow();
     expect(session.token_hash.equals(tokenHash(r.token!))).toBe(true);
     expect(session.max_expires_at!.getTime() - session.created_at.getTime()).toBeCloseTo(90 * 86_400_000, -4);

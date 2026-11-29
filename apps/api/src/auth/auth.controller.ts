@@ -189,6 +189,7 @@ export class AuthController {
       .select(["id", "address", "status", "display_name"])
       .where("user_id", "=", p.userId)
       .where("tenant_id", "=", p.tenantId)
+      .where("status", "<>", "removing")
       .orderBy("created_at")
       .execute();
     // The cookie this session was found by (several of that name can arrive).
@@ -204,7 +205,7 @@ export class AuthController {
       tenantId: p.tenantId,
       locale: user.locale,
       csrfToken: token ? csrfTokenOf(token) : null,
-      mailboxes: mailboxes.map((m) => ({ id: m.id, address: m.address, status: m.status, primary: m.id === user.primary_mailbox_id })),
+      mailboxes: mailboxes.map((m) => ({ id: m.id, address: m.address, status: m.status === "auth_failed" ? "auth_failed" : "active", primary: m.id === user.primary_mailbox_id })),
     };
   }
 }

@@ -29,7 +29,7 @@ export class AccountController {
   @ApiErrors("validation_failed", "unauthenticated", "not_found")
   async folders(@CurrentPrincipal() p: Principal, @Query() query: FolderQueryDto): Promise<FolderListDto> {
     if (query.mailboxId) {
-      const own = await this.db.selectFrom("mailboxes").select("id").where("id", "=", query.mailboxId).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).executeTakeFirst();
+      const own = await this.db.selectFrom("mailboxes").select("id").where("id", "=", query.mailboxId).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("status", "<>", "removing").executeTakeFirst();
       if (!own) throw new ApiException("not_found", "Mailbox not found");
     }
     let q = this.db
@@ -49,6 +49,7 @@ export class AccountController {
       .where("f.tenant_id", "=", p.tenantId)
       .where("m.tenant_id", "=", p.tenantId)
       .where("m.user_id", "=", p.userId)
+      .where("m.status", "<>", "removing")
       .where("f.missing_since", "is", null)
       .where("f.selectable", "=", true)
       .groupBy(["f.id", "f.mailbox_id", "f.name", "f.path", "f.parent_path", "f.special_use"])
@@ -86,6 +87,7 @@ export class AccountController {
       .select(["f.special_use", sql<string>`count(*)`.as("total"), sql<string>`count(*) filter (where not l.seen)`.as("unread")])
       .where("m.tenant_id", "=", p.tenantId)
       .where("m.user_id", "=", p.userId)
+      .where("m.status", "<>", "removing")
       .where("f.missing_since", "is", null)
       .where("f.special_use", "in", ["inbox", "drafts", "sent", "archive", "trash", "junk"])
       .groupBy("f.special_use")
@@ -96,6 +98,7 @@ export class AccountController {
       .select([sql<string>`count(*)`.as("total"), sql<string>`count(*) filter (where not msg.seen)`.as("unread")])
       .where("m.tenant_id", "=", p.tenantId)
       .where("m.user_id", "=", p.userId)
+      .where("m.status", "<>", "removing")
       .where("msg.flagged", "=", true)
       // Like Gmail: starred mail in Trash or Junk does not count, nor mail whose only folder vanished from the server.
       .where((eb) =>
@@ -126,6 +129,7 @@ export class AccountController {
       .select(["id", "address", "display_name"])
       .where("tenant_id", "=", p.tenantId)
       .where("user_id", "=", p.userId)
+      .where("status", "<>", "removing")
       .orderBy("created_at")
       .execute();
     return { items: rows.map((r) => ({ mailboxId: r.id, address: r.address, displayName: r.display_name, signatureHtml: null, isDefault: r.id === user.primary_mailbox_id })) };

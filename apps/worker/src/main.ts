@@ -2,6 +2,7 @@ import { createDb } from "@dt-mail/db";
 import { loadKeyRing, Vault } from "@dt-mail/vault";
 import { startMailJobRunner, type MailJobRunner } from "./jobs/runner.js";
 import { DbMailboxDirectory } from "./mailbox/db-directory.js";
+import { startMaintenance, type Maintenance } from "./maintenance/purge.js";
 import { startSyncRunner, type SyncRunner } from "./runner/sync-runner.js";
 import { jsonLog, startWorker } from "./worker.js";
 
@@ -13,6 +14,7 @@ const worker = await startWorker();
 let runner: MailJobRunner | undefined;
 let sync: SyncRunner | undefined;
 let db: ReturnType<typeof createDb> | undefined;
+let maintenance: Maintenance | undefined;
 if (process.env.PGHOST && process.env.DT_VAULT_KEYS_FILE) {
   db = createDb();
   const directory = new DbMailboxDirectory(db, new Vault(loadKeyRing(process.env)));
@@ -22,11 +24,14 @@ if (process.env.PGHOST && process.env.DT_VAULT_KEYS_FILE) {
   }
   runner = startMailJobRunner({ db, directory, log: jsonLog, ...(sync ? { scope: sync } : {}) });
   jsonLog({ msg: "mail job runner started" });
+  // Removed mailboxes' cache goes in the background (TASK-023-2); every worker runs it, batches skip each other.
+  maintenance = startMaintenance({ db, log: jsonLog });
 }
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     void (async () => {
+      await maintenance?.stop();
       await runner?.stop();
       await sync?.stop();
       await db?.destroy();

@@ -131,7 +131,7 @@ export class SignInService {
         userId = existing.user_id;
         mailboxId = existing.id;
         // Password changed on the server, or simply the same one: the stored credential follows the last sign-in.
-        await replaceCredential(trx, vault, { id: existing.credential_id, tenantId, userId }, input.password);
+        await replaceCredential(trx, vault, { id: existing.credential_id!, tenantId, userId }, input.password);
         await trx.updateTable("mailboxes").set({ status: "active", updated_at: sql`now()` }).where("id", "=", mailboxId).execute();
       } else {
         userId = (await trx.insertInto("users").values({ tenant_id: tenantId }).returning("id").executeTakeFirstOrThrow()).id;

@@ -326,7 +326,8 @@ export interface MailServerMatchesTable {
   mail_server_id: string;
 }
 
-export type MailboxStatus = "active" | "auth_failed";
+/** `removing`: the user removed it (TASK-023-2); hidden everywhere, never synced, its cache is being purged. */
+export type MailboxStatus = "active" | "auth_failed" | "removing";
 export type DevicePlatform = "web" | "ios" | "android" | "macos" | "windows" | "linux" | "other";
 
 /** TASK-013-1: a flag change not yet written to IMAP (the sync leaves that flag of that location alone). */
@@ -423,7 +424,8 @@ export interface MailboxesTable {
   address: string;
   mail_server_id: string;
   username: string;
-  credential_id: string;
+  /** Null only while the mailbox is `removing` (the credential is deleted at once, TASK-023-2). */
+  credential_id: string | null;
   display_name: string | null;
   status: Generated<MailboxStatus>;
   /** On a manual server: the address is unique per user only (TASK-007b), not per tenant. */

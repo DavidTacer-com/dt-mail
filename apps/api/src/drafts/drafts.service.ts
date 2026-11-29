@@ -62,7 +62,7 @@ export class DraftsService {
 
   /** Mailbox, referenced messages and uploads must all be the caller's. */
   private async checkRefs(db: Kysely<Database>, p: Principal, input: DraftInputDto): Promise<string[]> {
-    const mailbox = await db.selectFrom("mailboxes").select("id").where("id", "=", input.mailboxId).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).executeTakeFirst();
+    const mailbox = await db.selectFrom("mailboxes").select("id").where("id", "=", input.mailboxId).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("status", "<>", "removing").executeTakeFirst();
     if (!mailbox) throw invalid("mailboxId", "unknown");
     for (const field of ["replyToMessageId", "forwardOfMessageId"] as const) {
       const id = input[field];
