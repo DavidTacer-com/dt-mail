@@ -25,6 +25,7 @@ interface Pending {
  * fields win; `version` follows every response.
  * - Network or 5xx: the same request (same body, same Idempotency-Key) is retried every 5 s, so a create whose
  *   response was lost is replayed by the api instead of making a second draft, and an update cannot conflict with itself.
+ * - 409 `idempotency_in_progress`: retried like a network failure (TASK-018c).
  * - 409: saved elsewhere meanwhile (`conflict`); nothing is saved until the user chose whose version to keep.
  *   409 with issue `sending`/`sent`: a send froze the draft (`locked`); nothing more is saved.
  * - 404 on update: deleted elsewhere; the text is kept by creating the draft again.
@@ -92,7 +93,9 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
       })
       .catch((error: unknown) => {
         const status = error instanceof ApiError ? error.status : 0;
-        if (status === 0 || status >= 500 || status === 429) {
+        // A key still in progress (its earlier request was cut off by an api restart) is not a conflict: retry it.
+        const inProgress = status === 409 && error instanceof ApiError && error.code === "idempotency_in_progress";
+        if (status === 0 || status >= 500 || status === 429 || inProgress) {
           setStatus("error"); // keep `pending`: the same request goes again
           if (!unmounted.current) timer.current = setTimeout(() => void flush(), RETRY_MS);
           return;
@@ -233,5 +236,7 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
     resolveConflict,
     draftId: () => id.current,
     hasChanges: () => dirty.current || pending.current !== null,
+    /** A write failed on the way and goes again with the same key (network, 5xx): worth waiting for before a send. */
+    retrying: () => pending.current !== null,
   };
 }

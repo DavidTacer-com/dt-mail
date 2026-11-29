@@ -253,7 +253,8 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   after a lost answer is replayed by the api, never a second send. Scheduled → the window closes.
 - Refused → the window stays open, autosave resumes and the reason replaces the save status (`role="alert"`):
   429 → "Dosegli ste omejitev pošiljanja. Znova lahko pošljete čez 30 minut." (`Retry-After`, `ApiError.retryAfter`,
-  minutes below two hours, else hours, rounded up), 400 `to` required / too many, 409 sending / sent, 404, network.
+  minutes below two hours, else hours, rounded up), 400 `to` required / too many, 409 sending / sent, 404, and a
+  network or 5xx failure once the retries below gave up.
 - The countdown toast ("Sporočilo bo poslano." + "Razveljavi 9", accessible name "Razveljavi pošiljanje", shortcut
   `z`) ends `UNDO_MARGIN_MS` (750 ms) before the window, counted from when the answer arrived (a wrong device clock
   cannot stretch it); hover does not extend it (the window ends on the server, ADR-032); the duration is read out once (`hint`). The seconds are `aria-hidden`, so the
@@ -269,6 +270,12 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   `locked` ("To sporočilo se pošilja ali je že poslano …"), nothing more is saved and the window may close.
 - While the send request is out the window is `inert` (typing would be lost, discard would race the send); a refused
   send returns focus to "Pošlji". A 409 `sending`/`sent` on the send itself locks the draft too.
+- Reliability (TASK-018c, ADR-051): the window closes and the countdown appears only after the api answered 201. No
+  answer, 408, 5xx and 409 `idempotency_in_progress` are retried by `withRetries` with the same key (1, 2, 4, 8 s, then
+  15 s, up to `SEND_RETRY_BUDGET_MS` = 150 s) while "Pošiljanje …" shows with "Strežnik se ne odziva. Pošiljanje se
+  nadaljuje …"; an autosave that failed on the way is retried first, so the send carries the latest version. Only 409
+  `conflict` `sending`/`sent` locks. A final failure keeps the window and its content, says why in place of the save
+  status and shows a sticky error toast "Sporočilo ni bilo poslano." with "Poskusi znova".
 - `remainingMs` (live client: `sendAt` minus the response's `Date` header) only ever shortens the countdown: a replayed
   answer whose window is over shows "Pošiljanje …" instead of an undo.
 - Toasts (`_lib/toast.ts`) gained `until` (deadline with countdown "Razveljavi (9 s)"), `sticky`, `action` (a second
