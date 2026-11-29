@@ -3,6 +3,7 @@ import { sql, type Database, type Kysely } from "@dt-mail/db";
 import type { ImapFlow } from "imapflow";
 import { resanitizeBodies, RESANITIZE_GAP_MS } from "../bodies/resanitize.js";
 import { rebuildSnippets, SNIPPET_REBUILD_BATCH } from "../bodies/snippets.js";
+import { indexSearch, SEARCH_INDEX_BATCH } from "../search/index-messages.js";
 import { syncBodies } from "../bodies/sync.js";
 import { syncMailboxIncremental } from "../envelopes/incremental.js";
 import { syncEnvelopes } from "../envelopes/sync.js";
@@ -71,6 +72,8 @@ const REQUEST_RETRY_MS = 5 * 60_000;
 const BODY_RUNS = 20;
 /** Snippet rebuild batches per cycle (ADR-038); the rest continues in the next cycle. */
 const SNIPPET_RUNS = 10;
+/** Search index batches per cycle (ADR-042): 5 000 messages; a large mailbox's backfill continues in later cycles. */
+const SEARCH_RUNS = 20;
 
 class MailboxLoop {
   private stopped = false;
@@ -185,7 +188,7 @@ class MailboxLoop {
     return this.runner.withMailbox(this.mailboxId, fn);
   }
 
-  /** Discovery when due, the initial pass of incomplete folders, the incremental pass, eager bodies, then snippet rebuilds; step by step. */
+  /** Discovery when due, the initial pass of incomplete folders, the incremental pass, eager bodies, snippet rebuilds, search indexing; step by step. */
   private async cycle(discover: boolean): Promise<void> {
     const deps = this.depsFor();
     if (discover) {
@@ -204,6 +207,11 @@ class MailboxLoop {
     for (let i = 0; i < SNIPPET_RUNS && !this.stopped; i++) {
       const r = await this.step(() => rebuildSnippets(deps, this.mailboxId));
       if (!r || r.scanned < SNIPPET_REBUILD_BATCH) break;
+    }
+    // Search documents of new mail, of bodies stored this cycle and the backfill (TASK-020); database only.
+    for (let i = 0; i < SEARCH_RUNS && !this.stopped; i++) {
+      const r = await this.step(() => indexSearch(deps, this.mailboxId));
+      if (!r || r.indexed < SEARCH_INDEX_BATCH) break;
     }
     // Bodies stored with older sanitiser rules, fetched again (TASK-016e, ADR-040): one small batch, at most once a
     // minute per mailbox, until none are left.
