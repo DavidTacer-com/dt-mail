@@ -319,3 +319,44 @@ test("bob's mailbox added as a second mailbox: All inboxes shows both, a reply f
   await expect.poll(() => imapFlags(BOB, "Sent", replySubject), { timeout: 60_000 }).toContain("\\Seen");
   expect(await imapFlags(ALICE, "Sent", replySubject)).toBeNull();
 });
+
+// After bob's: a third mailbox, freshly created on a server that makes role folders only on demand (only INBOX exists).
+// Delete must work at once and the worker creates Trash on the server (ADR-044; Owner on prod, 2026-11-29).
+test("a further mailbox with only INBOX: hover Delete works, and Trash appears on the server with the message", async ({ page, isMobile }) => {
+  test.skip(isMobile, "hover actions are desktop only");
+  const fresh = `fresh-${run}@inboxonly.dt-mail.test`;
+  const subject = `Fresh mailbox ${run}`;
+  await appendToInbox(
+    fresh,
+    [`From: Carol <carol@dt-mail.test>`, `To: ${fresh}`, `Subject: ${subject}`, `Message-ID: <fresh-${run}@dt-mail.test>`, `Date: ${new Date().toUTCString()}`, "", "Hello."].join("\r\n"),
+  );
+  const serverFolders = async () => {
+    const client = await connectImap(fresh);
+    try {
+      return (await client.list()).map((f) => f.path).sort();
+    } finally {
+      await client.logout();
+    }
+  };
+  expect(await serverFolders()).toEqual(["INBOX"]);
+
+  await signIn(page);
+  const switcher = page.locator("aside").getByRole("navigation", { name: "Nabiralniki" });
+  await switcher.getByRole("button", { name: "Dodaj nabiralnik" }).click();
+  const dialog = page.getByRole("dialog", { name: "Dodaj nabiralnik" });
+  await dialog.getByLabel("E-naslov").fill(fresh);
+  await dialog.getByLabel("Geslo nabiralnika").fill(mailEnv.password);
+  await dialog.getByRole("button", { name: "Dodaj", exact: true }).click();
+  await expect(dialog).toBeHidden({ timeout: 30_000 });
+
+  await waitForThread(page, subject, 90_000);
+  const row = list(page).getByRole("listitem").filter({ hasText: subject }).first();
+  await row.hover();
+  await row.getByRole("button", { name: `Izbriši: ${subject}`, exact: true }).click();
+  await expect(toast(page)).toContainText("Premaknjeno v smetnjak.");
+  await expect(toast(page)).not.toContainText("Dejanje ni uspelo.");
+  await expect(list(page).getByRole("listitem").filter({ hasText: subject })).toHaveCount(0);
+  // A second client sees Trash created on the server, holding the message, and INBOX without it.
+  await expect.poll(serverFolders, { timeout: 60_000 }).toEqual(["INBOX", "Trash"]);
+  await expect.poll(async () => ({ inbox: await imapFlags(fresh, "INBOX", subject), trash: await imapFlags(fresh, "Trash", subject) }), { timeout: 60_000 }).toEqual({ inbox: null, trash: [] });
+});

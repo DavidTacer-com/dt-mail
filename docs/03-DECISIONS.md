@@ -958,6 +958,43 @@ messages per cycle per mailbox. Words past the first 64 000 characters of a body
 English plural needs the prefix or the word as written ("report" finds "reports" only as the last, prefix word). The
 index costs about the size of the bodies' text again in Postgres (measured in TASK-020 feedback).
 
+## ADR-044 — A missing Trash, Archive or Junk is created on first use: locally at once, on the server before the MOVE
+Date: 2026-11-29 · Status: Accepted (agent; Owner bug report on prod 2026-11-29 relayed by the coordinator) ·
+Refines: ADR-031, ADR-033 (moves) · Fix: TASK-013c
+
+Context: In a mailbox added through "Dodaj nabiralnik" on the hosted server, Delete from the hover action failed with
+"Dejanje ni uspelo. Poskusite znova."; it worked in older mailboxes. A freshly created mailbox there has only INBOX:
+the server creates role folders on demand (as Outlook does), so the cache had no folder with role `trash` and
+`applyMove` answered 409 `no_trash_folder` (reproduced against the local Dovecot with an INBOX-only user). Archive and
+Spam failed the same way. Gmail and Outlook create a missing standard folder on first use.
+Decision:
+- `trash`, `archive` and `spam` in a mailbox without that role: the api creates the `folders` row in the action's
+  transaction (`server_create = 'pending'`, role set, `special_use_source = name`) and the move proceeds locally, so the
+  answer is as instant as before. Serialised by the mailbox's `folders:` advisory lock (the one folder discovery takes,
+  wider than mailbox+role, so discovery cannot insert the same path meanwhile): concurrent actions find the first one's
+  row. Change records are written after the thread locks (lock order).
+- Name: the most common name for the role among the top-level role folders of other mailboxes on the same server
+  profile, taken only from a fixed list of known names (Trash / Deleted Items / Deleted Messages / Deleted, Archive /
+  Archives, Junk / Junk Email / Junk E-mail / Spam — all mapped to the role by imapflow's LIST, so the role survives on
+  a server without SPECIAL-USE, and no name a user chose leaks to another mailbox); else Trash, Archive, Junk. A
+  role-less selectable folder of that name takes the role instead of a new row.
+- Worker: each `writeback.moves` run first creates the pending folders: under the personal namespace prefix, with
+  `USE (\Trash|\Archive|\Junk)` when the server has CREATE-SPECIAL-USE (fallback to a plain CREATE on `USEATTR`),
+  ALREADYEXISTS = success (that folder is ours), STATUS for its UIDVALIDITY, then the row takes the server's path.
+- A CREATE the server refuses (NO/BAD) marks the row `refused`; the moves into it are unwritable and go back at once.
+  The messages never left their folder on the server; locally they return with the full diff of the next pass. For
+  10 minutes the same action answers 409 `<role>_folder_not_created` (nothing changes), then the next action tries
+  again. Refused rows are hidden from `GET /folders`; folder discovery treats them as any unlisted folder.
+- The web maps every error code the api explains to its own toast (`actionErrorKey`, sl and en); the generic
+  "Dejanje ni uspelo." stays for network errors, 5xx and unknown codes.
+- `untrash`, `moveToInbox` and `notSpam` need only the Inbox (always present: folder discovery refuses a list without
+  it) and are unchanged; `no_<role>_folder` remains for a name taken by a folder that cannot hold the role.
+Consequences: Migration 0026 (two nullable columns, expand-only). The first action whose CREATE is refused shows as
+done; the thread returns to its folder seconds later (the live change stream of TASK-017 shows it) without a message
+(as ADR-031's reverted write-backs). Only the next action within 10 minutes gets the specific error. A server that later lists a
+role folder elsewhere takes the role over from a still pending row (rare: the row is pending for seconds). The
+local Dovecot has no CREATE-SPECIAL-USE, so that branch is unit-tested with a fake client only.
+
 ## ADR-047 — The thread uses the reading pane's full width; blocked-image alt text takes its colours from its ground
 Date: 2026-11-29 · Status: Accepted (agent with the design reviewer; Owner feedback on prod) · Supersedes: ADR-034 /
 TASK-016b "the 560 px message column"; ADR-039 "a 1 px outline (ink at 15 % over the ground …) and the alt text in 12 px

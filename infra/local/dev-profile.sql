@@ -7,3 +7,7 @@ on conflict (tenant_id, name) do nothing;
 insert into mail_server_matches (tenant_id, kind, value, mail_server_id)
 select tenant_id, 'domain', 'dt-mail.test', id from mail_servers where name = 'Local Dovecot'
 on conflict do nothing;
+-- Users of inboxonly.dt-mail.test have only INBOX on the local Dovecot (a freshly created mailbox; ADR-044, stack E2E).
+insert into mail_server_matches (tenant_id, kind, value, mail_server_id)
+select tenant_id, 'domain', 'inboxonly.dt-mail.test', id from mail_servers where name = 'Local Dovecot'
+on conflict do nothing;

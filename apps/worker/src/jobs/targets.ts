@@ -12,6 +12,13 @@ export interface WriteTargets {
   created: Set<string>;
 }
 
+const recorded = new WeakMap<ImapFlow, WriteTargets>();
+
+/** A folder a job created with a command of its own (CREATE with USE, ADR-044), not through `mailboxCreate`. */
+export function noteCreatedFolder(client: ImapFlow, path: string): void {
+  recorded.get(client)?.created.add(path);
+}
+
 /**
  * Records, on this client instance only, every folder a successful `append`, `messageMove`, `messageCopy` or
  * `messageDelete` changed, and folders `mailboxCreate` created. A refused command (`false`) or a throw records nothing; a path given as an array (joined with the server's
@@ -20,6 +27,7 @@ export interface WriteTargets {
  */
 export function recordWriteTargets(client: ImapFlow): WriteTargets {
   const targets: WriteTargets = { paths: new Set(), created: new Set() };
+  recorded.set(client, targets);
   const append = client.append.bind(client);
   const move = client.messageMove.bind(client);
   const copy = client.messageCopy.bind(client);
