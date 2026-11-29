@@ -707,6 +707,10 @@
           "address": {
             "type": "string"
           },
+          "cachePurged": {
+            "description": "Paused for 7 days: its cached mail was deleted (TASK-023-3); a new password syncs it again",
+            "type": "boolean"
+          },
           "displayName": {
             "nullable": true,
             "type": "string"
@@ -740,7 +744,8 @@
           "displayName",
           "syncState",
           "lastSyncedAt",
-          "isPrimary"
+          "isPrimary",
+          "cachePurged"
         ],
         "type": "object"
       },

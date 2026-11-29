@@ -287,7 +287,7 @@ class MailboxLoop {
       // instead of logging in again and again (server lockouts).
       await deps.db
         .updateTable("mailboxes")
-        .set({ status: "auth_failed", updated_at: sql`now()` })
+        .set({ status: "auth_failed", paused_at: sql`now()`, updated_at: sql`now()` })
         .where("id", "=", this.mailboxId)
         // Only an active mailbox pauses: a removed one (TASK-023-2) stays `removing`.
         .where("status", "=", "active")

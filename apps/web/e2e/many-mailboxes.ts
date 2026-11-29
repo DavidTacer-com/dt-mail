@@ -19,5 +19,5 @@ export function manyMailboxes(base: Mailbox[]): Mailbox[] {
     "office@demo.example",
     "zeta@alfa.example",
   ];
-  return [...base, ...more.map((address, i) => ({ id: `00000000-0000-4000-8000-${String(104 + i).padStart(12, "0")}`, address, displayName: null, syncState: "ok" as const, lastSyncedAt: base[0]!.lastSyncedAt, isPrimary: false }))];
+  return [...base, ...more.map((address, i) => ({ id: `00000000-0000-4000-8000-${String(104 + i).padStart(12, "0")}`, address, displayName: null, syncState: "ok" as const, lastSyncedAt: base[0]!.lastSyncedAt, isPrimary: false, cachePurged: false }))];
 }

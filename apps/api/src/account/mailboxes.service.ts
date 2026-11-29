@@ -64,6 +64,7 @@ export async function mailboxDtos(db: Kysely<Database>, p: Principal, id?: strin
       "m.display_name",
       "m.status",
       "m.created_at",
+      "m.cache_purged_at",
       sql<boolean>`m.id = u.primary_mailbox_id`.as("is_primary"),
       sql<Date | null>`max(f.last_synced_at)`.as("last_synced_at"),
       sql<boolean>`bool_or(f.special_use = 'inbox' and f.initial_synced_at is not null)`.as("inbox_ready"),
@@ -71,7 +72,7 @@ export async function mailboxDtos(db: Kysely<Database>, p: Principal, id?: strin
     .where("m.tenant_id", "=", p.tenantId)
     .where("m.user_id", "=", p.userId)
     .where("m.status", "<>", "removing")
-    .groupBy(["m.id", "m.address", "m.display_name", "m.status", "m.created_at", "u.primary_mailbox_id"])
+    .groupBy(["m.id", "m.address", "m.display_name", "m.status", "m.created_at", "m.cache_purged_at", "u.primary_mailbox_id"])
     .orderBy("m.created_at")
     .orderBy("m.id");
   if (id) q = q.where("m.id", "=", id);
@@ -84,6 +85,7 @@ export async function mailboxDtos(db: Kysely<Database>, p: Principal, id?: strin
     syncState: r.status === "auth_failed" ? "error" : r.inbox_ready ? "ok" : "syncing",
     lastSyncedAt: r.last_synced_at ? new Date(r.last_synced_at).toISOString() : null,
     isPrimary: r.is_primary === true,
+    cachePurged: r.cache_purged_at !== null,
   }));
 }
 
@@ -250,7 +252,8 @@ export class MailboxesService {
           updated_at: sql`now()`,
           ...(input.displayName !== undefined ? { display_name: input.displayName?.trim() || null } : {}),
           // The server took this password: a mailbox paused for a refused one syncs again (the worker takes it, ADR-029).
-          ...(password ? { status: "active" as const } : {}),
+          // A cache purged while paused (TASK-023-3) is synced again from scratch.
+          ...(password ? { status: "active" as const, paused_at: null, cache_purged_at: null } : {}),
         })
         .where("id", "=", id)
         .execute();

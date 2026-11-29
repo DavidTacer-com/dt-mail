@@ -21,7 +21,13 @@ export interface PurgeCounts {
 }
 
 export interface PurgeOptions {
-  /** Keep the mailbox row, its credential and its server (TASK-023-3); default false = remove them too. */
+  /**
+   * Keep the mailbox row, its credential and its server (TASK-023-3, a paused attachment); default false = remove them
+   * too. Every batch then requires the row to be still `auth_failed`: a new password typed meanwhile (`PATCH`, which
+   * locks the row) stops the purge, and the sync takes over. Before the first batch the folders' sync state is reset and
+   * `cache_purged_at` set, so a purge stopped halfway leaves folders the sync reads again from the start (messages that
+   * are still there are matched, missing ones fetched again).
+   */
   keepMailbox?: boolean;
   batch?: number;
 }
@@ -40,8 +46,9 @@ export async function purgeMailboxData(db: Kysely<Database>, mailboxId: string, 
   /** One batch: the mailbox row locked (or skipped), `fn` returns how many rows it removed. */
   const step = async (fn: (trx: Kysely<Database>, mb: { tenant_id: string; user_id: string }) => Promise<number>): Promise<number | null> =>
     db.transaction().execute(async (trx) => {
-      const mb = await trx.selectFrom("mailboxes").select(["tenant_id", "user_id"]).where("id", "=", mailboxId).forUpdate().skipLocked().executeTakeFirst();
+      const mb = await trx.selectFrom("mailboxes").select(["tenant_id", "user_id", "status"]).where("id", "=", mailboxId).forUpdate().skipLocked().executeTakeFirst();
       if (!mb) return null;
+      if (options.keepMailbox && mb.status !== "auth_failed") return null;
       return fn(trx, mb);
     });
   /** Repeats `fn` until a batch removes fewer than `batch` rows. */
@@ -58,8 +65,20 @@ export async function purgeMailboxData(db: Kysely<Database>, mailboxId: string, 
     return Number(res.numDeletedRows);
   };
 
+  const prepared = !options.keepMailbox
+    ? true
+    : (await step(async (trx) => {
+        await trx
+          .updateTable("folders")
+          .set({ uidvalidity: null, uidnext: null, highestmodseq: null, initial_sync_floor: null, initial_synced_at: null, last_synced_at: null, full_diff_requested_at: null, updated_at: sql<Date>`now()` })
+          .where("mailbox_id", "=", mailboxId)
+          .execute();
+        await trx.updateTable("mailboxes").set({ cache_purged_at: sql<Date>`coalesce(cache_purged_at, now())` }).where("id", "=", mailboxId).execute();
+        return 1;
+      })) !== null;
   // Write-backs and sends first: nothing may act on the mailbox's data while it goes (the worker no longer owns it).
   const ok =
+    prepared &&
     (await drain(async (trx) => {
       const sent = await trx.deleteFrom("outbox").where("mailbox_id", "=", mailboxId).executeTakeFirst();
       const jobs = await sql`delete from mail_jobs where id in (select id from mail_jobs where mailbox_id = ${mailboxId} limit ${batch})`.execute(trx);

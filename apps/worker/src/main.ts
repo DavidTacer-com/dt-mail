@@ -24,7 +24,7 @@ if (process.env.PGHOST && process.env.DT_VAULT_KEYS_FILE) {
   }
   runner = startMailJobRunner({ db, directory, log: jsonLog, ...(sync ? { scope: sync } : {}) });
   jsonLog({ msg: "mail job runner started" });
-  // Removed mailboxes' cache goes in the background (TASK-023-2); every worker runs it, batches skip each other.
+  // Removed mailboxes (TASK-023-2) and paused ones after 7 days (TASK-023-3): every worker runs it, batches skip each other.
   maintenance = startMaintenance({ db, log: jsonLog });
 }
 

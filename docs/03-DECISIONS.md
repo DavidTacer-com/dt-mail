@@ -1083,3 +1083,26 @@ batch; the final delete cascades it. Clients that replay `GET /sync` from before
 entities' records, only the `mailbox` delete (they drop that mailbox's data). An index on `changes` costs a little on
 every change insert. The caller's stored idempotency answers of `/api/v1/mailboxes*` are deleted with the removal (they name the address);
 undo snapshots (10 min) may still name removed folder ids until they expire (no content; restore skips them).
+
+## ADR-048 — Paused attachments lose their cached mail after 7 days; the row stays for a new password
+Date: 2026-11-29 · Status: Accepted (Owner decision 2026-11-28, recorded in HANDOFF; agent: mechanism) · Refines:
+ADR-037 ("after a password change that attachment only pauses and keeps its cached copy")
+
+Context: With ADR-037 anyone who once knew a mailbox's password keeps its cached copy after the owner changes the
+password (the attachment pauses, `auth_failed`). The Owner decided (2026-11-28) to purge that cache after 7 days.
+Decision:
+- `mailboxes.paused_at` is set when a refused password pauses an active mailbox (sync runner and mail job runner) and
+  cleared, with `cache_purged_at`, when the mailbox is active again (`PATCH` with a new password, sign-in). Rows paused
+  before migration 0027 count from the migration.
+- The worker's maintenance loop (hourly, `purgePausedMailboxes`) purges every non-primary mailbox paused for 7 days
+  with `purgeMailboxData(…, { keepMailbox: true })` (ADR-046's batches): messages, threads, folders, drafts, jobs, pending
+  write-backs and their change records go; the row, credential and server stay; `cache_purged_at` is set; the log line
+  has ids and counts only. Primary mailboxes (sign-in identities, either marker) are never purged.
+- Each batch requires the row to be still `auth_failed` (the `PATCH` locks the same row): a new password typed during a
+  purge stops it. The purge resets the folders' sync state before its first batch, so a purge stopped halfway leaves
+  folders the sync reads again from the start.
+- `GET /mailboxes` shows `cachePurged`; the web keeps "Potrebno je novo geslo" and the new-password dialog adds that
+  the stored mail was deleted from DT Mail and downloads again after the password.
+Consequences: A delete-forever not yet written to the server (ADR-045) is dropped with the purge; after a resync the
+message is back on the next sync if the server still has it. A mailbox paused just under 7 days ago is purged up to an
+hour late. The owner of the address is still not told about attachments (ADR-037, open).

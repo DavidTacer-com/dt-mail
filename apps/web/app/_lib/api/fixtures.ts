@@ -15,9 +15,9 @@ export const fixtureMe: Me = {
 export function fixtureMailboxes(now: number): Mailbox[] {
   const at = (msAgo: number) => new Date(now - msAgo).toISOString();
   return [
-    { id: "00000000-0000-4000-8000-000000000101", address: "info@zgled-studio.si", displayName: "Zgled studio", syncState: "ok", lastSyncedAt: at(60_000), isPrimary: true },
-    { id: "00000000-0000-4000-8000-000000000102", address: "eva@zgled-studio.si", displayName: "Eva Zgled", syncState: "ok", lastSyncedAt: at(90_000), isPrimary: false },
-    { id: "00000000-0000-4000-8000-000000000103", address: "prodaja@primer.si", displayName: null, syncState: "ok", lastSyncedAt: at(120_000), isPrimary: false },
+    { id: "00000000-0000-4000-8000-000000000101", address: "info@zgled-studio.si", displayName: "Zgled studio", syncState: "ok", lastSyncedAt: at(60_000), isPrimary: true, cachePurged: false },
+    { id: "00000000-0000-4000-8000-000000000102", address: "eva@zgled-studio.si", displayName: "Eva Zgled", syncState: "ok", lastSyncedAt: at(90_000), isPrimary: false, cachePurged: false },
+    { id: "00000000-0000-4000-8000-000000000103", address: "prodaja@primer.si", displayName: null, syncState: "ok", lastSyncedAt: at(120_000), isPrimary: false, cachePurged: false },
   ];
 }
 
@@ -346,7 +346,7 @@ export class MailboxStore {
     if ((this.removing.get(email) ?? 0) > Date.now()) return fail(409, "conflict", "email", "removing");
     if (this.mailboxes.some((m) => m.address.toLowerCase() === email)) return fail(409, "conflict", "email", "already_added");
     const id = `00000000-0000-4000-8000-${String(900 + ++this.seq).padStart(12, "0")}`;
-    const mailbox: Mailbox = { id, address: email, displayName: input.displayName ?? null, syncState: "syncing", lastSyncedAt: null, isPrimary: false };
+    const mailbox: Mailbox = { id, address: email, displayName: input.displayName ?? null, syncState: "syncing", lastSyncedAt: null, isPrimary: false, cachePurged: false };
     this.mailboxes.push(mailbox);
     this.pending.set(id, this.syncAfter);
     return { ...mailbox };
