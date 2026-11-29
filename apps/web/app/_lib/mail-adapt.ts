@@ -1,4 +1,4 @@
-import { adaptBackground, adaptBorder, adaptText, contrast, css, type DarkTarget, MIN_CONTRAST, over, parseColour, type Rgba } from "./mail-colours";
+import { adaptBackground, adaptBorder, adaptText, contrast, css, type DarkTarget, MIN_CONTRAST, over, parseColour, placeholderInk, type Rgba } from "./mail-colours";
 
 /**
  * The walk over the frame document (TASK-016c, ADR-036). Runs in the parent (the frame has no scripts, ADR-028): reads
@@ -252,4 +252,35 @@ export function matchPlaceholderOutlines(root: HTMLElement): void {
     }
   }
   for (const [box, colour] of writes) box.style.setProperty("outline-color", colour, "important");
+}
+
+/**
+ * A blocked image's placeholder (TASK-016d) takes its alt text and outline colours from the ground actually behind it
+ * (TASK-016f): the nearest ancestor with a background colour, composited, else `fallback` (the frame's own background).
+ * A logo box on a mail's black header band gets light text, on a brand colour whichever side reads, in either theme.
+ * Runs after the colour walk (which never recolours placeholders) and before `matchPlaceholderOutlines`. A gradient
+ * cannot reach the frame (the sanitiser keeps `background` only as a colour), so its fallback colour is the ground.
+ */
+export function colourPlaceholders(root: HTMLElement, fallback: Rgba): void {
+  const win = root.ownerDocument.defaultView!;
+  const writes: Array<[HTMLElement, string, string]> = [];
+  for (const box of root.querySelectorAll<HTMLElement>(".dt-ph")) {
+    const ground = groundOf(box.parentElement, root, fallback, win) ?? fallback;
+    const { text, outline } = placeholderInk(ground);
+    writes.push([box, "outline-color", css(outline)]);
+    const label = box.querySelector<HTMLElement>(":scope > span");
+    if (label) writes.push([label, "color", css(text)]);
+  }
+  for (const [el, prop, value] of writes) el.style.setProperty(prop, value, "important");
+}
+
+/**
+ * The covers that hide a side-scrolling table's edge shadows (`.dt-scroll`, TASK-016b) are painted in the ground
+ * actually behind the table (TASK-016f), not the frame's background: on a mail's own white page inside our paper they
+ * would otherwise show as two pale bands at the edges of a full-width pane.
+ */
+export function coverScrollEdges(root: HTMLElement, fallback: Rgba): void {
+  const win = root.ownerDocument.defaultView!;
+  const writes = [...root.querySelectorAll<HTMLElement>(".dt-scroll")].map((box) => [box, css(groundOf(box.parentElement, root, fallback, win) ?? fallback)] as const);
+  for (const [box, colour] of writes) box.style.setProperty("--dt-cover", colour);
 }

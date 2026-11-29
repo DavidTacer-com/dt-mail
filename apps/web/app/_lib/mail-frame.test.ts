@@ -46,7 +46,7 @@ describe("mail look (TASK-016b)", () => {
     const doc = mailSrcdoc("<p>x</p>", "https://o", look);
     expect(doc).toContain("color-scheme: dark");
     expect(doc).toContain("background: #1D1C18; color: #ECE7DC");
-    expect(doc).not.toMatch(/invert|filter|max-width: 31em/);
+    expect(doc).not.toMatch(/invert|filter|max-width: 29em/);
     expect(doc).not.toMatch(/^img \{ background/m); // images are judged one by one, not all backed
   });
   it("uses the live theme colours but lets only plain hex values into the frame's CSS", () => {
@@ -76,7 +76,7 @@ describe("fit and type (TASK-016b design review)", () => {
     const face = '@font-face { font-family: "Source Sans 3"; src: url("https://o/_next/static/media/s.woff2"); font-weight: 400; }';
     const doc = mailSrcdoc("<p>x</p>", "https://o", mailLook(false, "light"), face);
     expect(doc).toContain(face);
-    expect(doc).toMatch(/#dt-mail \{[^}]*max-width: 31em/);
+    expect(doc).toMatch(/#dt-mail \{[^}]*max-width: 29em/);
     expect(mailSrcdoc("x", "https://o", mailLook(false, "light"), "</style><img src=x>")).not.toContain("</style><img");
     expect(mailSrcdoc("x", "https://o", mailLook(true, "dark", {}, true))).not.toMatch(/#dt-mail \{[^}]*max-width/);
   });
