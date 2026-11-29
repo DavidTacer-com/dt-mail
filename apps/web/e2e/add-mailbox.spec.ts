@@ -221,8 +221,8 @@ test.describe("a mailbox whose password the server refused", () => {
     const d = page.getByRole("dialog", { name: "Novo geslo za nabiralnik" });
     await expect(d).toContainText("prodaja@primer.si");
     await expect(d).toContainText("Strežnik je zavrnil shranjeno geslo.");
-    // Its cache is still there (TASK-023-3): no purge line.
-    await expect(d).not.toContainText("smo njegovo shranjeno pošto izbrisali");
+    // Its cache is still there (TASK-023-3): no purge line, no purge tooltip.
+    await expect(d).not.toContainText("je bila njegova kopija pošte izbrisana");
     const password = d.getByLabel("Geslo nabiralnika");
     await expect(password).toBeFocused();
     await password.fill("napacno-geslo");
@@ -245,10 +245,21 @@ test.describe("a paused mailbox whose cache was purged after 7 days (TASK-023-3)
   test("still asks for a new password and says the mail comes back after it", async ({ page, isMobile }) => {
     await page.goto("/mail/inbox");
     await page.getByRole("heading", { level: 1 }).waitFor();
+    // Its mail is gone, as on the server after the purge: no rows tagged with it in All inboxes.
+    await expect(page.getByRole("list", { name: "Prejeto" }).getByRole("listitem").first()).toBeVisible();
+    await expect(page.getByRole("list", { name: "Prejeto" }).getByText("prodaja", { exact: true })).toHaveCount(0);
     const nav = switcher(await sidebar(page, isMobile));
     await expect(nav.getByText("Potrebno je novo geslo")).toHaveCount(1);
-    await nav.getByRole("button", { name: "Vnesi novo geslo: prodaja@primer.si" }).click();
+    const action = nav.getByRole("button", { name: "Vnesi novo geslo: prodaja@primer.si" });
+    if (isMobile) expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    else {
+      // The row says where the mail went before the dialog is opened (tooltip and its description).
+      await action.focus();
+      await expect(page.getByRole("tooltip")).toHaveText("Kopija pošte je izbrisana iz DT Mail; pošta je še vedno na strežniku.");
+      await expect(action).toHaveAccessibleDescription("Kopija pošte je izbrisana iz DT Mail; pošta je še vedno na strežniku.");
+    }
+    await action.click();
     const d = page.getByRole("dialog", { name: "Novo geslo za nabiralnik" });
-    await expect(d).toContainText("Ker je bil nabiralnik ustavljen več kot 7 dni, smo njegovo shranjeno pošto izbrisali iz DT Mail.");
+    await expect(d).toContainText("Ker nabiralnik več kot 7 dni ni imel veljavnega gesla, je bila njegova kopija pošte izbrisana iz DT Mail. Pošta je še vedno na strežniku in se bo po novem geslu znova prenesla.");
   });
 });

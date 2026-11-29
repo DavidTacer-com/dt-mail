@@ -201,17 +201,20 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
         <MailboxMenu mailbox={m} onNavigate={onNavigate} />
         {/* Not inside the link: its own control, under the state it fixes, on the text edge. */}
         {m.syncState === "error" && (
-          <button
-            type="button"
-            onClick={() => {
-              onNavigate?.();
-              showDialog({ kind: "password", mailbox: { id: m.id, address: m.address } });
-            }}
-            aria-label={`${t("mailbox.password.action")}: ${m.address}`}
-            className="-mt-1.5 ml-[44px] min-h-8 text-sm font-semibold text-ink underline underline-offset-4 max-md:min-h-11"
-          >
-            {t("mailbox.password.action")}
-          </button>
+          // Purged after 7 days paused (TASK-023-3): the tooltip (and its description) says where the mail went.
+          <MaybeTip label={m.cachePurged ? t("shell.mailboxCachePurged") : null}>
+            <button
+              type="button"
+              onClick={() => {
+                onNavigate?.();
+                showDialog({ kind: "password", mailbox: { id: m.id, address: m.address } });
+              }}
+              aria-label={`${t("mailbox.password.action")}: ${m.address}`}
+              className="-mt-1.5 ml-[44px] min-h-8 text-sm font-semibold text-ink underline underline-offset-4 max-md:min-h-11"
+            >
+              {t("mailbox.password.action")}
+            </button>
+          </MaybeTip>
         )}
       </li>
     );
@@ -327,4 +330,9 @@ export function Sidebar({ current, mailboxId, onNavigate }: { current: View; mai
       </div>
     </div>
   );
+}
+
+/** The shared Tooltip around a control when there is something to say, else the control alone. */
+function MaybeTip({ label, children }: { label: string | null; children: JSX.Element }) {
+  return label ? <Tooltip label={label}>{children}</Tooltip> : children;
 }

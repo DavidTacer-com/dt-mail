@@ -137,6 +137,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       clock.skew = ms;
     },
   };
+  // Purged after 7 days paused (TASK-023-3): no threads left for it, as on the server.
+  for (const m of state.mailboxes.list()) if (m.cachePurged) state.threads.removeMailbox(m.id);
   // Idempotency as the api (api.md §Idempotency): the same key replays the stored response.
   const replies = new Map<string, { status: number; json?: unknown }>();
   const sendReplies = new Map<string, unknown>();
@@ -213,7 +215,9 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const id = new URL(req.url()).searchParams.get("mailboxId");
       state.folderQueries.push(id);
       if (id && !mailboxes.some((m) => m.id === id)) return error(route, 404, "not_found");
-      return route.fulfill({ json: { items: (id ? [id] : mailboxes.map((m) => m.id)).flatMap((m) => fixtureFolders(m, state.threads)) } });
+      // A mailbox purged after 7 days paused has no folders left (TASK-023-3).
+      const purged = new Set(mailboxes.filter((m) => m.cachePurged).map((m) => m.id));
+      return route.fulfill({ json: { items: (id ? [id] : mailboxes.map((m) => m.id)).filter((m) => !purged.has(m)).flatMap((m) => fixtureFolders(m, state.threads)) } });
     }
     if (path === "/api/v1/views") {
       // Unread counts follow the store, as the real server's do; totals stay as in the fixtures (Trash's follows the store).

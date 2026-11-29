@@ -394,6 +394,13 @@ test.describe("purged mailbox", () => {
       if (info.project.name === "mobile") await page.getByRole("button", { name: "Meni" }).click();
       const scope = info.project.name === "mobile" ? page.getByRole("dialog", { name: "Meni" }) : page.locator("aside");
       await page.screenshot({ path: `${dir}-switcher.png` });
+      if (info.project.name === "desktop") {
+        await scope.getByRole("button", { name: "Vnesi novo geslo: prodaja@primer.si" }).focus();
+        await page.getByRole("tooltip").waitFor();
+        await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished)));
+        await page.waitForTimeout(300); // past the 80 ms fade
+        await page.screenshot({ path: `${dir}-tooltip.png` });
+      }
       await scope.getByRole("button", { name: "Vnesi novo geslo: prodaja@primer.si" }).click();
       await page.getByRole("dialog", { name: "Novo geslo za nabiralnik" }).waitFor();
       await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished)));
