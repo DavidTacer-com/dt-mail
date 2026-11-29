@@ -6,7 +6,7 @@ import { ApiErrors } from "../common/errors.js";
 import { EmptyTrashBodyDto, EmptyTrashResponseDto } from "./actions.dto.js";
 import { MailActions } from "./actions.service.js";
 
-/** Emptying Trash (TASK-023-1, ADR-043). */
+/** Emptying Trash (TASK-023-1, ADR-044). */
 @ApiTags("threads")
 @ApiAuth()
 @Controller("views/trash")

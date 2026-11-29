@@ -39,7 +39,7 @@ once; the worker expunges the messages on the IMAP server.
 - Optimistic removal, a toast without undo, both locales, design tokens, keyboard and screen-reader friendly dialog.
 
 ## Decisions already made (do not re-decide)
-ADR-043 (this task). Local first + mail jobs (ADR-031). Placeholders and COPYUID (ADR-033). No new dependency.
+ADR-044 (this task). Local first + mail jobs (ADR-031). Placeholders and COPYUID (ADR-033). No new dependency.
 
 ## Tests
 - Unit (web): `actionsFor` / `quickActions` in Trash and elsewhere; dialog texts and plurals.
