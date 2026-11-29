@@ -912,6 +912,7 @@ covered by `resync`; a stream that dies is covered by the client's polling and r
 process (there is one on prod); several api processes would need a shared counter. Web Push for closed tabs (VAPID,
 architecture §9) is not part of this and stays planned. Drafts are not yet in `changes`, so a draft saved on another
 device does not appear live.
+
 ## ADR-043 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-031, ADR-033, ADR-041 ("no delete forever yet")
