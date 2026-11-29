@@ -53,6 +53,13 @@ Status: **Built**. Code: `apps/api/src/account/mailboxes.service.ts`, `mailboxes
 paused (`auth_failed`) mailbox back to `active`, so the worker resumes it. The server and login name are never changed
 here. Another user's id → 404. Audit `mailbox.updated` / `mailbox.password_replaced`; change record `mailbox`/`upsert`.
 
+### Sender name (TASK-037, ADR-050)
+`displayName` is the name recipients see in `From: "Name" <address>` (the worker passes it to `@dt-mail/mime`, which
+RFC 2047-encodes non-ASCII). On add and PATCH it is at most 200 characters and one line: control characters (`\p{Cc}`:
+CR, LF, TAB, NUL, DEL, C1) and U+2028/U+2029 → 400 `validation_failed` `{ field: "displayName", issue: "single_line" }`
+(`@SingleLine()` in `account.dto.ts`). It is trimmed; empty → null (the bare address). Any `displayName` in a PATCH (also
+null) and a non-empty one on add set `display_name_seeded_at`, so the worker's one-time seed from Sent never changes it.
+
 ## Remove (`DELETE /mailboxes/:id`, TASK-023-2, ADR-046)
 Further mailboxes only; the primary (sign-in identity, ADR-037) → 409 `id`/`primary_mailbox`, explained in the web
 menu. In one transaction: the row becomes `removing`, its credential row is deleted (`credential_id` null), its

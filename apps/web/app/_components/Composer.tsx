@@ -16,6 +16,7 @@ import { useMailboxes } from "../_lib/use-mailboxes";
 import { RecipientField } from "./RecipientField";
 import { RichEditor } from "./RichEditor";
 import { fileSize } from "../_lib/format";
+import { senderLabel } from "../_lib/sender-name";
 
 interface Pending {
   key: string;
@@ -350,7 +351,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
                 <select value={fields.mailboxId} onChange={(e) => update({ mailboxId: e.target.value })} className="min-w-0 flex-1 appearance-none bg-transparent py-2 pr-6">
                   {identities.map((i) => (
                     <option key={i.mailboxId} value={i.mailboxId}>
-                      {i.displayName ? `${i.displayName} <${i.address}>` : i.address}
+                      {senderLabel(i)}
                     </option>
                   ))}
                 </select>
@@ -360,7 +361,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
               identity && (
                 <p className="flex min-h-11 items-center gap-1.5 border-b border-line px-4">
                   <span className="mr-1 w-[3.75rem] shrink-0 text-muted">{t("compose.from")}</span>
-                  <span className="truncate">{identity.address}</span>
+                  <span className="truncate">{senderLabel(identity)}</span>
                 </p>
               )
             )}
@@ -371,7 +372,8 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
                 <RecipientField label={t("compose.bcc")} value={fields.bcc} onChange={(bcc) => update({ bcc })} />
               </>
             )}
-            <label className="flex min-h-11 items-start gap-1.5 px-4">
+            {/* A divider under Zadeva as under Od and Za: it reads as a field, not as the start of the body (TASK-037). */}
+            <label className="flex min-h-11 items-start gap-1.5 border-b border-line px-4">
               <span className="mr-1 w-[3.75rem] shrink-0 py-2.5 leading-snug text-muted">{t("compose.subject")}</span>
               {/* A one-line textarea that grows (field-sizing), so a long subject wraps instead of being cut. */}
               <textarea

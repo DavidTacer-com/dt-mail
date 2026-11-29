@@ -462,6 +462,8 @@ export interface MailboxesTable {
   paused_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** Its cached mail was purged after 7 days paused (TASK-023-3); cleared when a new password resumes it. */
   cache_purged_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** The one-time seed of `display_name` from Sent ran, or the user set or cleared the name (TASK-037, ADR-050). */
+  display_name_seeded_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface DevicesTable {
@@ -810,6 +812,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "is_primary",
     "paused_at",
     "cache_purged_at",
+    "display_name_seeded_at",
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],

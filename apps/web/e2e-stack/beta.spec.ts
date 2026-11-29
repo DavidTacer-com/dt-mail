@@ -272,6 +272,40 @@ test("a send undone within the window never reaches Mailpit; the reopened draft 
   await expect.poll(async () => (await mailpit(subject)).length, { timeout: 30_000 }).toBe(1);
 });
 
+test("sender name from the mailbox menu: the sent message's From is `Name <address>`, RFC 2047-encoded (TASK-037)", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the desktop switcher is enough; the dialog is covered on mobile by the mock suite");
+  await signIn(page);
+  await waitForThread(page, "Order list");
+  const name = "Alica Šimić";
+  const switcher = page.locator("aside").getByRole("navigation", { name: "Nabiralniki" });
+  await switcher.getByRole("link", { name: new RegExp(`^${ALICE.replace(/\./g, "\\.")}`) }).hover();
+  await switcher.getByRole("button", { name: `Možnosti: ${ALICE}`, exact: true }).click();
+  await switcher.getByRole("button", { name: "Ime pošiljatelja" }).click();
+  const dialog = page.getByRole("dialog", { name: "Ime pošiljatelja" });
+  await dialog.getByRole("textbox", { name: "Ime" }).fill(name);
+  await dialog.getByRole("button", { name: "Shrani ime" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(toast(page)).toContainText(`Ime pošiljatelja za ${ALICE} je shranjeno.`);
+
+  await page.getByRole("button", { name: "Novo sporočilo" }).click();
+  const c = page.getByRole("dialog").last();
+  await expect(c.getByText(`${name} <${ALICE}>`)).toBeVisible(); // Od with one mailbox: name and address
+  const subject = `Sender name ${run}`;
+  await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("textbox", { name: "Zadeva" }).fill(subject);
+  await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
+  await page.keyboard.type("From a named sender.");
+  await c.getByRole("button", { name: "Pošlji" }).click();
+  await expect(toast(page)).toContainText("Sporočilo je poslano.", { timeout: 60_000 });
+
+  await expect.poll(async () => (await mailpit(subject)).length, { timeout: 30_000 }).toBe(1);
+  const [captured] = await mailpit(subject);
+  const detail = (await (await fetch(`${mailEnv.mailpitUrl}/api/v1/message/${captured!.ID}`)).json()) as { From: { Name: string; Address: string } };
+  expect(detail.From).toEqual({ Name: name, Address: ALICE });
+  const raw = await (await fetch(`${mailEnv.mailpitUrl}/api/v1/message/${captured!.ID}/raw`)).text();
+  expect(raw).toMatch(new RegExp(`^From: =\\?UTF-8\\?[QB]\\?.+\\?= <${ALICE.replace(/\./g, "\\.")}>\\r?$`, "im"));
+});
+
 // Last: it gives alice's account a second mailbox (the stack starts from empty volumes on every run).
 test("bob's mailbox added as a second mailbox: All inboxes shows both, a reply from bob's thread is sent from bob", async ({ page }) => {
   await signIn(page);

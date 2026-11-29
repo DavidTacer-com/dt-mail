@@ -1131,3 +1131,23 @@ Decision:
 Consequences: Any group of mailboxes that is not a domain (custom groups) would need another parameter. A mailbox
 whose address changes domain moves to another group by itself. No migration: the per-mailbox list index serves it.
 
+
+## ADR-050 — Sender name: one line per mailbox, set from the "⋯" menu; an empty one is seeded once from Sent
+Date: 2026-11-29 · Status: Accepted (agent; Owner feedback 2026-11-29, relayed by the coordinator) · Refines: TASK-007
+(`mailboxes.display_name`), TASK-019-2 (From header)
+
+Context: Recipients saw only "david": `display_name` was empty and nothing in the app set it. The Owner wants a name per
+mailbox ("David Tacer", "PetPrep"), and a sensible default for new mailboxes.
+Decision:
+- The name stays `mailboxes.display_name` (≤ 200), set with the existing `PATCH /mailboxes/:id` from a dialog in the
+  mailbox row's "⋯" menu. Trimmed; empty = no name (the From is the bare address).
+- It must be one line: control characters (`\p{Cc}`) and U+2028/U+2029 are refused with 400 `single_line` on add and
+  PATCH, and dropped by the seed. `@dt-mail/mime` already refuses multi-line header values, so this turns a send-time
+  failure into an input error. Non-ASCII is RFC 2047-encoded by nodemailer's MailComposer.
+- Default: once per mailbox, the worker copies the From name of the newest message in Sent that was sent from the
+  mailbox's own address, after Sent's first newest-first batch is stored (not after the whole initial pass, which can
+  take hours). A foreign From (alias, delegate) is never used. `display_name_seeded_at` (migration 0030) records that
+  the seed ran or that the user set or cleared the name; the update is conditional on both being null, so the user's
+  choice always wins, also against a concurrent seed. Existing mailboxes without a name get the seed once after release.
+Consequences: Clearing the name is final (no refill). A mailbox whose newest Sent message was nameless stays nameless
+until the user sets one. Signatures and per-identity names (aliases) remain future work.

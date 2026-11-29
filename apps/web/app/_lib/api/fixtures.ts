@@ -381,7 +381,9 @@ export class MailboxStore {
       if (input.password !== FIXTURE_MAILBOX_PASSWORD) return fail(400, "validation_failed", "password", "invalid_credentials");
       Object.assign(m, { syncState: "ok", lastSyncedAt: new Date().toISOString() });
     }
-    if (input.displayName !== undefined) m.displayName = input.displayName;
+    // As the api (TASK-037): one line only, trimmed, empty is no name.
+    if (typeof input.displayName === "string" && /[\p{Cc}\u2028\u2029]/u.test(input.displayName)) return fail(400, "validation_failed", "displayName", "single_line");
+    if (input.displayName !== undefined) m.displayName = input.displayName?.trim() || null;
     return { ...m };
   }
 }
