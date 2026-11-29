@@ -175,7 +175,10 @@ dtmail.davidtacer.com {
 	}
 }
 ```
-Caddy proxies WebSocket upgrades without extra configuration (needed from TASK-017).
+Realtime (TASK-017, ADR-042) uses server-sent events on `/api/v1/sync/events`, a plain long GET: this block needs **no
+change**. Tested locally with `caddy:2.10-alpine` and exactly this block (`encode zstd gzip` included): events reach
+the browser at once and uncompressed (the api sends `Cache-Control: no-store, no-transform`). Caddy also flushes
+`text/event-stream` responses immediately by itself. Nothing for the Owner to run.
 
 ### B.2 Change log
 | Date | Change | By | Rendera check (A.7) |

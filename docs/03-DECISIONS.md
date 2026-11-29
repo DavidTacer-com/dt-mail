@@ -860,6 +860,58 @@ more index entry when a thread becomes unread or read). The kept rows are only a
 a change made elsewhere to a kept thread shows when the view is opened again. The Unread count counts unread messages
 (as the Inbox does), not threads, so it can be higher than the number of rows.
 
+## ADR-042 — Realtime: Postgres NOTIFY from `recordChange`, server-sent events from the api, the client replays `GET /sync`
+Date: 2026-11-29 · Status: Accepted (agent; TASK-017 priority set by the Owner 2026-11-29, brief from the coordinator) ·
+Refines: architecture §9 ("Redis pub/sub → WebSocket gateway"), architecture §10 ("the WebSocket stream")
+
+Context: An open tab learned about new mail, flag changes and moves made elsewhere (the worker's IMAP sync, another tab
+or device) only on a reload, a refocus or after `staleTime`. The data is already there: every change is a row in
+`changes`, written by `recordChange`/`recordChanges` in the transaction of the data change, and `GET /sync` replays them
+from a cursor. Missing is a signal "user X has changes up to seq N", sent at the right moment and to the right user only.
+The architecture named Redis pub/sub and a WebSocket gateway; no Redis client and no WebSocket server exist in the repo.
+Decision:
+- **The signal is Postgres NOTIFY, sent by `recordChange`/`recordChanges` themselves** (channel `dt_changes`, payload
+  `<tenant>:<user>:<seq>`, one per user and transaction with that user's highest seq). Never mail content, subjects or
+  addresses. Postgres delivers a notification only when its transaction commits, in commit order, and never for a
+  rollback, so a client that reacts can always read what it was told about; the per-user advisory lock already makes a
+  user's seqs commit in order. Every writer, api and worker, goes through these two functions, so no call site changes.
+  Redis pub/sub was the brief's default; it is not used because a publish from application code cannot be tied to the
+  commit without an after-commit hook at each of the 17 call sites in api and worker that record changes (a publish before
+  commit tells a client to read data it cannot see yet; one after can be lost on a crash between the two), and because
+  it would add the first Redis client dependency. Redis stays for queues and rate limits later. Cost: NOTIFY takes a
+  short global lock at commit, which serialises the commit step of transactions that record changes (fine at this
+  scale; revisit with many api writers).
+- **Each api process holds one LISTEN connection** (`listenChanges` in `@dt-mail/db`: outside the pool, reconnect with
+  1 s → 30 s backoff) and fans notices out in memory to the open streams of that tenant + user only (`RealtimeHub`).
+  After every (re)connect the hub sends `resync` to all open streams (notices may have been lost meanwhile).
+- **Transport: server-sent events, `GET /api/v1/sync/events`**, not a WebSocket. The traffic is one-way and tiny; SSE is
+  a plain GET, so: it passes the existing Caddy block unchanged (tested with Caddy 2.10.2 and the prod block, `encode
+  zstd gzip` included: events arrive at once and uncompressed), it needs no new dependency (`ws`/`@nestjs/websockets`)
+  and no upgrade handling, the session cookie, tenant-by-host and the global `AuthGuard` apply as to any route, a native
+  client can read it with any HTTP library (bearer token), and the browser's `EventSource` reconnects by itself. Over
+  HTTP/2 (Caddy) the browser's per-host connection limit does not apply.
+- **Rules of the stream:** auth by the `AuthGuard` (cookie or bearer; no CSRF token, it changes nothing); same-origin
+  only: `Sec-Fetch-Site: cross-site`, an `Origin: null` or an `Origin` of another host → 403, so another site cannot open
+  streams in a user's browser to use up the user's slots (the browser would not let it read them anyway: no CORS).
+  At most **8 open streams per user per api process**; one more → 429 `rate_limited`. `retry: 3000`, first event
+  `ready` with the user's head cursor, then `changes` `{seq}` or `resync`; a `: ping` comment every 25 s (proxies and
+  browsers keep it open); `Cache-Control: no-store, no-transform`, `X-Accel-Buffering: no`. Every 60 s the stream's
+  session is checked again (revoked, expired, device revoked, user inactive → the stream ends) without moving the
+  session's idle expiry: an open tab is not activity. A client that stops reading is cut at 64 KB buffered. On api
+  shutdown all streams end, so a deploy is not held up by open tabs.
+- **The web client** (`_lib/live-sync.ts`, mounted in the mail shell once `/me` answered): on the first `ready` it takes
+  the cursor and refetches the mail queries once (they were read before that cursor); on `changes`/`resync` it replays
+  `GET /sync` from its cursor (coalesced; up to 20 pages, more → refetch everything) and invalidates by entity: thread,
+  message, label → thread lists, view and folder counts, the open thread; mailbox → mailboxes, identities, counts.
+  Invalidations wait while a mutation is in flight, so a refetch never overwrites an optimistic update. While the stream
+  is down: the existing polling (replay every 30 s; before any cursor a refetch every 30 s), reconnect with backoff
+  2 s → 60 s after an HTTP error, a replay from the old cursor on reconnect; a 401 from the replay stops live sync.
+  Invalidate, not patch: the change records hold ids only, and the list and counts are server truths.
+Consequences: The api keeps one more Postgres connection per process. A notice lost while the listener is down is
+covered by `resync`; a stream that dies is covered by the client's polling and replay. The per-user cap is per api
+process (there is one on prod); several api processes would need a shared counter. Web Push for closed tabs (VAPID,
+architecture §9) is not part of this and stays planned. Drafts are not yet in `changes`, so a draft saved on another
+device does not appear live.
 ## ADR-043 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
 Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
 ADR-031, ADR-033, ADR-041 ("no delete forever yet")

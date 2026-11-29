@@ -25,14 +25,19 @@ export function assertJson(req: HttpRequest): void {
 
 export function assertSameSiteJson(req: HttpRequest): void {
   assertJson(req);
-  if (req.headers["sec-fetch-site"] === "cross-site") throw new ApiException("forbidden", "Cross-site sign-in refused");
+  assertSameOrigin(req, "Cross-site sign-in refused");
+}
+
+/** No cross-site `Sec-Fetch-Site` and, when an `Origin` is sent, the request's own host (native clients send neither). */
+export function assertSameOrigin(req: HttpRequest, message: string): void {
+  if (req.headers["sec-fetch-site"] === "cross-site") throw new ApiException("forbidden", message);
   const origin = req.headers.origin;
   if (typeof origin === "string" && origin !== "null") {
     const originHost = URL.canParse(origin) ? new URL(origin).host.toLowerCase() : "";
-    if (!originHost) throw new ApiException("forbidden", "Cross-site sign-in refused");
-    if (originHost.replace(/:\d+$/, "") !== hostOf(req)) throw new ApiException("forbidden", "Cross-site sign-in refused");
+    if (!originHost) throw new ApiException("forbidden", message);
+    if (originHost.replace(/:\d+$/, "") !== hostOf(req)) throw new ApiException("forbidden", message);
   } else if (origin === "null") {
-    throw new ApiException("forbidden", "Cross-site sign-in refused");
+    throw new ApiException("forbidden", message);
   }
 }
 

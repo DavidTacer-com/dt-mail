@@ -9,6 +9,30 @@ export interface ChangeInput {
   op: ChangeOp;
 }
 
+/**
+ * Postgres NOTIFY channel of "user X has changes up to seq N" (TASK-017, ADR-042). Payload `<tenant>:<user>:<seq>`, never
+ * mail content. Sent inside the writer's transaction, so Postgres delivers it only after commit, in commit order.
+ */
+export const CHANGES_CHANNEL = "dt_changes";
+
+export interface ChangeNotice {
+  tenantId: string;
+  userId: string;
+  seq: string;
+}
+
+const NOTICE = /^([0-9a-f-]{36}):([0-9a-f-]{36}):([0-9]{1,19})$/;
+
+/** The notice in a `dt_changes` payload, or null for anything else. */
+export function parseChangeNotice(payload: string | undefined): ChangeNotice | null {
+  const m = NOTICE.exec(payload ?? "");
+  return m ? { tenantId: m[1]!, userId: m[2]!, seq: m[3]! } : null;
+}
+
+async function notify(db: Kysely<Database>, n: ChangeNotice): Promise<void> {
+  await sql`select pg_notify(${CHANGES_CHANNEL}, ${`${n.tenantId}:${n.userId}:${n.seq}`})`.execute(db);
+}
+
 /** Key space of the per-user advisory lock (two-int form, so it never meets Kysely's migration lock). */
 const CHANGES_LOCK_CLASS = 0x0dc4;
 
@@ -20,7 +44,7 @@ const CHANGES_LOCK_CLASS = 0x0dc4;
  * concurrent writers could commit seq 8 before seq 7, and a client that already read 8 would never see 7.
  * The lock is held until the surrounding transaction ends, so keep those transactions short. A transaction that
  * records changes for several users must call it in ascending user id order (no deadlock). Every write to `changes`
- * goes through this function; a raw insert would skip the lock.
+ * goes through this function (or `recordChanges`); a raw insert would skip the lock and the realtime notice.
  */
 export async function recordChange(db: Kysely<Database>, change: ChangeInput): Promise<string> {
   if (!db.isTransaction) return db.transaction().execute((trx) => recordChange(trx, change));
@@ -36,6 +60,7 @@ export async function recordChange(db: Kysely<Database>, change: ChangeInput): P
     })
     .returning("seq")
     .executeTakeFirstOrThrow();
+  await notify(db, { tenantId: change.tenantId, userId: change.userId, seq: row.seq });
   return row.seq;
 }
 
@@ -62,10 +87,19 @@ export async function recordChanges(db: Kysely<Database>, changes: readonly Chan
   await sql`select pg_advisory_xact_lock(${CHANGES_LOCK_CLASS}, k)
     from (select distinct hashtext(u) as k from unnest(${users}::text[]) as u order by 1) keys`.execute(db);
   // 5 parameters per row; stay far below the 65 535 bind-parameter limit.
+  const head = new Map<string, ChangeNotice>();
   for (let i = 0; i < rows.length; i += 2000) {
-    await db
+    const inserted = await db
       .insertInto("changes")
       .values(rows.slice(i, i + 2000).map((c) => ({ tenant_id: c.tenantId, user_id: c.userId, entity: c.entity, entity_id: c.entityId, op: c.op })))
+      .returning(["tenant_id", "user_id", "seq"])
       .execute();
+    for (const r of inserted) {
+      const key = `${r.tenant_id}:${r.user_id}`;
+      const prev = head.get(key);
+      if (!prev || BigInt(r.seq) > BigInt(prev.seq)) head.set(key, { tenantId: r.tenant_id, userId: r.user_id, seq: r.seq });
+    }
   }
+  // One notice per user with its highest seq of this transaction.
+  for (const n of head.values()) await notify(db, n);
 }
