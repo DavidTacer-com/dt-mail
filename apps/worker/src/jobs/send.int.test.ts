@@ -165,6 +165,25 @@ describe("outbox.send", () => {
     expect(JSON.stringify(logs)).not.toContain(s.to);
   });
 
+  it("the sender name goes out RFC 2047-encoded; without one the From is the bare address (TASK-037)", async () => {
+    const box = await mailbox();
+    await t.db.updateTable("mailboxes").set({ display_name: "Tacer Šimić" }).where("id", "=", box.mailboxId).execute();
+    const wire: Buffer[] = [];
+    const s = await scheduled(box);
+    await drain(deps(async (x) => (wire.push(x.raw), nodemailerSubmit(x))));
+    const named = await mailpit((await outbox(s.outboxId)).message_id!);
+    const header = /^From: (.*)$/im.exec(wire[0]!.toString("latin1"))?.[1];
+    expect(header).toMatch(/^=\?UTF-8\?[QB]\?.+\?= <[^>]+>$/i); // encoded word, never raw 8-bit in the header
+    const parsed = await simpleParser(Buffer.from(named!.raw));
+    expect(parsed.from?.value).toEqual([{ name: "Tacer Šimić", address: box.imapUser }]);
+
+    await t.db.updateTable("mailboxes").set({ display_name: null }).where("id", "=", box.mailboxId).execute();
+    const bare = await scheduled(box);
+    await drain(deps(async (x) => (wire.push(x.raw), nodemailerSubmit(x))));
+    expect(/^From: (.*)$/im.exec(wire[1]!.toString("latin1"))?.[1]).toBe(box.imapUser);
+    expect((await simpleParser(Buffer.from((await mailpit((await outbox(bare.outboxId)).message_id!))!.raw))).from?.value).toEqual([{ name: "", address: box.imapUser }]);
+  });
+
   it("cancelled before the worker took it: nothing is sent", async () => {
     const box = await mailbox();
     const calls: unknown[] = [];

@@ -214,6 +214,17 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   stay open after mark-read; focus goes to the subject (h2); closing replaces the history entry. "Prikaži slike" asks for
   `images=shown`: remote images then load through the signed same-origin proxy.
 
+## Sender name (TASK-037, ADR-050)
+- "⋯" (`MailboxMenu`) starts with "Ime pošiljatelja" for every mailbox (primary too; it takes focus when the menu opens,
+  and the drawer scrolls the whole panel into view), then Remove or the primary explanation.
+- It opens `MailboxDialog` kind `name` (`NameForm`): the mailbox chip, an intro, one field "Ime" (max 200, prefilled,
+  hint "Prazno polje: prejemniki vidijo samo naslov."), "Shrani ime". `_lib/sender-name.ts` `senderNameInput` trims,
+  maps empty to null and refuses control characters before any request (same rule as the api); a 400 on
+  `displayName` shows the same message on the field. Save = `PATCH /mailboxes/:id { displayName }`, then mailboxes and
+  identities are refetched; toast "Ime pošiljatelja za {address} je shranjeno." / "… je odstranjeno.".
+- Composer "Od": `senderLabel` = `Name <address>` or the address alone, for the single-identity line and every option.
+  The Zadeva row has the same divider as Od and Za.
+
 ## Composer (TASK-018)
 - `_lib/compose-store.ts` (Zustand): open windows, at most 3 (`MAX_WINDOWS`; the oldest gives way, its draft is
   saved), each a new message (`init`) or a draft (`draftId`). Opened from the sidebar's "Novo sporočilo", the phone's

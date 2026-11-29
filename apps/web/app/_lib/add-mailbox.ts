@@ -2,7 +2,7 @@ import type { MessageKey } from "@dt-mail/i18n";
 import { ApiError, type AddMailboxInput } from "./api";
 
 /** Fields of the add-mailbox and new-password forms an error can point at. */
-export type MailboxField = "email" | "password" | "imapHost" | "smtpHost" | "imapPort" | "smtpPort" | "username";
+export type MailboxField = "email" | "password" | "imapHost" | "smtpHost" | "imapPort" | "smtpPort" | "username" | "displayName";
 
 /**
  * What the dialog does with a failed `POST /mailboxes` or `PATCH /mailboxes/:id` (api.md §Account, TASK-007b). Branches on

@@ -217,6 +217,10 @@ Default tenant (inserted by the migration): id `00000000-0000-4000-8000-00000000
 cache was purged after 7 days paused); partial index `mailboxes_paused (paused_at) where status = 'auth_failed' and
 cache_purged_at is null and not is_primary`. Rows already paused at migration time get `paused_at = now()`.
 
+## `0030_display_name_seed` (TASK-037, ADR-050)
+`mailboxes.display_name_seeded_at`: the worker's one-time sender-name seed from Sent ran, or the user set or cleared the
+name. Rows that had a name at migration time are marked; rows without one get the seed once.
+
 ## Tables of `0013_drafts` (TASK-018)
 - `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the
   beta like bodies, ADR-025). Per user at most 250 MB stored (checked under a per-user advisory lock). Orphans (never

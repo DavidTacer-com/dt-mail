@@ -163,7 +163,8 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
   1. a cycle: folder discovery (first cycle, then every 10 min) → initial pass of incomplete folders → incremental pass
      (again the initial pass after a UIDVALIDITY reset) → eager body runs (up to 20 × 500) → snippet rebuild of rows
      built with older rules (up to 10 × 200, database only, TASK-011b) → search indexing (up to 20 × 250, database
-     only, TASK-020) → one re-sanitise batch at most every 60 s (TASK-016e), each its own step;
+     only, TASK-020) → the sender-name seed while it is due (TASK-037, below) → one re-sanitise batch at most every
+     60 s (TASK-016e), each its own step;
   2. the cycle runs at once on an IDLE event and every 2 min otherwise (folders other than INBOX are polled);
   3. every 3 s: a body requested by a client (`body_requested_at`, pending, fewer than 3 attempts) → a body run of 50;
      a run that fetched nothing (folder not selectable) is not repeated for 5 min.
@@ -372,6 +373,16 @@ locked). Only changed snippets are written as change records and refresh their t
 keeps its snippet. Resumable by construction (progress is the version in each row). The sanitised HTML keeps `display`
 but no other hiding style, so an old row whose preheader was hidden by `max-height:0` or `opacity:0` gets the preheader
 followed by the first visible text. Log line: `{"msg":"snippets rebuilt","mailboxId":"…","scanned":200,"changed":143,"ms":310}`.
+
+### Sender-name seed (TASK-037, ADR-050)
+`src/mailbox/sender-name.ts` `seedSenderName(db, mailboxId)` → `seeded | none | waiting | done`. Only while
+`display_name is null and display_name_seeded_at is null`. `waiting` until discovery has run and every Sent folder
+(`special_use = 'sent'`) has stored its first newest-first batch (`initial_sync_floor` or `initial_synced_at` set). Then
+the From name of the newest message (by `sent_at`) in Sent whose first From address is the mailbox's own
+(case-insensitive); `usableName` drops an empty, over-200 or multi-line name. One conditional update sets the name (if
+any) and `display_name_seeded_at` (`none` without a name, also when there is no Sent folder), with a change record
+`mailbox` when a name was set. The runner stops calling it for the mailbox after any answer other than `waiting`.
+Database only; the name is never logged.
 
 ### Body re-sanitise (TASK-016e, ADR-040)
 `resanitizeBodies` brings fetched messages with `body_version < BODY_VERSION` (the sanitiser's rules version) up to

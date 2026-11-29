@@ -480,3 +480,43 @@ test.describe("purged mailbox", () => {
     });
   }
 });
+
+// TASK-037: the "⋯" menu with "Ime pošiljatelja", its dialog, and the composer's Od with the name (2×; SHOT_DIR overrides).
+test.describe("sender name", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`sender name ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page);
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-037"}/${info.project.name}-${scheme}`;
+      const settle = async () => {
+        await page.mouse.move(5, 5);
+        await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished)));
+        await page.waitForTimeout(300);
+      };
+      await page.goto("/mail/inbox");
+      await page.getByRole("list", { name: "Prejeto" }).getByRole("listitem").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      if (info.project.name === "mobile") await page.getByRole("button", { name: "Meni" }).click();
+      const nav = info.project.name === "mobile" ? page.getByRole("dialog", { name: "Meni" }).getByRole("navigation", { name: "Nabiralniki" }) : page.locator("aside").getByRole("navigation", { name: "Nabiralniki" });
+      await nav.getByRole("link", { name: /^prodaja@primer\.si/ }).hover();
+      await nav.getByRole("button", { name: "Možnosti: prodaja@primer.si" }).click();
+      await nav.getByRole("button", { name: "Ime pošiljatelja" }).waitFor();
+      await page.waitForTimeout(400); // the drawer scrolls the opened panel into view
+      await page.screenshot({ path: `${dir}-menu.png` });
+      await nav.getByRole("button", { name: "Ime pošiljatelja" }).click();
+      const dialog = page.getByRole("dialog", { name: "Ime pošiljatelja" });
+      await dialog.getByRole("textbox", { name: "Ime" }).fill("PetPrep");
+      await settle();
+      await page.screenshot({ path: `${dir}-dialog.png` });
+      await dialog.getByRole("button", { name: "Shrani ime" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      await page.getByRole("button", { name: /^(Novo sporočilo|Novo)$/ }).filter({ visible: true }).first().click();
+      const from = page.getByRole("combobox", { name: /^Od/ });
+      await from.selectOption({ label: "PetPrep <prodaja@primer.si>" });
+      await page.getByRole("textbox", { name: "Zadeva" }).fill("Ponudba za december");
+      await settle();
+      await page.screenshot({ path: `${dir}-composer.png` });
+    });
+  }
+});

@@ -1,8 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { IsIn, IsInt, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf, ValidateNested } from "class-validator";
+import { IsIn, IsInt, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateBy, ValidateIf, ValidateNested, type ValidationOptions } from "class-validator";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Control characters (CR, LF, TAB, NUL, DEL, C1) and the Unicode line/paragraph separators (TASK-037). */
+const NOT_SINGLE_LINE = /[\p{Cc}\u2028\u2029]/u;
+
+/** A sender name goes into the From header: one line of printable text, issue `single_line` otherwise. */
+function SingleLine(options?: ValidationOptions): PropertyDecorator {
+  return ValidateBy({ name: "singleLine", validator: { validate: (v: unknown) => typeof v !== "string" || !NOT_SINGLE_LINE.test(v), defaultMessage: () => "must be one line without control characters" } }, options);
+}
 
 export class MailboxDto {
   @ApiProperty({ type: String, format: "uuid" }) id!: string;
@@ -82,6 +90,7 @@ export class AddMailboxDto {
   @IsOptional()
   @IsString()
   @MaxLength(200)
+  @SingleLine()
   displayName?: string | null;
 
   @ApiPropertyOptional({ type: () => ManualServerDto, description: "Only for an address without a preconfigured server (after 400 `server`/`unknown_server`)" })
@@ -96,6 +105,7 @@ export class UpdateMailboxDto {
   @ValidateIf((_, v) => v !== null && v !== undefined)
   @IsString()
   @MaxLength(200)
+  @SingleLine()
   displayName?: string | null;
 
   @ApiPropertyOptional({ type: String, maxLength: 1024, description: "New mailbox password; checked against the server, then stored; resumes a paused mailbox" })

@@ -46,7 +46,9 @@ test("Remove from the row menu: the dialog names the address; Cancel keeps it; c
   await menu.click();
   await expect(menu).toHaveAttribute("aria-expanded", "true");
   const remove = nav.getByRole("button", { name: "Odstrani nabiralnik" });
-  await expect(remove).toBeFocused();
+  // The first entry takes focus: "Ime pošiljatelja" (TASK-037); Remove follows it.
+  await expect(nav.getByRole("button", { name: "Ime pošiljatelja" })).toBeFocused();
+  await expect(remove).toBeVisible();
   await remove.click();
 
   await expect(confirm(page)).toHaveAccessibleName("Odstranim nabiralnik eva@zgled-studio.si?");
@@ -133,13 +135,16 @@ test("keyboard: the menu opens with Enter, Escape closes only the menu and retur
   await expect(menu).toBeFocused();
   await expect(menu).toHaveCSS("opacity", "1");
   await page.keyboard.press("Enter");
+  await expect(nav.getByRole("button", { name: "Ime pošiljatelja" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(nav.getByRole("button", { name: "Odstrani nabiralnik" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(nav.getByRole("button", { name: "Odstrani nabiralnik" })).toHaveCount(0);
   await expect(menu).toBeFocused();
   await expect(menu).toHaveAttribute("aria-expanded", "false");
-  // Opening again and pressing Enter on the item opens the confirm; Escape there closes only it.
+  // Opening again and pressing Enter on Remove opens the confirm; Escape there closes only it.
   await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(confirm(page)).toHaveAccessibleName("Odstranim nabiralnik prodaja@primer.si?");
   await page.keyboard.press("Escape");

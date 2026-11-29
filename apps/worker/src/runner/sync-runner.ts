@@ -10,6 +10,7 @@ import { syncEnvelopes } from "../envelopes/sync.js";
 import { describeError, syncFolders } from "../folders/sync.js";
 import { connectMailbox, isRefusedPassword } from "../imap/connect.js";
 import { MailboxNotFoundError, type MailboxAccount, type MailboxDirectory } from "../mailbox/account.js";
+import { seedSenderName } from "../mailbox/sender-name.js";
 import type { Log } from "../worker.js";
 import { acquireLeases, LEASE_TTL_MS, releaseLeases, renewLeases } from "./lease.js";
 import { syncOwnWritesSafely } from "./own-writes.js";
@@ -85,6 +86,8 @@ class MailboxLoop {
   /** TASK-016e: last re-sanitise batch, and whether this mailbox had none left (until the worker restarts). */
   private lastResanitize = 0;
   private resanitizeDone = false;
+  /** The one-time sender-name seed (TASK-037) has run or is not needed for this mailbox. */
+  private senderNameDone = false;
   private idleFailures = 0;
   private idleRetryAt = 0;
   private lastDiscovery = 0;
@@ -212,6 +215,11 @@ class MailboxLoop {
     for (let i = 0; i < SEARCH_RUNS && !this.stopped; i++) {
       const r = await this.step(() => indexSearch(deps, this.mailboxId));
       if (!r || r.indexed < SEARCH_INDEX_BATCH) break;
+    }
+    // An empty sender name filled once from the newest own message in Sent (TASK-037, ADR-050); database only.
+    if (!this.stopped && !this.senderNameDone) {
+      const r = await this.step(() => seedSenderName(this.runner.deps.db, this.mailboxId));
+      if (r && r !== "waiting") this.senderNameDone = true;
     }
     // Bodies stored with older sanitiser rules, fetched again (TASK-016e, ADR-040): one small batch, at most once a
     // minute per mailbox, until none are left.
