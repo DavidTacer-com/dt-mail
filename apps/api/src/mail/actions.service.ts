@@ -3,18 +3,23 @@ import {
   applyLocalFlagChanges,
   applyLocalMoves,
   enqueueMailJob,
+  expungeLocally,
   isLocalUid,
   lockThreads,
+  recordMailChanges,
   sql,
   type Database,
   type FlagChange,
   type Kysely,
   type LocalMove,
+  type MailChanges,
+  type MailboxRef,
   type MovedLocation,
   type UndoEntry,
   type UndoFlagEntry,
   type UndoMoveEntry,
   type WritableFlag,
+  WRITEBACK_EXPUNGE,
 } from "@dt-mail/db";
 import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
@@ -29,8 +34,11 @@ import { notFound, scopeOf } from "./mail.queries.js";
 
 export const WRITEBACK_FLAGS = "writeback.flags";
 export const WRITEBACK_MOVES = "writeback.moves";
+export { WRITEBACK_EXPUNGE };
+/** Trash locations removed per transaction when a whole Trash is emptied (each commit is visible at once). */
+export const EMPTY_TRASH_BATCH = 2000;
 
-type MoveAction = Exclude<ThreadAction, FlagAction | "restore">;
+type MoveAction = Exclude<ThreadAction, FlagAction | "restore" | "deleteForever">;
 type Role = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive";
 /**
  * Which locations of a thread a move takes (by the role of their folder; null = an ordinary folder) and where to. Sent
@@ -79,6 +87,7 @@ export class MailActions {
     if (!threadIds?.length) throw new ApiException("validation_failed", "threadIds is required", [{ field: "threadIds", issue: "required" }]);
     if (action === "move" && !folderId) throw new ApiException("validation_failed", "folderId is required for move", [{ field: "folderId", issue: "required" }]);
     const targets = await this.messagesOf(p, { threadIds });
+    if (action === "deleteForever") return this.deleteForever(p, targets);
     if (isMoveAction(action)) return this.applyMove(p, action, targets, folderId);
     if (!isFlagAction(action)) throw new ApiException("validation_failed", "Unknown action", [{ field: "action", issue: "not_supported" }]);
     // Gmail's rules: "unread" and "star" act on the latest message of the conversation, read/unstar on all of them.
@@ -206,6 +215,86 @@ export class MailActions {
       );
       return { threadIds, messageIds: [...new Set(moved.map((x) => x.messageId))], undo };
     });
+  }
+
+  /**
+   * Delete forever (TASK-023-1, ADR-042): the threads' locations in Trash go locally at once (copies elsewhere stay, like
+   * Gmail's "Delete forever" in Trash), messages left without a location are deleted, and the worker expunges the server
+   * copies (`writeback.expunge`). No undo: nothing is kept to put back.
+   */
+  private async deleteForever(p: Principal, targets: Target[]): Promise<ActionOutcome> {
+    const threadIds = [...new Set(targets.map((t) => t.threadId))];
+    const mailboxIds = [...new Set(targets.map((t) => t.mailboxId))].sort();
+    return this.db.transaction().execute(async (trx) => {
+      const locations = await trx
+        .selectFrom("message_locations as l")
+        .innerJoin("folders as f", "f.id", "l.folder_id")
+        .select(["l.folder_id", "l.uid", "f.mailbox_id"])
+        .where("l.tenant_id", "=", p.tenantId)
+        .where("f.mailbox_id", "in", mailboxIds)
+        .where("f.special_use", "=", "trash")
+        .where("f.missing_since", "is", null)
+        .where("l.message_id", "in", targets.map((t) => t.messageId))
+        .execute();
+      const messageIds = await this.expunge(trx, p, mailboxIds, locations);
+      return { threadIds, messageIds, undo: null };
+    });
+  }
+
+  /**
+   * Empties Trash of one of the caller's mailboxes or of all of them (TASK-023-1): every location that is in Trash now
+   * goes as with delete forever, in transactions of `EMPTY_TRASH_BATCH` locations (a big Trash never holds the locks for
+   * long). Mail that arrives in Trash after the request is left. Returns the number of locations removed.
+   */
+  async emptyTrash(p: Principal, mailboxId: string | undefined): Promise<number> {
+    const scope = await scopeOf(this.db, p);
+    if (mailboxId && !scope.mailboxIds.includes(mailboxId)) throw notFound("Mailbox");
+    const mailboxIds = mailboxId ? [mailboxId] : [...scope.mailboxIds].sort();
+    const startedAt = (await sql<{ now: string }>`select now()::text as now`.execute(this.db)).rows[0]!.now;
+    let removed = 0;
+    for (const m of mailboxIds) {
+      for (;;) {
+        const n = await this.db.transaction().execute(async (trx) => {
+          const locations = await trx
+            .selectFrom("message_locations as l")
+            .innerJoin("folders as f", "f.id", "l.folder_id")
+            .select(["l.folder_id", "l.uid", "f.mailbox_id"])
+            .where("l.tenant_id", "=", p.tenantId)
+            .where("f.mailbox_id", "=", m)
+            .where("f.special_use", "=", "trash")
+            .where("f.missing_since", "is", null)
+            .where(sql<boolean>`l.created_at <= ${startedAt}::timestamptz`)
+            .orderBy("l.folder_id")
+            .orderBy("l.uid")
+            .limit(EMPTY_TRASH_BATCH)
+            .execute();
+          if (!locations.length) return 0;
+          await this.expunge(trx, p, [m], locations);
+          return locations.length;
+        });
+        removed += n;
+        if (n < EMPTY_TRASH_BATCH) break;
+      }
+    }
+    return removed;
+  }
+
+  /** Local delete forever of these locations, per mailbox in id order; change records last, then the jobs. */
+  private async expunge(trx: Kysely<Database>, p: Principal, mailboxIds: string[], locations: { folder_id: string; uid: string; mailbox_id: string }[]): Promise<string[]> {
+    const records: [MailboxRef, MailChanges][] = [];
+    const messageIds: string[] = [];
+    for (const m of mailboxIds) {
+      const mine = locations.filter((l) => l.mailbox_id === m).map((l) => ({ folderId: l.folder_id, uid: String(l.uid) }));
+      if (!mine.length) continue;
+      const ref = { tenantId: p.tenantId, mailboxId: m };
+      const res = await expungeLocally(trx, ref, mine);
+      records.push([ref, res.changes]);
+      messageIds.push(...res.messageIds);
+      if (res.queued) await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: m, kind: WRITEBACK_EXPUNGE, payload: {}, dedupeKey: `expunge:${m}` });
+    }
+    // Last: the per-user change lock comes after every row this transaction touches.
+    for (const [ref, changes] of records) await recordMailChanges(trx, ref, changes);
+    return messageIds;
   }
 
   /**

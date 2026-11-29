@@ -19,6 +19,50 @@ export const lockThreads = (trx: Kysely<Database>, mailboxId: string) =>
   sql`select pg_advisory_xact_lock(hashtextextended(${`threads:${mailboxId}`}, 0))`.execute(trx);
 
 /**
+ * Mailbox-wide lock between writers of locations (shared: envelope batches of any folder) and removers of locations
+ * (exclusive: UIDVALIDITY reset, folder purge). Without it a removal could delete a message as "orphaned" while a
+ * concurrent batch of another folder was giving it a new location (found in review round 1: the NOT EXISTS check
+ * runs on the remover's snapshot). Lock order: mailbox lock before folder lock.
+ */
+export const lockMailboxShared = (trx: Kysely<Database>, mailboxId: string) =>
+  sql`select pg_advisory_xact_lock_shared(hashtextextended(${`envelopes-mailbox:${mailboxId}`}, 0))`.execute(trx);
+export const lockMailboxExclusive = (trx: Kysely<Database>, mailboxId: string) =>
+  sql`select pg_advisory_xact_lock(hashtextextended(${`envelopes-mailbox:${mailboxId}`}, 0))`.execute(trx);
+
+/** Messages per orphan-delete statement (see deleteOrphanMessages). */
+const ORPHAN_CHUNK = 2000;
+
+/**
+ * Deletes the messages of the mailbox that no longer have any location (their folder was purged or reset, or they were
+ * expunged); their ids. `candidates` limits the check to those messages (an expunge of one message must not scan the
+ * whole mailbox).
+ */
+export async function deleteOrphanMessages(trx: Kysely<Database>, mailbox: MailboxRef, candidates?: readonly string[]): Promise<string[]> {
+  if (candidates && !candidates.length) return [];
+  const run = async (ids?: readonly string[]) => {
+    let q = trx
+      .deleteFrom("messages")
+      .where("tenant_id", "=", mailbox.tenantId)
+      .where("mailbox_id", "=", mailbox.mailboxId);
+    if (ids) q = q.where(sql<boolean>`id = any(${[...ids]}::uuid[])`);
+    const rows = await q
+      .where(({ not, exists, selectFrom }) =>
+        not(exists(selectFrom("message_locations").select("uid").whereRef("message_locations.message_id", "=", "messages.id"))),
+      )
+      .returning("id")
+      .execute();
+    return rows.map((r) => r.id);
+  };
+  if (!candidates) return run();
+  // Every deleted message fires six foreign-key checks (locations, bodies, attachments, two draft links, pending moves): 70 000 in one
+  // statement took 4.3 s idle and passed the 10 s statement timeout under load (TASK-012-1). Chunks keep each statement
+  // short; the transaction stays one.
+  const out: string[] = [];
+  for (let i = 0; i < candidates.length; i += ORPHAN_CHUNK) out.push(...(await run(candidates.slice(i, i + ORPHAN_CHUNK))));
+  return out;
+}
+
+/**
  * `messages.seen` = seen in every location; flagged / answered = in any; draft = in every location (a sent message
  * whose earlier version is still in Drafts under the same Message-ID is not a draft).
  */
