@@ -315,3 +315,40 @@ test.describe("delete forever", () => {
     });
   }
 });
+
+// TASK-023-2: a mailbox row's "⋯" menu (further and primary mailbox) and the remove dialog (2×; SHOT_DIR overrides).
+test.describe("remove mailbox", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`remove mailbox ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page);
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-023-2"}/${info.project.name}-${scheme}`;
+      await page.goto("/mail/inbox");
+      await page.getByRole("list", { name: "Prejeto" }).getByRole("listitem").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const nav = async () => {
+        if (info.project.name === "mobile") {
+          await page.getByRole("button", { name: "Meni" }).click();
+          return page.getByRole("dialog", { name: "Meni" }).getByRole("navigation", { name: "Nabiralniki" });
+        }
+        return page.locator("aside").getByRole("navigation", { name: "Nabiralniki" });
+      };
+      let n = await nav();
+      await n.getByRole("button", { name: "Možnosti: info@zgled-studio.si" }).click();
+      await n.getByText(/^Prijavnega nabiralnika/).waitFor();
+      await page.screenshot({ path: `${dir}-menu-primary.png` });
+      await page.keyboard.press("Escape");
+      if (info.project.name === "mobile") await page.keyboard.press("Escape"); // the drawer too
+      n = await nav();
+      await n.getByRole("link", { name: /^eva@zgled-studio\.si/ }).hover();
+      await n.getByRole("button", { name: "Možnosti: eva@zgled-studio.si" }).click();
+      await n.getByRole("button", { name: "Odstrani nabiralnik" }).waitFor();
+      await page.screenshot({ path: `${dir}-menu.png` });
+      await n.getByRole("button", { name: "Odstrani nabiralnik" }).click();
+      await page.getByRole("alertdialog").waitFor();
+      await page.mouse.move(5, 5);
+      await page.screenshot({ path: `${dir}-dialog.png` });
+    });
+  }
+});

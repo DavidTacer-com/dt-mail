@@ -134,6 +134,23 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - All inboxes rows (more than one mailbox) show the mailbox square + short label before the snippet, accessible text
   "Nabiralnik <address>"; the thread view shows "V nabiralniku <address>"; the composer's From shows the colour.
 
+## Removing a mailbox (TASK-023-2)
+- Each mailbox row in the switcher has a "⋯" (`MailboxMenu.tsx`, inside the row's `li.group/mailbox`, aria-label
+  "Možnosti: {address}"): shown on hover and keyboard focus on desktop (the unread count gives way to it), always below
+  768 px and on coarse pointers (the row keeps room for it). A disclosure (`aria-expanded`), not an ARIA menu; Escape, a
+  click outside or focus leaving the row closes it, Escape returns focus to "⋯" without closing the drawer.
+- A further mailbox: "Odstrani nabiralnik" → `ConfirmDialog` ("Odstranim nabiralnik {address}?", what is deleted from
+  DT Mail and that the server's mail stays, danger button "Odstrani"). The primary mailbox (`isPrimary`): only the
+  explanation "Prijavnega nabiralnika ni mogoče odstraniti …", no remove action.
+- `_lib/remove-mailbox.ts` `useRemoveMailbox`: `DELETE /mailboxes/:id` (`MailApi.removeMailbox`, CSRF +
+  `Idempotency-Key`); the mailbox leaves `["mailboxes"]` at once (`withoutMailbox`), so a scope on it falls back to All
+  inboxes (`MailShell`); toast "Nabiralnik {address} je odstranjen."; then mailboxes, folders, views, threads, thread,
+  identities and me are refetched. `removeOutcome`: 404 counts as removed (gone elsewhere), 409 `primary_mailbox` and
+  the rest show an error toast and the refetch brings the row back. On phones the drawer closes before the dialog.
+- Adding the address again while its data is purged: 409 `email`/`removing` → "Nabiralnik se še odstranjuje, poskusite
+  čez nekaj sekund." (`mailboxOutcome`). Fixtures: `MailboxStore.remove` (primary refused, 5 s `removing` window),
+  `ThreadStore.removeMailbox`; the e2e mock records `mailboxRemovals` (`mailboxRemoveFails` for the error path).
+
 ## Thread view (TASK-016)
 - `?thread=<id>` opens a conversation: ≥ 1280 px in the reading pane next to the list, below that instead of the list
   (`ThreadView` toolbar has "Nazaj na seznam"). Rows link there (`ThreadList` `hrefFor`, keeps `?mailbox=`); the open
@@ -278,7 +295,7 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   failed next page, select all, mailbox filter, quick action with focus, empty view. Quick actions, Unread and
   tooltips (`quick-actions.spec.ts`): hover order and Delete + undo, Delete forever instead of Delete in Trash, Unread in All inboxes and one
   mailbox with counts, read-while-open kept until leaving, English name, tooltip within 100 ms on hover, on keyboard
-  focus, Escape, inside the viewport, shortcut, none on touch. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Mailbox groups (`mailbox-groups.spec.ts`, 15 mailboxes over 6 example domains): order, sums, collapse persisting across reload, blocked storage, switching inside a group and the collapsed current header, keyboard, tooltip, states inside a group. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
+  focus, Escape, inside the viewport, shortcut, none on touch. Add mailbox (`add-mailbox.spec.ts`): known server, server step with suggested hosts and port/security, host errors, back, wrong password (also on the server step), already added, rate limit with wait, limit of 20, dns, Escape and focus return, new password. Remove mailbox (`remove-mailbox.spec.ts`): menu by mouse and keyboard, dialog names the address, Cancel, DELETE with CSRF and the row gone, scope fallback, primary explanation without a remove action, failure, "still being removed" on re-adding, English, phone width. Mailbox groups (`mailbox-groups.spec.ts`, 15 mailboxes over 6 example domains): order, sums, collapse persisting across reload, blocked storage, switching inside a group and the collapsed current header, keyboard, tooltip, states inside a group. Mailboxes (`mailboxes.spec.ts`): switcher and counts, scope across views, keyboard, row cues, unknown mailbox, reply/new-message sender, sync badges, one mailbox. Thread view (`thread-view.spec.ts`): open + silent mark-read, images
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
   (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Dark mail (`mail-dark.spec.ts`): adapted transactional fixtures with every text ≥ 4.5:1 against its computed ground, no frame in which an unadapted coloured mail is visible (rAF sampler), logo backing, re-adaptation after "Prikaži slike" and a theme switch, the toggle with per-sender memory across a reload, padding of flush boxes. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required

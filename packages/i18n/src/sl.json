@@ -300,5 +300,13 @@
   "trash.countAll.one": "V smetnjakih vseh nabiralnikov je {count} sporočilo.",
   "trash.countAll.two": "V smetnjakih vseh nabiralnikov sta {count} sporočili.",
   "trash.countAll.few": "V smetnjakih vseh nabiralnikov so {count} sporočila.",
-  "trash.countAll.other": "V smetnjakih vseh nabiralnikov je {count} sporočil."
+  "trash.countAll.other": "V smetnjakih vseh nabiralnikov je {count} sporočil.",
+  "mailbox.menu": "Možnosti: {address}",
+  "mailbox.remove": "Odstrani nabiralnik",
+  "mailbox.remove.title": "Odstranim nabiralnik {address}?",
+  "mailbox.remove.body": "Iz DT Mail bodo izbrisana vsa shranjena sporočila, osnutki in geslo tega nabiralnika. Pošta na strežniku ostane nespremenjena; nabiralnik lahko kasneje znova dodate.",
+  "mailbox.remove.confirm": "Odstrani",
+  "mailbox.remove.done": "Nabiralnik {address} je odstranjen.",
+  "mailbox.remove.primary": "Prijavnega nabiralnika ni mogoče odstraniti — z njim se prijavljate v DT Mail.",
+  "mailbox.error.removing": "Nabiralnik se še odstranjuje, poskusite čez nekaj sekund."
 }

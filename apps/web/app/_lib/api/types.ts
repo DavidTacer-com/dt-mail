@@ -91,6 +91,12 @@ export interface MailApi {
   addMailbox(input: AddMailboxInput, idempotencyKey?: string): Promise<Mailbox>;
   /** New password (checked against the server, resumes a paused mailbox) or display name; same errors as above. */
   updateMailbox(id: string, input: UpdateMailboxInput): Promise<Mailbox>;
+  /**
+   * Removes a further mailbox from the account (TASK-023-2): 204, gone from every endpoint at once; the server's mail is
+   * untouched. 409 `id`/`primary_mailbox` for the sign-in mailbox; 404 when unknown or already removed. Adding the
+   * address again answers 409 `email`/`removing` while its data is purged (a few seconds).
+   */
+  removeMailbox(id: string): Promise<void>;
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;

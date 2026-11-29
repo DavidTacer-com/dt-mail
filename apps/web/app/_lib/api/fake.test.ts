@@ -96,3 +96,21 @@ describe("fake api: delete forever and empty Trash (TASK-023-1)", () => {
     expect((await api.threads({ view: "archive", limit: 100 })).items).toHaveLength(20);
   });
 });
+
+describe("fake api: removing a mailbox (TASK-023-2)", () => {
+  const EVA = "00000000-0000-4000-8000-000000000102";
+  it("removes a further mailbox with its threads, refuses the primary, 404 for a removed one, blocks re-adding briefly", async () => {
+    const api = createFakeApi();
+    const boxes = await api.mailboxes();
+    const primary = boxes.find((m) => m.isPrimary)!;
+    await expect(api.removeMailbox(primary.id)).rejects.toMatchObject({ status: 409, details: [{ field: "id", issue: "primary_mailbox" }] });
+    await api.removeMailbox(EVA);
+    expect((await api.mailboxes()).map((m) => m.id)).not.toContain(EVA);
+    expect((await api.threads({ view: "inbox", limit: 200 })).items.some((t) => t.mailboxId === EVA)).toBe(false);
+    await expect(api.removeMailbox(EVA)).rejects.toMatchObject({ status: 404 });
+    await expect(api.addMailbox({ email: "eva@zgled-studio.si", password: "pravilno-geslo" })).rejects.toMatchObject({
+      status: 409,
+      details: [{ field: "email", issue: "removing" }],
+    });
+  });
+});

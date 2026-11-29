@@ -18,6 +18,7 @@ describe("mailboxOutcome", () => {
     [err(400, "validation_failed", "manual.imap.host", "invalid"), { kind: "error", key: "mailbox.error.hostInvalid", field: "imapHost" }],
     [err(400, "validation_failed", "manual.smtp.port", "is_in"), { kind: "error", key: "mailbox.error.port", field: "smtpPort" }],
     [err(409, "conflict", "email", "already_added"), { kind: "error", key: "mailbox.error.alreadyAdded", field: "email" }],
+    [err(409, "conflict", "email", "removing"), { kind: "error", key: "mailbox.error.removing", field: "email" }],
     [err(429, "rate_limited", undefined, undefined, 90), { kind: "error", key: "mailbox.error.rate", retryAfter: 90 }],
     [err(503, "unavailable", "server", "dns"), { kind: "error", key: "mailbox.error.dns" }],
     [err(503, "unavailable", "imap", "unreachable"), { kind: "error", key: "mailbox.error.imapUnreachable" }],

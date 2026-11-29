@@ -1,0 +1,101 @@
+"use client";
+import { useEffect, useId, useRef, useState } from "react";
+import type { Mailbox } from "../_lib/api";
+import { useT } from "../_lib/i18n";
+import { canRemove, useRemoveMailbox } from "../_lib/remove-mailbox";
+import { useConfirm } from "./ConfirmDialog";
+import { Icon } from "./Icon";
+import { Tooltip } from "./Tooltip";
+
+/**
+ * The "⋯" options of one mailbox row in the switcher (TASK-023-2), placed inside the row (`li.group/mailbox`): shown on
+ * hover and keyboard focus on desktop, always on phones and touch screens. A disclosure, not an ARIA menu: a further
+ * mailbox offers "Odstrani nabiralnik" (confirm first), the primary one only says why it cannot be removed. Escape, a
+ * click outside or focus leaving the row closes it; Escape returns focus to the button.
+ */
+export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "id" | "address" | "isPrimary">; onNavigate: (() => void) | undefined }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const ask = useConfirm((s) => s.ask);
+  const remove = useRemoveMailbox();
+  const removable = canRemove(mailbox);
+
+  useEffect(() => {
+    if (!open) return;
+    // The first thing in it: the remove button, or the explanation (focusable only from code).
+    panel.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus();
+    const outside = (e: PointerEvent) => {
+      const row = button.current?.closest("li");
+      if (row && !row.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [open]);
+
+  const choose = () => {
+    setOpen(false);
+    // The phone drawer closes first (as for the other mailbox dialogs); on desktop focus returns to "⋯" after the dialog.
+    onNavigate?.();
+    button.current?.focus();
+    ask({
+      title: t("mailbox.remove.title", { address: mailbox.address }),
+      body: t("mailbox.remove.body"),
+      confirmLabel: t("mailbox.remove.confirm"),
+      onConfirm: () => {
+        remove(mailbox);
+        // The row goes; focus moves to the switcher's first entry, never to <body>.
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('nav[aria-labelledby="mailboxes-h"] a')?.focus());
+      },
+    });
+  };
+
+  return (
+    <div
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          // Only the menu closes, not the drawer or a dialog under it.
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(false);
+          button.current?.focus();
+        }
+      }}
+      onBlur={(e) => {
+        if (open && !e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false);
+      }}
+      // No box of its own: the button sits at the row's top right, the panel spans the row (inside a domain group too).
+      className="contents"
+    >
+      <Tooltip label={t("mailbox.menu", { address: mailbox.address })}>
+        <button
+          ref={button}
+          type="button"
+          aria-label={t("mailbox.menu", { address: mailbox.address })}
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={() => setOpen((v) => !v)}
+          className="absolute top-0 right-0 grid size-11 place-items-center rounded-control text-muted opacity-0 group-hover/mailbox:opacity-100 hover:bg-selected hover:text-ink focus-visible:opacity-100 aria-expanded:bg-selected aria-expanded:text-ink aria-expanded:opacity-100 data-confirm-opener:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100 md:size-10"
+        >
+          <Icon name="more" size={18} />
+        </button>
+      </Tooltip>
+      {open && (
+        <div ref={panel} id={panelId} className="absolute inset-x-0 top-12 z-20 md:top-11 rounded-control border border-line bg-surface p-1 text-sm shadow-lg">
+          {removable ? (
+            <button type="button" onClick={choose} className="flex min-h-11 w-full items-center gap-2.5 rounded-control px-3 text-left font-semibold text-danger hover:bg-hover md:min-h-10">
+              <Icon name="trash" size={18} />
+              {t("mailbox.remove")}
+            </button>
+          ) : (
+            <p tabIndex={-1} className="px-3 py-2 text-muted outline-none">
+              {t("mailbox.remove.primary")}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

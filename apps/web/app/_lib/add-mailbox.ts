@@ -22,6 +22,8 @@ export function mailboxOutcome(error: unknown, context: "add" | "password" = "ad
   if (!(error instanceof ApiError)) return { kind: "error", key: "mailbox.error.network" };
   const has = (field: string, issue?: string) => error.details.some((d) => d.field === field && (!issue || d.issue === issue));
   if (error.status === 429) return { kind: "error", key: "mailbox.error.rate", retryAfter: error.retryAfter };
+  // Removed a moment ago: its data is still being purged (TASK-023-2).
+  if (error.status === 409 && has("email", "removing")) return { kind: "error", key: "mailbox.error.removing", field: "email" };
   if (error.status === 409 && has("email", "already_added")) return { kind: "error", key: "mailbox.error.alreadyAdded", field: "email" };
   if (error.status === 404) return { kind: "error", key: "mailbox.error.gone" };
   if (error.status === 503) {

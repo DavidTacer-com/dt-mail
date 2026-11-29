@@ -10,6 +10,7 @@ import { domainKey, useMailboxGroups } from "../_lib/mailbox-groups";
 import { Tooltip } from "./Tooltip";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { useMailboxDialog } from "./MailboxDialog";
+import { MailboxMenu } from "./MailboxMenu";
 import { useApi } from "../_lib/api-context";
 import { relativeTime, useT } from "../_lib/i18n";
 import { Lockup } from "./BrandMark";
@@ -156,15 +157,16 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
     const withTip = (link: JSX.Element) => (grouped ? <Tooltip label={m.displayName ? `${m.displayName} · ${m.address}` : m.address}>{link}</Tooltip> : link);
     const unread = unreadOf(m.id);
     return (
-      <li key={m.id}>
-        {/* Grid: square, address and count on the first line; the state runs under address and count. */}
+      <li key={m.id} className="group/mailbox relative">
+        {/* Grid: square, address and count on the first line; the state runs under address and count. Room on the
+            right for the row's "⋯" where it is always shown (phones, touch). */}
         {withTip(
           <Link
             href={scopeHref(current, m.id)}
             {...nav}
             aria-current={m.id === mailboxId || (list.length === 1 && !mailboxId) ? "true" : undefined}
             title={grouped ? undefined : (m.displayName ?? undefined)}
-            className={`${item} grid grid-cols-[20px_minmax(0,1fr)_auto] gap-y-0.5`}
+            className={`${item} grid grid-cols-[20px_minmax(0,1fr)_auto] gap-y-0.5 max-md:pr-12 pointer-coarse:pr-12`}
           >
             <span className={slot}>
               <MailboxMarker marker={m.marker} />
@@ -182,7 +184,10 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
                 {m.address}
               </span>
             )}
-            <Unread n={unread} />
+            {/* The count gives way to "⋯" while the row is hovered or focused. */}
+            <span className="md:group-focus-within/mailbox:invisible md:group-hover/mailbox:invisible">
+              <Unread n={unread} />
+            </span>
             {m.syncState === "syncing" && <span className="col-span-2 col-start-2 text-[13px] font-normal text-muted">{t("shell.mailboxSyncing")}</span>}
             {m.syncState === "error" && (
               <span className="col-span-2 col-start-2 flex items-center gap-1 text-[13px] font-semibold whitespace-nowrap text-danger">
@@ -192,6 +197,7 @@ function Mailboxes({ current, mailboxId, onNavigate }: { current: View; mailboxI
             )}
           </Link>,
         )}
+        <MailboxMenu mailbox={m} onNavigate={onNavigate} />
         {/* Not inside the link: its own control, under the state it fixes, on the text edge. */}
         {m.syncState === "error" && (
           <button

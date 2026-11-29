@@ -39,6 +39,8 @@ export interface MockOptions {
   mailboxes?: (boxes: Mailbox[]) => Mailbox[];
   /** POST /mailboxes and PATCH /mailboxes/:id answer this error instead (429 adds `Retry-After`), while set. */
   mailboxWriteError?: { status: number; code: string; details?: { field: string; issue: string }[]; retryAfter?: number };
+  /** DELETE /mailboxes/:id answers this status (e.g. 500). */
+  mailboxRemoveFails?: number;
   /** DELETE /outbox/:id answers 409 with this issue (e.g. "expired": the server's window ended first). */
   cancelConflict?: string;
   /**
@@ -62,6 +64,10 @@ export interface MockState {
   /** Bodies of POST /mailboxes and PATCH /mailboxes/:id, with method, CSRF and Idempotency-Key headers. */
   mailboxWrites: { method: string; id: string | null; body: Record<string, unknown>; csrf: string | null; key: string | null }[];
   mailboxWriteError: MockOptions["mailboxWriteError"] | null;
+  /** DELETE /mailboxes/:id requests with their CSRF header. */
+  mailboxRemovals: { id: string; csrf: string | null }[];
+  /** DELETE /mailboxes/:id answers this status (500 …) while set. */
+  mailboxRemoveFails: number | null;
   /** `mailboxId` of each GET /folders, in order (null = all). */
   folderQueries: (string | null)[];
   /** Query strings of GET /threads, in order. */
@@ -110,7 +116,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], folderQueries: [],
-    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
+    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     changes: [],
@@ -187,6 +193,15 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const after = Number(cursor.slice(1));
       const changes = state.changes.filter((c) => Number(c.seq) > after);
       return route.fulfill({ json: { changes, cursor: `c${changes.at(-1)?.seq ?? after}`, hasMore: false } });
+    }
+    if (mailboxMatch?.[1] && req.method() === "DELETE") {
+      const id = mailboxMatch[1];
+      state.mailboxRemovals.push({ id, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (state.mailboxRemoveFails) return error(route, state.mailboxRemoveFails, "internal");
+      const r = state.mailboxes.remove(id);
+      if (r !== true) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
+      state.threads.removeMailbox(id);
+      return route.fulfill({ status: 204 });
     }
     const mailboxes = state.mailboxes.mailboxes;
     if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: state.mailboxes.list() } });
