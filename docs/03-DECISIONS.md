@@ -1083,6 +1083,7 @@ batch; the final delete cascades it. Clients that replay `GET /sync` from before
 entities' records, only the `mailbox` delete (they drop that mailbox's data). An index on `changes` costs a little on
 every change insert. The caller's stored idempotency answers of `/api/v1/mailboxes*` are deleted with the removal (they name the address);
 undo snapshots (10 min) may still name removed folder ids until they expire (no content; restore skips them).
+
 ## ADR-048 — Paused attachments lose their cached mail after 7 days; the row stays for a new password
 Date: 2026-11-29 · Status: Accepted (Owner decision 2026-11-28, recorded in HANDOFF; agent: mechanism) · Refines:
 ADR-037 ("after a password change that attachment only pauses and keeps its cached copy")
