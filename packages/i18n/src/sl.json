@@ -218,6 +218,7 @@
   "toast.undoExpired": "Razveljavitev ni več mogoča.",
   "shell.mailboxSyncing": "Sinhronizacija …",
   "shell.mailboxNeedsPassword": "Potrebno je novo geslo",
+  "shell.groupHasCurrent": "Izbrani nabiralnik je v tej skupini",
   "list.inMailbox": "Nabiralnik {address}",
   "read.inMailbox": "V nabiralniku {address}",
   "mailbox.add": "Dodaj nabiralnik",
