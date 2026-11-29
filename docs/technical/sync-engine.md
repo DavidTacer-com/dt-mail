@@ -20,6 +20,7 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/bodies/structure.ts` | `planBody(bodyStructure)`: which text parts to download, attachment metadata |
 | `src/bodies/sanitize.ts` | `sanitizeMailHtml(html)` → `{ html, remoteImages }` (sanitize-html, ADR-025; since TASK-016d / ADR-039 it reduces content hidden on purpose to `display: none`, keeps `<body>` as a `<div>`, border longhands and long font stacks, and adds a generic family to a stack without one) |
 | `src/bodies/fetch.ts` | `fetchBody(client, uid, fromName?)`, `BodyGoneError` |
+| `src/bodies/resanitize.ts` | `resanitizeBodies(deps, mailboxId, { limit? })` → `{ settled, refetched, changed, kept, retried, remaining }`: bodies stored with older sanitiser rules fetched again (TASK-016e, ADR-040) |
 | `src/bodies/snippets.ts` | `rebuildSnippets(deps, mailboxId, { limit? })` → `{ scanned, changed }`: rebuild of snippets built with older rules (TASK-011b, ADR-038) |
 | `src/bodies/store.ts` | `storeBody`, `markBodyFailed` |
 | `src/bodies/sync.ts` | `syncBodies(deps, mailboxId, { limit?, days?, now?, messageIds? })` → `{ fetched, failed, skippedFolders }` |
@@ -333,6 +334,19 @@ keeps its snippet. Resumable by construction (progress is the version in each ro
 but no other hiding style, so an old row whose preheader was hidden by `max-height:0` or `opacity:0` gets the preheader
 followed by the first visible text. Log line: `{"msg":"snippets rebuilt","mailboxId":"…","scanned":200,"changed":143,"ms":310}`.
 
+### Body re-sanitise (TASK-016e, ADR-040)
+`resanitizeBodies` brings fetched messages with `body_version < BODY_VERSION` (the sanitiser's rules version) up to
+date. Per batch: first, database only, up to 500 rows without stored HTML, without a location on the server, or with
+`MAX_RESANITIZE_ATTEMPTS` (3) transient failures keep what they have and get the current version; then up to 25 HTML
+bodies, newest first, are fetched again over one connection (folders read-only, one location each, INBOX first, text
+parts only) and stored by `replaceSanitizedBody`: text, HTML, remote-image count, truncation and snippet replaced in one
+transaction under the thread lock, attachments untouched, only a row still `fetched` and below the version (a newer
+store wins). A message gone from the server, without structure or undecodable keeps its stored body; a transient error
+counts an attempt; a lost connection ends the batch. The runner runs one batch per cycle at most every 60 s per
+mailbox (`RESANITIZE_GAP_MS`) until `remaining` is 0. Only changed bodies get change records. Log lines carry counts and
+error kinds: `{"msg":"bodies resanitized","mailboxId":"…","settled":12,"refetched":25,"changed":21,"kept":1,"retried":0,"remaining":840,"ms":2300}`,
+`{"msg":"body kept","mailboxId":"…","kind":"gone"}`.
+
 ## Threading (TASK-011, architecture §4.5)
 - `threadMessages` gives every unthreaded message of a mailbox its thread, oldest first, 500 per transaction, under
   the per-mailbox thread lock:
@@ -447,6 +461,7 @@ unthreaded message (right after its first store, or when threading failed) never
 | `threadMessages` | `message` upsert for newly threaded messages and messages moved by a merge; `thread` upsert for every refreshed thread, delete for merged and emptied threads |
 | `storeEnvelopeBatch` | `message` upsert for threaded messages whose location was added or changed or whose derived flags changed (a location stored again unchanged is not rewritten: the upsert's `where … is distinct from excluded`); their threads are refreshed in the same transaction and upserted. New messages are recorded when threading gives them a thread |
 | `rebuildSnippets` | `message` upsert for threaded messages whose snippet changed and `thread` upsert for their refreshed threads; a row brought to the new version with the same snippet records nothing |
+| `replaceSanitizedBody` (`resanitizeBodies`) | `message` upsert for threaded messages whose body or snippet changed, `thread` upsert when the snippet changed; a row brought to the new version unchanged records nothing |
 | `storeBody`, `markBodyFailed`, `markBodyRetry` | `message` upsert (snippet, `bodyState`) and the refreshed thread; only a pending → failed change counts as a failure; a retry that stays pending records nothing |
 | `detachFolders` (UIDVALIDITY reset in `beginFolderPass`, purge in `saveFolders`) | `message` delete for threaded messages left without a location, upsert for threaded ones that keep one; `thread` upsert/delete from the refresh |
 | `saveFolders` | `label` upsert for added, changed and newly missing folders, delete for purged ones; `thread` upsert for threads in folders that went missing or came back (thread `folderIds` skip missing folders) |

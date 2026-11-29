@@ -66,6 +66,13 @@ const FONT_DECL = /(^|;)(\s*font-family\s*:)([^;]*)/gi;
 
 const MAX_DATA_IMAGE = 100_000; // characters of a data: URL kept inline
 
+/**
+ * Rules version of `sanitizeMailHtml` for received mail (ADR-040). Stored bodies made with a lower version are
+ * re-fetched and re-sanitised by the worker. Bump it whenever the same input would now give different output.
+ * 0: before TASK-016d · 1: TASK-016d (hidden content, borders, fonts, `<body>`).
+ */
+export const BODY_VERSION = 1;
+
 export interface SanitizedHtml {
   html: string;
   /** Number of remote images (moved to `data-dt-src`). */

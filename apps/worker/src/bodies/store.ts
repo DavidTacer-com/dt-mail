@@ -1,5 +1,5 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
-import { SNIPPET_VERSION } from "@dt-mail/mail-html";
+import { BODY_VERSION, SNIPPET_VERSION } from "@dt-mail/mail-html";
 import { recordMailChanges } from "../changes.js";
 import type { MailboxRef } from "../folders/store.js";
 import { lockThreads, refreshThreads, threadsOf } from "../threads/assign.js";
@@ -15,7 +15,7 @@ export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messa
     await lockThreads(trx, mailbox.mailboxId);
     const updated = await trx
       .updateTable("messages")
-      .set({ snippet: body.snippet, snippet_version: SNIPPET_VERSION, body_state: "fetched", body_error: null, body_attempts: 0, updated_at: sql<Date>`now()` })
+      .set({ snippet: body.snippet, snippet_version: SNIPPET_VERSION, body_version: BODY_VERSION, body_state: "fetched", body_error: null, body_attempts: 0, updated_at: sql<Date>`now()` })
       .where("id", "=", messageId)
       .where("tenant_id", "=", mailbox.tenantId)
       .where("mailbox_id", "=", mailbox.mailboxId)
@@ -64,6 +64,67 @@ export async function storeBody(db: Kysely<Database>, mailbox: MailboxRef, messa
     const refreshed = await refreshThreads(trx, mailbox, threads);
     // An unthreaded message is not visible yet: threading records it (review round 1).
     await recordMailChanges(trx, mailbox, { messageUpserts: threads.length ? [messageId] : [], threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted });
+    return true;
+  });
+}
+
+/**
+ * Replaces a stored body with a re-fetched, re-sanitised one (TASK-016e, ADR-040): text, HTML, remote-image count,
+ * truncation and snippet, and brings the row to the current versions. Attachments are left as they are (their ids may be
+ * in clients' signed links). Only a row that is still `fetched` and below `BODY_VERSION` is touched, so a newer store
+ * (a lazy fetch, a reset) wins. Returns whether anything a client shows changed (those rows get change records).
+ */
+export async function replaceSanitizedBody(db: Kysely<Database>, mailbox: MailboxRef, messageId: string, body: FetchedBody): Promise<boolean> {
+  return db.transaction().execute(async (trx) => {
+    // Thread lock before the message row lock (lock order, see lockThreads): the thread snippet may change.
+    await lockThreads(trx, mailbox.mailboxId);
+    const row = await trx
+      .selectFrom("messages as m")
+      .leftJoin("message_bodies as b", "b.message_id", "m.id")
+      .select(["m.snippet", "m.thread_id", "b.message_id as stored", "b.text_body", "b.html_body", "b.remote_images", "b.truncated"])
+      .where("m.id", "=", messageId)
+      .where("m.tenant_id", "=", mailbox.tenantId)
+      .where("m.mailbox_id", "=", mailbox.mailboxId)
+      .where("m.body_state", "=", "fetched")
+      .where("m.body_version", "<", BODY_VERSION)
+      .forUpdate("m")
+      .executeTakeFirst();
+    if (!row) return false;
+    const changed =
+      row.stored === null ||
+      row.text_body !== body.text ||
+      row.html_body !== body.html ||
+      row.remote_images !== body.remoteImages ||
+      row.truncated !== body.truncated ||
+      row.snippet !== body.snippet;
+    await trx
+      .updateTable("messages")
+      .set({
+        snippet: body.snippet,
+        snippet_version: SNIPPET_VERSION,
+        body_version: BODY_VERSION,
+        body_attempts: 0,
+        ...(changed ? { updated_at: sql<Date>`now()` } : {}),
+      })
+      .where("id", "=", messageId)
+      .execute();
+    if (!changed) return false;
+    await trx
+      .insertInto("message_bodies")
+      .values({ message_id: messageId, tenant_id: mailbox.tenantId, text_body: body.text, html_body: body.html, remote_images: body.remoteImages, truncated: body.truncated })
+      .onConflict((oc) =>
+        oc.column("message_id").doUpdateSet((eb) => ({
+          text_body: eb.ref("excluded.text_body"),
+          html_body: eb.ref("excluded.html_body"),
+          remote_images: eb.ref("excluded.remote_images"),
+          truncated: eb.ref("excluded.truncated"),
+          fetched_at: sql<Date>`now()`,
+        })),
+      )
+      .execute();
+    const threads = await threadsOf(trx, mailbox, [messageId]);
+    const refreshed = row.snippet !== body.snippet ? await refreshThreads(trx, mailbox, threads) : { upserted: [], deleted: [] };
+    await recordMailChanges(trx, mailbox, { messageUpserts: row.thread_id ? [messageId] : [], threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted });
     return true;
   });
 }

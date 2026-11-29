@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 import type { ImapFlow } from "imapflow";
+import { resanitizeBodies, RESANITIZE_GAP_MS } from "../bodies/resanitize.js";
 import { rebuildSnippets, SNIPPET_REBUILD_BATCH } from "../bodies/snippets.js";
 import { syncBodies } from "../bodies/sync.js";
 import { syncMailboxIncremental } from "../envelopes/incremental.js";
@@ -78,6 +79,9 @@ class MailboxLoop {
   private wakeUp: (() => void) | undefined;
   private idleClient: ImapFlow | undefined;
   private idleOpenedAt = 0;
+  /** TASK-016e: last re-sanitise batch, and whether this mailbox had none left (until the worker restarts). */
+  private lastResanitize = 0;
+  private resanitizeDone = false;
   private idleFailures = 0;
   private idleRetryAt = 0;
   private lastDiscovery = 0;
@@ -200,6 +204,13 @@ class MailboxLoop {
     for (let i = 0; i < SNIPPET_RUNS && !this.stopped; i++) {
       const r = await this.step(() => rebuildSnippets(deps, this.mailboxId));
       if (!r || r.scanned < SNIPPET_REBUILD_BATCH) break;
+    }
+    // Bodies stored with older sanitiser rules, fetched again (TASK-016e, ADR-040): one small batch, at most once a
+    // minute per mailbox, until none are left.
+    if (!this.stopped && !this.resanitizeDone && Date.now() - this.lastResanitize >= RESANITIZE_GAP_MS) {
+      this.lastResanitize = Date.now();
+      const r = await this.step(() => resanitizeBodies(deps, this.mailboxId));
+      if (r && r.remaining === 0) this.resanitizeDone = true;
     }
   }
 
