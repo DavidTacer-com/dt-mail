@@ -1,5 +1,5 @@
 import type { components } from "@dt-mail/api-client";
-import type { Page, ThreadAction, ThreadQuery, ThreadSummary } from "./threads";
+import type { Page, SearchQuery, ThreadAction, ThreadQuery, ThreadSummary } from "./threads";
 
 /**
  * The shell talks to /api/v1 only through `MailApi` (ADR-013); types come from the generated client.
@@ -100,6 +100,8 @@ export interface MailApi {
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;
+  /** Threads matching a search (`GET /search`, TASK-020), in the list's order; the same summaries and cursor. */
+  search(query: SearchQuery): Promise<Page<ThreadSummary>>;
   threadAction(threadIds: string[], action: ThreadAction): Promise<ActionResult>;
   /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
   restoreThreads(undoToken: string): Promise<ThreadSummary[]>;

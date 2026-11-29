@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ThreadStore } from "./fixtures";
-import { apiQuery, applyAction, changes, inView, inverseAction, isReversible, MOVES, staysInView, threadActions, undoAction, type Location } from "./threads";
+import { apiQuery, applyAction, changes, inView, inverseAction, isReversible, MOVES, staysInSearch, staysInView, threadActions, undoAction, type Location } from "./threads";
 import { countView, views } from "./types";
 
 describe("thread actions", () => {
@@ -130,5 +130,28 @@ describe("ThreadStore", () => {
     store.perform([x.id], "star");
     store.restore(archived.undo!.token);
     expect(store.threads.find((t) => t.id === x.id)).toMatchObject({ location: "inbox", flagged: true });
+  });
+});
+
+describe("search (TASK-020)", () => {
+  it("results keep a thread unless it goes to Trash or Spam", () => {
+    for (const a of ["markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "untrash", "notSpam"] as const) expect(staysInSearch(a)).toBe(true);
+    expect(staysInSearch("trash")).toBe(false);
+    expect(staysInSearch("spam")).toBe(false);
+  });
+
+  it("the fixture store finds words without diacritics or case, outside Trash and Spam, paged like the list", () => {
+    const store = new ThreadStore(Date.UTC(2026, 10, 29, 12));
+    const hits = store.search({ q: "OBRACUN", limit: 100 }).items;
+    expect(hits.length).toBeGreaterThan(0);
+    for (const h of hits) expect(`${h.subject} ${h.snippet}`.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()).toContain("obracun");
+    expect(store.search({ q: "   ", limit: 100 }).items).toEqual([]);
+    expect(store.search({ q: "zzzz-no-such-word", limit: 100 }).items).toEqual([]);
+    const all = store.search({ q: "a", limit: 100 }).items;
+    const first = store.search({ q: "a", limit: 2 });
+    const second = store.search({ q: "a", limit: 2, cursor: first.nextCursor });
+    expect([...first.items, ...second.items].map((t) => t.id)).toEqual(all.slice(0, 4).map((t) => t.id));
+    const trashed = store.threads.filter((t) => t.location === "trash" || t.location === "junk").map((t) => t.id);
+    expect(all.some((t) => trashed.includes(t.id))).toBe(false);
   });
 });

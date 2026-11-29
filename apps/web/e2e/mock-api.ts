@@ -76,6 +76,8 @@ export interface MockState {
   folderQueries: (string | null)[];
   /** Query strings of GET /threads, in order. */
   listQueries: URLSearchParams[];
+  /** Query strings of GET /search, in order (synthetic fixture words only). */
+  searchQueries: URLSearchParams[];
   /** Paths of GET /img/<token> (proxied images actually loaded). */
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
@@ -119,7 +121,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const clock = { skew: 0 };
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
-    threads: new ThreadStore(Date.now()), listQueries: [], folderQueries: [],
+    threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
@@ -236,6 +238,12 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         cursor: q.get("cursor"),
         limit: Number(q.get("limit") ?? 50),
       });
+      return route.fulfill({ json: page });
+    }
+    if (path === "/api/v1/search" && req.method() === "GET") {
+      const q = new URL(req.url()).searchParams;
+      state.searchQueries.push(q);
+      const page = state.threads.search({ q: q.get("q") ?? "", mailboxId: q.get("mailboxId") ?? undefined, cursor: q.get("cursor"), limit: Number(q.get("limit") ?? 50) });
       return route.fulfill({ json: page });
     }
     if (path.startsWith("/api/v1/attachments/") && path.endsWith("/content") && new URL(req.url()).searchParams.get("disposition") === "inline") {

@@ -69,6 +69,7 @@ describe("DELETE /api/v1/mailboxes/:id", () => {
     expect(((await call(a.p, "GET", "/me")).body.mailboxes as { id: string }[]).map((m) => m.id)).toEqual([a.primary]);
     expect((await call(a.p, "GET", `/folders?mailboxId=${a.further}`)).status).toBe(404);
     expect((await call(a.p, "GET", `/threads?view=inbox&mailboxId=${a.further}`)).status).toBe(404);
+    expect((await call(a.p, "GET", `/search?q=synthetic&mailboxId=${a.further}`)).status).toBe(404);
     const unified = await call(a.p, "GET", "/threads?view=inbox");
     expect((unified.body.items as { mailboxId: string }[]).every((i) => i.mailboxId === a.primary)).toBe(true);
     expect(((await call(a.p, "GET", "/identities")).body.items as { mailboxId: string }[]).map((i) => i.mailboxId)).toEqual([a.primary]);

@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-29 11:30 CET
+# Handoff — state as of 2026-11-29 14:00 CET
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -181,6 +181,15 @@ Release #88 (d271224, *Deploy prod* run 46246146657, migrations 0022–0023, smo
 Owner feedback 2026-11-29 (2): merged #89 TASK-034 hover Delete, "Neprebrano" (Unread) view, instant tooltips (0024,
 ADR-041). Release checks on 0f3b2e7 passed: stack E2E 7/7; local prod-compose upgrade from d271224 (0024), rollback,
 forward. Follow-up noted: "Delete forever" in Trash.
+Release #91 (15b1a04) shipped #89. Owner 2026-11-29: keyboard shortcuts (TASK-021) dropped; next streams A4 realtime,
+B5 search, C8 delete forever + mailbox removal + paused purge; then C9 domain groups, B6 hotfix, C10 width.
+Merged since: #92/#94 TASK-017 realtime (SSE + Postgres NOTIFY, ADR-042, no Caddy change), #93 TASK-020-1 search index
++ API (0025, ADR-043; web part 020-2 in progress), #95 TASK-033-3 mailboxes grouped by domain, #97 TASK-016f full-width
+reading pane + alt-text contrast (ADR-047), #98 e2e CI timeout 20 min, #99 TASK-013c create a missing
+Trash/Archive/Junk on first use (0026, ADR-044; Owner's new mailbox had only INBOX). Release checks on d5ac1a0 passed:
+stack E2E 9/9; local prod-compose upgrade from 15b1a04 (0025–0026), rollback, forward.
+In progress: B5 020-2 search UI; C8 #96 delete forever (ADR-045, 0027), part 2 remove mailbox (ADR-046, 0028),
+part 3 purge paused (ADR-048, 0029). Migrations must land in number order (allowUnorderedMigrations=false).
 Owner decision 2026-11-28 (TASK-007c follow-up): attaching a mailbox to another account with its password is accepted,
 as with any mail client on several computers; no notice to the primary owner. Small task to plan: purge the cache of
 an attachment paused by a password change after 7 days.
@@ -190,7 +199,7 @@ search, TASK-022 PWA, AI (TASK-026+).
 Next time the deploy hook changes for another reason: start postgres with `up -d --wait --no-recreate postgres` before
 `run --no-deps migrate` (TASK-004b feedback).
 Latest TASK number: 033 (spec files TASK-001…019, 030, 030a, 030c, 031, 032, 033, plus 007b/007c, 012c, 016b/016c).
-Latest ADR: ADR-041. Latest migration: 0024.
+Latest ADR: ADR-047 (045, 046, 048 reserved by C8). Latest migration: 0026.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.
