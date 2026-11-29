@@ -17,6 +17,8 @@ export interface Page<T> {
 export interface ThreadQuery {
   view: View;
   mailboxId?: string | undefined;
+  /** A domain group (ADR-049): the user's mailboxes in this domain; not with `mailboxId`. */
+  domain?: string | undefined;
   unread?: boolean | undefined;
   cursor?: string | null | undefined;
   limit?: number | undefined;
@@ -28,10 +30,21 @@ export function apiQuery(query: ThreadQuery): Omit<ThreadQuery, "view"> & { view
   return view === "unread" ? { ...rest, view: "inbox", unread: true } : { ...rest, view };
 }
 
+/**
+ * The domain of an address (after the last `@`), lower-cased: the grouping key of the switcher (TASK-033-3) and the
+ * api's `domain=` scope (ADR-049, the same rule on the server).
+ */
+export const domainOf = (address: string) =>
+  address
+    .slice(address.lastIndexOf("@") + 1)
+    .trim()
+    .toLowerCase();
+
 /** `GET /search` (TASK-020): words and operators in `q`; `tz` is the IANA zone of `before:`/`after:` dates. */
 export interface SearchQuery {
   q: string;
   mailboxId?: string | undefined;
+  domain?: string | undefined;
   cursor?: string | null | undefined;
   limit?: number | undefined;
   tz?: string | undefined;

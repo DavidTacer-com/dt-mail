@@ -616,6 +616,8 @@ export interface components {
             version: number;
         };
         EmptyTrashBodyDto: {
+            /** @description Only the Trash of the caller's mailboxes in this domain (a domain group, ADR-049); 404 when the caller has none there; not with mailboxId */
+            domain?: string;
             /**
              * Format: uuid
              * @description Only this mailbox's Trash; all of the caller's mailboxes when absent
@@ -2782,6 +2784,8 @@ export interface operations {
                 q: string;
                 /** @description One of the caller's mailboxes; omitted = all of them (All inboxes) */
                 mailboxId?: string;
+                /** @description A domain group (ADR-049): the caller's mailboxes whose address is in this domain (after the last @, case-insensitive). 404 when the caller has none there; not with mailboxId */
+                domain?: string;
                 /** @description IANA time zone of before:/after: dates (the client's), e.g. Europe/Ljubljana */
                 tz?: string;
             };
@@ -2953,6 +2957,8 @@ export interface operations {
                 view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "folder";
                 /** @description One of the caller's mailboxes; omitted = all of them (unified) */
                 mailboxId?: string;
+                /** @description A domain group (ADR-049): the caller's mailboxes whose address is in this domain (after the last @, case-insensitive). 404 when the caller has none there; not with mailboxId */
+                domain?: string;
                 /** @description Required for view=folder, not allowed otherwise */
                 folderId?: string;
                 /** @description true: only threads with unread mail (view=inbox + unread=true is the web's Unread view, served by a partial index); false: only fully read threads */

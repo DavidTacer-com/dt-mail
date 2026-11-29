@@ -47,6 +47,12 @@ export interface EventSourceLike {
   addEventListener(type: string, listener: (event: { data?: string }) => void): void;
   close(): void;
 }
+/** Whose Trash "empty" takes: one mailbox, a domain group (ADR-049), or all (neither). */
+export interface TrashScope {
+  mailboxId?: string | undefined;
+  domain?: string | undefined;
+}
+
 /** A thread action's answer: the threads after it and the server's undo token (null when nothing changed). */
 export interface ActionResult {
   items: ThreadSummary[];
@@ -106,10 +112,10 @@ export interface MailApi {
   /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
   restoreThreads(undoToken: string): Promise<ThreadSummary[]>;
   /**
-   * Empties Trash for good (TASK-023-1): one mailbox's (`mailboxId`) or every Trash of the caller (none given). No undo;
-   * 404 for a mailbox that is not the caller's.
+   * Empties Trash for good (TASK-023-1): one mailbox's (`mailboxId`), a domain group's (`domain`, ADR-049) or every
+   * Trash of the caller (none given). No undo; 404 for a mailbox or domain that is not the caller's.
    */
-  emptyTrash(mailboxId?: string): Promise<EmptyTrashResult>;
+  emptyTrash(scope?: TrashScope): Promise<EmptyTrashResult>;
   thread(id: string): Promise<ThreadDetail>;
   messageBody(id: string, images: "blocked" | "shown"): Promise<MessageBody>;
   identities(): Promise<Identity[]>;

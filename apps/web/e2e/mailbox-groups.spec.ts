@@ -28,22 +28,28 @@ async function sidebar(page: Page, isMobile: boolean) {
   return page.locator("aside");
 }
 const switcher = (scope: Locator) => scope.getByRole("navigation", { name: "Nabiralniki" });
-const header = (nav: Locator, domain: string) => nav.getByRole("button", { name: new RegExp(`^${domain.replace(/\./g, "\\.")}`) });
+/** The group's chevron: a button that opens and closes it (TASK-035-2 split the header into two controls). */
+const header = (nav: Locator, domain: string) => nav.getByRole("button", { name: `Nabiralniki v ${domain}`, exact: true });
+/** The group's name and sum: a link to the group view (TASK-035-2). */
+const groupLink = (nav: Locator, domain: string) => nav.getByRole("link", { name: new RegExp(`^${domain.replace(/\./g, "\\.")}`) });
+/** The header row around both (it takes the current look). */
+const headerRow = (nav: Locator, domain: string) => nav.locator("[data-group-header]").filter({ has: nav.page().getByRole("button", { name: `Nabiralniki v ${domain}`, exact: true }) });
 
 test("mailboxes are grouped by domain: the primary's domain first, then alphabetically, addresses sorted inside", async ({ page, isMobile }) => {
   await page.goto("/mail/inbox");
   const nav = switcher(await sidebar(page, isMobile));
   const headers = nav.getByRole("button", { expanded: true });
   // demo.example and alfa.example have one mailbox each: plain rows, no header.
-  await expect(headers).toHaveText([/^zgled-studio\.si/, /^primer\.si/, /^test-trgovina\.si/, /^vzorec\.com/]);
+  await expect.poll(() => headers.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual(["Nabiralniki v zgled-studio.si", "Nabiralniki v primer.si", "Nabiralniki v test-trgovina.si", "Nabiralniki v vzorec.com"]);
   for (const h of await headers.all()) await expect(h).toHaveAttribute("aria-expanded", "true");
   const links = nav.getByRole("link");
-  await expect(links).toHaveCount(16);
-  // The visible name: the local part (its full address is screen-reader text) or the whole label.
-  const names = await links.evaluateAll((els) => els.map((e) => (e.querySelector("[data-name]") ?? e.children[1])?.textContent?.trim()));
+  await expect(links).toHaveCount(20);
+  // The visible name: the local part (its full address is screen-reader text), the group's domain or the whole label.
+  const names = await links.evaluateAll((els) => els.map((e) => (e.querySelector("[data-name], [data-domain]") ?? e.children[1])?.textContent?.trim()));
   expect(names).toEqual([
     "Vsi nabiralniki",
     // zgled-studio.si (primary): local parts only, sorted by address case-insensitively
+    "zgled-studio.si",
     "eva",
     "Hello",
     "info",
@@ -52,12 +58,15 @@ test("mailboxes are grouped by domain: the primary's domain first, then alphabet
     // the rest alphabetically by domain; single-mailbox domains as full addresses
     "zeta@alfa.example",
     "office@demo.example",
+    "primer.si",
     "novice",
     "podpora",
     "prodaja",
+    "test-trgovina.si",
     "blagajna",
     "narocila",
     "skladisce",
+    "vzorec.com",
     "ana",
     "info",
   ]);
@@ -69,9 +78,9 @@ test("mailboxes are grouped by domain: the primary's domain first, then alphabet
 test("a group header shows the sum of its mailboxes' unread counts", async ({ page, isMobile }) => {
   await page.goto("/mail/inbox");
   const nav = switcher(await sidebar(page, isMobile));
-  await expect(header(nav, "zgled-studio.si")).toHaveAccessibleName("zgled-studio.si 3 neprebrana");
-  await expect(header(nav, "primer.si")).toHaveAccessibleName("primer.si 1 neprebrano");
-  await expect(header(nav, "vzorec.com")).toHaveAccessibleName("vzorec.com");
+  await expect(groupLink(nav, "zgled-studio.si")).toHaveAccessibleName("zgled-studio.si 3 neprebrana");
+  await expect(groupLink(nav, "primer.si")).toHaveAccessibleName("primer.si 1 neprebrano");
+  await expect(groupLink(nav, "vzorec.com")).toHaveAccessibleName("vzorec.com");
   await expect(nav.getByRole("link", { name: /^Vsi nabiralniki/ })).toHaveAccessibleName("Vsi nabiralniki 4 neprebrana");
 });
 
@@ -80,7 +89,7 @@ test("a collapsed group keeps its sum, hides its rows and stays collapsed after 
   let nav = switcher(await sidebar(page, isMobile));
   await header(nav, "zgled-studio.si").click();
   await expect(header(nav, "zgled-studio.si")).toHaveAttribute("aria-expanded", "false");
-  await expect(header(nav, "zgled-studio.si")).toHaveAccessibleName("zgled-studio.si 3 neprebrana");
+  await expect(groupLink(nav, "zgled-studio.si")).toHaveAccessibleName("zgled-studio.si 3 neprebrana");
   await expect(nav.getByRole("link", { name: /^eva@zgled-studio\.si/ })).toBeHidden();
   await expect(nav.getByRole("link", { name: /^podpora@primer\.si/ })).toBeVisible();
 
@@ -120,16 +129,18 @@ test("choosing a mailbox inside a group scopes the list; collapsed, the header s
   const nav = switcher(await sidebar(page, isMobile));
   await expect(nav.getByRole("link", { name: /^eva@zgled-studio\.si/ })).toHaveAttribute("aria-current", "true");
   const h = header(nav, "zgled-studio.si");
-  await expect(h).not.toHaveAttribute("data-current");
+  await expect(headerRow(nav, "zgled-studio.si")).not.toHaveAttribute("data-current");
   await h.click();
-  await expect(h).toHaveAttribute("data-current", "true");
-  await expect(h).toHaveAccessibleName("zgled-studio.si Izbrani nabiralnik je v tej skupini 3 neprebrana");
+  await expect(headerRow(nav, "zgled-studio.si")).toHaveAttribute("data-current", "true");
+  await expect(groupLink(nav, "zgled-studio.si")).toHaveAccessibleName("zgled-studio.si Izbrani nabiralnik je v tej skupini 3 neprebrana");
+  // The group view itself is not current: a mailbox is.
+  await expect(groupLink(nav, "zgled-studio.si")).not.toHaveAttribute("aria-current");
   // Another group collapsed does not claim the selection.
   await header(nav, "primer.si").click();
-  await expect(header(nav, "primer.si")).not.toHaveAttribute("data-current");
+  await expect(headerRow(nav, "primer.si")).not.toHaveAttribute("data-current");
 });
 
-test("headers work with the keyboard: Tab reaches header and rows, Enter and Space toggle", async ({ page, isMobile }) => {
+test("headers work with the keyboard: Tab reaches the chevron, the group link and rows; Enter and Space toggle", async ({ page, isMobile }) => {
   test.skip(isMobile, "the drawer's keyboard handling is covered in shell.spec");
   await page.goto("/mail/inbox");
   const nav = switcher(page.locator("aside"));
@@ -140,10 +151,14 @@ test("headers work with the keyboard: Tab reaches header and rows, Enter and Spa
   await page.keyboard.press(" ");
   await expect(h).toHaveAttribute("aria-expanded", "true");
   await page.keyboard.press("Tab");
+  await expect(groupLink(nav, "primer.si")).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(nav.getByRole("link", { name: /^novice@primer\.si/ })).toBeFocused();
   // Collapsed, Tab skips the hidden rows to the next control.
   await h.focus();
   await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(groupLink(nav, "primer.si")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(header(nav, "test-trgovina.si")).toBeFocused();
 });

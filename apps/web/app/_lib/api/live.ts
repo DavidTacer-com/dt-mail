@@ -88,16 +88,18 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       csrfToken = null;
     },
     async threads(page) {
-      const { view, mailboxId, unread, cursor, limit = 50 } = apiQuery(page);
-      const query: { view: typeof view; limit: number; mailboxId?: string; unread?: boolean; cursor?: string } = { view, limit };
+      const { view, mailboxId, domain, unread, cursor, limit = 50 } = apiQuery(page);
+      const query: { view: typeof view; limit: number; mailboxId?: string; domain?: string; unread?: boolean; cursor?: string } = { view, limit };
       if (mailboxId) query.mailboxId = mailboxId;
+      else if (domain) query.domain = domain;
       if (unread) query.unread = true;
       if (cursor) query.cursor = cursor;
       return unwrap(client.GET("/api/v1/threads", { params: { query } }));
     },
-    async search({ q, mailboxId, cursor, limit = 50, tz }) {
-      const query: { q: string; limit: number; mailboxId?: string; cursor?: string; tz?: string } = { q, limit };
+    async search({ q, mailboxId, domain, cursor, limit = 50, tz }) {
+      const query: { q: string; limit: number; mailboxId?: string; domain?: string; cursor?: string; tz?: string } = { q, limit };
       if (mailboxId) query.mailboxId = mailboxId;
+      else if (domain) query.domain = domain;
       if (cursor) query.cursor = cursor;
       if (tz) query.tz = tz;
       return unwrap(client.GET("/api/v1/search", { params: { query } }));
@@ -115,7 +117,8 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     async restoreThreads(undoToken) {
       return (await send<ActionResult>("POST", "/api/v1/threads/actions", { action: "restore", undoToken })).items;
     },
-    emptyTrash: (mailboxId) => send<EmptyTrashResult>("POST", "/api/v1/views/trash/empty", mailboxId ? { mailboxId } : {}),
+    emptyTrash: (scope = {}) =>
+      send<EmptyTrashResult>("POST", "/api/v1/views/trash/empty", scope.mailboxId ? { mailboxId: scope.mailboxId } : scope.domain ? { domain: scope.domain } : {}),
     async identities() {
       return (await unwrap(client.GET("/api/v1/identities"))).items;
     },

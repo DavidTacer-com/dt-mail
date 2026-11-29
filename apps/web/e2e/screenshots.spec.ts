@@ -292,6 +292,36 @@ for (const scheme of ["light", "dark"] as const) {
     await page.screenshot({ path: `${dir}-after-archive.png` });
   });
 
+  test(`domain group view ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page, { mailboxes: (b) => manyMailboxes(b) });
+    const dir = `../../docs/tasks/TASK-035/${info.project.name}-${scheme}`;
+    const desktop = info.project.name === "desktop";
+    await page.goto("/mail/inbox?domain=zgled-studio.si");
+    const list = page.getByRole("list", { name: "Prejeto" });
+    await list.getByRole("listitem").first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    if (desktop) {
+      await list.getByRole("link").first().click();
+      await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Odgovori", exact: true }).waitFor();
+      await page.waitForLoadState("networkidle");
+      await page.mouse.move(700, 880);
+      await page.screenshot({ path: `${dir}-group-view.png` });
+      const nav = page.locator("aside").getByRole("navigation", { name: "Nabiralniki" });
+      await nav.getByRole("button", { name: "Nabiralniki v primer.si" }).hover();
+      await page.getByRole("tooltip").waitFor();
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: `${dir}-group-chevron.png` });
+    } else {
+      await page.waitForLoadState("networkidle");
+      await page.screenshot({ path: `${dir}-group-view.png` });
+      await page.getByRole("button", { name: "Meni" }).click();
+      const nav = page.getByRole("dialog", { name: "Meni" }).getByRole("navigation", { name: "Nabiralniki" });
+      await nav.getByRole("link", { name: /^zgled-studio\.si/ }).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${dir}-group-drawer.png` });
+    }
+  });
+
   test(`mailbox groups ${scheme}`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: scheme });
     await mockApi(page, { mailboxes: (b) => manyMailboxes(b).map((m) => (m.address === "racuni@zgled-studio.si" ? { ...m, syncState: "error" as const } : m.address === "ana@vzorec.com" ? { ...m, syncState: "syncing" as const } : m)) });

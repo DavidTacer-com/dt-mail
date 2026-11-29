@@ -1,10 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform, Type } from "class-transformer";
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from "class-validator";
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from "class-validator";
 import { CURSOR_MAX_LENGTH } from "../common/cursor.js";
 import { PAGE_LIMIT_DEFAULT, PAGE_LIMIT_MAX } from "../common/page.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A domain as typed in an address: no space, `@` or `/` (ADR-049). */
+export const DOMAIN = /^[^\s@/]+$/;
 
 export const THREAD_VIEWS = ["inbox", "starred", "drafts", "sent", "archive", "trash", "junk", "folder"] as const;
 export type ThreadView = (typeof THREAD_VIEWS)[number];
@@ -20,6 +22,14 @@ export class ThreadListQueryDto {
   @IsOptional()
   @Matches(UUID)
   mailboxId?: string;
+
+  @ApiPropertyOptional({ type: String, minLength: 1, maxLength: 253, description: "A domain group (ADR-049): the caller's mailboxes whose address is in this domain (after the last @, case-insensitive). 404 when the caller has none there; not with mailboxId" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(253)
+  @Matches(DOMAIN)
+  domain?: string;
 
   @ApiPropertyOptional({ type: String, format: "uuid", description: "Required for view=folder, not allowed otherwise" })
   @IsOptional()

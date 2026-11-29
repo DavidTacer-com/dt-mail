@@ -67,10 +67,15 @@ describe("emptiedTrash (TASK-023-1)", () => {
     expect(out.pageParams).toEqual(data.pageParams);
   });
   it("one mailbox: only its rows go; other mailboxes' rows and the cursors stay", () => {
-    const out = emptiedTrash(data, "m1");
+    const out = emptiedTrash(data, ["m1"]);
     expect(out.pages.map((p) => p.items.map((x) => x.id))).toEqual([["b"], ["d"]]);
     expect(out.pages.map((p) => p.nextCursor)).toEqual(["c1", "c2"]);
     expect(data.pages[0]!.items).toHaveLength(2); // not changed in place
+  });
+  it("a domain group (TASK-035-2): the rows of its mailboxes go, the others stay", () => {
+    const out = emptiedTrash(data, ["m1", "m3"]);
+    expect(out.pages.map((p) => p.items.map((x) => x.id))).toEqual([["b"], []]);
+    expect(out.pages.map((p) => p.nextCursor)).toEqual(["c1", "c2"]);
   });
 });
 

@@ -49,7 +49,9 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   const act = useThreadAction(actionView, searching ? SEARCH_LIST : undefined);
   const stays = (a: ThreadAction) => (searching ? staysInSearch(a) : staysInView(view, a));
   const { list: mailboxes, byId } = useMailboxes();
-  const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1 });
+  // Not while the shell moves away from it after an action (TASK-035-1): it may be gone on the server.
+  const leaving = useListOrder((s) => s.leaving === id);
+  const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1, enabled: !leaving });
   const heading = useRef<HTMLHeadingElement>(null);
   // While a reply to this conversation is open under it, the reply buttons give way to it.
   const replying = useCompose((s) => s.windows.some((w) => w.inline === id));

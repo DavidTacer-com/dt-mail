@@ -35,6 +35,12 @@ interface ListOrder {
   /** The thread opened by an advance: its view leaves focus in the list instead of moving it to the subject. */
   advanced: string | null;
   setAdvanced: (id: string | null) => void;
+  /**
+   * The conversation the shell is moving away from: its view stops fetching (the refetch after the action would ask
+   * for a thread that may be gone, e.g. deleted forever) until the navigation has replaced it.
+   */
+  leaving: string | null;
+  setLeaving: (id: string | null) => void;
 }
 
 export const useListOrder = create<ListOrder>((set) => ({
@@ -44,6 +50,8 @@ export const useListOrder = create<ListOrder>((set) => ({
   setFocus: (focus) => set({ focus }),
   advanced: null,
   setAdvanced: (advanced) => set({ advanced }),
+  leaving: null,
+  setLeaving: (leaving) => set({ leaving }),
 }));
 
 /** Side by side (list and reading pane, `xl`): the next thread opens. Narrower, the list comes back instead. */

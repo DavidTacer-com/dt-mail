@@ -83,7 +83,10 @@ No uppercase micro labels, no monospace outside code.
   animation) + domain at UI size, semibold + unread sum. Rows inside are indented 27 px so their squares start on the
   header's text edge, and show only the local part (full address in the tooltip). A domain with one mailbox is a plain
   row with the full address, no header. A collapsed header holding the current mailbox takes the current look
-  (selected fill + 3 px ink bar).
+  (selected fill + 3 px ink bar). Two controls since TASK-035-2: the chevron is its own 44 px button (own hover fill) that only opens and
+  closes; the domain and sum are a link to the group view, which takes the same current look (bold domain) while shown.
+  The group view's list header: the group's squares, the domain in ink semibold, "· N nabiralnikov" muted, "Vsi
+  nabiralniki" underlined at the right.
 - Preferences: segmented controls for theme (system/light/dark) and language (SL/EN) at the sidebar foot.
 - Message body (TASK-016b, ADR-034): no card around it. The thread (subject, sender header, image notice, body,
   attachments, reply buttons) uses the reading pane's full width inside its gutters, with no wide-screen cap, like Outlook

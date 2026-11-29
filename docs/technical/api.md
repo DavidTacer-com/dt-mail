@@ -191,7 +191,7 @@ unknown id is 404 `not_found`, a malformed id 400.
 
 | Endpoint | What |
 |---|---|
-| `GET /api/v1/threads?view=&mailboxId=&folderId=&unread=&limit=&cursor=` | `{ items: ThreadSummary[], nextCursor }`, `lastMessageAt` desc, `id` desc; `view` default `inbox`; `folderId` only and always with `view=folder` (400 `required` / `not_allowed`); foreign `mailboxId`/`folderId` or a missing folder → 404; `unread=true\|false` |
+| `GET /api/v1/threads?view=&mailboxId=&domain=&folderId=&unread=&limit=&cursor=` | `{ items: ThreadSummary[], nextCursor }`, `lastMessageAt` desc, `id` desc; `view` default `inbox`; `folderId` only and always with `view=folder` (400 `required` / `not_allowed`); foreign `mailboxId`/`folderId` or a missing folder → 404; `unread=true\|false`; `domain` = the caller's mailboxes in that domain (ADR-049, below) |
 | `GET /api/v1/threads/:id` | `{ id, mailboxId, subject, folderIds, messages: MessageMeta[] }` oldest first |
 | `GET /api/v1/messages/:id/body?images=blocked\|shown` | `{ state, text, html, remoteImages, truncated }` |
 
@@ -224,8 +224,17 @@ unknown id is 404 `not_found`, a malformed id 400.
   writers do). A requested body whose message has no location in a listed, selectable folder stays `pending` (the body
   run cannot reach it); `body_requested_at` is not cleared after the fetch.
 
+## Domain scope (TASK-035-2, ADR-049)
+`domain=<domain>` on `GET /threads`, `GET /search` and `POST /views/trash/empty` (body) narrows the list to the caller's
+own mailboxes whose address is in that domain (after the last `@`, trimmed, lower case: the web's grouping rule):
+`scopeMailboxes` in `apps/api/src/mail/mail.queries.ts`, shared by the three. Resolved from the caller's mailboxes only
+(`scopeOf`), so another user's mailbox in the same domain is never included; a domain the caller has no mailbox in is
+404 (whoever else has one there); `domain` with `mailboxId` is 400 (`domain`/`not_allowed`); 1–253 characters without
+space, `@` or `/` (400). Pagination: the same per-mailbox keyset merge and cursor as All inboxes.
+Tests: `apps/api/src/mail/domain-scope.int.test.ts`.
+
 ## Search (TASK-020, ADR-043)
-`GET /api/v1/search?q=&mailboxId=&tz=&limit=&cursor=` (`apps/api/src/search`) → `{ items: ThreadSummary[], nextCursor }`,
+`GET /api/v1/search?q=&mailboxId=&domain=&tz=&limit=&cursor=` (`apps/api/src/search`) → `{ items: ThreadSummary[], nextCursor }`,
 the same summaries, order (`lastMessageAt` desc, `id` desc) and cursor as `GET /threads`; `Cache-Control: no-store`.
 - `q` 1–500 characters (400 otherwise); `mailboxId` one of the caller's (another user's → 404, omitted = All inboxes);
   `tz` an IANA zone for `before:`/`after:` (default UTC, unknown → 400 `tz invalid`).
@@ -285,7 +294,7 @@ folder once the worker gave it its real UID); before the write-back this cancels
   good — locally at once (a message left without a location goes with its body and attachment rows), on the server by
   the worker (`writeback.expunge`); copies in other folders stay; `undo` is always null. Threads that keep other
   messages come back in `items`.
-- `POST /api/v1/views/trash/empty` `{ mailboxId? }` → 200 `{ removed }`: every message in Trash when the request
+- `POST /api/v1/views/trash/empty` `{ mailboxId?, domain? }` → 200 `{ removed }`: every message in Trash when the request
   started, of that mailbox or of all the caller's mailboxes, in transactions of 2000 locations; no undo. A foreign or
   unknown `mailboxId` → 404.
 

@@ -38,14 +38,16 @@ test("the switcher lists All inboxes and every mailbox with its inbox unread cou
   await page.goto("/mail/inbox");
   const nav = switcher(await sidebar(page, isMobile));
   const links = nav.getByRole("link");
-  await expect(links).toHaveCount(4);
+  await expect(links).toHaveCount(5);
   await expect(links.nth(0)).toHaveAccessibleName("Vsi nabiralniki 4 neprebrana");
   await expect(links.nth(0)).toHaveAttribute("aria-current", "true");
   // Fixture threads 0–3 are unread and spread over the mailboxes in turn: info 0 and 3, eva 1, prodaja 2.
-  // Grouped by domain (TASK-033-3): zgled-studio.si (eva, info), then prodaja@primer.si as a plain row.
-  await expect(links.nth(1)).toHaveAccessibleName("eva@zgled-studio.si 1 neprebrano");
-  await expect(links.nth(2)).toHaveAccessibleName("info@zgled-studio.si 2 neprebrani");
-  await expect(links.nth(3)).toHaveAccessibleName("prodaja@primer.si 1 neprebrano");
+  // Grouped by domain (TASK-033-3): zgled-studio.si (its group view link, TASK-035-2, then eva, info), then
+  // prodaja@primer.si as a plain row.
+  await expect(links.nth(1)).toHaveAccessibleName("zgled-studio.si 3 neprebrana");
+  await expect(links.nth(2)).toHaveAccessibleName("eva@zgled-studio.si 1 neprebrano");
+  await expect(links.nth(3)).toHaveAccessibleName("info@zgled-studio.si 2 neprebrani");
+  await expect(links.nth(4)).toHaveAccessibleName("prodaja@primer.si 1 neprebrano");
 });
 
 test("choosing a mailbox scopes every view until All inboxes is chosen again", async ({ page, api, isMobile }) => {

@@ -138,7 +138,17 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   hashes of the collapsed domains; default expanded; every storage access in try/catch. A collapsed group holding the
   current mailbox takes the current look (`data-current`) and says so in screen-reader text. Marker colours are still
   assigned in the api's order, so grouping never changes a mailbox's colour.
-- `MailShell`: a `?mailbox=` the user does not have is replaced by All inboxes; the list waits for `/mailboxes` first.
+- Group view (TASK-035-2, ADR-049): a group header has two controls: the chevron (`button`, `aria-expanded`, named
+  "Nabiralniki v <domain>", only opens and closes) and the domain with its unread sum (a link, `?domain=<domain>`, tooltip
+  "Pošta vseh nabiralnikov v <domain>", `aria-current` while shown; the header row takes the current look). `listHref`
+  and `scopeHref` carry `domain` (a mailbox wins), so folders, search, opened threads, reload and Back/Forward keep it.
+  `ThreadList` keys its cache by `@<domain>` and asks `GET /threads|/search?domain=`; rows show their mailbox chip as
+  in All inboxes; Empty Trash sends `{ domain }` and drops the group's rows at once. Counts: `useScopeCounts` sums the
+  group's `GET /folders?mailboxId` counts (`sumViewCounts`; no starred count, as for one mailbox); `useScopeMailboxes` /
+  `mailboxesInDomain` give its mailboxes. The list header shows the group's squares, the domain, "N nabiralnikov" and
+  "Vsi nabiralniki". Reply uses the thread's mailbox; a new message starts from the default identity (as All inboxes).
+- `MailShell`: a `?mailbox=` or `?domain=` the user does not have is replaced by All inboxes; the list waits for
+  `/mailboxes` first.
   The new-message buttons pass the scoped mailbox as `init.mailboxId` (the composer falls back to the default identity).
 - Adding a mailbox and a new password (TASK-033-2): `MailboxDialog.tsx`, one native modal `<dialog>` mounted in the
   shell, opened through `useMailboxDialog` from the switcher ("Dodaj nabiralnik"; "Vnesi novo geslo" under a mailbox in

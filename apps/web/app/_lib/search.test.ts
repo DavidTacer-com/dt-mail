@@ -7,6 +7,9 @@ describe("listHref", () => {
     expect(listHref({ view: "inbox", q: "" })).toBe("/mail/inbox?q=");
     expect(listHref({ view: "sent", mailboxId: "m1", q: "pošta from:ana", thread: "t1" })).toBe("/mail/sent?mailbox=m1&q=po%C5%A1ta+from%3Aana&thread=t1");
     expect(listHref({ view: "archive", mailboxId: "m1", q: null, thread: "t1" })).toBe("/mail/archive?mailbox=m1&thread=t1");
+    // A domain group (TASK-035-2); a mailbox wins over a domain.
+    expect(listHref({ view: "inbox", domain: "alfa.example", q: "x", thread: "t1" })).toBe("/mail/inbox?domain=alfa.example&q=x&thread=t1");
+    expect(listHref({ view: "inbox", mailboxId: "m1", domain: "alfa.example", q: null })).toBe("/mail/inbox?mailbox=m1");
   });
 });
 

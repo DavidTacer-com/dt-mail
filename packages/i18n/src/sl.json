@@ -349,5 +349,12 @@
   "search.op.after.example": "after:2026-11-01",
   "search.op.after": "od tega dne naprej",
   "search.op.before.example": "before:2026-12-01",
-  "search.op.before": "pred tem dnem"
+  "search.op.before": "pred tem dnem",
+  "shell.groupToggle": "Nabiralniki v {domain}",
+  "shell.groupView": "Pošta vseh nabiralnikov v {domain}",
+  "list.groupMailboxes.one": "{count} nabiralnik",
+  "list.groupMailboxes.two": "{count} nabiralnika",
+  "list.groupMailboxes.few": "{count} nabiralniki",
+  "list.groupMailboxes.other": "{count} nabiralnikov",
+  "trash.empty.titleDomain": "Izpraznim smetnjak v nabiralnikih {domain}?"
 }
