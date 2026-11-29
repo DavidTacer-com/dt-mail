@@ -41,6 +41,11 @@ export interface MockOptions {
   mailboxWriteError?: { status: number; code: string; details?: { field: string; issue: string }[]; retryAfter?: number };
   /** DELETE /outbox/:id answers 409 with this issue (e.g. "expired": the server's window ended first). */
   cancelConflict?: string;
+  /**
+   * GET /sync/events serves a stream (TASK-017): `ready` with the head cursor, `changes` when `state.change()` ran since
+   * the last connection; each answer ends, so the browser reconnects after 300 ms. Off: 204 (no live stream).
+   */
+  live?: boolean;
 }
 
 export interface MockState {
@@ -81,6 +86,14 @@ export interface MockState {
   loseNextSendResponse: boolean;
   /** Milliseconds added to the mock's clock (tests move it together with `page.clock`). */
   skew: number;
+  /** The change log behind GET /sync (cursor `c<seq>`). */
+  changes: { seq: string; entity: "thread" | "message" | "label" | "mailbox"; entityId: string; op: "upsert" | "delete"; at: string }[];
+  /** Appends a change record and notifies the next stream connection. */
+  change(entity: "thread" | "message" | "label" | "mailbox", entityId: string): void;
+  /** Cursors of GET /sync, in order. */
+  syncQueries: string[];
+  /** Number of GET /sync/events. */
+  streamOpens: number;
 }
 
 const error = (route: Route, status: number, code: string) =>
@@ -98,6 +111,13 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxWriteError: options.mailboxWriteError ?? null, actions: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
+    changes: [],
+    change(entity, entityId) {
+      this.changes.push({ seq: String(this.changes.length + 1), entity, entityId, op: "upsert", at: new Date().toISOString() });
+      notice = true;
+    },
+    syncQueries: [],
+    streamOpens: 0,
     get skew() {
       return clock.skew;
     },
@@ -109,6 +129,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const replies = new Map<string, { status: number; json?: unknown }>();
   const sendReplies = new Map<string, unknown>();
   const password = options.password ?? "pravilno-geslo";
+  let notice = false;
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
@@ -149,6 +170,21 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const r = req.method() === "POST" ? state.mailboxes.add(body as never) : state.mailboxes.update(mailboxMatch[1] ?? "", body);
       if ("status" in r) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
       return route.fulfill({ status: req.method() === "POST" ? 201 : 200, json: r });
+    }
+    if (path === "/api/v1/sync/events") {
+      state.streamOpens++;
+      if (!options.live) return route.fulfill({ status: 204 });
+      const head = `c${state.changes.length}`;
+      const body = `retry: 300\n\nevent: ready\ndata: ${JSON.stringify({ cursor: head })}\n\n${notice ? `event: changes\ndata: ${JSON.stringify({ seq: String(state.changes.length) })}\n\n` : ""}`;
+      notice = false;
+      return route.fulfill({ status: 200, headers: { "content-type": "text/event-stream", "cache-control": "no-store" }, body });
+    }
+    if (path === "/api/v1/sync") {
+      const cursor = new URL(req.url()).searchParams.get("cursor") ?? "c0";
+      state.syncQueries.push(cursor);
+      const after = Number(cursor.slice(1));
+      const changes = state.changes.filter((c) => Number(c.seq) > after);
+      return route.fulfill({ json: { changes, cursor: `c${changes.at(-1)?.seq ?? after}`, hasMore: false } });
     }
     const mailboxes = state.mailboxes.mailboxes;
     if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: state.mailboxes.list() } });

@@ -51,6 +51,8 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       csrfToken = me.csrfToken;
       return me;
     },
+    sync: (cursor) => unwrap(client.GET("/api/v1/sync", { params: { query: { cursor } } })),
+    liveEvents: () => (typeof EventSource === "undefined" ? null : new EventSource(`${origin}/api/v1/sync/events`)),
     async mailboxes() {
       return (await unwrap(client.GET("/api/v1/mailboxes"))).items;
     },
