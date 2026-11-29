@@ -15,7 +15,7 @@ The real mail is never asked for or stored: a synthetic newsletter with the same
    are centred or left-aligned as their own CSS says. Subject, sender header, image notice (and draft row, attachments,
    reply buttons) align with the body's edges. Plain-text mail and our own quoted text keep a comfortable line length,
    left-aligned in the full-width pane. Mobile, tablet, desktop and 2560 px checked; the wide-screen cap is decided with
-   the design reviewer and recorded (ADR-043: no cap; text measure 29 em, ≤ 72 characters).
+   the design reviewer and recorded (ADR-047: no cap; text measure 29 em, ≤ 72 characters).
 2. **Alt-text contrast.** The placeholder's text and outline colours are computed against the actual ground behind it
    (nearest ancestor with a background colour, composited, else the mail's/frame's background), with the OKLab logic of
    ADR-036: text WCAG AA for its 12 px size in both themes whatever the mail's background; the outline visible.

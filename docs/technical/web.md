@@ -126,7 +126,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   hidden text, `display: none` …), replaces each blocked remote image by an outlined placeholder box of its own size
   with its alt text (`blockedImagePlaceholder`, `.dt-ph`; trackers ≤ 2 px and images with neither size nor alt are
   dropped), wraps outermost tables in their own sideways scroller and detects the mail's own colours; srcdoc iframe, sandbox without scripts or forms,
-  CSP meta (images only from `/api/v1/img/` and `/api/v1/attachments/`). No border; full width of the reading pane (TASK-016f, ADR-043: no wide-screen cap; subject, header, image notice, attachments and reply buttons share the body's edges); the frame is as tall
+  CSP meta (images only from `/api/v1/img/` and `/api/v1/attachments/`). No border; full width of the reading pane (TASK-016f, ADR-047: no wide-screen cap; subject, header, image notice, attachments and reply buttons share the body's edges); the frame is as tall
   as the `#dt-mail` wrapper (ResizeObserver + image loads, wrapper grown to its scroll height, capped at 20 000 px, only
   then inner scroll). Look (`mailLook`): every body defaults to `MAIL_FONT` (Source Sans 3 17 px / 1.6, then the system sans
   stack; `appFontFaces` copies our Source Sans 3 `@font-face` rules), and the mail's own `font-family` wins (TASK-016d);

@@ -21,7 +21,7 @@ three rounds).
 
 ## What I implemented
 - Width: the 560 px caps removed from the thread (subject, header, notice, draft row, attachments, reply bar, frame); no
-  wide-screen cap (ADR-043). Running text capped instead: `TEXT_MEASURE` 29 em in the frame (theme mode) and the
+  wide-screen cap (ADR-047). Running text capped instead: `TEXT_MEASURE` 29 em in the frame (theme mode) and the
   plain-text `TextBody` (`max-w-[29em]`), ≤ 72 characters counted. The notice's action follows its sentence.
 - Alt text: `placeholderInk(ground)` in `mail-colours.ts` (OKLab lightness search, hue trace of the ground, text aimed at
   5.2:1 with a 4.5:1 floor, outline 1.5:1, other side or white/black as fallbacks; rounded RGB checked);
@@ -38,10 +38,10 @@ three rounds).
   `mail-body.spec.ts` — the "scaled to fit" check now runs at 1280 px on desktop (at 1440 px the full-width pane holds
   the 600 px layout unscaled, which is the point of this task).
 - `packages/mail-html/src/fixtures.ts` — `BRAND_NEWSLETTER`, `BRAND_LOGOS` (synthetic, invented brand).
-- Docs: ADR-043, `docs/design/DESIGN.md`, `docs/technical/web.md`, spec, this file, `docs/tasks/TASK-016f/*.png`.
+- Docs: ADR-047, `docs/design/DESIGN.md`, `docs/technical/web.md`, spec, this file, `docs/tasks/TASK-016f/*.png`.
 
 ## Deviations from the task (and why)
-- An ADR was needed after all (ADR-043): the change supersedes ADR-034's 560 px column and ADR-039's placeholder colours.
+- An ADR was needed after all (ADR-047; ADR-043 went to #93 meanwhile, 044–046 are reserved by stream C8): the change supersedes ADR-034's 560 px column and ADR-039's placeholder colours.
 - The text measure ends at 29 em (≤ 72 characters), not "~80ch": the reviewer held DESIGN.md's ≤ 70–72 rule
   (80ch in Source Sans is about 90 characters; 34 em was 81, 31 em 74, 30 em 73 counted).
 - The outline target is 1.5:1, not AA: it is a quiet frame like Outlook's; the alt text inside carries the meaning.
@@ -85,7 +85,7 @@ apps/worker src/bodies (sanitiser security corpus, unit)               → Tests
 - Real mail / the Owner's mailbox — never (manifest); synthetic fixture only. No Outlook screenshots in the repo.
 
 ## Docs updated
-ADR-043, `docs/design/DESIGN.md`, `docs/technical/web.md`, spec + feedback, screenshots `docs/tasks/TASK-016f/`
+ADR-047, `docs/design/DESIGN.md`, `docs/technical/web.md`, spec + feedback, screenshots `docs/tasks/TASK-016f/`
 (`before` = dev before this task, `after`).
 
 ## Open questions / risks

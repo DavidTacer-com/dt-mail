@@ -87,7 +87,7 @@ No uppercase micro labels, no monospace outside code.
 - Preferences: segmented controls for theme (system/light/dark) and language (SL/EN) at the sidebar foot.
 - Message body (TASK-016b, ADR-034): no card around it. The thread (subject, sender header, image notice, body,
   attachments, reply buttons) uses the reading pane's full width inside its gutters, with no wide-screen cap, like Outlook
-  (TASK-016f, ADR-043): a fixed-width newsletter sits centred or left as its own CSS says; only running text is capped.
+  (TASK-016f, ADR-047): a fixed-width newsletter sits centred or left as its own CSS says; only running text is capped.
   Mail without its own colours reads like our text (app theme, Source Sans 3, 29 em; ADR-039); mail with its own colours
   keeps them on light paper in the light theme (its own white page ground stays as sent, as in Outlook), a layout wider
   than the pane scaled to fit. In the dark theme (TASK-016c, ADR-036) its colours are adapted like Outlook's dark mode:
@@ -96,7 +96,7 @@ No uppercase micro labels, no monospace outside code.
   touches their edge get 12/16 px inner padding. Card borders and radii stay (light grey → `line` in the dark); a
   blocked remote image keeps its size as an empty box with a 1 px outline and its alt text in 12 px muted sans, like
   Outlook (TASK-016d); both colours are computed against the ground behind the box (text aimed at 5.2:1, at least 4.5:1 — the floor on saturated mid-tones such as red or teal, where no text colour reaches more;
-  outline 1.5:1; TASK-016f, ADR-043), and the text keeps 12 px when the layout is scaled. Wide tables scroll by themselves with an edge shadow.
+  outline 1.5:1; TASK-016f, ADR-047), and the text keeps 12 px when the layout is scaled. Wide tables scroll by themselves with an edge shadow.
 - Image-blocking notice (TASK-016): notice background, the ink underlined action right after its sentence (TASK-016f).
 - Focus: 2 px ink outline, offset 2 px, everywhere.
 
