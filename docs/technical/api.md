@@ -280,6 +280,14 @@ folder once the worker gave it its real UID); before the write-back this cancels
   `{ action: "restore", undoToken }` puts back exactly the flags that action changed — once, within 10 minutes, only
   the caller's (else 404); its response has `undo: null`.
 
+- Delete forever (TASK-023-1, ADR-045): `deleteForever` (threads only) deletes the threads' messages **in Trash** for
+  good — locally at once (a message left without a location goes with its body and attachment rows), on the server by
+  the worker (`writeback.expunge`); copies in other folders stay; `undo` is always null. Threads that keep other
+  messages come back in `items`.
+- `POST /api/v1/views/trash/empty` `{ mailboxId? }` → 200 `{ removed }`: every message in Trash when the request
+  started, of that mailbox or of all the caller's mailboxes, in transactions of 2000 locations; no undo. A foreign or
+  unknown `mailboxId` → 404.
+
 ## Image proxy and attachment content (TASK-030c)
 Both are `@Public()`: the capability token is the permission (`apps/api/src/media/`). Every token failure (bad
 signature, expired, other kind, a tenant other than the request host's, a user no longer active, a message or

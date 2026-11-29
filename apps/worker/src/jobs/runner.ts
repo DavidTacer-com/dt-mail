@@ -5,6 +5,7 @@ import { type MailboxAccount, type MailboxDirectory, MailboxNotFoundError } from
 import type { ImapFlow } from "imapflow";
 import type { Log } from "../worker.js";
 import { DraftTooLargeError, runDraftJob } from "./drafts.js";
+import { runExpungeWriteback, WRITEBACK_EXPUNGE } from "./expunge.js";
 import { MoveUnsupportedError, revertPendingMoves, runMoveWriteback, WRITEBACK_MOVES } from "./moves.js";
 import { revertPendingFlags, runFlagWriteback, WRITEBACK_FLAGS } from "./writeback.js";
 import { ClaimLostError, finishFailedSend, nodemailerSubmit, NotDueError, runSendJob, SendInvalidError, SmtpAuthError, SmtpRejectedError, SmtpUnknownError, type SmtpSubmit } from "./send.js";
@@ -20,7 +21,7 @@ const HEARTBEAT_MS = 60_000;
 
 export const DRAFT_KINDS = ["draft.append", "draft.remove"] as const;
 export const SEND_KIND = "outbox.send";
-export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS, WRITEBACK_MOVES] as const;
+export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS, WRITEBACK_MOVES, WRITEBACK_EXPUNGE] as const;
 
 export interface RunnerDeps {
   db: Kysely<Database>;
@@ -104,6 +105,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
       job.kind === SEND_KIND ? await runSendJob({ db, submit: deps.submit ?? nodemailerSubmit }, client, account, job)
       : job.kind === WRITEBACK_FLAGS ? await runFlagWriteback(db, client, account, job)
       : job.kind === WRITEBACK_MOVES ? await runMoveWriteback(db, client, account, job, log)
+      : job.kind === WRITEBACK_EXPUNGE ? await runExpungeWriteback(db, client, account, job)
       : await runDraftJob(db, client, account, job);
     await completeJob(db, job);
     log({ msg: "mail job done", jobId: job.id, kind: job.kind, result });

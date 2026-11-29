@@ -1,8 +1,9 @@
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 import { recordMailChanges, type MailChanges } from "../changes.js";
 import type { MailboxRef } from "../folders/store.js";
-import { lockThreads, refreshDerivedFlags, refreshThreads, restorePendingMoves, threadsOf } from "@dt-mail/db";
-export { refreshDerivedFlags } from "@dt-mail/db";
+import { deleteOrphanMessages, lockMailboxExclusive, lockMailboxShared, lockThreads, refreshDerivedFlags, refreshThreads, restorePendingMoves, threadsOf } from "@dt-mail/db";
+// Moved to `@dt-mail/db` (TASK-023-1: the api deletes forever under the same locks); re-exported for the worker's callers.
+export { deleteOrphanMessages, lockMailboxExclusive, lockMailboxShared, refreshDerivedFlags } from "@dt-mail/db";
 import type { EnvelopeRow } from "./parse.js";
 
 /** Server state of a folder when the initial pass (re)starts on it. */
@@ -20,24 +21,11 @@ export class FolderChangedError extends Error {
   }
 }
 
-/** Messages per orphan-delete statement (see deleteOrphanMessages). */
-const ORPHAN_CHUNK = 2000;
 /** Locations deleted per statement when folders are purged or reset (`detachFolders`). */
 const LOCATION_CHUNK = 5000;
 
 const lockFolder = (trx: Kysely<Database>, folderId: string) =>
   sql`select pg_advisory_xact_lock(hashtextextended(${`envelopes:${folderId}`}, 0))`.execute(trx);
-
-/**
- * Mailbox-wide lock between writers of locations (shared: envelope batches of any folder) and removers of locations
- * (exclusive: UIDVALIDITY reset, folder purge). Without it a removal could delete a message as "orphaned" while a
- * concurrent batch of another folder was giving it a new location (found in review round 1: the NOT EXISTS check
- * runs on the remover's snapshot). Lock order: mailbox lock before folder lock.
- */
-export const lockMailboxShared = (trx: Kysely<Database>, mailboxId: string) =>
-  sql`select pg_advisory_xact_lock_shared(hashtextextended(${`envelopes-mailbox:${mailboxId}`}, 0))`.execute(trx);
-export const lockMailboxExclusive = (trx: Kysely<Database>, mailboxId: string) =>
-  sql`select pg_advisory_xact_lock(hashtextextended(${`envelopes-mailbox:${mailboxId}`}, 0))`.execute(trx);
 
 /**
  * Removes every location of the given folders (or the folders themselves, locations cascade), deletes messages left
@@ -96,36 +84,6 @@ export async function detachFolders(
     threadUpserts: refreshed.upserted,
     threadDeletes: refreshed.deleted,
   };
-}
-
-/**
- * Deletes the messages of the mailbox that no longer have any location (their folder was purged or reset, or they were
- * expunged); their ids. `candidates` limits the check to those messages (an expunge of one message must not scan the
- * whole mailbox).
- */
-export async function deleteOrphanMessages(trx: Kysely<Database>, mailbox: MailboxRef, candidates?: readonly string[]): Promise<string[]> {
-  if (candidates && !candidates.length) return [];
-  const run = async (ids?: readonly string[]) => {
-    let q = trx
-      .deleteFrom("messages")
-      .where("tenant_id", "=", mailbox.tenantId)
-      .where("mailbox_id", "=", mailbox.mailboxId);
-    if (ids) q = q.where(sql<boolean>`id = any(${[...ids]}::uuid[])`);
-    const rows = await q
-      .where(({ not, exists, selectFrom }) =>
-        not(exists(selectFrom("message_locations").select("uid").whereRef("message_locations.message_id", "=", "messages.id"))),
-      )
-      .returning("id")
-      .execute();
-    return rows.map((r) => r.id);
-  };
-  if (!candidates) return run();
-  // Every deleted message fires six foreign-key checks (locations, bodies, attachments, two draft links, pending moves): 70 000 in one
-  // statement took 4.3 s idle and passed the 10 s statement timeout under load (TASK-012-1). Chunks keep each statement
-  // short; the transaction stays one.
-  const out: string[] = [];
-  for (let i = 0; i < candidates.length; i += ORPHAN_CHUNK) out.push(...(await run(candidates.slice(i, i + ORPHAN_CHUNK))));
-  return out;
 }
 
 /**

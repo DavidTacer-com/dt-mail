@@ -1024,3 +1024,34 @@ Decision:
 Consequences: On wide screens a 600–700 px newsletter sits in a wide pane with space on both sides (as in Outlook);
 plain text keeps a narrow column at the left. In the light theme a mail's own white page shows across the pane on our
 paper, as sent. The composer keeps its own 560 px width.
+
+## ADR-045 — Delete forever: local at once, `pending_expunges` + `writeback.expunge`, plain EXPUNGE only for Trash without UIDPLUS
+Date: 2026-11-29 · Status: Accepted (agent; Owner chose the task 2026-11-29, relayed by the coordinator) · Refines:
+ADR-031, ADR-033, ADR-041 ("no delete forever yet")
+
+Context: TASK-023-1 adds "Trajno izbriši" for Trash rows (hover and bulk) and "Izprazni smetnjak". As every user action
+(ADR-031), the list must change at once while IMAP stays the source of truth; but nothing can be undone, the message
+copy is gone locally before the server has expunged it, and the sync must not read it back meanwhile.
+Decision:
+- `POST /threads/actions` action `deleteForever` takes only the threads' locations in Trash (copies in other folders stay,
+  Gmail's rule in Trash); `POST /views/trash/empty` (`mailboxId` optional) takes every location that is in Trash when the
+  request starts, in transactions of 2000. Both call `expungeLocally` (`@dt-mail/db`) under the mailbox's exclusive
+  envelope lock and thread lock: the locations go, messages left without a location go (body and attachment rows
+  cascade), threads refresh, change records; no undo snapshot, `undo: null`.
+- Every server copy becomes a `pending_expunges` row (folder, UID, the folder's UIDVALIDITY); one `writeback.expunge` job
+  per mailbox (dedupe `expunge:<mailbox>`). A location that is a move not yet written (placeholder) queues its source and
+  the pending move goes; a COPY-fallback move whose source removal is left queues the copy and the source.
+- The sync does not bring a deleted copy back: its UID is below the folder's stored UIDNEXT, and the sync only removes
+  or updates stored locations below it (ADR-033's bound). A UIDVALIDITY reset re-reads the folder; the job then drops
+  rows of the old UIDVALIDITY unwritten (the UID names another message).
+- The job: per folder `UID STORE +FLAGS (\Deleted)` + `UID EXPUNGE <uids>` (UIDPLUS), 1000 UIDs per command. Without
+  UIDPLUS it sends a plain `EXPUNGE`, which also removes other messages of that folder that some client flagged
+  `\Deleted` and did not expunge. Accepted for Trash only (a flagged message in Trash is one somebody wanted gone);
+  counted as `plain` in the job's log line. Moves keep refusing a plain EXPUNGE (ADR-033).
+- Given up (last attempt): the rows stay and go with the next `writeback.expunge` job of the mailbox. There is no revert:
+  the local rows are gone; the user sees the message gone, the server keeps it until a later job succeeds.
+Consequences: One small table; no new sync condition. A move job that is already sending its MOVE when the user deletes
+the moved message forever puts it into Trash on the server under a new UID, and the sync reads it there as new mail
+(rare; the user deletes it again). Without UIDPLUS another client's pending deletions in Trash are completed early.
+Mail that reaches Trash after "empty" started stays. A refused expunge is only retried with the next delete in that
+mailbox (the message is hidden locally meanwhile).

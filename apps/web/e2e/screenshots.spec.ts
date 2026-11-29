@@ -320,3 +320,41 @@ for (const scheme of ["light", "dark"] as const) {
     await page.screenshot({ path: `${dir}-empty.png` });
   });
 }
+
+// TASK-023-1: the confirm dialogs of Delete forever and Empty Trash, and the Trash bar (2× for design review;
+// SHOT_DIR overrides the folder).
+test.describe("delete forever", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`delete forever and empty Trash ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page);
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-023-1"}/${info.project.name}-${scheme}`;
+      await page.goto("/mail/trash");
+      const list = page.getByRole("list", { name: "Smetnjak" });
+      await list.getByRole("listitem").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const rows = list.getByRole("listitem");
+      if (info.project.name === "desktop") {
+        await rows.nth(1).hover();
+        await rows.nth(1).getByRole("button", { name: /^Trajno izbriši: / }).hover();
+        await page.getByRole("tooltip").waitFor();
+        await page.waitForTimeout(200); // past the 80 ms fade-in
+        await page.screenshot({ path: `${dir}-trash-hover.png` });
+        await rows.nth(1).getByRole("button", { name: /^Trajno izbriši: / }).click();
+      } else {
+        await page.screenshot({ path: `${dir}-trash.png` });
+        for (const i of [0, 1, 2]) await rows.nth(i).getByRole("checkbox").check();
+        await page.getByRole("toolbar", { name: "Dejanja" }).getByRole("button", { name: "Trajno izbriši" }).click();
+      }
+      await page.getByRole("alertdialog").waitFor();
+      await page.mouse.move(5, 5);
+      await page.screenshot({ path: `${dir}-delete-forever.png` });
+      await page.keyboard.press("Escape");
+      if (info.project.name === "mobile") await page.getByRole("toolbar", { name: "Dejanja" }).getByRole("button", { name: "Počisti izbor" }).click();
+      await page.getByRole("button", { name: "Izprazni smetnjak" }).click();
+      await page.getByRole("alertdialog").waitFor();
+      await page.screenshot({ path: `${dir}-empty-trash.png` });
+    });
+  }
+});

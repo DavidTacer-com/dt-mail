@@ -297,6 +297,19 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
   away when the server now gives that role to another folder (the row is still created, as an ordinary folder); a
   refused row is treated like any folder the server does not list. `GET /folders` hides refused rows.
 
+### Delete forever (TASK-023-1, ADR-045)
+- Local first: `expungeLocally` (`@dt-mail/db`, called by the api's `deleteForever` and empty Trash) removes the
+  locations under the mailbox's exclusive envelope lock and thread lock, deletes messages left without a location (body
+  and attachment rows cascade), refreshes threads and returns the change records. Each server copy becomes a
+  `pending_expunges` row (folder, UID, UIDVALIDITY); a placeholder queues its move's source instead (the pending move
+  goes), a COPY-fallback move with the source removal left queues both. The sync never reads a deleted copy back: its
+  UID is below the stored UIDNEXT.
+- Job `writeback.expunge` (`jobs/expunge.ts`, one per mailbox, dedupe `expunge:<mailbox>`, under the mailbox lock): per
+  folder `UID STORE +FLAGS (\Deleted)` and `UID EXPUNGE` of at most 1000 UIDs (imapflow `messageDelete`); without
+  UIDPLUS a plain `EXPUNGE` (also removes other `\Deleted` messages of that Trash; counted as `plain` in the log line).
+  Rows of a folder that is gone, not selectable or reset are dropped unwritten. One failing folder does not hold back the
+  others. Given up: the rows stay for the next expunge job of the mailbox (no revert; the local rows are gone).
+
 ## Bodies (TASK-010, ADR-011, ADR-025)
 - **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the
   last 90 days (eager rule) and fewer than 3 fetch attempts; with `messageIds` exactly those, any age (lazy fetch on open; the API → worker request

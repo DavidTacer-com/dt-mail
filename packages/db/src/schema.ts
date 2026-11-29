@@ -384,6 +384,18 @@ export interface PendingMovesTable {
   updated_at: Timestamp;
 }
 
+/** TASK-023-1: a location deleted forever locally that the worker still has to expunge on the server (ADR-045). */
+export interface PendingExpungesTable {
+  folder_id: string;
+  uid: ColumnType<string, string | number, string | number>;
+  /** The folder's UIDVALIDITY when the user acted; another one now = the UID names another message, the row is dropped. */
+  uidvalidity: ColumnType<string, string | number, string | number>;
+  tenant_id: string;
+  mailbox_id: string;
+  seq: ColumnType<string, never, never>;
+  created_at: CreatedAt;
+}
+
 /** One undo entry: a flag of a location (TASK-013-1; older rows have no `kind`) or a moved message (TASK-013-2). */
 export type UndoEntry = UndoFlagEntry | UndoMoveEntry;
 
@@ -566,6 +578,7 @@ export interface Database {
   mailbox_leases: MailboxLeasesTable;
   pending_flag_ops: PendingFlagOpsTable;
   pending_moves: PendingMovesTable;
+  pending_expunges: PendingExpungesTable;
   undo_snapshots: UndoSnapshotsTable;
   devices: DevicesTable;
   auth_attempts: AuthAttemptsTable;
@@ -758,6 +771,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   mail_server_matches: ["tenant_id", "kind", "value", "mail_server_id"],
   mailbox_leases: ["mailbox_id", "tenant_id", "owner", "acquired_at", "expires_at"],
   pending_flag_ops: ["folder_id", "uid", "flag", "tenant_id", "mailbox_id", "message_id", "value", "previous", "seq", "created_at"],
+  pending_expunges: ["folder_id", "uid", "uidvalidity", "tenant_id", "mailbox_id", "seq", "created_at"],
   pending_moves: [
     "id",
     "tenant_id",

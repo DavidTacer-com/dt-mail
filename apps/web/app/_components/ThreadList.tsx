@@ -2,22 +2,23 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { listDate } from "@dt-mail/core";
 import { staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
-import { actionsFor, quickActions, useThreadAction } from "../_lib/thread-actions";
+import { actionsFor, quickActions, useEmptyTrash, useThreadAction } from "../_lib/thread-actions";
 import { browserTimeZone, listHref, markMatches, matchWords } from "../_lib/search";
 import { useKept, withKept } from "../_lib/unread-view";
-import { useMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
+import { useMailboxCounts, useMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
+import { useConfirm } from "./ConfirmDialog";
 import { Icon, type IconName } from "./Icon";
 import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
 
 const ACTION_ICON: Record<ThreadAction, IconName> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", markRead: "opened",
-  markUnread: "read", star: "starred", unstar: "starred", spam: "junk", notSpam: "inbox",
+  markUnread: "read", star: "starred", unstar: "starred", spam: "junk", notSpam: "inbox", deleteForever: "trashForever",
 };
 
 const subjectOf = (th: ThreadSummary, t: (k: "list.noSubject") => string) => th.subject?.trim() || t("list.noSubject");
@@ -26,6 +27,27 @@ function sender(th: ThreadSummary): string {
   const names = th.participants.map((p) => p.name ?? p.address);
   return names.join(", ") || "—";
 }
+
+/**
+ * Delete forever asks first (it cannot be undone, TASK-023-1); `run` sends it once the user confirmed. No undo in the
+ * toast: the server has nothing to put back.
+ */
+function useDeleteForever() {
+  const { t, tn } = useT();
+  const ask = useConfirm((s) => s.ask);
+  // One conversation is named by its subject (one line, cut with an ellipsis); two or more are counted.
+  return (threads: ThreadSummary[], run: () => void) =>
+    ask({
+      ...(threads.length === 1
+        ? { title: t("deleteForever.titleOne"), body: t("deleteForever.bodyOne"), subject: subjectOf(threads[0]!, t) }
+        : { title: tn("deleteForever.title", threads.length), body: t("deleteForever.body") }),
+      confirmLabel: t("action.deleteForever"),
+      onConfirm: run,
+    });
+}
+
+/** Delete forever: ink at rest like its neighbours, the danger colour on hover and keyboard focus. */
+const dangerOnHover = (a: ThreadAction) => (a === "deleteForever" ? "hover:text-danger focus-visible:text-danger" : "");
 
 /** After a row leaves the list, keyboard focus goes to its neighbour (or the list title), never to <body>. */
 function focusAfterRemoval(li: HTMLElement | null) {
@@ -70,6 +92,7 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
   stays: (action: ThreadAction) => boolean;
 }) {
   const { t, locale } = useT();
+  const confirmDelete = useDeleteForever();
   const unread = th.unreadCount > 0;
   const quick = quickActions(view, unread);
   const showBox = selected || selecting;
@@ -126,8 +149,9 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
           <span className="min-w-0 flex-1 truncate"><Marked text={th.snippet ?? ""} words={words} /></span>
         </p>
       </Link>
-      {/* Quick actions on hover or keyboard focus (desktop), over the snippet's end; the time stays visible. */}
-      <div className="absolute right-3 bottom-1 hidden items-center group-focus-within:flex group-hover:flex max-md:!hidden">
+      {/* Quick actions on hover or keyboard focus (desktop), over the snippet's end; the time stays visible. Also while
+          one of them has a confirm dialog open, so focus can return to it. */}
+      <div className="absolute right-3 bottom-1 hidden items-center group-focus-within:flex group-hover:flex has-[[data-confirm-opener]]:flex max-md:!hidden">
         {/* The snippet fades out under the buttons instead of being cut mid-letter. */}
         <span aria-hidden className="h-8 w-14 bg-gradient-to-r from-transparent to-hover to-70% group-data-selected:to-selected" />
         <div className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
@@ -139,10 +163,14 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
             aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
             onClick={(e) => {
               const li = e.currentTarget.closest("li");
-              if (!stays(a)) focusAfterRemoval(li);
-              act([th.id], a);
+              const run = () => {
+                if (!stays(a)) focusAfterRemoval(li);
+                act([th.id], a, { undoable: a !== "deleteForever" });
+              };
+              if (a === "deleteForever") confirmDelete([th], run);
+              else run();
             }}
-            className="grid size-7 place-items-center rounded-[4px] hover:bg-hover"
+            className={`grid size-7 place-items-center rounded-[4px] hover:bg-hover ${dangerOnHover(a)}`}
           >
             <Icon name={ACTION_ICON[a]} size={18} />
           </button>
@@ -156,6 +184,7 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
 
 function BulkBar({ view, items, selected, setSelected, act }: { view: View; items: ThreadSummary[]; selected: Set<string>; setSelected: (s: Set<string>) => void; act: Act }) {
   const { t, tn } = useT();
+  const confirmDelete = useDeleteForever();
   const chosen = items.filter((th) => selected.has(th.id));
   const all = chosen.length === items.length;
   const actions = actionsFor(view, chosen.some((th) => th.unreadCount > 0), chosen.every((th) => th.flagged));
@@ -182,11 +211,16 @@ function BulkBar({ view, items, selected, setSelected, act }: { view: View; item
           type="button"
           aria-label={t(`action.${a}`)}
           onClick={() => {
-            act([...selected], a);
-            setSelected(new Set());
-            requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+            const ids = [...selected];
+            const run = () => {
+              act(ids, a, { undoable: a !== "deleteForever" });
+              setSelected(new Set());
+              requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+            };
+            if (a === "deleteForever") confirmDelete(chosen, run);
+            else run();
           }}
-          className="grid size-10 place-items-center rounded-control hover:bg-hover"
+          className={`grid size-10 place-items-center rounded-control hover:bg-hover ${dangerOnHover(a)}`}
         >
           <Icon name={ACTION_ICON[a]} size={19} />
         </button>
@@ -197,6 +231,44 @@ function BulkBar({ view, items, selected, setSelected, act }: { view: View; item
         <Icon name="close" size={18} />
       </button>
       </Tooltip>
+    </div>
+  );
+}
+
+/**
+ * Above a Trash list that has rows (TASK-023-1, like Gmail's "Empty Trash now"): how many messages Trash holds and a
+ * button that empties the Trash of the scope after a confirm, one mailbox's with `mailboxId`, every one in All inboxes.
+ * The count is Trash's `totalCount` (messages): `GET /views` in All inboxes, the mailbox's Trash folder otherwise; until
+ * it is known the texts go without it.
+ */
+function EmptyTrashBar({ mailboxId, address, several }: { mailboxId: string | undefined; address: string | undefined; several: boolean }) {
+  const { t, tn } = useT();
+  const api = useApi();
+  const ask = useConfirm((s) => s.ask);
+  const empty = useEmptyTrash();
+  const all = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts(), enabled: !mailboxId });
+  const scoped = useMailboxCounts(mailboxId ? [mailboxId] : []);
+  const count = ((mailboxId ? scoped.get(mailboxId) : all.data) ?? []).find((c) => c.view === "trash")?.totalCount;
+  // "All mailboxes" only where the user has several (one mailbox: its Trash is simply Trash).
+  const across = !mailboxId && several;
+  const open = () =>
+    ask({
+      title: address ? t("trash.empty.titleMailbox", { address }) : t(across ? "trash.empty.titleAll" : "trash.empty.titlePlain"),
+      body: count ? tn("trash.empty.bodyCount", count) : t("trash.empty.body"),
+      confirmLabel: t("trash.empty"),
+      onConfirm: () => {
+        empty(mailboxId);
+        // The button goes with the rows; focus goes to the list title, never to <body>.
+        requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+      },
+    });
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-line bg-notice px-4 py-1.5 text-sm md:px-5">
+      {count ? <p className="text-muted">{tn(across ? "trash.countAll" : "trash.count", count)}</p> : <span />}
+      {/* 44 px tall hit area through padding; the negative margin keeps the bar as tall as before. */}
+      <button type="button" onClick={open} className="-my-0.5 min-h-11 min-w-11 font-semibold underline underline-offset-4">
+        {t("trash.empty")}
+      </button>
     </div>
   );
 }
@@ -308,6 +380,7 @@ export function ThreadList({ view, mailboxId, barSlot, openId, search = null }: 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto pb-28 md:pb-6">
       {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={setSelected} act={act} />, barSlot)}
+      {view === "trash" && !searching && <EmptyTrashBar mailboxId={mailboxId} address={mailboxId ? byId.get(mailboxId)?.address : undefined} several={mailboxes.length > 1} />}
       <ul aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
         {items.map((th) => (
           <Row key={th.id} th={th} words={words} mailbox={cues ? byId.get(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
