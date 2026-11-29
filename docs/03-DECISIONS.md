@@ -994,3 +994,33 @@ done; the thread returns to its folder seconds later (the live change stream of 
 (as ADR-031's reverted write-backs). Only the next action within 10 minutes gets the specific error. A server that later lists a
 role folder elsewhere takes the role over from a still pending row (rare: the row is pending for seconds). The
 local Dovecot has no CREATE-SPECIAL-USE, so that branch is unit-tested with a fake client only.
+
+## ADR-047 — The thread uses the reading pane's full width; blocked-image alt text takes its colours from its ground
+Date: 2026-11-29 · Status: Accepted (agent with the design reviewer; Owner feedback on prod) · Supersedes: ADR-034 /
+TASK-016b "the 560 px message column"; ADR-039 "a 1 px outline (ink at 15 % over the ground …) and the alt text in 12 px
+muted sans" (the colours only)
+
+Context: On prod (2026-11-29) the Owner saw a commercial newsletter stop at a 560 px column with a wide empty band on the
+right of the reading pane, while the toolbar spans the pane ("why not the whole width, like Outlook?"). In the light
+theme the alt text of a blocked logo on the mail's black header band was dark grey on black: the placeholder's colours
+came from the frame's ink, not from the ground actually behind it.
+Decision:
+- The thread (subject, sender header, image notice, draft row, body, attachments, reply buttons) uses the reading
+  pane's full width inside its gutters. **No wide-screen cap** (decided with the design reviewer, round 1: Outlook has
+  none, the toolbar spans the pane, and any cap brings the band back, about 600 px of it at 2560 px). A fixed-width
+  layout is centred or left as its own CSS says; one wider than the pane is still scaled (`fitScale`).
+- Running text is capped, not the column: plain-text mail and HTML mail without its own colours at 29 em (17 px Source
+  Sans 3: at most 72 characters per line, counted in the e2e test; design review rounds 2–3), left-aligned with the
+  header. The image notice's action follows its sentence.
+- A blocked image's placeholder computes its alt text and outline colours from the opaque ground behind it (nearest
+  ancestor with a background colour, composited, else the frame's background), after the dark-theme walk, in every look:
+  muted neutrals with a trace of the ground's hue, on the side away from the ground, found by an OKLab lightness search
+  (the method of ADR-036) — text aimed at 5.2:1, never below WCAG AA 4.5:1 (saturated mid-tones such as red or teal allow
+  no more than about 4.5:1), outline 1.5:1; plain white or black as the last resort. An outline lying on a card border
+  still takes the border's colour (ADR-039). The alt text keeps 12 px on screen when the layout is scaled
+  (`--dt-unzoom`). A gradient never reaches the frame (the sanitiser keeps `background` only as a colour), so its
+  fallback colour is the ground. A side-scroller's edge covers take the same ground, so a mail's own white page shows
+  no pale bands at the pane's edges.
+Consequences: On wide screens a 600–700 px newsletter sits in a wide pane with space on both sides (as in Outlook);
+plain text keeps a narrow column at the left. In the light theme a mail's own white page shows across the pane on our
+paper, as sent. The composer keeps its own 560 px width.

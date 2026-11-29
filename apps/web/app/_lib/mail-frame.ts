@@ -22,6 +22,12 @@ const hex = (value: string | undefined, fallback: string) => (value && HEX.test(
 /** Paper for mail with its own colours: the light reading surface and ink in both themes (14.8:1). */
 export const PAPER = { background: tokens.color.light.surface, ink: tokens.color.light.ink } as const;
 
+/**
+ * The longest comfortable line for running text (TASK-016f, at most 72 characters, counted in our sans): plain-text mail, mail without its own layout and our own
+ * quoted text. HTML mail with its own layout uses the reading pane's full width instead.
+ */
+export const TEXT_MEASURE = "29em";
+
 /** Smallest scale for a fixed-width layout on light paper; below it the layout scrolls sideways instead. */
 export const MIN_FIT = 0.5;
 
@@ -127,9 +133,10 @@ export function mailSrcdoc(html: string, origin: string, look: MailLook = mailLo
   const ink = hex(look.ink, PAPER.ink);
   const scheme = look.mode === "paper" ? "light" : look.theme;
   const dark = look.mode !== "paper" && look.theme === "dark";
-  // Theme mode reads like our text (DESIGN.md: 17 px / 1.65, at most 31 em ≈ 65 characters). Paper keeps the mail's own
-  // layout and fills the message column; a layout wider than the column is scaled to fit by the parent (MailFrame).
-  const root = look.mode === "theme" ? "max-width: 31em;" : "";
+  // Theme mode reads like our text (TASK-016f: 29 em ≤ 72 characters counted on the TASK-016f shots, left-aligned in the full-width pane). Paper keeps
+  // the mail's own layout across the reading pane's width (centred or left as its own CSS says); a layout wider than the
+  // pane is scaled to fit by the parent (MailFrame).
+  const root = look.mode === "theme" ? `max-width: ${TEXT_MEASURE};` : "";
   // Only @font-face rules for our own self-hosted files (built by `appFontFaces`); nothing that could close the style.
   const fonts = /<|\\/.test(fontCss) ? "" : fontCss;
   const shadow = dark || look.mode === "theme" ? `color-mix(in srgb, ${ink} 35%, transparent)` : "rgba(30, 28, 23, 0.3)";
@@ -150,18 +157,19 @@ ${look.mode === "theme" && look.theme === "dark" ? `img { background: ${PAPER.ba
 .dt-ph { display: inline-block; box-sizing: border-box; max-width: 100%; overflow: hidden; vertical-align: middle;
   outline: 1px solid color-mix(in srgb, ${ink} 15%, ${background}); outline-offset: 0; background: transparent !important;
   padding: 3px 8px; text-align: left !important; }
-/* The alt text in an inline-block of its own: a link's underline does not reach into it. */
+/* The alt text in an inline-block of its own: a link's underline does not reach into it. It keeps 12 px on screen when
+   the parent scales a wide layout down (--dt-unzoom, TASK-016f): small scaled text loses contrast to antialiasing. */
 .dt-ph > span { display: inline-block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
   vertical-align: top; color: color-mix(in srgb, ${ink} 70%, transparent) !important; text-decoration: none !important;
-  font: 400 12px/1.35 ${MAIL_FONT_FAMILY} !important; }
+  font: 400 calc(12px * var(--dt-unzoom, 1))/1.35 ${MAIL_FONT_FAMILY} !important; }
 .dt-ph.dt-alt { padding: 1px 6px; }
 img[data-dt-src] { display: none !important; }
 table { max-width: 100%; }
 /* A table wider than the column scrolls by itself, with a shadow on the edge that has more (covers move with the
    content, shadows stay at the edges) and a thin scrollbar. */
 .dt-scroll { overflow-x: auto; overflow-y: hidden; max-width: 100%; scrollbar-width: thin; scrollbar-color: ${shadow} transparent;
-  background: linear-gradient(to right, ${background} 30%, transparent) left / 32px 100% no-repeat local,
-    linear-gradient(to left, ${background} 30%, transparent) right / 32px 100% no-repeat local,
+  background: linear-gradient(to right, var(--dt-cover, ${background}) 30%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--dt-cover, ${background}) 30%, transparent) right / 32px 100% no-repeat local,
     radial-gradient(farthest-side at 0 50%, ${shadow}, transparent) left / 12px 100% no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, ${shadow}, transparent) right / 12px 100% no-repeat scroll; }
 a { color: ${ink}; }
