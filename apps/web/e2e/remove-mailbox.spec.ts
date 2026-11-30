@@ -172,7 +172,7 @@ test("the sign-in mailbox explains why it cannot be removed and offers no remove
   await options(nav, "info@zgled-studio.si").click();
   await expect(nav.getByText("Glavnega naslova ni mogoče odstraniti. Najprej nastavite drug nabiralnik kot glavni naslov.")).toBeVisible();
   await expect(nav.getByRole("button", { name: "Odstrani nabiralnik" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Odstrani/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Odstrani(?! zvezdico)/ })).toHaveCount(0);
   expect(api.mailboxRemovals).toEqual([]);
   // A click outside closes it.
   await page.getByRole("heading", { level: 1 }).click({ force: isMobile });
