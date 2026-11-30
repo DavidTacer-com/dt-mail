@@ -12,7 +12,7 @@ const primary = `${button} self-start bg-ink px-4 text-inverse hover:opacity-90`
 const secondary = `${button} self-start border border-line px-4 hover:bg-hover`;
 
 /** A labelled on/off switch: a native checkbox with the switch role (Space toggles, the label is clickable). */
-function Switch({ label, hint, checked, disabled, onChange }: { label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
+export function Switch({ label, hint, checked, disabled, onChange }: { label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
   const hintId = useId();
   return (
     <label className="flex min-h-11 cursor-pointer items-start justify-between gap-4 py-1 md:min-h-9">
