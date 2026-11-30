@@ -1,7 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import type { Database } from "./schema.js";
 
-// Recipient suggestions (TASK-039, ADR-054). `contacts` holds, per mailbox and address, how often the user sent to it
+// Recipient suggestions (TASK-039, ADR-055). `contacts` holds, per mailbox and address, how often the user sent to it
 // and received from it and when. The worker derives events from stored messages (`messages.contacts_version`) and
 // from sends it completed; this file only writes them.
 

@@ -204,7 +204,7 @@ export interface MessagesTable {
    * body was stored or replaced since. The worker indexes rows below the current version.
    */
   search_version: Generated<number>;
-  /** Contacts rules version the message was counted with (`CONTACTS_VERSION`, ADR-054); 0 = not counted yet. */
+  /** Contacts rules version the message was counted with (`CONTACTS_VERSION`, ADR-055); 0 = not counted yet. */
   contacts_version: Generated<number>;
   body_state: Generated<BodyState>;
   /** Error kind/code of the last failed body fetch; never server or mail text. */
@@ -468,7 +468,7 @@ export interface MailboxesTable {
   display_name_seeded_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
-/** Recipient suggestions (TASK-039, ADR-054): one row per mailbox and address, derived from the user's own mail. */
+/** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
 export interface ContactsTable {
   tenant_id: string;
   user_id: string;

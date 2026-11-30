@@ -15,7 +15,7 @@ export interface ContactsIndexResult {
 
 /**
  * Counts the messages of a mailbox below `CONTACTS_VERSION` into `contacts`, newest first, one batch per call in one
- * transaction (TASK-039, ADR-054). New mail, the Sent copies of sends and the backfill of existing mail are this one
+ * transaction (TASK-039, ADR-055). New mail, the Sent copies of sends and the backfill of existing mail are this one
  * step; progress lives in `messages.contacts_version`, so it resumes after a stop and never counts a message twice.
  * Database only, no IMAP. Rows locked by another transaction are left for a later batch. Logs counts, never addresses.
  */

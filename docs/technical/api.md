@@ -452,7 +452,7 @@ Server-sent events that say "there are new change records"; the client then repl
 and TCP keepalive, so stalled pings cannot pin all connections. 200 `{ status: "ok", …, checks: { db: "ok" } }` or 503
 `{ status: "degraded", …, checks: { db: "fail" } }` without error text. The deploy smoke check needs 200 and `ok`.
 
-## Contacts (TASK-039, ADR-054)
+## Contacts (TASK-039, ADR-055)
 `GET /api/v1/contacts/suggest?q=&limit=` (`apps/api/src/contacts`) → `{ items: [{ address, name }] }`, best first;
 `Cache-Control: no-store`. `q` 1–200 characters (else 400), `limit` 1–20, default 8. Matches the start of the address or
 of any word of the name, ignoring case and accents. People the user sent to rank first, then people who only wrote to

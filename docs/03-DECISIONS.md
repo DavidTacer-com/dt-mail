@@ -1190,7 +1190,7 @@ Decision:
 Consequences: Every device refreshes Osnutki within the usual live-sync delay. A save also makes the saving device
 refetch its own lists once. Old clients ignore the unknown entity (they invalidate nothing for it).
 
-## ADR-054 — Recipient suggestions: a derived `contacts` table filled by the worker, matched and ranked by the api
+## ADR-055 — Recipient suggestions: a derived `contacts` table filled by the worker, matched and ranked by the api
 Date: 2026-11-30 · Status: Accepted (agent; Owner feedback on prod 2026-11-30: dt-mail suggests nothing while typing a
 recipient, coordinator brief TASK-039) · Refines: ADR-002 (the cache is also the index), ADR-043 (same version-column pattern)
 
@@ -1199,7 +1199,7 @@ Context: Za/Kp/Skp must suggest addresses the user sent to or received from, acr
 `messages.from_addrs/to_addrs/cc_addrs/bcc_addrs` (jsonb), and "sent" depends on the message's folder.
 Decision: **a derived table**, not a query on demand.
 - `contacts (tenant_id, user_id, mailbox_id, address, name, name_key, name_at, sent_count, received_count, last_sent_at,
-  last_seen_at)`, primary key (`mailbox_id`, `address`), FK to `mailboxes` on delete cascade (migration 0032). Per
+  last_seen_at)`, primary key (`mailbox_id`, `address`), FK to `mailboxes` on delete cascade (migration 0034). Per
   mailbox, not per user: a mailbox's worker never touches another's rows (no lock contention), counts are exact, a
   removed mailbox's contacts go with it (and are not suggested from the moment it is `removing`), and the api merges
   the user's mailboxes with `group by address`.

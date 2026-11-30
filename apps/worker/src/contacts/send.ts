@@ -12,7 +12,7 @@ export interface CompletedSend {
 
 /**
  * Counts the recipients of a send as sent, in the transaction that marks the send done, so they are suggested at once
- * and not only after the Sent copy has synced (TASK-039, ADR-054). The Sent copy is matched by Message-ID: when it is
+ * and not only after the Sent copy has synced (TASK-039, ADR-055). The Sent copy is matched by Message-ID: when it is
  * stored already it is marked counted (or was counted by `indexContacts` first, then nothing is added here), and when
  * it arrives later `indexContacts` skips it because the outbox row is `sent`. Runs once per send: the caller's
  * `scheduled|sending → sent` update returns the row only the first time.

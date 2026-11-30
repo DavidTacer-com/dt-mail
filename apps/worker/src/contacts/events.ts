@@ -1,7 +1,7 @@
 import { contactKey } from "@dt-mail/core";
 import type { ContactEvent, MailAddress } from "@dt-mail/db";
 
-// TASK-039 (ADR-054): which addresses of a message become contact events. Pure.
+// TASK-039 (ADR-055): which addresses of a message become contact events. Pure.
 
 /** Longest name kept, as the column's check. */
 const NAME_MAX = 200;

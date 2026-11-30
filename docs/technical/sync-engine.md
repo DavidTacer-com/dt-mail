@@ -578,7 +578,7 @@ user names, passwords, subjects or server response text (DEVELOPMENT-RULES §17;
   folders and do not depend on `pnpm env:seed`. A server without SPECIAL-USE is simulated by deleting the capability
   from imapflow's capability map after login (Dovecot always advertises it), so the name fallback runs on a real LIST.
 
-## Contacts (TASK-039, ADR-054)
+## Contacts (TASK-039, ADR-055)
 `apps/worker/src/contacts`. After the search step of each sync cycle `indexContacts` counts up to 20 × 500 messages below
 `CONTACTS_VERSION` (newest first, `for update skip locked`, one transaction per batch) into `contacts`: To/Cc/Bcc of
 messages in a Sent folder as sent, the From of other mail as received; drafts and mail only in Drafts/Trash/Junk are

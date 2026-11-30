@@ -9,7 +9,7 @@ import { scopeOf } from "../mail/mail.queries.js";
 import { ContactSuggestionsDto, SuggestQueryDto } from "./contacts.dto.js";
 import { suggestContacts } from "./contacts.queries.js";
 
-/** Recipient suggestions (TASK-039, ADR-054). Neither the query nor the result is ever logged. */
+/** Recipient suggestions (TASK-039, ADR-055). Neither the query nor the result is ever logged. */
 @ApiTags("contacts")
 @ApiAuth()
 @Controller("contacts")

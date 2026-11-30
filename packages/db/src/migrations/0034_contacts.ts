@@ -1,6 +1,6 @@
 import { sql, type Kysely } from "kysely";
 
-// TASK-039 recipient suggestions (ADR-054): `contacts`, one row per (mailbox, address) derived from the user's own mail:
+// TASK-039 recipient suggestions (ADR-055): `contacts`, one row per (mailbox, address) derived from the user's own mail:
 // sent counts from the To/Cc/Bcc of messages in a Sent folder (and of sends the worker just completed), received
 // counts from the From of everything else. The worker fills it in the sync cycle from `messages.contacts_version`
 // (0 = not counted yet; the same step is the resumable backfill). `name_key` is the accent-folded, lower-cased name

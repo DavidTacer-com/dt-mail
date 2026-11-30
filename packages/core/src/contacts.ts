@@ -1,4 +1,4 @@
-// Recipient suggestions (TASK-039, ADR-054): the pieces that must be the same in the worker (what is stored), the api
+// Recipient suggestions (TASK-039, ADR-055): the pieces that must be the same in the worker (what is stored), the api
 // (what is matched and ranked) and the tests. Pure functions, no database.
 
 /**

@@ -1,7 +1,7 @@
 # TASK-039 — Recipient suggestions
 Depends on: TASK-018 (composer, recipient chips), TASK-019/012c (send, Sent copy), TASK-020 (version-column indexing pattern,
 `dt_search`), TASK-033 (mailbox scope), TASK-035-2 (`scopeOf`)
-Read first: docs/00-MANIFEST.md, docs/03-DECISIONS.md (ADR-043, ADR-054), docs/tasks/TASK-018.feedback.md,
+Read first: docs/00-MANIFEST.md, docs/03-DECISIONS.md (ADR-043, ADR-055), docs/tasks/TASK-018.feedback.md,
 docs/tasks/TASK-020.feedback.md, docs/tasks/TASK-035.feedback.md, `apps/web/app/_components/RecipientField.tsx`
 
 ## Goal
@@ -10,9 +10,9 @@ addresses the user has sent to or received mail from, across all their mailboxes
 at once.
 
 ## Scope
-### 1. Data (migration 0032, ADR-054)
+### 1. Data (migration 0034, ADR-055)
 - Derived table `contacts` per (mailbox, address): name, `name_key`, `sent_count`, `received_count`, `last_sent_at`,
-  `last_seen_at`; `messages.contacts_version` (0 = not counted). Chosen over a query on demand (ADR-054).
+  `last_seen_at`; `messages.contacts_version` (0 = not counted). Chosen over a query on demand (ADR-055).
 - Worker `indexContacts` in the sync cycle: To/Cc/Bcc of Sent-folder messages = sent; From of other mail = received; drafts and
   mail only in Drafts/Trash/Junk count nothing. Newest first, 500 per transaction, up to 20 per cycle. Same step = resumable
   backfill; never counts a message twice. Logs counts only.

@@ -1,7 +1,7 @@
 import { compareContacts, contactKey, isAutomatedAddress, rankContact } from "@dt-mail/core";
 import { sql, type Database, type Kysely } from "@dt-mail/db";
 
-// Recipient suggestions (TASK-039, ADR-054). The rows are the caller's own `contacts` (one per mailbox and address);
+// Recipient suggestions (TASK-039, ADR-055). The rows are the caller's own `contacts` (one per mailbox and address);
 // matching and filtering run in SQL over those few thousand rows, the ranking in `@dt-mail/core` over the matches.
 
 /** Matching rows ranked per request; the most recently active ones when more match (a single letter in a big address book). */
@@ -44,7 +44,7 @@ export async function suggestContacts(
     limit ${SUGGEST_CANDIDATES}`.execute(db);
   const now = p.now ?? new Date();
   const top = rows.rows
-    // Automated senders only when the user has sent to them (the list is in core, ADR-054).
+    // Automated senders only when the user has sent to them (the list is in core, ADR-055).
     .filter((r) => r.sent > 0 || !isAutomatedAddress(r.address))
     .map((r) => ({
       address: r.address,
