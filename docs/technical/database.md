@@ -73,7 +73,7 @@ passwords (DEVELOPMENT-RULES §17).
 | Table | Columns | Rules |
 |---|---|---|
 | `idempotency_keys` | `tenant_id`, `principal`, `key`, `method`, `route`, `request_hash`, `state`, `response_status`, `response_body` (json), `created_at`, `expires_at` | PK (`tenant_id`, `principal`, `key`); principal `user:<uuid>` or `anonymous`; key 1–255 printable ASCII; method POST/PUT/PATCH/DELETE; hash exactly 32 bytes; `completed` needs a status 100–499; `expires_at` default `now() + 24 h`; index on `expires_at`; cascade on tenant delete. `json`, not `jsonb`: jsonb reorders keys, so a replay would differ from the first response (found by the replay test). Bodies may hold personal data: 24 h, never logged |
-| `changes` | `seq` (bigint identity), `tenant_id`, `user_id`, `entity`, `entity_id`, `op`, `at` | entity `thread`/`message`/`label`/`mailbox`/`draft` (0032); op `upsert`/`delete`; FK (`tenant_id`, `user_id`) → users, cascade; index (`user_id`, `seq`) |
+| `changes` | `seq` (bigint identity), `tenant_id`, `user_id`, `entity`, `entity_id`, `op`, `at` | entity `thread`/`message`/`label`/`mailbox`/`draft` (0031); op `upsert`/`delete`; FK (`tenant_id`, `user_id`) → users, cascade; index (`user_id`, `seq`) |
 
 ## Table `credentials` (`0005_credentials`, TASK-005)
 | Columns | Rules |
@@ -221,7 +221,7 @@ cache_purged_at is null and not is_primary`. Rows already paused at migration ti
 `mailboxes.display_name_seeded_at`: the worker's one-time sender-name seed from Sent ran, or the user set or cleared the
 name. Rows that had a name at migration time are marked; rows without one get the seed once.
 
-## `0032_draft_changes` (TASK-038, ADR-053)
+## `0031_draft_changes` (TASK-038, ADR-053)
 `changes_entity_check` now also allows `'draft'`. No data changes. Expand-only: an older api never writes the new value.
 
 ## Tables of `0013_drafts` (TASK-018)

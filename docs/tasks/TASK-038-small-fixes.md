@@ -37,8 +37,8 @@ The toast sat at `bottom-24` and overlapped the formatting row and "Pošlji" row
   with a `ResizeObserver` on `[data-compose-dock]` (formatting + send row, which already include the safe-area
   padding), and removes it on close. Desktop positions are unchanged.
 
-### 4. Live drafts (api, worker, db, web) — ADR-053, migration 0032
-- Migration `0032_draft_changes`: `changes_entity_check` also allows `'draft'`.
+### 4. Live drafts (api, worker, db, web) — ADR-053, migration 0031
+- Migration `0031_draft_changes`: `changes_entity_check` also allows `'draft'`.
 - api `DraftsService`: `recordChange({ entity: "draft", entityId: id, op })` in the transaction of create (upsert),
   update (upsert) and remove (delete). Worker `markSent`: delete change when the draft row is marked deleted.
 - The change record has the id and op only. `GET /sync` serves it to the owner only; `ChangeDto.entity` enum and the
@@ -48,7 +48,8 @@ The toast sat at `bottom-24` and overlapped the formatting row and "Pošlji" row
 ## Decisions already made (do not re-decide)
 - A new change entity (not reuse of `message`/`thread`: a draft is not a message row until the IMAP copy is synced).
 - No content in the record; no collapsing of per-save changes.
-- Migration 0032 and ADR-053 (0031 and ADR-052 are reserved by stream A5).
+- Migration 0031 and ADR-053. The migrator refuses an older-named migration after a newer one, so this PR merges first
+  and takes 0031 (coordinator, 2026-11-30); stream A5 renumbers its own migration. ADR-052 stays reserved for A5.
 
 ## Tests
 - Unit (web): `invalidationKeys([draft])` → threads, views, folders.

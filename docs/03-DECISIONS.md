@@ -1181,7 +1181,7 @@ Context: A draft saved on one device did not appear in Osnutki on another until 
 own table and wrote nothing to `changes`, so LiveSync had nothing to replay (the IMAP copy only shows up after the
 `draft.append` job and a later sync).
 Decision:
-- `changes.entity` gains `draft` (migration 0032, a check-constraint swap). The api records `upsert` on draft create and
+- `changes.entity` gains `draft` (migration 0031, a check-constraint swap). The api records `upsert` on draft create and
   update, and `delete` on DELETE; the worker records `delete` when a send completes and the draft row is marked deleted.
   Same transaction as the data change, for the draft's owner only, through `recordChange` (lock, notice).
 - The record holds the draft id and the op, never subject, recipients or text. A client that gets one only invalidates
