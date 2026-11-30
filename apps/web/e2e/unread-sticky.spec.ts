@@ -201,6 +201,28 @@ test("more than one page of unread: a kept row does not repeat or drop rows whil
   await expect(row(page, first[2]!)).not.toHaveAttribute("data-unread");
 });
 
+test("keyboard: the arrows reach a kept row and Backspace trashes it (TASK-021b)", async ({ page, api, isMobile }) => {
+  test.skip(isMobile, "the arrows and Backspace move through the list side by side");
+  await page.goto("/mail/unread");
+  const before = await readFirst(page, api, isMobile);
+  const kept = row(page, before[0]!);
+  await expect(kept).not.toHaveAttribute("data-unread");
+  // The kept row is the open one: ↓ moves to the next (and reads it), ↑ comes back onto the kept row.
+  await kept.locator(":scope > a").focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(row(page, before[1]!).locator(":scope > a")).toBeFocused();
+  await expect(page).toHaveURL(new RegExp(`thread=${before[1]}$`));
+  await expect.poll(() => api.actions.filter((a) => a.action === "markRead").length).toBe(2);
+  await page.keyboard.press("ArrowUp");
+  await expect(kept.locator(":scope > a")).toBeFocused();
+  await expect(page).toHaveURL(new RegExp(`thread=${before[0]}$`));
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => api.actions.some((a) => a.action === "trash" && a.threadIds.includes(before[0]!))).toBe(true);
+  await expect(kept).toHaveCount(0);
+  await page.waitForTimeout(700);
+  await expect(kept).toHaveCount(0); // not brought back by the refetch
+});
+
 // Screenshots for the design review (`TASK_SHOTS=1`), light and dark.
 for (const scheme of ["light", "dark"] as const) {
   test(`screenshot: a read row kept in Unread, ${scheme}`, async ({ page, api, isMobile }) => {
