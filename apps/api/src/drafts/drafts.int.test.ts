@@ -188,6 +188,41 @@ describe("drafts", () => {
   });
 });
 
+describe("draft changes (TASK-038)", () => {
+  const changesOf = (userId: string) =>
+    t.t.db.selectFrom("changes").selectAll().where("user_id", "=", userId).where("entity", "=", "draft").orderBy("seq").execute();
+
+  it("create, update and delete each record one change for the owner, with ids only; another user gets none", async () => {
+    const a = await user();
+    const b = await user();
+    const created = await call(a.p, "POST", "drafts", input(a.mailbox, { subject: "Secret subject", text: "Secret body" }));
+    const id = created.body.id as string;
+    const updated = await call(a.p, "PUT", `drafts/${id}`, { ...input(a.mailbox, { subject: "Secret two" }), version: 1 });
+    expect(updated.status).toBe(200);
+    expect((await call(a.p, "DELETE", `drafts/${id}`)).status).toBe(204);
+
+    const rows = await changesOf(a.p.userId);
+    expect(rows.map((r) => [r.entity_id, r.op])).toEqual([[id, "upsert"], [id, "upsert"], [id, "delete"]]);
+    // The record has ids and an op: no subject, text or address anywhere in it.
+    expect(JSON.stringify(rows)).not.toMatch(/Secret|ana@rcpt/);
+    expect(await changesOf(b.p.userId)).toEqual([]);
+
+    // GET /sync serves them to the owner only.
+    const feed = await call(a.p, "GET", "sync");
+    expect((feed.body.changes as Json[]).filter((c) => c.entity === "draft")).toHaveLength(3);
+    const other = await call(b.p, "GET", "sync");
+    expect((other.body.changes as Json[]).filter((c) => c.entity === "draft")).toEqual([]);
+  });
+
+  it("a failed save records nothing", async () => {
+    const a = await user();
+    const created = await call(a.p, "POST", "drafts", input(a.mailbox));
+    const stale = await call(a.p, "PUT", `drafts/${created.body.id as string}`, { ...input(a.mailbox), version: 7 });
+    expect(stale.status).toBe(409);
+    expect(await changesOf(a.p.userId)).toHaveLength(1);
+  });
+});
+
 describe("POST /api/v1/uploads", () => {
   it("stores one file; cleans the name; too large → validation_failed (too_large); missing → 400; the quota holds", async () => {
     const a = await user();

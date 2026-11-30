@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ImapFlow } from "imapflow";
 import { createTransport } from "nodemailer";
-import { enqueueMailJob, LOCAL_UID_BASE, sql, type Database, type Kysely, type MailAddressInput, type Transaction } from "@dt-mail/db";
+import { enqueueMailJob, LOCAL_UID_BASE, recordChange, sql, type Database, type Kysely, type MailAddressInput, type Transaction } from "@dt-mail/db";
 import { type Endpoint, getServerProfile, pinProfile, type PinOptions, ServerNotAllowedError } from "@dt-mail/mail-servers";
 import { buildMessage } from "@dt-mail/mime";
 import type { MailboxAccount } from "../mailbox/account.js";
@@ -197,7 +197,15 @@ async function markSent(trx: Transaction<Database>, outboxId: string, code: stri
     .returning(["tenant_id", "mailbox_id", "draft_id"])
     .executeTakeFirst();
   if (!row) return;
-  await trx.updateTable("drafts").set({ deleted_at: sql`now()`, updated_at: sql`now()` }).where("id", "=", row.draft_id).where("deleted_at", "is", null).execute();
+  const gone = await trx
+    .updateTable("drafts")
+    .set({ deleted_at: sql`now()`, updated_at: sql`now()` })
+    .where("id", "=", row.draft_id)
+    .where("deleted_at", "is", null)
+    .returning(["tenant_id", "user_id"])
+    .executeTakeFirst();
+  // The draft is gone from Osnutki on every device (TASK-038); ids only.
+  if (gone) await recordChange(trx, { tenantId: gone.tenant_id, userId: gone.user_id, entity: "draft", entityId: row.draft_id, op: "delete" });
   await enqueueMailJob(trx, { tenantId: row.tenant_id, mailboxId: row.mailbox_id, kind: "draft.remove", payload: { draftId: row.draft_id, mailboxId: row.mailbox_id }, dedupeKey: `draft:${row.draft_id}` });
 }
 

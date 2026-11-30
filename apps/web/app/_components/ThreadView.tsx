@@ -14,7 +14,7 @@ import { InlineComposers } from "./Composer";
 import { useCompose } from "../_lib/compose-store";
 import { useListOrder } from "../_lib/open-next";
 import type { OnRemove } from "./MailShell";
-import { SEARCH_LIST } from "./ThreadList";
+import { SEARCH_LIST, TRASH_ARIA, TRASH_KEY } from "./ThreadList";
 
 const ICON: Partial<Record<ThreadAction, IconName>> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", notSpam: "inbox", markUnread: "read", star: "starred", unstar: "starred",
@@ -22,12 +22,15 @@ const ICON: Partial<Record<ThreadAction, IconName>> = {
 
 function ActionButton({ action, onClick }: { action: ThreadAction; onClick: () => void }) {
   const { t } = useT();
-  // Labels as on the approved tile on wide screens; icons with the same accessible name and a tooltip below.
+  const trash = action === "trash";
+  // Labels as on the approved tile on wide screens; icons with the same accessible name and a tooltip below. Delete
+  // names its key (TASK-021b), so its tooltip shows on wide screens too.
   return (
-    <Tooltip label={t(`action.${action}`)} className="xl:hidden">
+    <Tooltip label={t(`action.${action}`)} shortcut={trash ? TRASH_KEY : undefined} className={trash ? "" : "xl:hidden"}>
       <button
         type="button"
         onClick={onClick}
+        aria-keyshortcuts={trash ? TRASH_ARIA : undefined}
         className="flex min-h-10 items-center gap-2 rounded-control px-2.5 text-muted hover:bg-hover hover:text-ink"
       >
         <Icon name={ICON[action] ?? "archive"} size={19} />
@@ -73,13 +76,16 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
 
   // Focus the subject once it is there, so keyboard and screen-reader users land in the conversation.
   const loaded = thread.isSuccess;
-  // Opened by an advance (the previous one left the list), focus stays on its row in the list (TASK-035-1).
+  const failed = thread.isError;
+  // Opened by an advance (the previous one left the list) or by the list's arrows, focus stays on its row in the list
+  // (TASK-035-1, TASK-021b). A view that loads while the shell already moves on to another thread (arrows pressed
+  // quickly) does not take focus either.
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded && !failed) return;
     const order = useListOrder.getState();
     if (order.advanced === id) order.setAdvanced(null);
-    else heading.current?.focus();
-  }, [id, loaded]);
+    else if (loaded && order.advanced === null) heading.current?.focus();
+  }, [id, loaded, failed]);
 
   if (thread.isPending) return <p className="p-8 text-muted">{t("read.loading")}</p>;
   if (thread.isError)

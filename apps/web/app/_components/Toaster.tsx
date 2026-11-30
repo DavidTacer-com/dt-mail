@@ -17,7 +17,7 @@ function useSecondsLeft(until: number | undefined): number | null {
 }
 
 /**
- * The single toast, bottom left of the content area (never over the sidebar), above the compose button on phones.
+ * The single toast, bottom left of the content area (never over the sidebar), above the compose button on phones, and above the bottom bar of a full-screen composer (TASK-038).
  * It stays while hovered or focused (WCAG 2.2.1) and "z" runs its undo from anywhere outside a text field. A toast
  * with a deadline (`until`, the undo window of a send) shows a countdown and ends at the deadline.
  */
@@ -113,7 +113,7 @@ export function Toaster() {
   );
 
   // Two live regions, both always present: failures are announced at once (alert), the rest politely (status).
-  const region = "pointer-events-none fixed inset-x-4 bottom-24 z-40 flex justify-center md:inset-x-auto md:bottom-6 md:left-[272px]";
+  const region = "pointer-events-none fixed inset-x-4 bottom-[var(--dt-toast-bottom,calc(6rem_+_env(safe-area-inset-bottom)))] z-50 flex justify-center md:inset-x-auto md:bottom-6 md:left-[272px]";
   return (
     <>
       <div role="status" aria-live="polite" className={region}>

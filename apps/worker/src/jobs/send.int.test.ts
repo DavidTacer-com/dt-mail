@@ -126,6 +126,9 @@ describe("outbox.send", () => {
     expect([row.state, row.smtp_accepted_at !== null, row.sent_at !== null, row.last_error_code]).toEqual(["sent", true, true, null]);
     expect(row.message_id).toMatch(new RegExp(`^[0-9a-f-]{36}@${FIXTURE_DOMAIN.replace(".", "\\.")}$`));
     expect(row.message_id).not.toContain(s.draftId); // draft ids never reach recipients
+    // The sent draft leaves Osnutki on every device: one delete change, ids only (TASK-038).
+    const gone = await t.db.selectFrom("changes").select(["entity", "entity_id", "op"]).where("entity", "=", "draft").where("entity_id", "=", s.draftId).execute();
+    expect(gone).toEqual([{ entity: "draft", entity_id: s.draftId, op: "delete" }]);
 
     const got = await mailpit(row.message_id!);
     expect(got).not.toBeNull();
