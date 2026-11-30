@@ -228,7 +228,7 @@ test.describe("sign-in", () => {
 
   test("the next user never sees the previous user's data", async ({ page, errors }) => {
     await page.goto("/mail/inbox");
-    const box = page.getByRole("navigation", { name: "Nabiralniki" }).locator("..");
+    const box = page.locator("aside");
     await expect(page.getByText("info@zgled-studio.si").last()).toBeVisible();
     await page.getByRole("button", { name: "Odjava" }).click();
     await expect(page).toHaveURL(/\/sign-in$/);
