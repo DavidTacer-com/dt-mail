@@ -1,7 +1,7 @@
 "use client";
 import { cloneElement, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactElement } from "react";
 import { createPortal } from "react-dom";
-import { placeTooltip, shortcutText } from "../_lib/tooltip";
+import { placeBeside, placeTooltip, shortcutText } from "../_lib/tooltip";
 
 interface TriggerProps {
   onPointerEnter?: (e: PointerEvent<HTMLElement>) => void;
@@ -20,7 +20,7 @@ interface TriggerProps {
  * and kept inside the viewport. While shown, the control is described by it (`aria-describedby`); icon buttons keep
  * their own `aria-label`. `shortcut`: keys of the action's keyboard shortcut ("Mod" = ⌘ on Apple devices, else Ctrl).
  */
-export function Tooltip({ label, shortcut, children, className = "" }: { label: string; shortcut?: string[] | undefined; children: ReactElement<TriggerProps>; className?: string }) {
+export function Tooltip({ label, shortcut, beside, children, className = "" }: { label: string; shortcut?: string[] | undefined; /** CSS selector of an ancestor group (a row's hover bar): the tooltip goes beside the whole group, not below the control. */ beside?: string; children: ReactElement<TriggerProps>; className?: string }) {
   const id = useId();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const tip = useRef<HTMLDivElement>(null);
@@ -36,8 +36,10 @@ export function Tooltip({ label, shortcut, children, className = "" }: { label: 
     if (!anchor || !tip.current) return;
     const r = anchor.getBoundingClientRect();
     const t = tip.current.getBoundingClientRect();
-    setPos(placeTooltip(r, { width: t.width, height: t.height }, { width: window.innerWidth, height: window.innerHeight }));
-  }, [anchor, label]);
+    const group = beside ? anchor.closest(beside) : null;
+    const place = group ? placeBeside : placeTooltip;
+    setPos(place(group ? group.getBoundingClientRect() : r, { width: t.width, height: t.height }, { width: window.innerWidth, height: window.innerHeight }));
+  }, [anchor, label, beside]);
 
   useEffect(() => {
     if (!anchor) return;
