@@ -1,0 +1,50 @@
+name: Cache warm
+
+# Caches written by a pull request run are readable by that PR only. This workflow writes the two that every PR can
+# use (pnpm store, Playwright browsers) on the default branch `dev`. It builds, tests and deploys nothing, and holds no
+# secrets or write permissions (TASK-040, ADR-056; refines ADR-019 "a push to dev starts no workflow").
+# Runs when the dependency inputs change, and weekly so the entries are not evicted (GitHub drops caches unused for 7 days).
+# Action pins: see ci.yml.
+on:
+  push:
+    branches: [dev]
+    paths:
+      - pnpm-lock.yaml
+      - apps/web/package.json
+      - .nvmrc
+      - .github/workflows/cache-warm.yml
+  schedule:
+    - cron: "17 3 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-warm
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    name: warm
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - id: pw
+        run: echo "version=$(pnpm --filter @dt-mail/web exec playwright --version | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')" >> "$GITHUB_OUTPUT"
+      - id: browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm --filter @dt-mail/web exec playwright install chromium

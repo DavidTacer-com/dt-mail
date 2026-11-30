@@ -13,7 +13,14 @@ export default defineConfig({
   use: { baseURL: "http://127.0.0.1:3100", trace: "retain-on-failure", screenshot: "only-on-failure" },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } },
-    { name: "mobile", use: { ...devices["Pixel 7"] } },
+    {
+      name: "mobile",
+      use: { ...devices["Pixel 7"] },
+      // CI on a feature PR limits the mobile project to some specs (infra/ci/e2e-run.sh); unset = every spec.
+      ...(process.env.E2E_MOBILE_SPECS
+        ? { testMatch: process.env.E2E_MOBILE_SPECS.split(",").map((n) => new RegExp(`/${n.replace(/[^\w-]/g, "")}\\.spec\\.ts$`)) }
+        : {}),
+    },
   ],
   webServer: {
     command:

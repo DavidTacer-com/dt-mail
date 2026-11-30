@@ -1,33 +1,71 @@
 name: CI
 
 # The PR run is the only validation; merges do not re-run tests (DEVELOPMENT-RULES §16.2, ADR-019).
-# The deploy on merge to main is a separate workflow (TASK-003b).
+# The deploy on merge to main is a separate workflow (deploy-prod.yml).
+# TASK-040 / ADR-056: a `changes` job decides which jobs the diff can break; skipped jobs report as skipped (green), and
+# `ci-ok` is the single check to require. No secrets and no write permission anywhere in this workflow: it also runs for
+# pull requests from forks.
 on:
   pull_request:
     branches: [dev, main]
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
 
 permissions:
   contents: read
 
+# A new push to the same PR cancels the run in progress.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 env:
   NEXT_TELEMETRY_DISABLED: "1"
 
+# Action pins (commit SHAs; the comment names the tag they were taken from):
+#   actions/checkout          11d5960a326750d5838078e36cf38b85af677262  v4.4.0
+#   actions/setup-node        49933ea5288caeca8642d1e84afbd3f7d6820020  v4.4.0
+#   pnpm/action-setup         b906affcce14559ad1aafd4ab0e942779e9f58b1  v4.3.0
+#   actions/cache             0057852bfaa89a56745cba8c7296529d2fc39830  v4.3.0
+#   actions/upload-artifact   ea165f8d65b6e75b540449e92b4886f43607fa02  v4.6.2
+#   docker/setup-buildx-action 8d2750c68a42422c14e847fe6c8ac0403b4cbd6f v3
+#   docker/build-push-action  10e90e3645eae34f1e60eeb005ba3a3d33f178e8  v6
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      verify: ${{ steps.plan.outputs.verify }}
+      integration: ${{ steps.plan.outputs.integration }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+      images: ${{ steps.plan.outputs.images }}
+      full: ${{ steps.plan.outputs.full }}
+    steps:
+      # The merge commit of the PR: HEAD^1 is the base branch, so the diff is exactly what the PR changes.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: plan
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -o pipefail
+          echo "runner: $(nproc) vCPU, $(free -g | awk '/^Mem:/ {print $2}') GB" >> "$GITHUB_STEP_SUMMARY"
+          # If the diff cannot be computed the list is empty, which the script treats as "run everything".
+          { git diff --no-renames --name-only HEAD^1 HEAD || true; } | node infra/ci/changes.mjs --base "$BASE" >> "$GITHUB_OUTPUT" 2>> "$GITHUB_STEP_SUMMARY"
+
   verify:
     name: verify
+    needs: changes
+    if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -39,22 +77,32 @@ jobs:
       - run: pnpm build
       - run: pnpm api:check
 
+  # Integration and e2e start together with verify (no `needs: verify`): the wall time of a PR is the slowest job, not
+  # verify + the slowest job. A lint failure now costs the other jobs' minutes; agents run lint and typecheck before
+  # pushing (DEVELOPMENT-RULES §16.5), and cancel-in-progress stops them on the next push.
   integration:
-    name: integration
-    needs: verify
+    name: integration (${{ matrix.shard }}/2)
+    needs: changes
+    if: needs.changes.outputs.integration == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm env:up
       - run: pnpm env:seed
-      - run: pnpm test:int
+      - run: pnpm test:int --shard=${{ matrix.shard }}/2
       - name: Service logs (synthetic data only)
         if: failure()
         run: docker compose logs --no-color
@@ -62,66 +110,146 @@ jobs:
         run: pnpm env:down
 
   e2e:
-    name: e2e
-    needs: verify
+    name: e2e (${{ matrix.shard }}/3)
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
-    # The suite reached ~9 min on dev (2026-11-29) and one run was cancelled at the old 10-min limit with all tests
-    # passed. 20 min gives room; split or shard the suite when it nears that.
-    timeout-minutes: 20
+    # One shard takes about a third of the suite (docs/tasks/TASK-040-ci-speed.md); 12 min leaves room for a slow runner.
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      # Release PRs and changes that can touch every spec run the whole desktop + mobile matrix; other PRs run the
+      # desktop project in full and the mobile project on the layout-critical specs (TASK-040).
+      E2E_FULL: ${{ needs.changes.outputs.full }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Next.js build cache and the incremental type-check state of the web app. A PR run reads its own earlier runs.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            apps/web/.next/cache
+            apps/web/tsconfig.tsbuildinfo
+          key: next-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            next-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - run: pnpm --filter "@dt-mail/web..." build
-      - run: pnpm --filter @dt-mail/web exec playwright install --with-deps chromium
-      - run: pnpm test:e2e
+      - id: pw
+        run: echo "version=$(pnpm --filter @dt-mail/web exec playwright --version | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+')" >> "$GITHUB_OUTPUT"
+      # Browsers keyed by the Playwright version; cache-warm.yml writes the same key on dev so every PR can read it.
+      - id: browsers
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+      # With the browsers cached only the system libraries are installed.
+      - if: steps.browsers.outputs.cache-hit == 'true'
+        run: pnpm --filter @dt-mail/web exec playwright install-deps chromium
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm --filter @dt-mail/web exec playwright install --with-deps chromium
+      - name: Run this shard
+        working-directory: apps/web
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: sh ../../infra/ci/e2e-run.sh "$SHARD" 3
       - name: Playwright report on failure (synthetic data only)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: playwright-test-results
+          name: playwright-test-results-${{ matrix.shard }}
           path: apps/web/test-results
           retention-days: 7
 
   images:
     name: images
-    needs: verify
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # A PR to main is a release PR: its images are kept as an artifact for the deploy to reuse (deploy-prod.yml).
+      SAVE_IMAGES: ${{ github.base_ref == 'main' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      # Proves the Dockerfile on every PR; nothing is pushed. One cache scope per target (mode=max would otherwise
-      # overwrite). A PR's cache is readable by that PR only; the deploy on main keeps its own (TASK-003b).
-      # GIT_SHA = the merge commit actually built.
+      # A release PR builds its own head commit, so the artifact belongs to a tree the deploy can check.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.base_ref == 'main' && github.event.pull_request.head.sha || '' }}
+          persist-credentials: false
+      - id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      # Proves the Dockerfile; nothing is pushed. No layer cache: the GitHub cache held only the dependency layer, which
+      # took as long to download as `pnpm fetch` takes to run, and exporting it added 15-30 s (TASK-040 measurements).
+      # GIT_SHA only labels the image; the deploy stamps the real one.
       - name: Build api image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           target: api
           push: false
+          load: ${{ env.SAVE_IMAGES == 'true' }}
+          provenance: false
+          tags: dt-mail-api:prebuilt
+          labels: dev.dt-mail.source-tree=${{ steps.tree.outputs.tree }}
           build-args: GIT_SHA=${{ github.sha }}
-          cache-from: type=gha,scope=dt-mail-api
-          cache-to: type=gha,scope=dt-mail-api,mode=max
       - name: Build worker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           target: worker
           push: false
+          load: ${{ env.SAVE_IMAGES == 'true' }}
+          provenance: false
+          tags: dt-mail-worker:prebuilt
+          labels: dev.dt-mail.source-tree=${{ steps.tree.outputs.tree }}
           build-args: GIT_SHA=${{ github.sha }}
-          cache-from: type=gha,scope=dt-mail-worker
-          cache-to: type=gha,scope=dt-mail-worker,mode=max
       - name: Build web image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           target: web
           push: false
+          load: ${{ env.SAVE_IMAGES == 'true' }}
+          provenance: false
+          tags: dt-mail-web:prebuilt
+          labels: dev.dt-mail.source-tree=${{ steps.tree.outputs.tree }}
           build-args: GIT_SHA=${{ github.sha }}
-          cache-from: type=gha,scope=dt-mail-web
-          cache-to: type=gha,scope=dt-mail-web,mode=max
+      - name: Save the images for the deploy
+        if: env.SAVE_IMAGES == 'true'
+        run: docker save dt-mail-api:prebuilt dt-mail-worker:prebuilt dt-mail-web:prebuilt -o "$RUNNER_TEMP/images.tar" && ls -l "$RUNNER_TEMP/images.tar"
+      - name: Upload the images (deploy-prod.yml reuses them when the merged tree is identical)
+        if: env.SAVE_IMAGES == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dt-mail-images-${{ steps.tree.outputs.tree }}
+          path: ${{ runner.temp }}/images.tar
+          retention-days: 7
+          compression-level: 1
+
+  # The one check to require in branch protection: green when every job that had to run passed and the others were
+  # skipped on purpose; red when any failed or was cancelled.
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [changes, verify, integration, e2e, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success | skipped) ;; *) echo "ci-ok: a job ended as '$r'" >&2; exit 1 ;; esac
+          done

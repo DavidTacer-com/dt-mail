@@ -1,8 +1,13 @@
 name: Deploy prod
 
-# Merge to main → build the three images once → push to GHCR by SHA → deploy over SSH → smoke check
-# (TASK-003b, ADR-017/018/019). Manual run on main: with a SHA = rollback to existing images (no build);
-# without a SHA = build and deploy the current main (e.g. when the push only touched docs and nothing ran).
+# Merge to main → images in GHCR by SHA → deploy over SSH → smoke check (TASK-003b, ADR-017/018/019).
+# TASK-040 / ADR-056: when the merged tree is byte-identical to a release PR head that CI built and passed, the images
+# of that CI run are reused (stamped with the merge SHA, pushed); otherwise they are built from source as before.
+# Manual run on main: with a SHA = rollback to existing images (no build); without a SHA = build and deploy the current
+# main (e.g. when the push only touched docs and nothing ran).
+# Action pins (commit SHAs): actions/checkout 11d5960a326750d5838078e36cf38b85af677262 v4.4.0, docker/setup-buildx-action
+# 8d2750c68a42422c14e847fe6c8ac0403b4cbd6f v3, docker/login-action c94ce9fb468520275223c153574b00df6fe4bcc9 v3,
+# docker/build-push-action 10e90e3645eae34f1e60eeb005ba3a3d33f178e8 v6.
 on:
   push:
     branches: [main]
@@ -36,47 +41,62 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # PR caches are not readable on main, so main keeps its own cache per target.
+      # Reuse: the images of the release PR whose head has exactly this tree, if its CI run passed (infra/deploy/find-prebuilt.sh
+      # checks run, fork, event and tree through the GitHub API). Any failure falls through to the build below.
+      - name: Reuse the images CI built for this tree
+        id: reuse
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TREE: ${{ steps.tree.outputs.tree }}
+        run: |
+          echo "reused=false" >> "$GITHUB_OUTPUT"
+          run_id=$(sh infra/deploy/find-prebuilt.sh "$GITHUB_REPOSITORY" "$TREE") || { echo "no validated build for this tree: building from source"; exit 0; }
+          echo "CI run $run_id built and validated tree $TREE"
+          sh infra/deploy/reuse-images.sh "$GITHUB_REPOSITORY" "$run_id" "$TREE" "$GITHUB_SHA" "$REGISTRY" \
+            && echo "reused=true" >> "$GITHUB_OUTPUT" \
+            || echo "::warning::reusing the CI images failed; building from source"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        if: steps.reuse.outputs.reused != 'true'
+      # No layer cache: it held only the dependency layer, which took as long to download as to fetch (TASK-040).
       - name: Build and push api
-        uses: docker/build-push-action@v6
+        if: steps.reuse.outputs.reused != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           target: api
           push: true
           tags: ${{ env.REGISTRY }}/dt-mail-api:${{ github.sha }}
           build-args: GIT_SHA=${{ github.sha }}
-          cache-from: type=gha,scope=main-api
-          cache-to: type=gha,scope=main-api,mode=max
       - name: Build and push worker
-        uses: docker/build-push-action@v6
+        if: steps.reuse.outputs.reused != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           target: worker
           push: true
           tags: ${{ env.REGISTRY }}/dt-mail-worker:${{ github.sha }}
           build-args: GIT_SHA=${{ github.sha }}
-          cache-from: type=gha,scope=main-worker
-          cache-to: type=gha,scope=main-worker,mode=max
       - name: Build and push web
-        uses: docker/build-push-action@v6
+        if: steps.reuse.outputs.reused != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           target: web
           push: true
           tags: ${{ env.REGISTRY }}/dt-mail-web:${{ github.sha }}
           build-args: GIT_SHA=${{ github.sha }}
-          cache-from: type=gha,scope=main-web
-          cache-to: type=gha,scope=main-web,mode=max
 
   deploy:
     name: deploy
@@ -89,7 +109,7 @@ jobs:
       contents: read
       packages: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Deploy guard

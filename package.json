@@ -10,7 +10,7 @@
     "lint": "eslint . --max-warnings=0",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "test:sh": "sh infra/deploy/guard.test.sh && sh infra/prod/deploy-hook.test.sh && sh infra/prod/server-doc.test.sh",
+    "test:sh": "sh infra/deploy/guard.test.sh && sh infra/deploy/find-prebuilt.test.sh && sh infra/deploy/reuse-images.test.sh && sh infra/prod/deploy-hook.test.sh && sh infra/prod/server-doc.test.sh && node --test infra/ci/changes.test.mjs",
     "build": "pnpm -r build",
     "api:generate": "sh packages/api-client/scripts/generate.sh",
     "api:check": "sh packages/api-client/scripts/generate.sh --check",
