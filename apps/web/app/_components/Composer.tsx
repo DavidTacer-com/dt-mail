@@ -333,6 +333,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
     <div
       ref={root}
       role={layout === "inline" ? "region" : "dialog"}
+      data-composer
       aria-modal={layout === "inline" ? undefined : layout === "expanded" || phone}
       aria-labelledby={titleId}
       aria-busy={sending || undefined}
@@ -502,6 +503,7 @@ export function Composer({ win, layout, mobileVisible, phone, onLayout }: { win:
   return (
     <div
       role={layout === "inline" ? "region" : "dialog"}
+      data-composer
       aria-label={t("compose.new")}
       className={
         layout === "inline"

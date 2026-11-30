@@ -66,16 +66,24 @@ test("several unread messages all stay open after being marked read", async ({ p
   await expect(reader(page).getByRole("article")).toHaveCount(3);
 });
 
-test("focus lands on the subject when a conversation opens, and Back does not reopen it", async ({ page }) => {
+test("focus lands on the subject when a conversation opens, and Back does not reopen it", async ({ page, isMobile }) => {
   await page.goto("/mail/inbox");
   await rows(page).first().getByRole("link").click();
   await expect(reader(page).getByRole("heading", { level: 2 })).toBeFocused();
   await page.goBack();
   await expect(page).toHaveURL(/\/mail\/inbox$/);
   await rows(page).first().getByRole("link").click();
+  await expect(reader(page).getByRole("heading", { level: 2 })).toBeFocused();
   await page.keyboard.press("Escape");
-  const close = reader(page).getByRole("button", { name: /Nazaj na seznam|Arhiviraj/ }).first();
-  await expect(close).toBeVisible();
+  if (isMobile) {
+    // A single pane: Escape closes the conversation back to the list (TASK-021b).
+    await expect(page).toHaveURL(/\/mail\/inbox$/);
+    await expect(rows(page).first().getByRole("checkbox")).toBeFocused();
+  } else {
+    // Side by side the list is already there: Escape leaves the conversation open.
+    const close = reader(page).getByRole("button", { name: /Nazaj na seznam|Arhiviraj/ }).first();
+    await expect(close).toBeVisible();
+  }
 });
 
 test("archive from the conversation opens the next one and removes the row (TASK-035-1)", async ({ page, api, isMobile }) => {
