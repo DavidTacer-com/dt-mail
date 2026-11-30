@@ -9,7 +9,7 @@ import type { HttpRequest, HttpResponse } from "../common/http.js";
 import { DB } from "../db/db.module.js";
 import { sameSite, withRetryAfter } from "./ai.controller.js";
 import { DraftReplyDto, RewriteDto, SummarizeDto } from "./assist.dto.js";
-import { messageBlocks, threadMessages, upToTarget } from "./assist.service.js";
+import { messageBlocks, threadMessages, threadOfMessage, upToTarget } from "./assist.service.js";
 import { AiGateway } from "./gateway.js";
 import { DRAFT_REPLY_INSTRUCTIONS, draftReplyTask, REWRITE_INSTRUCTIONS, rewriteTask, SUMMARY_INSTRUCTIONS, summaryTask } from "./prompts/index.js";
 import { sendAiStream, SSE_DESCRIPTION } from "./sse.js";
@@ -56,7 +56,7 @@ export class AssistController {
   }
 
   /**
-   * A draft of the reply to `messageId` (default the thread's newest message) following the user's instruction, in the
+   * A draft of the reply to `messageId` (default the thread's newest message; `threadId` may be left out with `messageId`) following the user's instruction, in the
    * thread's language unless the instruction names another. Plain text, paragraphs separated by a blank line. Model class
    * `smart`; the older messages are context and go first when the thread is too long. Metered as `draft_reply`.
    */
@@ -66,10 +66,12 @@ export class AssistController {
   async draftReply(@CurrentPrincipal() p: Principal, @Body() body: DraftReplyDto, @Req() req: HttpRequest, @Res() res: HttpResponse): Promise<void> {
     assertJson(req);
     sameSite(req);
+    if (!body.threadId && !body.messageId) throw new ApiException("validation_failed", "threadId or messageId is required", [{ field: "threadId", issue: "required" }]);
     if (!body.instruction.trim()) throw new ApiException("validation_failed", "instruction is empty", [{ field: "instruction", issue: "min_length" }]);
     await withRetryAfter(res, () =>
       sendAiStream(req, res, async (signal) => {
-        const { messages } = await threadMessages(this.db, p, body.threadId);
+        const threadId = body.threadId ?? (await threadOfMessage(this.db, p, body.messageId!));
+        const { messages } = await threadMessages(this.db, p, threadId);
         const context = upToTarget(messages, body.messageId);
         return this.gateway.start(
           p,

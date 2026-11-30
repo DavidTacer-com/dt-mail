@@ -17,6 +17,8 @@ import { MailboxMarker } from "./MailboxMarker";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { RecipientField } from "./RecipientField";
 import { RichEditor } from "./RichEditor";
+import { AiAssist } from "./AiAssist";
+import { useAiReady } from "../_lib/use-ai";
 import { fileSize } from "../_lib/format";
 import { senderLabel } from "../_lib/sender-name";
 
@@ -104,6 +106,8 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   onLayout: (l: Layout) => void;
 }) {
   const { t, locale } = useT();
+  // AI controls (TASK-028) once the settings are known; the panel itself says when AI is off.
+  const aiKnown = useAiReady().known;
   const api = useApi();
   const { close, setMinimized, setDraftId, setUnsaved } = useCompose();
   const toast = useToast((s) => s.show);
@@ -177,6 +181,12 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
       if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body || node?.contains(document.activeElement))) opener.focus();
     };
   }, [opener]);
+
+  /** The signature and quote this window inserted, while they are still the untouched end of the body (the AI's "own text" stops there). */
+  const aiTail = () => {
+    const s = signature.current;
+    return s && ref.current.html.endsWith(s.html + s.tail) ? s.html + s.tail : null;
+  };
 
   /** The editor's own HTML and text for the content it started with: stored without counting as an edit. */
   const started = ({ html, text }: { html: string; text: string }) => {
@@ -534,6 +544,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
             </label>
             <RichEditor key={editorKey} editorRef={editorRef} roomy={!!forwardedHtml} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })}
               dockClassName={forwardedHtml ? "sticky bottom-0 bg-surface" : ""}
+              assist={aiKnown ? (editor, close) => <AiAssist editor={editor} replyToMessageId={fields.replyToMessageId} tail={aiTail} onClose={close} /> : undefined}
               footer={
           <footer className="flex flex-wrap items-center gap-2 px-4 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:pb-[max(1rem,env(safe-area-inset-bottom))]">
             <button

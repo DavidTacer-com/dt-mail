@@ -23,11 +23,12 @@ export class SummarizeDto {
 }
 
 export class DraftReplyDto {
-  @ApiProperty({ type: String, format: "uuid" })
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "The thread; may be left out when `messageId` is given (a reopened reply draft knows only its message)" })
+  @IsOptional()
   @Matches(UUID)
-  threadId!: string;
+  threadId?: string;
 
-  @ApiPropertyOptional({ type: String, format: "uuid", description: "The message to answer (of this thread); default the newest one" })
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "The message to answer (of this thread); default the thread's newest one. One of the two is required" })
   @IsOptional()
   @Matches(UUID)
   messageId?: string;

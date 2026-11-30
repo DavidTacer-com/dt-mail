@@ -912,11 +912,14 @@ export interface components {
             instruction: string;
             /**
              * Format: uuid
-             * @description The message to answer (of this thread); default the newest one
+             * @description The message to answer (of this thread); default the thread's newest one. One of the two is required
              */
             messageId?: string;
-            /** Format: uuid */
-            threadId: string;
+            /**
+             * Format: uuid
+             * @description The thread; may be left out when `messageId` is given (a reopened reply draft knows only its message)
+             */
+            threadId?: string;
             /**
              * @default neutral
              * @enum {string}

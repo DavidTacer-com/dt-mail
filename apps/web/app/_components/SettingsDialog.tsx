@@ -6,20 +6,25 @@ import { installState, promptInstall, usePwa } from "../_lib/pwa";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 
-export const useSettings = create<{ open: boolean; show(): void; close(): void }>((set) => ({
+/** `show("ai")` opens the dialog at the section with that anchor (`SettingsSection anchor`), e.g. from the AI controls. */
+export const useSettings = create<{ open: boolean; section: string | null; show(section?: string): void; close(): void }>((set) => ({
   open: false,
-  show: () => set({ open: true }),
-  close: () => set({ open: false }),
+  section: null,
+  show: (section) => set({ open: true, section: section ?? null }),
+  close: () => set({ open: false, section: null }),
 }));
+
+/** The element id of a settings section with an anchor (stable, so other parts of the app can link to it). */
+export const settingsSectionId = (anchor: string) => `settings-${anchor}`;
 
 const button = "min-h-11 rounded-control font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink md:min-h-10";
 
 /** One titled part of the settings; the dialog lists them top to bottom. */
-export function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
+export function SettingsSection({ title, anchor, children }: { title: string; anchor?: string; children: ReactNode }) {
   const id = useId();
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-3 border-t border-line pt-4 first:border-t-0 first:pt-0">
-      <h3 id={id} className="text-xs font-bold tracking-[0.08em] text-muted uppercase">
+    <section id={anchor ? settingsSectionId(anchor) : undefined} aria-labelledby={id} className="flex scroll-mt-4 flex-col gap-3 border-t border-line pt-4 first:border-t-0 first:pt-0">
+      <h3 id={id} tabIndex={-1} className="text-xs font-bold tracking-[0.08em] text-muted uppercase outline-none">
         {title}
       </h3>
       {children}
@@ -74,7 +79,7 @@ function AppSection() {
  */
 export function SettingsDialog({ children }: { children?: ReactNode }) {
   const { t } = useT();
-  const { open, close } = useSettings();
+  const { open, section, close } = useSettings();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useEffect(() => {
@@ -86,6 +91,16 @@ export function SettingsDialog({ children }: { children?: ReactNode }) {
     }
     if (!open && d.open) d.close();
   }, [open]);
+  // Opened for one section: bring it into view and put focus on its title (after the sections rendered).
+  useEffect(() => {
+    if (!open || !section) return;
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(settingsSectionId(section));
+      target?.scrollIntoView({ block: "start" });
+      target?.querySelector<HTMLElement>("h3")?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, section]);
   return (
     <dialog
       ref={ref}

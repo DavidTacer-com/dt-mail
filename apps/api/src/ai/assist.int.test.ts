@@ -207,7 +207,14 @@ describe("POST /ai/draft-reply", () => {
       expect((await call(alice, "/ai/draft-reply", { threadId: conv.id, messageId, instruction: "x" })).status).toBe(404);
     }
     expect((await call(bob, "/ai/draft-reply", { threadId: conv.id, instruction: "x" })).status).toBe(404);
+    expect((await call(bob, "/ai/draft-reply", { messageId: conv.messages[0], instruction: "x" })).status).toBe(404);
     expect(fake.requests).toEqual([]);
+  });
+
+  it("finds the thread from the message alone (a reopened reply draft)", async () => {
+    expect((await call(alice, "/ai/draft-reply", { messageId: conv.messages[1], instruction: "ok" })).status).toBe(200);
+    expect(labels(lastRequest())).toEqual(["message 1", "message 2 reply target", "prompt"]);
+    expect((await call(alice, "/ai/draft-reply", { instruction: "ok" })).body.error!.details).toEqual([{ field: "threadId", issue: "required" }]);
   });
 
   it("validates the instruction and the tone", async () => {

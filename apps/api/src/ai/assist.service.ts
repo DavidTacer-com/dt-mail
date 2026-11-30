@@ -48,6 +48,16 @@ export async function threadMessages(db: Kysely<Database>, p: Principal, threadI
   return { messages, locale: user?.locale === "en" ? "en" : "sl" };
 }
 
+/** The thread of one of the caller's messages (a reply draft knows only its message), or 404. */
+export async function threadOfMessage(db: Kysely<Database>, p: Principal, messageId: string): Promise<string> {
+  const scope = await scopeOf(db, p);
+  const row = scope.mailboxIds.length
+    ? await db.selectFrom("messages").select("thread_id").where("id", "=", messageId).where("tenant_id", "=", p.tenantId).where("mailbox_id", "in", scope.mailboxIds).executeTakeFirst()
+    : undefined;
+  if (!row?.thread_id) throw notFound("Message");
+  return row.thread_id;
+}
+
 /** One data block per message, oldest first; `target` (an id) labels the message a reply answers. */
 export function messageBlocks(messages: readonly ThreadMessage[], target?: string): AiData[] {
   return messages.map((m, i) => ({

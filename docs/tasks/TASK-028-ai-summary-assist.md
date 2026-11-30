@@ -19,8 +19,9 @@ Two PRs (≤ ~1200 lines each, generated client not counted): **028-1** API feat
   then "Odprta vprašanja / naslednji koraki:" / "Open questions / next steps:" with bullets only when relevant.
 - Long threads: the gateway's context cap (`DT_AI_MAX_INPUT_CHARS`) with `fit: "oldest_first"`: oldest messages are left
   out first, the newest alone is cut at its start, the model gets a fixed note, the client gets `done.omittedBlocks` / `cut`.
-- `POST /ai/draft-reply { threadId, messageId?, instruction, tone? }` — class `smart`, feature `draft_reply`. Reply to
-  `messageId` (default the newest message; one not in the thread → 404) with the thread up to it as context, following the
+- `POST /ai/draft-reply { threadId?, messageId?, instruction, tone? }` — class `smart`, feature `draft_reply`. Reply to
+  `messageId` (default the newest message; one not in the thread → 404; one of the two ids required, `messageId` alone finds
+  its thread — added in 028-2 because a reopened reply draft knows only its message) with the thread up to it as context, following the
   user's instruction (1–1000 characters), in the thread's language unless the instruction says otherwise. Tones `neutral`
   (default), `formal`, `friendly`, `brief`. Output: plain text, paragraphs separated by a blank line (the web makes TipTap
   paragraphs of it; no HTML from the model reaches the editor).
@@ -38,8 +39,8 @@ Two PRs (≤ ~1200 lines each, generated client not counted): **028-1** API feat
 - Composer toolbar: "AI" menu: "Osnutek odgovora…" (a small prompt field; the result is inserted above the quote as a block
   the user accepts or undoes), "Skrajšaj", "Razširi", "Bolj formalno", "Bolj prijazno", "Popravi slovnico", "Prevedi v…"
   on the selection or the whole body, with undo. The answer streams in.
-- AI not ready: the AI controls are shown disabled with "Vklopi AI v nastavitvah", which opens Settings → AI pomočnik
-  (section id `ai`, stream C23).
+- AI not ready: "Povzetek" is hidden; the composer's AI panel says AI is off and "Vklopi AI v nastavitvah" opens Settings →
+  AI pomočnik (section anchor `ai`, element `#settings-ai`, built by stream C23).
 - Errors and quota as clear messages; no provider name anywhere (ADR-060).
 ### 3. Metering
 Every call is a row in `ai_usage` (features `thread_summary`, `draft_reply`, `rewrite`), so the settings usage (C23) shows it.

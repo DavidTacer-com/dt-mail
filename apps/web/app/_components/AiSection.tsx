@@ -55,12 +55,12 @@ export function AiSection() {
 
   if (query.isError) {
     return (
-      <SettingsSection title={t("settings.ai")}>
+      <SettingsSection title={t("settings.ai")} anchor="ai">
         <p role="alert" className="text-danger">{t("settings.ai.loadError")}</p>
       </SettingsSection>
     );
   }
-  if (!s) return <SettingsSection title={t("settings.ai")}>{null}</SettingsSection>;
+  if (!s) return <SettingsSection title={t("settings.ai")} anchor="ai">{null}</SettingsSection>;
 
   const on = s.mode !== "off";
   const shown = on || wantOn;
@@ -123,7 +123,7 @@ export function AiSection() {
   const date = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(s.usage.periodEnd));
 
   return (
-    <SettingsSection title={t("settings.ai")}>
+    <SettingsSection title={t("settings.ai")} anchor="ai">
       <Switch label={t("settings.ai.switch")} checked={shown} disabled={busy} onChange={(v) => void turn(v)} />
       <p className="text-sm text-muted">
         {t("settings.ai.hint")}{" "}
