@@ -69,9 +69,14 @@ export class AiGateway {
     return this.provider.name;
   }
 
+  /** The platform key for the managed plan is configured. */
+  get managedKeyAvailable(): boolean {
+    return this.managedKey.get() !== null;
+  }
+
   /** The caller's own row and the tenant's row (either may be missing). */
-  async settingsOf(p: Principal): Promise<{ user?: ScopeSettings; tenant?: ScopeSettings }> {
-    const rows = await this.db
+  async settingsOf(p: Principal, db: Kysely<Database> = this.db): Promise<{ user?: ScopeSettings; tenant?: ScopeSettings }> {
+    const rows = await db
       .selectFrom("ai_settings")
       .select(["user_id", "mode", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens"])
       .where("tenant_id", "=", p.tenantId)

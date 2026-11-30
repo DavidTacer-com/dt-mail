@@ -62,3 +62,46 @@ None.
 - Managed plan price and quota (Owner action 3 in HANDOFF): the default 2,000,000 tokens per user per month is a placeholder
   in config, not a product decision.
 - Quota is not reserved for calls in flight (bounded overshoot, documented).
+
+## Part 2 — `/api/v1/ai` endpoints, SSE helper, live smoke test (PR 026-2)
+Status: DONE (Built).
+
+### What I implemented
+- `GET/PUT /ai/settings` (`ai-settings.service.ts`): effective mode and the caller's choice, ready/reason, provider, key as
+  "Anthropic ••••last4" (own or organisation's), managed allowed/available, this month's usage and quota. PUT: a new key is
+  checked with the provider before it is sealed (one credential per user, replaced in place), `removeKey` deletes the
+  credential, `byok` needs a key, `managed` needs the plan; all under a per-user lock in one transaction.
+- `POST /ai/test`: checks a key from the body (not stored) or the stored one; 409 without a key.
+- `POST /ai/ping`: the streaming skeleton, a short answer through the gateway (`feature` `ping`).
+- `sse.ts` `sendAiStream`: refusals before the first byte stay JSON errors; then `delta`, `done` or `error` events; heartbeat;
+  a client that disconnects aborts the provider call (metered `aborted`).
+- Manual live smoke test `anthropic.live.ts` + `vitest.live.config.ts` + `pnpm test:live:ai` (not in CI; fails on purpose
+  without `DT_AI_LIVE_ANTHROPIC_KEY`); excluded from the api build.
+- Generated client regenerated.
+
+### Deviations from the task (and why)
+- The "skipped in CI unless a key env var is present" live test is a separate manual command instead (the repository rule is
+  that suites never skip silently, DEVELOPMENT-RULES §6.2); CI never runs it, so no key can be needed there.
+- `/ai/ping` is the one streamed endpoint before any feature, so the SSE path is tested end to end over HTTP.
+
+### Test results (this session, 2026-11-30)
+- `pnpm lint`, `pnpm typecheck` clean; `pnpm test` → `Test Files 75 passed (75)`, `Tests 927 passed (927)`; `pnpm api:check`
+  → current.
+- `vitest run --config vitest.int.config.ts apps/api/src/ai` → `Tests 29 passed (29)` (`ai.int.test.ts` 14, `gateway.int.test.ts` 15).
+- `pnpm test:live:ai` without a key → `Tests 4 failed (4)`, first message "set DT_AI_LIVE_ANTHROPIC_KEY in the shell to run
+  the live smoke test" (as intended). With a key: NOT RUN (no key in this session).
+
+### Deliberate breaks
+1. `/ai/test` returns the whole key in `label` → `× checks the stored key or one in the body (not stored)` ·
+   `Tests 1 failed | 12 passed (13)` → restored → `13 passed`.
+2. `update` logs its body → `× never contain a key, a prompt or a completion` · `Tests 1 failed | 12 passed (13)` → restored
+   → `13 passed`.
+3. SSE helper without the disconnect handler → `× aborts the provider call; the call is metered as aborted` ·
+   `Tests 1 failed | 13 passed (14)` → restored → `14 passed`.
+
+### NOT RUN
+- Live call to Anthropic (no key in the session; the Owner or a session with a key runs `pnpm test:live:ai`).
+
+### Docs updated
+`docs/technical/ai.md` (endpoints, SSE helper, live test), `docs/technical/api.md` (§AI, AI error codes, layout),
+`docs/technical/README.md`.
