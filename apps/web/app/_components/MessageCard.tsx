@@ -1,7 +1,8 @@
 "use client";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AttachmentMeta, Mailbox, MessageMeta } from "../_lib/api";
+import { ApiError, type AttachmentMeta, type Mailbox, type MessageMeta } from "../_lib/api";
+import { useToast } from "../_lib/toast";
 import { useApi } from "../_lib/api-context";
 import { replyInit, type ReplyKind } from "../_lib/compose";
 import { fileSize } from "../_lib/format";
@@ -128,7 +129,10 @@ function Body({ meta, original, onColours }: { meta: MessageMeta; original: bool
   );
 }
 
-/** Reply, reply all, forward: the composer opens with recipients, subject and the quoted body. */
+/**
+ * Reply, reply all: the composer opens under the conversation with recipients, subject and the quoted body. Forward
+ * (TASK-018d): the api makes the draft (forwarded part, copies of the attachments) and it opens like a new message.
+ */
 function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: string | null; mailboxId: string } }) {
   const { t, locale } = useT();
   const api = useApi();
@@ -137,6 +141,27 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
   const [busy, setBusy] = useState(false);
   const own = (queryClient.getQueryData<Mailbox[]>(["mailboxes"]) ?? []).map((m) => m.address.toLowerCase());
   const others = [...meta.to, ...meta.cc].filter((a) => !own.includes(a.address.toLowerCase()) && a.address.toLowerCase() !== meta.from?.address.toLowerCase());
+  const toast = useToast((s) => s.show);
+  /** One key until a forward succeeds: a retry after a lost answer gets the same draft back, not a second one. */
+  const forwardKey = useRef<string | null>(null);
+  const forward = async () => {
+    setBusy(true);
+    forwardKey.current ??= crypto.randomUUID();
+    try {
+      const draft = await api.forwardMessage(meta.id, Intl.DateTimeFormat().resolvedOptions().timeZone, forwardKey.current);
+      forwardKey.current = null;
+      queryClient.setQueryData(["draft", draft.id], draft);
+      void queryClient.invalidateQueries({ queryKey: ["views"] });
+      void queryClient.invalidateQueries({ queryKey: ["folders"] });
+      open({ draftId: draft.id });
+    } catch (error) {
+      const bodyPending = error instanceof ApiError && error.status === 409 && error.details.some((d) => d.issue === "body_pending");
+      if (bodyPending) forwardKey.current = null; // a new request once the body is in
+      toast({ message: t(bodyPending ? "compose.forwardBodyPending" : "compose.forwardFailed"), error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
   const start = async (kind: ReplyKind) => {
     setBusy(true);
     // Usually cached (the card shows it); a body that cannot be read leaves the quote empty, not the reply.
@@ -161,7 +186,7 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
           {t("compose.replyAll")}
         </button>
       )}
-      <button type="button" disabled={busy} onClick={() => void start("forward")} className={button}>
+      <button type="button" disabled={busy} onClick={() => void forward()} className={button}>
         <Icon name="forward" size={18} />
         {t("compose.forward")}
       </button>

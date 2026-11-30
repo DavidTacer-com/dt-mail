@@ -264,6 +264,59 @@
         ],
         "type": "object"
       },
+      "DraftAttachmentDto": {
+        "properties": {
+          "errorCode": {
+            "description": "Why a forwarded attachment failed: too_large, unavailable",
+            "nullable": true,
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "inline": {
+            "description": "An inline image of the forwarded HTML (not shown as a file; removed with the forwarded part only)",
+            "type": "boolean"
+          },
+          "mime": {
+            "type": "string"
+          },
+          "size": {
+            "type": "number"
+          },
+          "state": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DraftAttachmentState"
+              }
+            ],
+            "description": "pending: a forwarded attachment the worker still fetches from the mail server; failed: it could not (errorCode)"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "mime",
+          "size",
+          "state",
+          "errorCode",
+          "inline"
+        ],
+        "type": "object"
+      },
+      "DraftAttachmentState": {
+        "description": "pending: a forwarded attachment the worker still fetches from the mail server; failed: it could not (errorCode)",
+        "enum": [
+          "pending",
+          "ready",
+          "failed"
+        ],
+        "type": "string"
+      },
       "DraftDto": {
         "properties": {
           "attachmentIds": {
@@ -274,7 +327,7 @@
           },
           "attachments": {
             "items": {
-              "$ref": "#/components/schemas/UploadDto"
+              "$ref": "#/components/schemas/DraftAttachmentDto"
             },
             "type": "array"
           },
@@ -297,6 +350,14 @@
           "forwardOfMessageId": {
             "format": "uuid",
             "nullable": true,
+            "type": "string"
+          },
+          "forwardedHtml": {
+            "description": "Forward drafts: the forwarded header block and original as sanitised HTML (not editable; sent below `html`). Remote images stay blocked in data-dt-src, inline images point at short-lived attachment URLs. Empty otherwise.",
+            "type": "string"
+          },
+          "forwardedText": {
+            "description": "Forward drafts: the forwarded part as text (sent below `text`). Empty otherwise.",
             "type": "string"
           },
           "html": {
@@ -350,6 +411,8 @@
           "text",
           "attachmentIds",
           "attachments",
+          "forwardedHtml",
+          "forwardedText",
           "createdAt",
           "updatedAt"
         ],
@@ -609,6 +672,16 @@
         "required": [
           "items"
         ],
+        "type": "object"
+      },
+      "ForwardDto": {
+        "properties": {
+          "timeZone": {
+            "description": "IANA time zone for the date in the forwarded header (default Europe/Ljubljana)",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "HealthChecksDto": {
@@ -4113,6 +4186,136 @@
         ],
         "tags": [
           "messages"
+        ]
+      }
+    },
+    "/api/v1/messages/{id}/forward": {
+      "post": {
+        "operationId": "ForwardController_forward",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForwardDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "drafts"
         ]
       }
     },
