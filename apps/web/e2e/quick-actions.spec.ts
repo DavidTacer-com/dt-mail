@@ -158,7 +158,11 @@ test.describe("tooltips", () => {
     for (let i = 0; i < (await buttons.count()); i++) {
       await buttons.nth(i).hover();
       await expect(page.getByRole("tooltip")).toBeVisible();
-      if (process.env.TASK_SHOTS && i === 3) await page.waitForTimeout(200), await page.screenshot({ path: `../../docs/tasks/TASK-034d/tooltip-beside-${(await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)) ? "dark" : "light"}.png`, clip: { x: 248, y: 140, width: 440, height: 180 } });
+      if (process.env.TASK_SHOTS && i === 3) {
+        await page.waitForTimeout(200); // past the 80 ms fade-in
+        const dark = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
+        await page.screenshot({ path: `../../docs/tasks/TASK-034d/tooltip-beside-${dark ? "dark" : "light"}.png`, clip: { x: 248, y: 140, width: 440, height: 180 } });
+      }
       const tip = (await page.getByRole("tooltip").boundingBox())!;
       expect(tip.x + tip.width, `tooltip ${i} ends before the bar`).toBeLessThanOrEqual(bar.x);
       const rowBox = (await row.boundingBox())!;
