@@ -15,6 +15,7 @@ Every PR that changes a path below updates the doc next to it in the same PR.
 | `apps/worker/src/**` except health (sync engine) | `sync-engine.md` | Built (TASK-008–011, TASK-031-1) |
 | `packages/vault/**`, `infra/local/vault/**` (vault, key file, rotation runbook) | `vault.md` | Built |
 | `packages/push/**`, `apps/worker/src/push/**`, `apps/api/src/push/**` (Web Push: VAPID key, encryption, queue, sender, api) | `push.md` | Built |
+| `apps/api/src/ai/**` (AI gateway: access, adapters, prompt safety, metering) | `ai.md` | Built (TASK-026-1) |
 | `packages/mail-servers/**` (profiles, matching, probe, SSRF guard, SMTP AUTH check) | `mail-servers.md` | Built |
 | `apps/api/src/account/mailboxes.*` (further mailboxes, manual servers) | `accounts.md` | Built (TASK-007b) |
 | `apps/web/**` (shell, theme, i18n, API seam, e2e), `packages/tokens/**`, `packages/i18n/**` | `web.md`, `../design/DESIGN.md` | Built (TASK-014) |

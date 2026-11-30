@@ -1,6 +1,8 @@
 import "reflect-metadata";
 import type { INestApplication, Type } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
+import { FakeProvider } from "./ai/fake.provider.js";
+import { AI_PROVIDER } from "./ai/provider.js";
 import { AppModule } from "./app.module.js";
 import { PRINCIPAL_SOURCE, type Principal, type PrincipalSource } from "./auth/principal.js";
 import { MX_LOOKUP } from "./auth/sign-in.service.js";
@@ -41,6 +43,8 @@ export async function createTestApp(options: TestAppOptions = {}): Promise<{ app
   }
   // Tests never use real DNS: no domain has MX records unless a test provides its own lookup.
   builder = builder.overrideProvider(MX_LOOKUP).useValue(async () => []);
+  // Tests never call a real model provider (ADR-014): the fake unless a test provides its own.
+  builder = builder.overrideProvider(AI_PROVIDER).useValue(new FakeProvider());
   for (const [token, value] of options.overrides ?? []) builder = builder.overrideProvider(token as never).useValue(value);
   if (options.principal) builder = builder.overrideProvider(PRINCIPAL_SOURCE).useValue(options.principal);
   const moduleRef = await builder.compile();

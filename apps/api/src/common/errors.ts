@@ -13,6 +13,17 @@ export const ERROR_CODES = {
   rate_limited: 429,
   internal: 500,
   unavailable: 503,
+  // AI gateway (TASK-026, ADR-059).
+  /** AI is off for the caller, or the chosen mode cannot be used (`details[0].issue`: off, no_key, managed_not_allowed). */
+  ai_off: 403,
+  /** Content over the per-call cap, or rejected by the provider as too large. */
+  ai_input_too_large: 413,
+  /** The provider rejected the key (BYOK). */
+  ai_key_invalid: 422,
+  /** The managed plan's monthly token quota is used up. */
+  ai_quota_exceeded: 429,
+  /** The provider failed (`details[0].issue`: rate_limited, overloaded, unavailable, timeout, network, permission, bad_request). */
+  ai_provider_error: 502,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

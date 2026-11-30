@@ -1408,3 +1408,37 @@ Consequences: Apple/Google/Mozilla see that a notification went to a device and 
 the device). A lock screen shows sender and subject unless the user hides content. A crash between claim and send loses that
 notification (never a duplicate). The worker needs outbound HTTPS to the push services (documented in SERVER.md). Expo/APNs
 later add a sender per `kind`; the queue, the rules and the text stay.
+
+## ADR-059 — AI gateway: Anthropic over plain fetch, model classes from config, opt-in per user, platform key in a file
+Date: 2026-11-30 · Status: Accepted (Owner: provider and opt-in; agent: the rest, within ADR-014) · Refines: ADR-014
+
+Context: TASK-026 builds the gateway ADR-014 asks for before the first AI feature. The Owner chose Anthropic as the provider
+and decided that AI is off until each user turns it on. Managed plan prices are not decided.
+Decision:
+- **Adapter without an SDK.** The Anthropic adapter calls the Messages API with `fetch` (streamed, `anthropic-version:
+  2026-10-21`) and checks a key by listing models (no tokens). The official SDK (`@anthropic-ai/sdk`) would be a new
+  dependency that needs the Owner's approval, and the gateway uses two endpoints and one event stream; own code is ~170
+  lines with full tests against a local stand-in (same reasoning as ADR-058). If TASK-029's tool loop makes the surface grow,
+  adopting the SDK behind the same `AiProvider` interface is the expected change, with the Owner's approval.
+- **OpenAI-compatible adapter: later.** Nobody needs it now, and its stream and usage format differ; the interface allows it.
+- **Model classes are configuration**: `fast` → `DT_AI_MODEL_FAST` (default `claude-haiku-5-5`, effort low), `smart` →
+  `DT_AI_MODEL_SMART` (default `claude-sonnet-5-5`, effort medium, with the API's server-side refusal fallback). Features
+  name a class; model ids appear only in the config defaults.
+- **Access**: user row, then tenant row, then off. No row = off; the Owner's opt-in means a tenant row stays `off` in v1 (no
+  endpoint sets a tenant mode; a platform admin could by SQL). BYOK uses the user's key, then the tenant's; a key is read
+  only with its owner's id (a credential id copied into another user's row opens nothing).
+- **Managed**: the platform key is a file (`DT_AI_ANTHROPIC_KEY_FILE`, prod `/run/dt-secrets/anthropic-api-key`, the vault's
+  directory), never an env value; no file = managed unavailable (503). A platform admin enables a user or tenant by setting
+  `ai_settings.managed_allowed` (SQL in v1). Quota: tokens (input + output) per user per UTC calendar month,
+  `managed_monthly_tokens` on the user, then tenant row, then `DT_AI_MANAGED_MONTHLY_TOKENS` (default 2,000,000). Calls in
+  flight are not reserved, so the quota can be passed by at most one rate-limit window of calls. Pricing and billing: later.
+- **Metering** in `ai_usage` (ids, model, tokens, mode, outcome, error code; never text). It is also the source of the per-user
+  rate limits (model calls per minute, key checks per hour) and the quota.
+- **Safety** in the gateway, not in features: mail content only as `<mail_data>` blocks in the user turn with the tag
+  neutralised inside the data; the system prompt is the gateway's fixed rules plus the feature's constant instructions; an
+  input cap per call; tools receive the signed-in user from the gateway, never from the model's input.
+- **Tests never reach a provider**: the shared test app replaces the provider with the fake; the live smoke test is a manual
+  command outside CI.
+Consequences: The api needs outbound HTTPS to `api.anthropic.com` once a user turns AI on. Mail content of the calls a user
+starts leaves the server to Anthropic (the settings screen says so, TASK-027). A provider change is an adapter plus config;
+features do not change.

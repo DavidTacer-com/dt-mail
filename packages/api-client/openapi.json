@@ -63,7 +63,12 @@
               "idempotency_key_reuse",
               "rate_limited",
               "internal",
-              "unavailable"
+              "unavailable",
+              "ai_off",
+              "ai_input_too_large",
+              "ai_key_invalid",
+              "ai_quota_exceeded",
+              "ai_provider_error"
             ],
             "type": "string"
           },
