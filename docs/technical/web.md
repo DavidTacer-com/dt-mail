@@ -441,3 +441,12 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   behind it inert), no horizontal overflow. Traces and screenshots are kept for failed tests only (CI artifact).
 - Proof screenshots: `SCREENSHOTS=1 pnpm --filter @dt-mail/web exec playwright test screenshots` writes
   `docs/tasks/TASK-014/*.png` (and the other tasks' folders; the TASK-023-1 dialogs at 2×, `SHOT_DIR` overrides).
+
+## Recipient suggestions (TASK-039)
+`RecipientField` is a combobox (`role="combobox"`, `aria-controls`, `aria-activedescendant`, `aria-expanded`, a polite
+count). From one character, after 120 ms, it asks `GET /contacts/suggest` (limit 8 plus the number of recipients already
+added, max 20); an answer for older text is dropped; a failed lookup shows nothing. Recipients of To, Cc and Bcc are hidden
+from the list. ↑/↓ move (wrapping; nothing is highlighted before), Enter or Tab add the highlighted row, Tab with none
+highlighted and a half-typed entry adds the first, Escape closes the list only (the composer stays), a click adds and keeps
+focus. These keys stop propagation, so the composer's Escape and list shortcuts elsewhere do not also react. Pasted lists
+and `Name <address>` still become chips without a lookup. Pure parts: `_lib/suggest.ts`. E2E: `recipient-suggest.spec.ts`.

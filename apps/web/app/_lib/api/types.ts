@@ -80,6 +80,12 @@ export function isUnauthenticated(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401;
 }
 
+/** A recipient suggestion (`GET /contacts/suggest`, TASK-039). */
+export interface ContactSuggestion {
+  address: string;
+  name: string | null;
+}
+
 export interface MailApi {
   me(): Promise<Me>;
   /** The caller's change records after `cursor` (`GET /sync`, TASK-017). */
@@ -116,6 +122,8 @@ export interface MailApi {
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;
   /** Threads matching a search (`GET /search`, TASK-020), in the list's order; the same summaries and cursor. */
   search(query: SearchQuery): Promise<Page<ThreadSummary>>;
+  /** Addresses the user sent to or got mail from that match what is typed in a recipient field (`GET /contacts/suggest`, TASK-039), best first. */
+  suggestContacts(q: string, limit?: number): Promise<ContactSuggestion[]>;
   threadAction(threadIds: string[], action: ThreadAction): Promise<ActionResult>;
   /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
   restoreThreads(undoToken: string): Promise<ThreadSummary[]>;

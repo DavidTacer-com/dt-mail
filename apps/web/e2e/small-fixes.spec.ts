@@ -135,7 +135,7 @@ test("the signature follows Od: swapped while unedited, left alone once edited",
   void api;
   const c = await newMessage(page);
   const body = c.getByRole("textbox", { name: "Besedilo sporočila" });
-  const from = c.getByRole("combobox");
+  const from = c.getByRole("combobox", { name: /^Od/ });
   await expect(body).toContainText("Eva Zgled");
   // Text above the signature does not count as editing it.
   await body.click({ position: { x: 24, y: 16 } });
@@ -177,7 +177,7 @@ test("a deleted signature is not brought back by changing Od", async ({
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Delete");
   await page.keyboard.type("Samo besedilo");
-  const from = c.getByRole("combobox");
+  const from = c.getByRole("combobox", { name: /^Od/ });
   await from.selectOption({ index: 1 });
   await expect(body).toHaveText("Samo besedilo");
 });
@@ -190,7 +190,7 @@ test("a toast over a full-screen composer sits above its bottom bar and the safe
   test.skip(!isMobile, "phones only");
   const c = await newMessage(page);
   await c
-    .getByRole("textbox", { name: "Za", exact: true })
+    .getByRole("combobox", { name: "Za", exact: true })
     .fill("ana@primer.si,");
   await c.getByRole("textbox", { name: "Zadeva" }).fill("Ponudba");
   await expect.poll(() => api.draftWrites.length).toBeGreaterThan(0);

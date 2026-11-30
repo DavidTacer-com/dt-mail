@@ -1261,6 +1261,50 @@ Consequences: forwarding needs the worker to own the original's mailbox (a pause
 next sign-in). Copies count toward the 250 MB upload quota until uploads are cleaned up (TASK-024). Signatures do not
 exist yet; a forward starts with an empty line and will start with the signature once identities have one.
 
+## ADR-055 — Recipient suggestions: a derived `contacts` table filled by the worker, matched and ranked by the api
+Date: 2026-11-30 · Status: Accepted (agent; Owner feedback on prod 2026-11-30: dt-mail suggests nothing while typing a
+recipient, coordinator brief TASK-039) · Refines: ADR-002 (the cache is also the index), ADR-043 (same version-column pattern)
+
+Context: Za/Kp/Skp must suggest addresses the user sent to or received from, across all their mailboxes, p95 < 50 ms on
+50k messages, case- and accent-insensitive on the start of the address and of any word of the name. Addresses live in
+`messages.from_addrs/to_addrs/cc_addrs/bcc_addrs` (jsonb), and "sent" depends on the message's folder.
+Decision: **a derived table**, not a query on demand.
+- `contacts (tenant_id, user_id, mailbox_id, address, name, name_key, name_at, sent_count, received_count, last_sent_at,
+  last_seen_at)`, primary key (`mailbox_id`, `address`), FK to `mailboxes` on delete cascade (migration 0034). Per
+  mailbox, not per user: a mailbox's worker never touches another's rows (no lock contention), counts are exact, a
+  removed mailbox's contacts go with it (and are not suggested from the moment it is `removing`), and the api merges
+  the user's mailboxes with `group by address`.
+- Counting: `messages.contacts_version` (0 = not counted; `CONTACTS_VERSION` 1). `indexContacts` in the sync cycle takes
+  rows below the version newest first, 500 per transaction, `for update skip locked`, up to 20 batches per cycle. New
+  mail, Sent copies and the backfill of existing mail are this one step: resumable, database only, no job table, never
+  twice. A message in a Sent folder counts its To/Cc/Bcc as sent (a reply is a send, so "people replied to" are in
+  the first tier without reading `\Answered`); any other message counts its From as received; drafts and mail only in
+  Drafts/Trash/Junk count nothing. Counts are history and are not reduced when mail is deleted or moved later.
+- A completed send counts its recipients in the transaction that marks the outbox row `sent` (`recordSendContacts`),
+  so they are suggested at once. The Sent copy is matched by Message-ID: `indexContacts` skips a copy whose outbox row
+  is `sent`, and the send marks an already stored copy counted (or adds nothing when it was counted first).
+- Names: the newest non-empty name seen with the address wins (`name_at`); `name_key` is `contactKey(name)` of
+  `@dt-mail/core` (NFD without marks, a fold table for đ ł ø æ œ ß ð þ ħ ı, punctuation to one space), computed in code
+  on both sides, so matching needs no `unaccent()` (STABLE, not indexable) and cannot differ between worker and api.
+- Matching (api): `address like 'q%'` or `(' ' || name_key) like '% q%'` over the user's own rows (a few thousand, one
+  scan); LIKE characters escaped; at most 2 000 most recent matches ranked.
+- Ranking (`rankContact`, core): tier 0 = the user sent to the address, tier 1 = only received; inside a tier count ×
+  `0.5^(days since the last send or mail / 90)`, floor 0.02; ties by address. Own addresses (the caller's mailboxes) and
+  automated senders are filtered; an automated address stays when the user sent to it. The list of automated local
+  parts (`noreply`, `no-reply`, `donotreply`, `mailer-daemon`, `postmaster`, `bounce(s)`, `notification(s)`, `notify`,
+  `alert(s)`, `newsletter(s)`, `news`, `marketing`, `mailer`, `autoreply`, `automated`, `daemon`, `unsubscribe`, with an
+  optional `+tag`/`-x` suffix, and 20+ hex-digit tokens) is `AUTOMATED_LOCAL_PARTS` in core, the one place. It is
+  applied in code to the matches: as a PostgreSQL regex it cost 210 ms per query on 8 000 addresses.
+- Why not on demand: unnesting three jsonb arrays of 50k messages, joining locations and folders per keystroke is a
+  scan of the whole mailbox (hundreds of ms) and has no index; the table is the index.
+- Privacy: the query and the result are never logged; `Cache-Control: no-store`; every query is scoped by tenant, user and
+  the caller's own mailbox ids.
+Consequences: Suggestions lag a received contact by one sync cycle, and a recipient's contact row appears at once on
+send. A race of milliseconds (a Sent copy stored and counted between the send's check and its commit) can count one
+send twice; counts are ranking hints. Mail restored from Trash after being counted as skipped is not counted. Bulk
+senders without a telltale address are not detected (no `List-Unsubscribe` is stored); they rank below people the
+user sent to, and above no one. A contact cannot be removed from the suggestions by the user yet.
+
 ## ADR-056 — CI runs what the diff can break; the deploy reuses the images CI built for the identical tree
 Date: 2026-11-30 · Status: Accepted (agent, stream B8; Owner request after the 2,000 included Actions minutes ran out) ·
 Refines: ADR-017, ADR-019 (a push to `dev` starts no build or test), DEVELOPMENT-RULES §16

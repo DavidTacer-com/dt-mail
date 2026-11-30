@@ -48,7 +48,7 @@ async function writeMessage(page: Page) {
   await page.getByRole("heading", { level: 1 }).waitFor();
   await page.getByRole("button", { name: /^(Novo sporočilo|Novo)$/ }).filter({ visible: true }).first().click();
   const c = composer(page).last();
-  await c.getByRole("textbox", { name: "Za", exact: true }).fill("ana@primer.si,");
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill("ana@primer.si,");
   await c.getByRole("textbox", { name: "Zadeva" }).fill("Ponudba za december");
   await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
   await page.keyboard.type("Pozdravljeni");

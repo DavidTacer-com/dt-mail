@@ -38,7 +38,7 @@ test("Posreduj opens the full composer: Fwd: subject, focus in Za, forwarded par
   await expect(page.getByRole("region", { name: "Pogovor" }).getByRole("textbox", { name: "Besedilo sporočila" })).toHaveCount(0);
   await expect(c.getByRole("heading", { name: "Posredovanje" })).toBeVisible();
   if (info.project.name === "desktop") await expect(c.getByRole("button", { name: "Povečaj" })).toBeVisible();
-  await expect(c.getByRole("textbox", { name: "Za", exact: true })).toBeFocused();
+  await expect(c.getByRole("combobox", { name: "Za", exact: true })).toBeFocused();
   await expect(c.getByRole("textbox", { name: "Zadeva" })).toHaveValue("Fwd: Fotografije z odprtja razstave");
   await expect(c.getByRole("list", { name: "Za" }).getByRole("listitem")).toHaveCount(0);
   expect(api.forwards).toHaveLength(1);
@@ -59,7 +59,7 @@ test("Posreduj opens the full composer: Fwd: subject, focus in Za, forwarded par
   await c.getByRole("button", { name: "Odstrani prilogo Tloris.png" }).click();
   await expect(chips(page)).toHaveCount(1);
 
-  await c.getByRole("textbox", { name: "Za", exact: true }).fill("bor@primer.si,");
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill("bor@primer.si,");
   await page.keyboard.press("Tab");
   await page.keyboard.type("Za tvoj pregled.");
   await c.getByRole("button", { name: "Pošlji", exact: true }).click();
@@ -78,7 +78,7 @@ test("send waits for attachments being prepared; a copy that failed is shown and
   api.drafts.forwardMs = 60_000;
   await forward(page, "Fotografije z odprtja razstave");
   const c = composer(page);
-  await c.getByRole("textbox", { name: "Za", exact: true }).fill("bor@primer.si,");
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill("bor@primer.si,");
   await c.getByRole("button", { name: "Pošlji", exact: true }).click();
   await expect(c.getByRole("alert").filter({ hasText: "Priponke se še pripravljajo. Pošljite, ko so pripravljene." })).toBeVisible();
   expect(api.sends).toHaveLength(0);
@@ -90,7 +90,7 @@ test("send waits for attachments being prepared; a copy that failed is shown and
   await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Posreduj" }).click();
   const d = composer(page);
   await expect(chips(page).filter({ hasText: "Tloris.png" })).toContainText("ni na voljo");
-  await d.getByRole("textbox", { name: "Za", exact: true }).fill("bor@primer.si,");
+  await d.getByRole("combobox", { name: "Za", exact: true }).fill("bor@primer.si,");
   await d.getByRole("button", { name: "Pošlji", exact: true }).click();
   await expect(d.getByRole("alert").filter({ hasText: "Nekaterih priponk ni bilo mogoče pripraviti." })).toBeVisible();
   expect(api.sends).toHaveLength(0);
