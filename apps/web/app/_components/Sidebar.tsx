@@ -18,6 +18,7 @@ import { Lockup } from "./BrandMark";
 import { Icon } from "./Icon";
 import { useOpenCompose } from "./Composer";
 import { Preferences } from "./Preferences";
+import { useSettings } from "./SettingsDialog";
 
 /** Views whose number is a total, not an unread count. */
 const TOTAL_VIEWS: ReadonlySet<View> = new Set(["drafts"]);
@@ -313,8 +314,21 @@ export function Sidebar({ current, mailboxId, domain, onNavigate, searching = fa
     <div className="flex h-full min-h-0 flex-col bg-paper text-ink">
       {/* Navigation and mailboxes scroll on their own; the footer below stays in view at any height (TASK-038). */}
       <div data-testid="sidebar-scroll" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3.5 pt-5 pb-4">
-      <div className="px-2.5 pt-1">
+      <div className="flex items-center justify-between gap-2 pl-2.5">
         <Lockup />
+        <Tooltip label={t("shell.settings")}>
+          <button
+            type="button"
+            aria-label={t("shell.settings")}
+            onClick={() => {
+              onNavigate?.();
+              useSettings.getState().show();
+            }}
+            className="-my-2 -mr-1 grid size-11 shrink-0 place-items-center rounded-control text-ink hover:bg-hover md:size-9"
+          >
+            <Icon name="settings" />
+          </button>
+        </Tooltip>
       </div>
       <button
         type="button"

@@ -468,3 +468,25 @@ from the list. ↑/↓ move (wrapping; nothing is highlighted before), Enter or 
 highlighted and a half-typed entry adds the first, Escape closes the list only (the composer stays), a click adds and keeps
 focus. These keys stop propagation, so the composer's Escape and list shortcuts elsewhere do not also react. Pasted lists
 and `Name <address>` still become chips without a lookup. Pure parts: `_lib/suggest.ts`. E2E: `recipient-suggest.spec.ts`.
+
+## Installable app (TASK-022-1, ADR-057)
+Status: Built.
+- **Manifest** `app/manifest.ts` (`/manifest.webmanifest`): id `/`, start `/mail/inbox`, scope `/`, standalone, icons 192/512
+  `any` + `maskable` (from `scripts/icons.mjs`), `apple-touch-icon` = `app/apple-icon.png`. Layout metadata adds the Apple web
+  app tags (status bar `default`) and `viewport-fit=cover`; the shell grid and the drawer pad `safe-area-inset-top/left/right`.
+- **Service worker** `/sw.js` = `app/sw.js/route.ts` (static at build) serving `serviceWorkerSource(NEXT_PUBLIC_DT_BUILD)` from
+  `app/_lib/sw/script.ts`. `NEXT_PUBLIC_DT_BUILD` is set in `next.config.ts` (`DT_BUILD_ID` or a random id per build).
+  Headers: `Cache-Control: no-cache`, `Service-Worker-Allowed: /`. Rules: `/api/*`, non-GET, other origins, `_rsc`, `/sw.js` →
+  untouched; `/_next/static/*`, icons, fonts, manifest → cache first (`dt-static-<v>`); navigations → network first, HTML shell
+  kept by path (`dt-shell-<v>`), offline → kept shell or `/offline` (`app/offline/page.tsx`). Activate deletes other `dt-*`
+  caches. Registered by `ServiceWorkerSetup` (in `Providers`) in production builds only (not `next dev`).
+- **Update**: a waiting worker → sticky toast "Na voljo je nova različica DT Mail." + "Osveži" (`applyUpdate`: posts
+  `skip-waiting`, reloads on `controllerchange`). `registration.update()` every 30 min and on return to the tab.
+- **Install** (`_lib/pwa.ts`, store `usePwa`): `beforeinstallprompt` kept (`preventDefault`) and offered in Settings →
+  "Aplikacija" (`SettingsDialog.tsx`, opened from "Nastavitve" in the sidebar footer); iOS (`isIos`: iPhone/iPad, also an iPad
+  reporting a Mac with touch) → Share-menu steps; standalone → "nameščeno". `IosInstallHint` in the mail shell: once, until
+  "V redu" (localStorage `dt-ios-install-hint`).
+- **Tests**: `_lib/sw/script.test.ts` runs the worker text in `node:vm` (routing, no api in caches, offline fallback, cache
+  clean-up, takeover on request); `_lib/pwa.test.ts`; `e2e/pwa.spec.ts` (installability via Chrome
+  `Page.getInstallabilityErrors`, Cache Storage has no `/api`, offline screen, update offer with a stand-in registration,
+  install prompt, iOS hint). `playwright.config.ts` blocks service workers for every other spec (`serviceWorkers: "block"`).

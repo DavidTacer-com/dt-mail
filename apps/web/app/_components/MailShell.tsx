@@ -17,6 +17,8 @@ import { Sidebar } from "./Sidebar";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { MailboxDialog } from "./MailboxDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { SettingsDialog } from "./SettingsDialog";
+import { IosInstallHint } from "./IosInstallHint";
 import { useMailboxes, useScopeCounts, useScopeMailboxes } from "../_lib/use-mailboxes";
 import { domainOf } from "../_lib/mailboxes";
 import { listHref, SEARCH_DEBOUNCE_MS, searchNavigation } from "../_lib/search";
@@ -124,7 +126,7 @@ function Drawer({ view, mailboxId, domain }: { view: View; mailboxId: string | u
   return (
     <div className="fixed inset-0 z-30 md:hidden">
       <button type="button" aria-label={t("shell.closeMenu")} className="absolute inset-0 bg-[rgb(30_28_23/0.45)] dark:bg-black/60" onClick={() => setDrawerOpen(false)} />
-      <div ref={panel} role="dialog" aria-modal="true" aria-label={t("shell.menu")} className="absolute inset-y-0 left-0 w-[min(300px,85vw)] border-r border-line shadow-2xl">
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={t("shell.menu")} className="absolute inset-y-0 left-0 w-[min(300px,85vw)] border-r border-line bg-paper pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] shadow-2xl">
         <Sidebar current={view} mailboxId={mailboxId} domain={domain} searching={searching} onNavigate={() => setDrawerOpen(false)} />
       </div>
     </div>
@@ -334,7 +336,7 @@ export function MailShell({ view }: { view: View }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-ink focus:px-4 focus:py-2 focus:text-inverse">
         {t("shell.skip")}
       </a>
-      <div inert={drawerOpen || covered} className="grid h-dvh grid-rows-[auto_1fr] md:grid-cols-[248px_1fr] md:grid-rows-1">
+      <div inert={drawerOpen || covered} className="grid h-dvh grid-rows-[auto_1fr] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:grid-cols-[248px_1fr] md:grid-rows-1">
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-surface px-4 py-3 md:hidden">
           <Tooltip label={t("shell.menu")}><button type="button" aria-label={t("shell.menu")} onClick={() => setDrawerOpen(true)} className="-m-2 p-2">
             <Icon name="menu" />
@@ -354,6 +356,8 @@ export function MailShell({ view }: { view: View }) {
       <Drawer view={view} mailboxId={mailboxId} domain={domain} />
       <MailboxDialog />
       <ConfirmDialog />
+      <SettingsDialog />
+      <IosInstallHint />
       <ComposeDock />
       <Toaster />
       <SendTracker />
