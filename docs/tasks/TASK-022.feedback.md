@@ -76,3 +76,27 @@ notification text (plurals, hidden content, clipping).
 ### Owner step (before the release that contains 022-3)
 Create the VAPID key on the server: exact block in `docs/technical/push.md` §Owner step (`openssl ecparam -name prime256v1`
 into `/opt/dt-mail/secrets/vapid-key.pem`, uid 1000, mode 600; prints only the public key). Without it push stays off.
+
+## Part 3 — migration 0035, queue in the sync, worker sender (PR 022-3)
+Status: Built. Sends nothing until 022-4 lets devices subscribe and the Owner's key is installed.
+
+### What I implemented
+Migration 0035 (`push_targets`, `push_events`, `push_requests`, `mailboxes.push_new_mail`, `users.push_hide_content`);
+`storeEnvelopeBatch` `hooks.created` → `queueNewMailPush` from the incremental pass for the Inbox only; dispatcher every 2 s
+(claim with `for update skip locked`, marked sent in the claim, batch per user, settle 3 s / at most 15 s, wait for the
+thread, send, outcomes, purge after 7 days); `main.ts` starts it with a lazily loaded key.
+
+### Test results (this session, 2026-11-30)
+| Check | Result |
+|---|---|
+| `apps/worker/src/push/push.int.test.ts` | 10 pass (Dovecot + local fake push service decrypting each payload) |
+| `pnpm test:int` (full) | 60 files, 535 pass (combined branch: sync, envelopes and threading unchanged) |
+| `packages/db` migrate + constraints | pass (column lists in `schema.ts` match the database) |
+
+### Deliberate breaks
+- Hook in every folder instead of the Inbox only → `never Junk, …` fails (`+ "p2-spam@example.test"`); restored → pass.
+- 404/410 not treated as gone → `410 deletes the device …` fails; restored → 10 pass.
+
+### Found on the way
+An hourly subscribe limit counted on `push_targets` could never trigger (rows over the device limit are deleted), so
+`push_requests` logs calls for the api's limits (022-4).

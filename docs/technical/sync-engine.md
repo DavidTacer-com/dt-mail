@@ -604,3 +604,11 @@ messages in a Sent folder as sent, the From of other mail as received; drafts an
 skipped. It is also the backfill (resumable through `messages.contacts_version`). `markSent` calls `recordSendContacts`
 so a completed send is counted at once and its later Sent copy is not counted twice (matched by Message-ID). Logs counts
 only. Backfill of 70 000 messages: 16 s in 140 batches (`pnpm test:load:contacts`). Status: Built.
+
+## Web Push queue and sender (TASK-022-3, ADR-058)
+`storeEnvelopeBatch` takes an optional `hooks.created(trx, ids)` that runs last in its transaction with the ids of the
+`messages` rows the batch created. Only `storeNewMail` (the incremental pass) passes one, and only for the Inbox
+(`folders.special_use = 'inbox'`): `queueNewMailPush` inserts `push_events` for new, unread, non-draft mail not from one of
+the user's own addresses, received within 24 h, for a switched-on mailbox of an active user with a device (`on conflict do
+nothing`: once per message). The initial pass and a UIDVALIDITY reset never call it. `startPushDispatcher` (in `main.ts`,
+every 2 s) sends them (`apps/worker/src/push/dispatch.ts`, rules in `push.md`). Logs `push sent` with ids and counts only.

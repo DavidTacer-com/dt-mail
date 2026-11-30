@@ -178,6 +178,9 @@ importers:
       '@dt-mail/mime':
         specifier: workspace:*
         version: link:../../packages/mime
+      '@dt-mail/push':
+        specifier: workspace:*
+        version: link:../../packages/push
       '@dt-mail/vault':
         specifier: workspace:*
         version: link:../../packages/vault
