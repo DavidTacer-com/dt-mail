@@ -174,3 +174,69 @@ describe("service worker routing (TASK-022-1)", () => {
     expect(serviceWorkerSource('x"; evil()')).toContain('const VERSION = "x\\"; evil()";');
   });
 });
+
+/** The worker with stand-ins for notifications, windows and the badge; records what it does. */
+function loadPush(windows: { url: string }[] = []) {
+  const listeners = new Map<string, (e: unknown) => void>();
+  const shown: { title: string; options: Record<string, unknown> }[] = [];
+  const badges: (number | "clear")[] = [];
+  const actions: string[] = [];
+  const ctx = {
+    URL,
+    Promise,
+    self: {
+      location: { origin: ORIGIN },
+      addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn),
+      registration: { showNotification: async (title: string, options: Record<string, unknown>) => void shown.push({ title, options }) },
+      navigator: { setAppBadge: async (n: number) => void badges.push(n), clearAppBadge: async () => void badges.push("clear") },
+      clients: {
+        matchAll: async () =>
+          windows.map((w) => ({ ...w, postMessage: (m: { url: string }) => actions.push(`message ${m.url}`), focus: async () => void actions.push(`focus ${w.url}`) })),
+        openWindow: async (url: string) => void actions.push(`open ${url}`),
+      },
+    },
+    caches: {},
+  };
+  runInNewContext(serviceWorkerSource("v1"), ctx);
+  const dispatch = async (type: string, event: Record<string, unknown>) => {
+    let wait: Promise<unknown> = Promise.resolve();
+    listeners.get(type)!({ ...event, waitUntil: (p: Promise<unknown>) => (wait = p) });
+    await wait;
+  };
+  const push = (data: unknown) => dispatch("push", { data: { json: () => (typeof data === "string" ? JSON.parse(data) : data) } });
+  const click = (url: unknown) => dispatch("notificationclick", { notification: { data: { url }, close: () => actions.push("close") } });
+  return { push, click, shown, badges, actions };
+}
+
+describe("service worker push (TASK-022-5)", () => {
+  it("shows the server's title and text, tags it, and sets the badge", async () => {
+    const sw = loadPush();
+    await sw.push({ v: 1, kind: "mail", title: "Bor Kos", body: "Ponudba", tag: "thread-t1", url: "/mail/inbox?mailbox=m1&thread=t1", badge: 4 });
+    expect(sw.shown).toEqual([{ title: "Bor Kos", options: { body: "Ponudba", tag: "thread-t1", renotify: true, icon: "/icon-192.png", data: { url: "/mail/inbox?mailbox=m1&thread=t1" } } }]);
+    expect(sw.badges).toEqual([4]);
+    await sw.push({ title: "DT Mail", body: "x", badge: 0 });
+    expect(sw.badges).toEqual([4, "clear"]);
+  });
+
+  it("still shows a notification for an unreadable or empty payload (browsers require one), and never another origin's url", async () => {
+    const sw = loadPush();
+    await sw.push("{not json");
+    await sw.push({ title: 42, url: "https://evil.example/x" });
+    await sw.push({ title: "T", url: "//evil.example/x" });
+    expect(sw.shown.map((s) => [s.title, (s.options.data as { url: string }).url])).toEqual([
+      ["DT Mail", "/mail/inbox"],
+      ["DT Mail", "/mail/inbox"],
+      ["T", "/mail/inbox"],
+    ]);
+    expect(sw.badges).toEqual([]);
+  });
+
+  it("a click focuses an open DT Mail window and moves it to the thread, else opens one", async () => {
+    const open = loadPush([{ url: "https://other.example/" }, { url: `${ORIGIN}/mail/sent` }]);
+    await open.click("/mail/inbox?thread=t9");
+    expect(open.actions).toEqual(["close", "message /mail/inbox?thread=t9", `focus ${ORIGIN}/mail/sent`]);
+    const none = loadPush([]);
+    await none.click("https://evil.example/");
+    expect(none.actions).toEqual(["close", "open /mail/inbox"]);
+  });
+});

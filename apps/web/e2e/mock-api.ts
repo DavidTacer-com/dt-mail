@@ -60,10 +60,24 @@ export interface MockOptions {
    * the last connection; each answer ends, so the browser reconnects after 300 ms. Off: 204 (no live stream).
    */
   live?: boolean;
+  /** Web Push (TASK-022-5): the server key `GET /push/settings` serves; null = push not set up. Default: a key. */
+  pushKey?: string | null;
 }
+
+/** A syntactically valid VAPID public key (65 bytes, base64url); never used to sign anything. */
+export const MOCK_VAPID_KEY = `B${"A".repeat(86)}`;
 
 export interface MockState {
   signedIn: boolean;
+  /** Web Push state and the calls that changed it (TASK-022-5). */
+  push: {
+    hideContent: boolean;
+    off: Set<string>;
+    targets: { id: string; kind: "webpush"; label: string; createdAt: string; lastSuccessAt: string | null; failing: boolean; stale: boolean }[];
+    subscribes: { endpoint: string; csrf: string | null }[];
+    patches: unknown[];
+    tests: number;
+  };
   /** CSRF header seen on each sign-out. */
   signOutCsrf: (string | null)[];
   /** Number of GET /me requests. */
@@ -139,7 +153,8 @@ const conflict = (route: Route, issue: string) =>
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
   const clock = { skew: 0 };
   const state: MockState = {
-    signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
+    signedIn: options.signedIn ?? true, signOutCsrf: [],
+    push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], suggestQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
@@ -280,6 +295,44 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         limit: Number(q.get("limit") ?? 50),
       });
       return route.fulfill({ json: page });
+    }
+    if (path.startsWith("/api/v1/push/")) {
+      const p = state.push;
+      const settings = () => ({
+        publicKey: options.pushKey === undefined ? MOCK_VAPID_KEY : options.pushKey,
+        hideContent: p.hideContent,
+        mailboxes: state.mailboxes.list().map((m) => ({ mailboxId: m.id, address: m.address, enabled: !p.off.has(m.id) })),
+      });
+      const csrf = req.headers()["x-csrf-token"] ?? null;
+      if (req.method() !== "GET" && csrf !== fixtureMe.csrfToken) return error(route, 403, "forbidden");
+      if (path === "/api/v1/push/settings" && req.method() === "GET") return route.fulfill({ json: settings() });
+      if (path === "/api/v1/push/settings" && req.method() === "PATCH") {
+        const body = req.postDataJSON() as { hideContent?: boolean; mailboxes?: { mailboxId: string; enabled: boolean }[] };
+        p.patches.push(body);
+        if (body.hideContent !== undefined) p.hideContent = body.hideContent;
+        for (const m of body.mailboxes ?? []) p.off[m.enabled ? "delete" : "add"](m.mailboxId);
+        return route.fulfill({ json: settings() });
+      }
+      if (path === "/api/v1/push/targets" && req.method() === "GET") return route.fulfill({ json: { items: p.targets } });
+      if (path === "/api/v1/push/targets" && req.method() === "POST") {
+        const body = req.postDataJSON() as { endpoint: string };
+        p.subscribes.push({ endpoint: body.endpoint, csrf });
+        const target = { id: crypto.randomUUID(), kind: "webpush" as const, label: "Chrome · Linux", createdAt: new Date().toISOString(), lastSuccessAt: null, failing: false, stale: false };
+        p.targets.unshift(target);
+        return route.fulfill({ status: 201, json: target });
+      }
+      const del = /^\/api\/v1\/push\/targets\/([^/]+)$/.exec(path);
+      if (del && req.method() === "DELETE") {
+        const i = p.targets.findIndex((x) => x.id === del[1]);
+        if (i < 0) return error(route, 404, "not_found");
+        p.targets.splice(i, 1);
+        return route.fulfill({ status: 204 });
+      }
+      if (path === "/api/v1/push/test" && req.method() === "POST") {
+        if (p.targets.length === 0) return error(route, 409, "conflict");
+        p.tests++;
+        return route.fulfill({ status: 202, body: "" });
+      }
     }
     if (path === "/api/v1/contacts/suggest" && req.method() === "GET") {
       const q = new URL(req.url()).searchParams;

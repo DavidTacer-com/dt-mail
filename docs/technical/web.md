@@ -490,3 +490,23 @@ Status: Built.
   clean-up, takeover on request); `_lib/pwa.test.ts`; `e2e/pwa.spec.ts` (installability via Chrome
   `Page.getInstallabilityErrors`, Cache Storage has no `/api`, offline screen, update offer with a stand-in registration,
   install prompt, iOS hint). `playwright.config.ts` blocks service workers for every other spec (`serviceWorkers: "block"`).
+
+## Notifications (TASK-022-5, ADR-058)
+Status: Built.
+- **Settings → Obvestila** (`NotificationsSection.tsx`, inside `SettingsDialog`): "Vklopi obvestila na tej napravi" asks for
+  permission only on that click (iOS requires a tap), subscribes with the server key from `GET /push/settings` and registers
+  the subscription (`POST /push/targets`); the target id is kept in localStorage `dt-push-target` ("ta naprava"). States:
+  unsupported browser, iOS outside the Home Screen app (points to "Aplikacija"), no server key ("še niso nastavljena"),
+  permission denied (how to allow it), on ("Izklopi na tej napravi"). Per-mailbox switches and "Skrij vsebino v obvestilih"
+  (`PATCH /push/settings`, only what changed), "Pošlji testno obvestilo" (`POST /push/test`), the user's devices with
+  "Odstrani". Switches are native checkboxes with `role="switch"` (Space toggles; the whole row is the label).
+- **`PushSync`** (mail shell): with permission already granted, replaces a subscription made with an older server key and
+  drops one removed elsewhere (`refreshPush`); sets the app badge (`navigator.setAppBadge`) to the unread Inbox count while
+  the app is open. **Sign-out** removes this browser's device first (`disablePush`), so a shared computer stops getting the
+  account's notifications.
+- **Service worker** (`_lib/sw/script.ts`): `push` shows the server's title/body/tag (any unreadable payload still shows "DT
+  Mail", browsers require a notification) and sets the badge; `notificationclick` focuses an open DT Mail window and asks it
+  to open the thread (`postMessage {type: "open"}` → `router.push`), else opens a window; only same-origin paths;
+  `pushsubscriptionchange` registers the renewed subscription (CSRF token from `/me`).
+- **Tests**: `_lib/push.test.ts`, worker push handlers in `_lib/sw/script.test.ts`, `e2e/push.spec.ts` with a stand-in Push API
+  (permission, subscribe, switches, test, remove, denied, no key, sign-out, English, iOS).

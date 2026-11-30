@@ -19,6 +19,7 @@ import { Icon } from "./Icon";
 import { useOpenCompose } from "./Composer";
 import { Preferences } from "./Preferences";
 import { useSettings } from "./SettingsDialog";
+import { disablePush } from "../_lib/push";
 
 /** Views whose number is a total, not an unread count. */
 const TOTAL_VIEWS: ReadonlySet<View> = new Set(["drafts"]);
@@ -45,6 +46,8 @@ function Account() {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
   async function signOut() {
     setState("busy");
+    // This browser stops getting this account's notifications (a shared computer; TASK-022-5). Best effort.
+    await disablePush(api).catch(() => undefined);
     try {
       await api.signOut();
     } catch {

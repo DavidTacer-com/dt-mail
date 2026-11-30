@@ -1,7 +1,7 @@
 import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
-import type { Mailbox, MailApi } from "./types";
+import type { Mailbox, MailApi, PushTarget } from "./types";
 
 export interface FakeOptions {
   /** Artificial latency in ms (default 0). */
@@ -49,6 +49,13 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     if (result === "conflict") throw new ApiError(409, "conflict", [{ field: "version", issue: "stale" }]);
     if (result === "sending" || result === "sent") throw new ApiError(409, "conflict", [{ field: "id", issue: result as string }]);
     return result;
+  };
+  // Web Push (TASK-022): no server key in the fake, so the settings say push is not set up.
+  const push = {
+    hideContent: false,
+    off: new Set<string>(),
+    targets: [] as PushTarget[],
+    settings: () => ({ publicKey: null, hideContent: push.hideContent, mailboxes: boxes.mailboxes.map((m) => ({ mailboxId: m.id, address: m.address, enabled: !push.off.has(m.id) })) }),
   };
   const me = tenantTokens ? { ...fixtureMe, tenant: { ...fixtureMe.tenant, theme: { logoUrl: null, tokens: tenantTokens } } } : fixtureMe;
   return {
@@ -140,6 +147,31 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         const r = drafts.cancel(id);
         if (r === "not_found") throw new ApiError(404, "not_found");
         if (r !== true) throw new ApiError(409, "conflict", [{ field: "id", issue: r }]);
+      }),
+    pushSettings: () => respond(() => push.settings()),
+    updatePushSettings: (input) =>
+      respond(() => {
+        for (const m of input.mailboxes ?? []) if (!boxes.mailboxes.some((b) => b.id === m.mailboxId)) throw new ApiError(404, "not_found");
+        if (input.hideContent !== undefined) push.hideContent = input.hideContent;
+        for (const m of input.mailboxes ?? []) push.off[m.enabled ? "delete" : "add"](m.mailboxId);
+        return push.settings();
+      }),
+    pushTargets: () => respond(() => push.targets),
+    subscribePush: () =>
+      respond(() => {
+        const target = { id: crypto.randomUUID(), kind: "webpush" as const, label: "Chrome · Linux", createdAt: new Date(now()).toISOString(), lastSuccessAt: null, failing: false, stale: false };
+        push.targets.unshift(target);
+        return target;
+      }),
+    removePushTarget: (id) =>
+      respond(() => {
+        const i = push.targets.findIndex((t) => t.id === id);
+        if (i < 0) throw new ApiError(404, "not_found");
+        push.targets.splice(i, 1);
+      }),
+    testPush: () =>
+      respond(() => {
+        if (push.targets.length === 0) throw new ApiError(409, "conflict", [{ field: "devices", issue: "none" }]);
       }),
   };
 }

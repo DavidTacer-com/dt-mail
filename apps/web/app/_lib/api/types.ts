@@ -22,6 +22,10 @@ export type Me = Schemas["MeDto"];
 export type Mailbox = Schemas["MailboxDto"];
 export type ViewCount = Schemas["ViewDto"];
 export type Folder = Schemas["FolderDto"];
+export type PushSettings = Schemas["PushSettingsDto"];
+export type PushSettingsInput = Schemas["UpdatePushSettingsDto"];
+export type PushTarget = Schemas["PushTargetDto"];
+export type PushSubscriptionInput = Schemas["SubscribeDto"];
 export type AddMailboxInput = Schemas["AddMailboxDto"];
 export type ManualServer = Schemas["ManualServerDto"];
 export type UpdateMailboxInput = Schemas["UpdateMailboxDto"];
@@ -157,6 +161,18 @@ export interface MailApi {
   outbox(id: string): Promise<Outbox>;
   /** Undo a scheduled send; 409 `conflict` with issue `expired`, `sending`, `sent`, `failed` or `cancelled`. */
   cancelSend(id: string): Promise<void>;
+  /** Web Push (TASK-022): server key (null = not set up), hide content, per-mailbox switches. */
+  pushSettings(): Promise<PushSettings>;
+  /** 404 for a mailbox that is not the caller's (nothing changes then). */
+  updatePushSettings(input: PushSettingsInput): Promise<PushSettings>;
+  /** The caller's devices with notifications on, newest first; never endpoints. */
+  pushTargets(): Promise<PushTarget[]>;
+  /** Subscribe or refresh this browser (`PushSubscription.toJSON()`); 400 `endpoint`/`not_allowed`, 429, 503 when not set up. */
+  subscribePush(subscription: PushSubscriptionInput): Promise<PushTarget>;
+  /** 404 when it is not the caller's or already gone. */
+  removePushTarget(id: string): Promise<void>;
+  /** A test notification to all the caller's devices; 409 without devices, 429 after 5 in 10 minutes. */
+  testPush(): Promise<void>;
 }
 
 /** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */
