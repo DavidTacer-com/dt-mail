@@ -224,7 +224,7 @@ name. Rows that had a name at migration time are marked; rows without one get th
 ## `0031_draft_changes` (TASK-038, ADR-053)
 `changes_entity_check` now also allows `'draft'`. No data changes. Expand-only: an older api never writes the new value.
 
-## `0032_forward` (TASK-018d, ADR-054)
+## `0033_forward` (TASK-018d, ADR-054)
 - `drafts.forwarded_html` (≤ 2 000 000) / `forwarded_text` (≤ 1 000 000), default `''`: the forwarded header block and
   original, built by the api once; never changed by `PUT /drafts/:id`; appended by the worker when it builds the MIME.
 - `uploads.state` `pending | ready | failed` (default `ready`: every earlier upload), `error_code` (`too_large`,

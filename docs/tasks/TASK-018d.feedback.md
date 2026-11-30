@@ -22,7 +22,7 @@ Also found and fixed: "Povečaj" (expand) never worked for any composer. The win
 - Api: `POST /messages/:id/forward` (`ForwardController`, `DraftsService.forward`, builder `drafts/forward.ts`), DTO
   fields `attachments[].state/errorCode/inline`, `forwardedHtml`, `forwardedText`; send refuses pending/failed/>25 MB;
   `PUT` may keep (not grow) an oversized set; forward records the draft change (ADR-053).
-- Migration `0032_forward` (0031 was taken by TASK-038 meanwhile).
+- Migration `0033_forward` (0031 and 0032 are reserved for C15 and A5 by the coordinator).
 - Worker: `forward.fetch` (`jobs/forward.ts`), `failForwardCopies` on final failure, shared `draftContent` for
   `draft.append` and `outbox.send`; `@dt-mail/mime` inline parts (`cid`).
 - Web: `forwardMessage`, Posreduj → draft window, forwarded part in a `MailFrame` under a caption and left rule,
@@ -31,8 +31,8 @@ Also found and fixed: "Povečaj" (expand) never worked for any composer. The win
 - ADR-054; docs: api.md, sync-engine.md, database.md, web.md; spec `TASK-018d-forward.md`.
 
 ## Deviations from the task (and why)
-1. ADR-054 and migration 0032 instead of 052/0031: 0031 and ADR-053 landed on dev first (TASK-038); ADR-052 is a gap
-   on dev, left free for the stream that may have reserved it.
+1. ADR-054 and migration 0033 instead of 052/0031: the coordinator reserved 0031/ADR-053 for C15 (landed) and
+   0032/ADR-052 for A5. 0033 must land after A5's 0032 (migrations land in number order).
 2. Text originals: the text part has the original below the header without `>` quoting (as Gmail and Outlook forward);
    in HTML it is escaped text with its line breaks.
 3. Signature: identities still have `signatureHtml: null`, so a forward starts with an empty line; the composer's
@@ -83,7 +83,7 @@ None.
 - A forward against the real `mail.datavallis.com` (never against a real mailbox; manual check on prod after release).
 
 ## Docs updated
-ADR-054, `docs/technical/api.md` §Forward, `sync-engine.md` §Mail jobs, `database.md` §0032, `web.md` §Composer,
+ADR-054, `docs/technical/api.md` §Forward, `sync-engine.md` §Mail jobs, `database.md` §0033, `web.md` §Composer,
 spec and this file.
 
 ## Open questions / risks

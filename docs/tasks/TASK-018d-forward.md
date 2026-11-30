@@ -18,7 +18,7 @@ composer with the original quoted and its attachments included by default; he re
   (`forwardedHtml`/`forwardedText`): "---------- Posredovano sporočilo ----------", Od, Datum, Zadeva, Za, Kp (when
   the original had Cc), then the sanitised original HTML as stored, or the text escaped with its line breaks.
 - Attachments: every regular attachment, plus inline images the HTML refers to by `cid:`, become `pending` uploads of
-  the caller (new ids). Migration `0032_forward`: `uploads.state/error_code/source_attachment_id/content_id`, nullable
+  the caller (new ids). Migration `0033_forward`: `uploads.state/error_code/source_attachment_id/content_id`, nullable
   `content`, `drafts.forwarded_html/forwarded_text`.
 - Send refuses pending (409 `attachmentIds: pending`), failed (400 `failed`) and > 25 MB together (400 `too_large`);
   `PUT` may keep an oversized set from a forward, never grow it.
