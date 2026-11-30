@@ -156,6 +156,7 @@
   "compose.linkInvalid": "Vpišite spletni naslov (https://…) ali e-poštni naslov.",
   "compose.minimize": "Pomanjšaj",
   "compose.restore": "Odpri",
+  "compose.restoreDraft": "Nadaljuj s pisanjem",
   "compose.expand": "Povečaj",
   "compose.dock": "Pomanjšaj v kot",
   "compose.close": "Shrani in zapri",

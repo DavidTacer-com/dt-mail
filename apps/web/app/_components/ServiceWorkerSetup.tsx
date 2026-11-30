@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useT } from "../_lib/i18n";
 import { applyUpdate, isIos, isStandalone, reloadOnControllerChange, usePwa, type InstallPromptEvent } from "../_lib/pwa";
+import { openFromOutside } from "../_lib/outside-nav";
 import { useToast } from "../_lib/toast";
 
 /** How often an open app asks the server for a new worker (also on every return to the app, at most this often). */
@@ -59,7 +60,7 @@ export function ServiceWorkerSetup() {
     // A click on a notification (TASK-022-5): the worker asks this window to open the thread.
     const onMessage = (e: MessageEvent) => {
       const data = e.data as { type?: string; url?: string } | null;
-      if (data?.type === "open" && typeof data.url === "string" && data.url.startsWith("/") && !data.url.startsWith("//")) router.push(data.url);
+      if (data?.type === "open") openFromOutside(data.url, (path) => router.push(path));
     };
     sw.addEventListener("message", onMessage);
     const onControllerChange = () => {
