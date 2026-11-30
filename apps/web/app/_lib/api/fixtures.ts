@@ -1,5 +1,5 @@
 import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, AddMailboxInput, Draft, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -404,6 +404,31 @@ export function fixtureFolders(mailboxId: string, store: ThreadStore): Folder[] 
     unreadCount: role === "drafts" ? 0 : store.list({ view: role, mailboxId, unread: true, limit: 1000 }).items.length,
     totalCount: role === "trash" ? store.trashMessages(mailboxId) : store.list({ view: role, mailboxId, limit: 1000 }).items.length,
   }));
+}
+
+/** Synthetic address book of the fake api and the e2e mock (TASK-039); best first, as the api answers. */
+export const fixtureContacts: ContactSuggestion[] = [
+  { address: "ana.novak@primer.example.test", name: "Ana Novak" },
+  { address: "zan.kovac@primer.example.test", name: "Žan Kovač" },
+  { address: "anja.zupan@primer.example.test", name: "Anja Zupan" },
+  { address: "borut.ana@primer.example.test", name: "Borut Ana" },
+  { address: "marko@drugje.example.test", name: null },
+  { address: "dora.horvat@delo.example.test", name: "Dora Horvat" },
+  { address: "ales.kos@delo.example.test", name: "Aleš Kos" },
+  { address: "alenka.golob@delo.example.test", name: "Alenka Golob" },
+  { address: "alja.mlakar@delo.example.test", name: "Alja Mlakar" },
+  { address: "alojz.rep@delo.example.test", name: "Alojz Rep" },
+  { address: "ambroz.vidmar@delo.example.test", name: "Ambrož Vidmar" },
+];
+
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** The api's matching rule on a list: the start of the address or of any word of the name, ignoring case and accents. */
+export function matchContacts(list: readonly ContactSuggestion[], q: string, limit = 8): ContactSuggestion[] {
+  const address = q.trim().toLowerCase();
+  const word = fold(q);
+  if (!address) return [];
+  return list.filter((c) => c.address.startsWith(address) || (word !== "" && ` ${fold(c.name ?? "")}`.includes(` ${word}`))).slice(0, limit);
 }
 
 /** The draft behind the fixture thread with `draftCount: 1` (a reply in progress). */

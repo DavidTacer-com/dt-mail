@@ -204,6 +204,8 @@ export interface MessagesTable {
    * body was stored or replaced since. The worker indexes rows below the current version.
    */
   search_version: Generated<number>;
+  /** Contacts rules version the message was counted with (`CONTACTS_VERSION`, ADR-054); 0 = not counted yet. */
+  contacts_version: Generated<number>;
   body_state: Generated<BodyState>;
   /** Error kind/code of the last failed body fetch; never server or mail text. */
   body_error: string | null;
@@ -466,6 +468,22 @@ export interface MailboxesTable {
   display_name_seeded_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
+/** Recipient suggestions (TASK-039, ADR-054): one row per mailbox and address, derived from the user's own mail. */
+export interface ContactsTable {
+  tenant_id: string;
+  user_id: string;
+  mailbox_id: string;
+  /** Lower case; personal data, never logged. */
+  address: string;
+  name: Generated<string>;
+  name_key: Generated<string>;
+  name_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  sent_count: Generated<number>;
+  received_count: Generated<number>;
+  last_sent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  last_seen_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+}
+
 export interface DevicesTable {
   id: Generated<string>;
   tenant_id: string;
@@ -594,6 +612,7 @@ export interface Database {
   drafts: DraftsTable;
   mail_jobs: MailJobsTable;
   outbox: OutboxTable;
+  contacts: ContactsTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -714,9 +733,11 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "snippet_version",
     "body_version",
     "search_version",
+    "contacts_version",
   ],
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
   message_search: ["message_id", "tenant_id", "mailbox_id", "tsv", "indexed_at"],
+  contacts: ["tenant_id", "user_id", "mailbox_id", "address", "name", "name_key", "name_at", "sent_count", "received_count", "last_sent_at", "last_seen_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
   threads: [
     "id",

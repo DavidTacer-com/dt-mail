@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { DraftStore, MailboxStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
-import type { DraftInput, Identity, Mailbox } from "../app/_lib/api/types";
+import { DraftStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
+import type { ContactSuggestion, DraftInput, Identity, Mailbox } from "../app/_lib/api/types";
 import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
 
 export interface MockOptions {
@@ -49,6 +49,12 @@ export interface MockOptions {
   mailboxRemoveFails?: number;
   /** DELETE /outbox/:id answers 409 with this issue (e.g. "expired": the server's window ended first). */
   cancelConflict?: string;
+  /** The address book GET /contacts/suggest answers from (default `fixtureContacts`); matching as the api does it (TASK-039). */
+  contacts?: ContactSuggestion[];
+  /** GET /contacts/suggest answers 500. */
+  suggestFails?: boolean;
+  /** GET /contacts/suggest answers after this many milliseconds (to test that a late answer for old text is ignored). */
+  suggestDelayMs?: (q: string) => number;
   /**
    * GET /sync/events serves a stream (TASK-017): `ready` with the head cursor, `changes` when `state.change()` ran since
    * the last connection; each answer ends, so the browser reconnects after 300 ms. Off: 204 (no live stream).
@@ -80,6 +86,8 @@ export interface MockState {
   listQueries: URLSearchParams[];
   /** Query strings of GET /search, in order (synthetic fixture words only). */
   searchQueries: URLSearchParams[];
+  /** Query strings of GET /contacts/suggest, in order (synthetic words only), with the time each arrived. */
+  suggestQueries: { q: string; limit: number; at: number }[];
   /** Paths of GET /img/<token> (proxied images actually loaded). */
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
@@ -130,7 +138,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const clock = { skew: 0 };
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
-    threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], folderQueries: [],
+    threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], suggestQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
@@ -258,6 +266,16 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         limit: Number(q.get("limit") ?? 50),
       });
       return route.fulfill({ json: page });
+    }
+    if (path === "/api/v1/contacts/suggest" && req.method() === "GET") {
+      const q = new URL(req.url()).searchParams;
+      const text = q.get("q") ?? "";
+      const limit = Number(q.get("limit") ?? 8);
+      state.suggestQueries.push({ q: text, limit, at: Date.now() });
+      if (options.suggestFails) return error(route, 500, "internal_error");
+      const delay = options.suggestDelayMs?.(text) ?? 0;
+      if (delay) await new Promise((r) => setTimeout(r, delay));
+      return route.fulfill({ json: { items: matchContacts(options.contacts ?? fixtureContacts, text, limit) } });
     }
     if (path === "/api/v1/search" && req.method() === "GET") {
       const q = new URL(req.url()).searchParams;

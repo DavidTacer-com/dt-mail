@@ -190,6 +190,39 @@
         ],
         "type": "object"
       },
+      "ContactSuggestionDto": {
+        "properties": {
+          "address": {
+            "description": "Lower-case address",
+            "type": "string"
+          },
+          "name": {
+            "description": "The newest name seen with the address; null when none",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "name"
+        ],
+        "type": "object"
+      },
+      "ContactSuggestionsDto": {
+        "properties": {
+          "items": {
+            "description": "Best first: people the user sent to, then people who only wrote to the user",
+            "items": {
+              "$ref": "#/components/schemas/ContactSuggestionDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "DeviceDto": {
         "properties": {
           "createdAt": {
@@ -2265,6 +2298,88 @@
         },
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/contacts/suggest": {
+      "get": {
+        "operationId": "ContactsController_suggest",
+        "parameters": [
+          {
+            "description": "What the user typed in a recipient field. Matches the start of the address and the start of any word of the name, case- and accent-insensitive (`zan` finds `Žan`). Never logged.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactSuggestionsDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "contacts"
         ]
       }
     },
