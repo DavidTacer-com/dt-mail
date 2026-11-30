@@ -1,11 +1,11 @@
 "use client";
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, type AttachmentMeta, type Mailbox, type MessageMeta } from "../_lib/api";
 import { useToast } from "../_lib/toast";
 import { useApi } from "../_lib/api-context";
 import { replyInit, type ReplyKind } from "../_lib/compose";
-import { fileSize } from "../_lib/format";
+import { ago, fileSize, messageDate } from "../_lib/format";
 import { useOpenCompose } from "./Composer";
 import { useT } from "../_lib/i18n";
 import { Icon } from "./Icon";
@@ -129,18 +129,23 @@ function Body({ meta, original, onColours }: { meta: MessageMeta; original: bool
   );
 }
 
+type ThreadInfo = { subject: string | null; mailboxId: string };
+
 /**
  * Reply, reply all (TASK-018e): the docked composer opens like a new message, with recipients, subject and the quoted
  * body. Forward (TASK-018d): the api makes the draft (forwarded part, copies of the attachments) and it opens the same way.
+ * All three act on `meta`, the message they are asked on (TASK-016g): recipients, quote, threading and the forwarded
+ * message are its own, not the latest one's.
  */
-function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: string | null; mailboxId: string } }) {
+function useMessageActions(meta: MessageMeta, thread: ThreadInfo) {
   const { t, locale } = useT();
   const api = useApi();
   const queryClient = useQueryClient();
   const open = useOpenCompose();
   const [busy, setBusy] = useState(false);
   const own = (queryClient.getQueryData<Mailbox[]>(["mailboxes"]) ?? []).map((m) => m.address.toLowerCase());
-  const others = [...meta.to, ...meta.cc].filter((a) => !own.includes(a.address.toLowerCase()) && a.address.toLowerCase() !== meta.from?.address.toLowerCase());
+  // Who a reply all would add: for one's own message its Cc (the To is the reply's), else everyone but oneself and the sender.
+  const others = (meta.isSelf ? meta.cc : [...meta.to, ...meta.cc]).filter((a) => !own.includes(a.address.toLowerCase()) && a.address.toLowerCase() !== meta.from?.address.toLowerCase());
   const toast = useToast((s) => s.show);
   /** One key until a forward succeeds: a retry after a lost answer gets the same draft back, not a second one. */
   const forwardKey = useRef<string | null>(null);
@@ -173,6 +178,15 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
     const header = t("compose.quoteHeader", { name, date: fullDate(meta.sentAt ?? meta.receivedAt, locale) });
     open({ init: replyInit(kind, meta, thread, own, { header, body: body?.state === "fetched" ? body : null })});
   };
+  return { busy, start, forward, canReplyAll: others.length > 0 };
+}
+
+type Actions = ReturnType<typeof useMessageActions>;
+
+/** The reply buttons under the latest message. */
+function ReplyBar({ actions }: { actions: Actions }) {
+  const { t } = useT();
+  const { busy, start, forward, canReplyAll } = actions;
   const button = "flex min-h-10 items-center gap-2 rounded-control border border-field px-3.5 font-semibold hover:bg-hover disabled:opacity-60";
   return (
     <div className="mt-6 flex flex-wrap gap-2">
@@ -180,7 +194,7 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
         <Icon name="reply" size={18} />
         {t("compose.reply")}
       </button>
-      {others.length > 0 && !meta.isSelf && (
+      {canReplyAll && (
         <button type="button" disabled={busy} onClick={() => void start("replyAll")} className={button}>
           <Icon name="replyAll" size={18} />
           {t("compose.replyAll")}
@@ -194,18 +208,105 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
   );
 }
 
+const iconButton = "grid size-9 shrink-0 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink disabled:opacity-60 aria-expanded:bg-selected aria-expanded:text-ink max-md:size-11";
+
+/**
+ * On the header row of an open message (TASK-016g): reply, and "⋮" with reply all and forward, both acting on this
+ * message. A disclosure like the mailbox options (not an ARIA menu); on a phone the panel is a sheet at the bottom of
+ * the screen. Escape, a click outside or focus leaving closes it; Escape returns focus to the button.
+ */
+function MessageActions({ actions, name }: { actions: Actions; name: string }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  useEffect(() => {
+    if (!open) return;
+    wrap.current?.querySelector<HTMLElement>("[data-sheet] button")?.focus({ preventScroll: true });
+    const outside = (e: PointerEvent) => !wrap.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [open]);
+  const run = (go: () => Promise<void>) => {
+    setOpen(false);
+    button.current?.focus();
+    void go();
+  };
+  const item = "flex min-h-11 w-full items-center gap-2.5 rounded-control px-3 text-left font-semibold text-ink hover:bg-hover disabled:opacity-60 md:min-h-10";
+  return (
+    <div
+      ref={wrap}
+      className="relative flex shrink-0 items-center"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return;
+        e.stopPropagation();
+        e.preventDefault(); // the list's Escape (close the conversation on a phone) must not also fire
+        setOpen(false);
+        button.current?.focus();
+      }}
+      onBlur={(e) => open && !e.currentTarget.contains(e.relatedTarget as Node | null) && setOpen(false)}
+    >
+      <Tooltip label={t("compose.reply")}>
+        <button type="button" aria-label={t("read.replyTo", { name })} disabled={actions.busy} onClick={() => void actions.start("reply")} className={iconButton}>
+          <Icon name="reply" size={18} />
+        </button>
+      </Tooltip>
+      <Tooltip label={t("read.actionsTitle")}>
+        <button
+          ref={button}
+          type="button"
+          aria-label={t("read.moreActions", { name })}
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={() => setOpen(!open)}
+          className={iconButton}
+        >
+          <Icon name="more" size={18} />
+        </button>
+      </Tooltip>
+      {open && (
+        <>
+          <div aria-hidden className="fixed inset-0 z-30 bg-black/30 md:hidden" />
+          <div
+            id={panelId}
+            data-sheet
+            role="group"
+            aria-label={t("read.actionsTitle")}
+            className="fixed inset-x-0 bottom-0 z-40 rounded-t-[8px] border-t border-line bg-surface p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_8px_28px_rgb(30_28_23/0.22)] dark:shadow-[0_8px_28px_rgb(0_0_0/0.6)] md:absolute md:inset-x-auto md:top-full md:right-0 md:bottom-auto md:mt-1 md:w-60 md:rounded-control md:border"
+          >
+            {actions.canReplyAll && (
+              <button type="button" disabled={actions.busy} onClick={() => run(() => actions.start("replyAll"))} className={item}>
+                <Icon name="replyAll" size={18} />
+                {t("compose.replyAll")}
+              </button>
+            )}
+            <button type="button" disabled={actions.busy} onClick={() => run(actions.forward)} className={item}>
+              <Icon name="forward" size={18} />
+              {t("compose.forward")}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 /**
  * `open` is read once: a message the user saw open stays open when it becomes read (mark-read refetches the thread).
- * `thread` is given for the message that gets the reply buttons (the latest one that is not a draft).
+ * Every open message has its own reply, reply all and forward (TASK-016g); `last` (the latest one that is not a
+ * draft) also gets the reply buttons under its body. `expandAll`: "Razširi vse" in the thread header.
  */
-export function MessageCard({ meta, open, thread }: { meta: MessageMeta; open: boolean; thread?: { subject: string | null; mailboxId: string } }) {
+export function MessageCard({ meta, open, thread, last = false, expandAll = false }: { meta: MessageMeta; open: boolean; thread: ThreadInfo; last?: boolean; expandAll?: boolean }) {
   const { t, locale } = useT();
   const openCompose = useOpenCompose();
   const nameId = useId();
   const who = (a: { name: string | null; address: string }) => a.name ?? a.address;
   const sender = meta.isSelf ? t("read.me") : meta.from ? who(meta.from) : t("read.noSender");
   const when = meta.sentAt ?? meta.receivedAt;
-  const [expanded, setExpanded] = useState(open);
+  const [expandedOwn, setExpanded] = useState(open);
+  const expanded = expandedOwn || expandAll;
+  const actions = useMessageActions(meta, thread);
   // TASK-016c: mail with its own colours is adapted to the dark theme; the reader can ask for the original colours per
   // message, remembered per sender (best effort).
   const theme = useAppTheme();
@@ -243,7 +344,14 @@ export function MessageCard({ meta, open, thread }: { meta: MessageMeta; open: b
             <h3 id={nameId} className="min-w-0 flex-1 truncate font-semibold">
               {sender}
             </h3>
-            <time dateTime={when} className="shrink-0 text-[13px] text-muted">{fullDate(when, locale)}</time>
+            {/* Wide: "ned., 29. nov., 09:12 (pred 1 dnevom)" as Gmail shows it; a phone keeps the short date. */}
+            <time dateTime={when} className="shrink-0 text-[13px] text-muted">
+              <span className="md:hidden">{fullDate(when, locale)}</span>
+              <span className="max-md:hidden">
+                {messageDate(when, locale, Date.now())} ({ago(when, locale, Date.now())})
+              </span>
+            </time>
+            {!meta.draft && <MessageActions actions={actions} name={sender} />}
             {coloured && theme === "dark" && (
               <Tooltip label={t("read.colours.original")}>
               <button
@@ -277,7 +385,7 @@ export function MessageCard({ meta, open, thread }: { meta: MessageMeta; open: b
       )}
       <Body meta={meta} original={original} onColours={onColours} />
       <Attachments items={meta.attachments} />
-      {thread && <ReplyBar meta={meta} thread={thread} />}
+      {last && <ReplyBar actions={actions} />}
     </article>
   );
 }

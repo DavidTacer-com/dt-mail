@@ -31,6 +31,9 @@ export const fixtureViews: ViewCount[] = [
   { view: "trash", unreadCount: 0, totalCount: 41 },
 ];
 
+/** The one fixture thread with four messages, Cc on the middle two (TASK-016g: act on any message). */
+export const LONG_THREAD = 98;
+
 interface StoredThread extends ThreadSummary {
   location: Location;
   sent: boolean;
@@ -65,7 +68,7 @@ export function fixtureThreads(now: number): StoredThread[] {
       subject: round ? `${subject} (${round + 1})` : subject,
       snippet,
       lastMessageAt: new Date(now - (i * 3 + 1) * 3_600_000 - i * 60_000).toISOString(),
-      messageCount: 1 + (i % 3),
+      messageCount: i === LONG_THREAD ? 4 : 1 + (i % 3),
       unreadCount: i < 4 || i === 121 ? 1 : 0,
       draftCount: i === 9 ? 1 : 0,
       flagged: i % 11 === 4,
@@ -235,6 +238,9 @@ export const PIXEL_PNG_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAA
 
 const ME_ADDR = { name: "Eva Zgled", address: "info@zgled-studio.si" };
 
+/** Cc of the middle messages of the long fixture thread. */
+const ccOf = (k: number) => (k === 1 ? [{ name: "Peter Novak", address: "peter@primer.si" }] : k === 2 ? [{ name: "Peter Novak", address: "peter@primer.si" }, { name: null, address: "ana@primer.si" }] : []);
+
 /** Messages of a stored thread, oldest first; the last one carries the thread's snippet. Synthetic. */
 export function fixtureDetail(t: StoredThread): ThreadDetail {
   const from = t.participants[0]!;
@@ -248,7 +254,7 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
       threadId: t.id,
       from: self ? ME_ADDR : { name: from.name, address: from.address },
       to: [self ? { name: from.name, address: from.address } : ME_ADDR],
-      cc: [],
+      cc: t.id.endsWith(String(1000 + LONG_THREAD)) ? ccOf(k) : [],
       bcc: [],
       replyTo: [],
       sentAt: at,

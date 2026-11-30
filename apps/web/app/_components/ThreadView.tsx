@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
@@ -54,6 +54,7 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   const leaving = useListOrder((s) => s.leaving === id);
   const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1, enabled: !leaving });
   const heading = useRef<HTMLHeadingElement>(null);
+  const [expandAll, setExpandAll] = useState(false);
 
   // Which messages open is decided once, from the state at opening: marking read must not fold them again.
   const openAtStart = useRef<Set<string> | null>(null);
@@ -127,6 +128,11 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
         </h2>
         <p className="mt-1.5 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
           <span>{tn("read.messages", d.messages.length)}</span>
+          {!expandAll && (openAtStart.current?.size ?? 0) < d.messages.length && (
+            <button type="button" onClick={() => setExpandAll(true)} className="font-semibold text-ink underline underline-offset-4">
+              {t("read.expandAll")}
+            </button>
+          )}
           {mailbox && (
             <span className="flex min-w-0 items-center gap-1.5">
               <MailboxMarker marker={mailbox.marker} className="size-2" />
@@ -139,7 +145,9 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
             key={m.id}
             meta={m}
             open={(openAtStart.current?.has(m.id) ?? false) || m.id === replyTo}
-            {...(m.id === replyTo ? { thread: { subject: d.subject, mailboxId: d.mailboxId } } : {})}
+            thread={{ subject: d.subject, mailboxId: d.mailboxId }}
+            last={m.id === replyTo}
+            expandAll={expandAll}
           />
         ))}
       </div>
