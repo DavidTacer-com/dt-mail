@@ -1,9 +1,14 @@
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER } from "next/constants.js";
 
+// One id per build: the service worker's version (TASK-022, `app/sw.js/route.ts`), so every deploy is a new worker.
+const buildId = process.env.DT_BUILD_ID ?? randomUUID().slice(0, 12);
+
 const config = (phase: string): NextConfig => ({
   reactStrictMode: true,
+  env: { NEXT_PUBLIC_DT_BUILD: buildId },
   poweredByHeader: false,
   // Self-contained server for the Docker image (TASK-003); traced from the repo root so workspace packages are included.
   output: "standalone",

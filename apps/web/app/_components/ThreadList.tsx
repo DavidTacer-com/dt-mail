@@ -627,7 +627,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
     window.getSelection()?.removeAllRanges();
   };
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto pb-28 md:pb-6">
+    <div className="min-h-0 flex-1 overflow-y-auto pb-[calc(7rem+var(--dt-hint-space,0px))] md:pb-[calc(1.5rem+var(--dt-hint-space,0px))]">
       {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={setSelected} act={act} stays={stays} onRemove={onRemove} />, barSlot)}
       {view === "trash" && !searching && <EmptyTrashBar mailboxId={mailboxId} domain={domain} address={mailboxId ? byId.get(mailboxId)?.address : undefined} several={mailboxes.length > 1} onEmptied={() => onRemove(items.map((th) => th.id))} />}
       <ul ref={listEl} onFocus={(e) => setActive((e.target as HTMLElement).closest<HTMLElement>("li[data-thread-id]")?.dataset.threadId ?? null)} aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>

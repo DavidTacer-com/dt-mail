@@ -1338,3 +1338,29 @@ Consequences: Fewer minutes and a shorter wall time; the cost is that `changes.m
 workspace graph, so a new package is covered). A squash or a changed `main` makes the trees differ: the deploy then builds
 as before, a few minutes slower, never wrong. The merge-to-live gain needs the Owner to merge a release PR whose CI was
 green on its final head.
+
+## ADR-057 — Installable app: a versioned service worker that never touches the api, an update offered not forced
+Date: 2026-11-30 · Status: Accepted (agent, stream A6; TASK-022 chosen by the Owner 2026-11-30) · Refines: ADR-008
+
+Context: The Owner wants DT Mail on his iPhone's Home Screen with new-mail notifications. Web Push on iOS needs an app added to
+the Home Screen, which needs a manifest and, for a good start and an offline screen, a service worker. A worker sits between the
+page and the network, so what it may keep decides whether mail content could end up on a device's disk.
+Decision:
+- **The worker is served by a route handler (`/sw.js`) from one source string** (`app/_lib/sw/script.ts`) with the build id
+  (`next.config.ts`, `DT_BUILD_ID` or random per build) in its first line, so every deploy is a new worker and old caches go.
+  The unit test runs that exact text in `node:vm`. No workbox or other dependency.
+- **Never the api**: `/api/*` (any method), non-GET, other origins, Next data requests (`_rsc`) and `/sw.js` get no
+  `respondWith` and are never put in Cache Storage. Mail content, which only the api serves, therefore never lands in a cache;
+  the HTTP cache rules of the api (`no-store`) stay in force. Kept: content-hashed `/_next/static/*`, icons, fonts, manifest
+  (cache first) and the prerendered HTML shells by path (network first; offline → kept shell, else `/offline`). Only 200,
+  same-origin, not-redirected answers without `no-store`/`private` are kept.
+- **Updates are offered, not forced**: a new worker waits; the app shows "Na voljo je nova različica DT Mail. Osveži"; only that
+  click sends `skip-waiting` and reloads. The first install takes control at once (`clients.claim`) without a reload.
+- **iOS**: `apple-mobile-web-app-capable`, status bar style `default` (content never under the status bar, readable in both
+  themes) and `viewport-fit=cover` with the shell padding the safe-area insets. Install: Chromium's `beforeinstallprompt` is
+  kept and offered in Settings; iOS gets the Share-menu steps there and a one-time hint in the shell.
+- **Installability is checked in CI by Chrome itself** (`Page.getInstallabilityErrors` empty in e2e), not Lighthouse (version 12
+  removed the PWA category); e2e specs other than `pwa.spec.ts` run with service workers blocked, so mocks stay in front.
+Consequences: A deploy shows the update toast to open apps; ignoring it keeps the old version until all its windows close. An
+offline start shows the shell and the app's own load errors (no mail is stored for offline reading; a later offline mode would
+need an explicit, encrypted store and its own ADR). Cache Storage holds only public build files.
