@@ -87,7 +87,9 @@ export function forwardedContent(src: ForwardSource, locale: ForwardLocale, time
     `<div class="dt-forward-header">${escapeHtml(l.title)}<br>` +
     lines.map(([k, v]) => `${escapeHtml(k)}: ${escapeHtml(v)}`).join("<br>") +
     `</div><br>`;
-  const original = src.html
+  // An HTML part with nothing visible in it (empty shell, whitespace) must not hide a text part that has the message.
+  const useHtml = !!src.html && (htmlText(src.html).text.trim() !== "" || /<img\b/i.test(src.html) || !src.text?.trim());
+  const original = useHtml
     ? `<div class="dt-forwarded">${src.html}</div>`
     : `<div class="dt-forwarded" style="white-space: pre-wrap">${escapeHtml(src.text ?? "")}</div>`;
   const bodyText = src.text ?? (src.html ? htmlText(src.html).text.trim() : "");
