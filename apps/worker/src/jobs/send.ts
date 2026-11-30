@@ -5,6 +5,7 @@ import { enqueueMailJob, LOCAL_UID_BASE, sql, type Database, type Kysely, type M
 import { type Endpoint, getServerProfile, pinProfile, type PinOptions, ServerNotAllowedError } from "@dt-mail/mail-servers";
 import { buildMessage } from "@dt-mail/mime";
 import type { MailboxAccount } from "../mailbox/account.js";
+import { recordSendContacts } from "../contacts/send.js";
 import { DraftTooLargeError, MAX_DRAFT_BYTES } from "./drafts.js";
 
 // The send step of TASK-019-2. `outbox.send` takes the outbox row from `scheduled` to `sending` under its row lock
@@ -187,16 +188,18 @@ async function whileSending(db: Kysely<Database> | Transaction<Database>, outbox
   if (Number(r.numUpdatedRows) === 0) throw new ClaimLostError("outbox row not sending");
 }
 
-/** The final step of a sent message: row `sent`, draft deleted, its Drafts copy queued for removal. */
+/** The final step of a sent message: row `sent`, recipients counted as contacts, draft deleted, its Drafts copy queued for removal. */
 async function markSent(trx: Transaction<Database>, outboxId: string, code: string | null): Promise<void> {
   const row = await trx
     .updateTable("outbox")
     .set({ state: "sent", sent_at: sql`coalesce(sent_at, now())`, last_error_code: code, updated_at: sql`now()` })
     .where("id", "=", outboxId)
     .where("state", "in", ["scheduled", "sending"])
-    .returning(["tenant_id", "mailbox_id", "draft_id"])
+    .returning(["tenant_id", "user_id", "mailbox_id", "draft_id", "message_id"])
     .executeTakeFirst();
   if (!row) return;
+  // The recipients are suggested from now on (TASK-039); the draft row is still there.
+  await recordSendContacts(trx, row);
   await trx.updateTable("drafts").set({ deleted_at: sql`now()`, updated_at: sql`now()` }).where("id", "=", row.draft_id).where("deleted_at", "is", null).execute();
   await enqueueMailJob(trx, { tenantId: row.tenant_id, mailboxId: row.mailbox_id, kind: "draft.remove", payload: { draftId: row.draft_id, mailboxId: row.mailbox_id }, dedupeKey: `draft:${row.draft_id}` });
 }

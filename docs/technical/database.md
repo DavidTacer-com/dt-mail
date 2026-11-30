@@ -270,3 +270,9 @@ Helpers (`src/search.ts`): `writeSearchDocuments(db, docs, version?)` (one inser
 update; skips messages deleted meanwhile; call it in the transaction that locked the rows), `addressText(addrs)`
 (name, address, local part, domain and the address split at punctuation, ≤ 8 000 characters per list),
 `SEARCH_BODY_MAX` (64 000 characters of body text).
+
+## `0031_contacts` (TASK-039, ADR-052)
+Table `contacts` (one row per mailbox and address: `name`, `name_key`, `name_at`, `sent_count`, `received_count`,
+`last_sent_at`, `last_seen_at`; PK `mailbox_id, address`; FK to `mailboxes` cascade; index `tenant_id, user_id`) and
+`messages.contacts_version smallint default 0` + index (`mailbox_id`, `contacts_version`). Written only by the worker
+(`recordContactEvents` in `@dt-mail/db`); read by `GET /contacts/suggest`. Expand-only. Status: Built.

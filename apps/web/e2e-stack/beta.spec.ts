@@ -255,7 +255,7 @@ test("a send undone within the window never reaches Mailpit; the reopened draft 
   await page.getByRole("button", { name: "Novo sporočilo" }).click();
   const c = page.getByRole("dialog").last();
   const subject = `Undo me ${run}`;
-  await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill(`${BOB},`);
   await c.getByRole("textbox", { name: "Zadeva" }).fill(subject);
   await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
   await page.keyboard.type("This must not go out.");
@@ -290,7 +290,7 @@ test("a 503 on the send (the api scheduled it, the answer was lost) is retried w
   await page.getByRole("button", { name: "Novo sporočilo" }).click();
   const c = page.getByRole("dialog").last();
   const subject = `Retried once ${run}`;
-  await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill(`${BOB},`);
   await c.getByRole("textbox", { name: "Zadeva" }).fill(subject);
   await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
   await page.keyboard.type("Sent once, even after a lost answer.");
@@ -326,7 +326,7 @@ test("sender name from the mailbox menu: the sent message's From is `Name <addre
   const c = page.getByRole("dialog").last();
   await expect(c.getByText(`${name} <${ALICE}>`)).toBeVisible(); // Od with one mailbox: name and address
   const subject = `Sender name ${run}`;
-  await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill(`${BOB},`);
   await c.getByRole("textbox", { name: "Zadeva" }).fill(subject);
   await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
   await page.keyboard.type("From a named sender.");

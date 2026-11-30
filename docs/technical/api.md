@@ -449,3 +449,12 @@ Server-sent events that say "there are new change records"; the client then repl
 `GET /api/v1/health`: `select 1` with a 2 s timeout. The api's pool sets a server-side `statement_timeout` of 10 s
 and TCP keepalive, so stalled pings cannot pin all connections. 200 `{ status: "ok", …, checks: { db: "ok" } }` or 503
 `{ status: "degraded", …, checks: { db: "fail" } }` without error text. The deploy smoke check needs 200 and `ok`.
+
+## Contacts (TASK-039, ADR-052)
+`GET /api/v1/contacts/suggest?q=&limit=` (`apps/api/src/contacts`) → `{ items: [{ address, name }] }`, best first;
+`Cache-Control: no-store`. `q` 1–200 characters (else 400), `limit` 1–20, default 8. Matches the start of the address or
+of any word of the name, ignoring case and accents. People the user sent to rank first, then people who only wrote to
+them; by count and recency (`rankContact`). Left out: the caller's own addresses, no-reply-like and bulk senders unless
+sent to (`AUTOMATED_LOCAL_PARTS` in `@dt-mail/core`). Scoped by tenant, user and the caller's mailboxes (`scopeOf`; a mailbox
+being removed is out). Neither `q` nor the result is logged. Tests: `contacts.int.test.ts`, `pnpm test:load:contacts`
+(worst p95 25 ms on 50k messages). Status: Built.

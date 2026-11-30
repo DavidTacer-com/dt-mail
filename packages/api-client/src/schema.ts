@@ -85,6 +85,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/contacts/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ContactsController_suggest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices": {
         parameters: {
             query?: never;
@@ -528,6 +544,16 @@ export interface components {
              * @example 42
              */
             seq: string;
+        };
+        ContactSuggestionDto: {
+            /** @description Lower-case address */
+            address: string;
+            /** @description The newest name seen with the address; null when none */
+            name: string | null;
+        };
+        ContactSuggestionsDto: {
+            /** @description Best first: people the user sent to, then people who only wrote to the user */
+            items: components["schemas"]["ContactSuggestionDto"][];
         };
         DeviceDto: {
             /** Format: date-time */
@@ -1379,6 +1405,56 @@ export interface operations {
             };
             /** @description unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    ContactsController_suggest: {
+        parameters: {
+            query: {
+                /** @description What the user typed in a recipient field. Matches the start of the address and the start of any word of the name, case- and accent-insensitive (`zan` finds `Žan`). Never logged. */
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactSuggestionsDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

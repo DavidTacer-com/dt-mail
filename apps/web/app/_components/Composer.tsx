@@ -315,6 +315,8 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   const identity = identities.find((i) => i.mailboxId === fields.mailboxId);
   // The sender's mailbox colour, as on its threads in All inboxes.
   const fromMarker = useMailboxes().byId.get(fields.mailboxId)?.marker;
+  // Already a recipient in any of the three fields: not suggested again (TASK-039).
+  const taken = [...fields.to, ...fields.cc, ...fields.bcc];
   const ccToggle = !showCc && (
     <button type="button" onClick={() => setShowCc(true)} className="ml-auto shrink-0 px-1 text-sm font-semibold text-muted underline underline-offset-4 hover:text-ink">
       {t("compose.showCc")}
@@ -403,11 +405,11 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
                 </p>
               )
             )}
-            <RecipientField label={t("compose.to")} value={fields.to} onChange={(to) => update({ to })} after={ccToggle} />
+            <RecipientField label={t("compose.to")} value={fields.to} onChange={(to) => update({ to })} after={ccToggle} taken={taken} />
             {showCc && (
               <>
-                <RecipientField label={t("compose.cc")} value={fields.cc} onChange={(cc) => update({ cc })} />
-                <RecipientField label={t("compose.bcc")} value={fields.bcc} onChange={(bcc) => update({ bcc })} />
+                <RecipientField label={t("compose.cc")} value={fields.cc} onChange={(cc) => update({ cc })} taken={taken} />
+                <RecipientField label={t("compose.bcc")} value={fields.bcc} onChange={(bcc) => update({ bcc })} taken={taken} />
               </>
             )}
             {/* A divider under Zadeva as under Od and Za: it reads as a field, not as the start of the body (TASK-037). */}
