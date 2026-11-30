@@ -21,6 +21,7 @@ import { useMailboxes, useScopeCounts, useScopeMailboxes } from "../_lib/use-mai
 import { domainOf } from "../_lib/mailboxes";
 import { listHref, SEARCH_DEBOUNCE_MS, searchNavigation } from "../_lib/search";
 import { advancePlan, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
+import { settleUnread, useKept } from "../_lib/unread-view";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
 import { SendTracker } from "./SendTracker";
@@ -146,6 +147,9 @@ function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRem
   const mailbox = mailboxId ? byId.get(mailboxId) : undefined;
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
   const leave = useLeaveSearch(view, mailboxId, domain);
+  // The Unread view keeps what was read in it; "Osveži" settles it (TASK-034b). Shown only while some row is kept.
+  const queryClient = useQueryClient();
+  const keptRows = useKept((s) => s.rows.size);
   return (
     <section aria-labelledby="list-title" className={`min-h-0 flex-col bg-surface md:border-r md:border-line ${openId ? "hidden xl:flex" : "flex"}`}>
       <SearchField view={view} mailboxId={mailboxId} domain={domain} className="mx-4 mt-4 mb-2 hidden md:flex" />
@@ -159,7 +163,14 @@ function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRem
             </button>
           </Tooltip>
         ) : (
-          unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>
+          <span className="flex items-baseline gap-3 text-sm text-muted">
+            {unread > 0 && <span>{tn("list.unread", unread)}</span>}
+            {view === "unread" && keptRows > 0 && (
+              <button type="button" data-refresh aria-label={t("list.refreshLabel")} onClick={() => settleUnread(queryClient)} className="-my-2 min-h-11 min-w-11 font-semibold text-ink underline underline-offset-4">
+                {t("list.refresh")}
+              </button>
+            )}
+          </span>
         )}
         {/* What was searched, so the header says it without the field (which is out of view on phones when scrolled). */}
         {search !== null && search.trim() && <p className="basis-full truncate text-[15px] text-ink">{t("search.for", { q: search.trim() })}</p>}

@@ -219,8 +219,12 @@ export class ThreadStore {
   }
 }
 
+/** One folder per location: the fixture thread lives in one place, so its folder id says where it is. */
+const folderOf = (location: Location) => `f0000000-0000-4000-8000-${location.padEnd(12, "0")}`;
+
 function strip(thread: StoredThread): ThreadSummary {
   const summary: Partial<StoredThread> = { ...thread };
+  summary.folderIds = [folderOf(thread.location)];
   delete summary.location;
   delete summary.sent;
   return summary as ThreadSummary;
@@ -274,7 +278,7 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
         : [],
     };
   });
-  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [], messages };
+  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [folderOf(t.location)], messages };
 }
 
 /** Body of a fixture message: the first thread's latest message is HTML with a remote image; the rest is text. */

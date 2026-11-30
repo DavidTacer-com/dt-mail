@@ -57,6 +57,8 @@
   "list.selected.two": "{count} selected",
   "list.selected.few": "{count} selected",
   "list.selected.other": "{count} selected",
+  "list.refresh": "Refresh",
+  "list.refreshLabel": "Refresh the list of unread",
   "list.allMailboxes": "All inboxes",
   "list.starred": "Starred",
   "list.attachment": "Attachment",

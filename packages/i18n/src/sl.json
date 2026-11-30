@@ -57,6 +57,8 @@
   "list.selected.two": "{count} izbrana",
   "list.selected.few": "{count} izbrani",
   "list.selected.other": "{count} izbranih",
+  "list.refresh": "Osveži",
+  "list.refreshLabel": "Osveži seznam neprebranih",
   "list.allMailboxes": "Vsi nabiralniki",
   "list.starred": "Z zvezdico",
   "list.attachment": "Priponka",
