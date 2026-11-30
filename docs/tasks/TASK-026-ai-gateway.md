@@ -9,7 +9,7 @@ decides whether the caller may use AI, with which key and model, meters the call
 and streams the answer. No AI feature UI in this task.
 
 Owner decisions 2026-11-30: the provider is **Anthropic**; AI is **off by default and each user turns it on** (opt-in per user,
-ADR-014 privacy rule). Prices of the managed plan are not decided: the quota is a mechanism with a configured default.
+ADR-014 privacy rule); user-facing copy is neutral and names the provider only for own-key entry (ADR-060). Prices of the managed plan are not decided: the quota is a mechanism with a configured default.
 
 Two PRs (≤ ~1200 lines each where possible): **026-1** data, gateway, Anthropic adapter, fake adapter · **026-2** `/api/v1/ai`
 endpoints, the SSE helper, usage in settings, generated client.
@@ -47,7 +47,12 @@ endpoints, the SSE helper, usage in settings, generated client.
   streamed endpoint drives it end to end. Same-origin and CSRF rules as other writes; `Cache-Control: no-store`.
 - A key is never returned by any endpoint and never logged; prompts and completions are never logged.
 ### 4. Docs
-- `docs/technical/ai.md`, ADR-059, Owner step for the managed key, privacy copy for the settings screen (TASK-027).
+- `docs/technical/ai.md`, ADR-059, Owner step for the managed key, rules for the settings screen copy (TASK-027, ADR-060:
+  neutral copy, the provider named only where a user enters their own key).
+
+## Owner note (legal, outside the app)
+- When DT Mail is offered to clients, the AI provider (Anthropic) must be listed as a sub-processor in the privacy policy and
+  the DPA (GDPR). This is legal text outside the app, handled by the Owner (decision 2026-11-30, ADR-060).
 
 ## Decisions already made (do not re-decide)
 - ADR-014 (gateway, modes, vault, metering, model classes, agent safety, privacy, `/api/v1/ai` streams); Owner 2026-11-30
