@@ -50,6 +50,9 @@ importers:
       '@dt-mail/mail-servers':
         specifier: workspace:*
         version: link:../../packages/mail-servers
+      '@dt-mail/push':
+        specifier: workspace:*
+        version: link:../../packages/push
       '@dt-mail/vault':
         specifier: workspace:*
         version: link:../../packages/vault
