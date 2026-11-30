@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EDGE, placeTooltip, shortcutText } from "./tooltip";
+import { EDGE, placeBeside, placeTooltip, shortcutText } from "./tooltip";
 
 const vp = { width: 400, height: 300 };
 const tip = { width: 100, height: 24 };
@@ -29,5 +29,23 @@ describe("shortcutText", () => {
     expect(shortcutText(["Mod", "B"], true)).toBe("⌘B");
     expect(shortcutText(["Mod", "B"], false)).toBe("Ctrl+B");
     expect(shortcutText(["Esc"], false)).toBe("Esc");
+  });
+});
+
+describe("placeBeside (a row's hover bar, TASK-034d)", () => {
+  const vp = { width: 1000, height: 700 };
+  const tip = { width: 120, height: 26 };
+  const bar = { left: 800, top: 200, width: 130, height: 36 };
+  it("goes to the left of the whole group, centred on it", () => {
+    expect(placeBeside(bar, tip, vp)).toEqual({ left: 674, top: 205 });
+  });
+  it("goes to the right when the left has no room, below the group when neither does", () => {
+    expect(placeBeside({ ...bar, left: 100 }, tip, vp)).toEqual({ left: 236, top: 205 });
+    const p = placeBeside({ left: 60, top: 200, width: 130, height: 36 }, { width: 150, height: 26 }, { width: 340, height: 700 });
+    expect(p.top).toBe(242);
+  });
+  it("stays inside the viewport vertically", () => {
+    expect(placeBeside({ ...bar, top: 0 }, tip, vp).top).toBe(EDGE);
+    expect(placeBeside({ ...bar, top: 690 }, tip, vp).top).toBe(700 - EDGE - 26);
   });
 });

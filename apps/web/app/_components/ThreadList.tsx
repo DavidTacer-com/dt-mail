@@ -220,9 +220,9 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
       <div data-row-actions className="pointer-events-none absolute right-3 bottom-1 flex items-center opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[a:focus,button:focus,input:focus-visible]:opacity-100 has-[[data-confirm-opener]]:opacity-100 max-md:!hidden">
         {/* The snippet fades out under the buttons instead of being cut mid-letter. */}
         <span aria-hidden className="h-8 w-14 bg-gradient-to-r from-transparent to-hover to-70% group-data-selected:to-selected group-data-open:to-selected" />
-        <div className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
+        <div data-row-bar className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
         {quick.map((a) => (
-          <Tooltip key={a} label={t(`action.${a}`)} shortcut={a === "trash" ? TRASH_KEY : a === "star" || a === "unstar" ? STAR_KEY : undefined}>
+          <Tooltip key={a} beside="[data-row-bar]" label={t(`action.${a}`)} shortcut={a === "trash" ? TRASH_KEY : a === "star" || a === "unstar" ? STAR_KEY : undefined}>
           <button
             type="button"
             data-action={a}
