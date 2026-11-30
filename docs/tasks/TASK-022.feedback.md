@@ -56,3 +56,23 @@ on mobile (more sections come in 022-3).
 ### NOT RUN
 - Real iPhone / Android install: Owner test plan in the spec (after 022-3 and the release).
 - `pnpm test:e2e:stack` (real IMAP/SMTP): not affected by this part.
+
+## Part 2 — `@dt-mail/push` and the VAPID key (PR 022-2)
+Status: Built; the key itself is an Owner step (below). ADR-058. Parts 3–5 add their sections in their PRs.
+
+### What I implemented
+`packages/push` with `node:crypto` only (no new dependency): RFC 8291 aes128gcm encrypt/decrypt, VAPID ES256 JWT (RFC 8292),
+`sendWebPush` (no redirects, 10 s timeout), outcome classes and backoff, the endpoint guard (only the browsers' push
+services), notification text in the user's language (`push.*` keys). Compose/env: `DT_VAPID_KEY_FILE`, `DT_VAPID_SUBJECT`
+for api and worker (read by parts 3 and 4; harmless before). Owner key step and egress note in `push.md` and SERVER.md.
+No key is committed anywhere, not even for development: tests generate one per run.
+
+### Test results (this session, 2026-11-30)
+`packages/push/src/push.test.ts`: 15 pass — the RFC 8291 Appendix A worked example byte for byte (encrypt) and decrypted with
+the RFC's receiver key; round trip; tamper and wrong secret refused; record size limit; key validation without echo; VAPID
+JWT verified with the public key; subject and key-type checks; key file loading; endpoint guard; outcomes and backoff;
+notification text (plurals, hidden content, clipping).
+
+### Owner step (before the release that contains 022-3)
+Create the VAPID key on the server: exact block in `docs/technical/push.md` §Owner step (`openssl ecparam -name prime256v1`
+into `/opt/dt-mail/secrets/vapid-key.pem`, uid 1000, mode 600; prints only the public key). Without it push stays off.

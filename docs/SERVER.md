@@ -128,7 +128,8 @@ line of every block detects the wrong machine (a run on the Owner's Mac on 2026-
 | Volumes | `dt-mail_pgdata`, `dt-mail_redisdata` |
 | Memory limits | web 384m, api 384m, worker 256m, postgres 512m, redis 128m (≈ 1.6 GB total; 5.3 GiB was available in step 0) |
 | Caddy | one appended block (B.1) |
-| Secrets | `/opt/dt-mail/.env` (`chmod 600`): `DT_PG_PASSWORD`. Names in `infra/prod/env.example`. |
+| Secrets | `/opt/dt-mail/.env` (`chmod 600`): `DT_PG_PASSWORD`. Names in `infra/prod/env.example`. Key files in `/opt/dt-mail/secrets` (700, uid 1000): `vault-keys` (ADR-024), `vapid-key.pem` (Web Push, ADR-058; Owner step in `docs/technical/push.md`) |
+| Outbound (egress) | Web Push (TASK-022): the worker calls `web.push.apple.com`, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com` on 443. No outbound firewall today; check command in `docs/technical/push.md` |
 | Deploy key | own ed25519 key, forced command `/opt/dt-mail/deploy-hook`; private half only in GitHub environment `prod` (`PROD_SSH_PRIVATE_KEY`) |
 | Backups | `/opt/dt-mail/backup.sh` → `/opt/dt-mail/backups/`, 14 days; root crontab line at 03:15 (Rendera: 02:30) |
 

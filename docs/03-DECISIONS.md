@@ -1364,3 +1364,47 @@ Decision:
 Consequences: A deploy shows the update toast to open apps; ignoring it keeps the old version until all its windows close. An
 offline start shows the shell and the app's own load errors (no mail is stored for offline reading; a later offline mode would
 need an explicit, encrypted store and its own ADR). Cache Storage holds only public build files.
+
+## ADR-058 — Web Push: own RFC 8291/8292 code, a VAPID key file like the vault's, events queued by the incremental sync, one notification per burst
+Date: 2026-11-30 · Status: Accepted (agent, stream A6; TASK-022 chosen by the Owner 2026-11-30) · Refines: ADR-013 (push is
+channel-neutral), ADR-024 (secret files), ADR-042 (realtime is for open apps; push for closed ones)
+
+Context: New Inbox mail must reach a locked iPhone (Home Screen app, iOS 16.4+) and other devices through the browsers' push
+services. Web Push needs a server key pair (VAPID), per-message encryption, a store of subscriptions, a rule for what is
+"new", and care with privacy: a notification shows on a lock screen and passes through Apple's, Google's or Mozilla's servers.
+Decision:
+- **Code**: package `@dt-mail/push` with `node:crypto` only — aes128gcm message encryption (RFC 8291/8188, checked against
+  the RFC's worked example), VAPID ES256 JWT (RFC 8292, 12 h), the send call (`fetch`, no redirects, 10 s timeout), the
+  outcome rules and the notification text. No `web-push` dependency (it would add a crypto dependency for ~200 lines).
+- **Key**: one P-256 private key in a PEM file named by `DT_VAPID_KEY_FILE` (prod `/opt/dt-mail/secrets/vapid-key.pem`, the
+  vault's read-only mount, uid 1000, mode 600), created by the Owner with `openssl ecparam` on the server (`push.md`). Never in
+  the repository (not even a development key: tests make one per run), an image, an env value, a log or chat. Contact
+  `DT_VAPID_SUBJECT` (default `https://dtmail.davidtacer.com`). No key → push is off; the api says so (`publicKey: null`).
+  A new key makes every subscription stale; each device subscribes again when the app is next opened (no data loss).
+- **Data** (migration 0035): `push_targets` channel-neutral (`kind` webpush now; apns/fcm/expo later), endpoint unique (a
+  browser that signs in as another user moves to them), keys, the server key it was made with, a short device label (never
+  the user agent), success/failure/backoff. `push_events` one row per notified message (unique → dedupe) or test.
+  `push_requests` for rate limits. `mailboxes.push_new_mail` (default on), `users.push_hide_content` (default off).
+- **What is new mail**: only messages the incremental pass creates in an already synced Inbox (`storeNewMail`, in the batch's
+  transaction) — never the initial backfill, a UIDVALIDITY resync, Junk/Trash/Sent/other folders, mail already \Seen,
+  drafts, mail from one of the user's own addresses, mail with INTERNALDATE older than 24 h, a mailbox switched off, a user
+  without devices. A message known from another folder (moved into the Inbox) is not new.
+- **Sending**: a worker loop every 2 s claims a user's pending events (`for update skip locked`, marked sent in the same
+  transaction: at most once) when the newest is 3 s old (or the oldest 15 s; new mail also waits for its thread), and sends
+  one notification: one message → sender + subject; several → "N novih sporočil" (one mailbox named, else "DT Mail");
+  hidden content → "Novo sporočilo v <naslov>" / the count only. Mail read meanwhile is skipped; events older than 1 h are
+  dropped. Payload JSON ≤ 3 kB (title ≤ 80, body ≤ 160 characters), urgency high, TTL 6 h (test: 10 min), with url, ids and
+  the unread Inbox count for the app badge. Text in the user's language from `@dt-mail/i18n`, so every future channel shows
+  the same. Payloads, endpoints and addresses are never logged (ids and counts only).
+- **Outcomes**: 2xx → success; 404/410 → the target is deleted; 429/5xx/network → backoff 1 min × 2^(n−1) up to 6 h (a
+  longer Retry-After wins); other 4xx → failure with the same backoff; 20 failures in a row → deleted.
+- **SSRF guard**: endpoints only `https` on the browsers' push services (`*.push.apple.com`, `fcm.googleapis.com`,
+  `*.push.services.mozilla.com`, `*.notify.windows.com`), checked by the api on subscribe and again by the worker before every
+  send; `DT_PUSH_ALLOW_HOSTS` adds hosts for tests only.
+- **API** (`/push/*`, own data only, CSRF + same-origin for cookies, `no-store`): settings (public key, hide content,
+  per-mailbox switches), devices (list without endpoints, subscribe/refresh, remove), a test notification. Limits: 20
+  devices per user (least recently used gives way), 30 subscribe calls per hour, 5 tests per 10 minutes.
+Consequences: Apple/Google/Mozilla see that a notification went to a device and its size, never its content (encrypted to
+the device). A lock screen shows sender and subject unless the user hides content. A crash between claim and send loses that
+notification (never a duplicate). The worker needs outbound HTTPS to the push services (documented in SERVER.md). Expo/APNs
+later add a sender per `kind`; the queue, the rules and the text stay.

@@ -35,6 +35,7 @@ Never contains secret values: only names and where they live.
 |---|---|
 | `DT_PG_PASSWORD` | `/opt/dt-mail/.env` on the server (generated there, B.4.1); Owner's password manager |
 | `PROD_SSH_HOST`, `PROD_SSH_PRIVATE_KEY`, `PROD_SSH_KNOWN_HOSTS` | GitHub → Settings → Environments → `prod` |
+| VAPID key (Web Push) | `/opt/dt-mail/secrets/vapid-key.pem` on the server (Owner step in `docs/technical/push.md`); optional copy in the Owner's password manager |
 | Registry login for deploys | none stored: the deploy job's own `GITHUB_TOKEN`, valid for one run |
 
 Local test passwords above are not secrets. `.env.example` lists variable names as they are added.

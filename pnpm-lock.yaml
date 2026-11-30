@@ -273,6 +273,12 @@ importers:
         specifier: ^3.15.0
         version: 3.15.0
 
+  packages/push:
+    dependencies:
+      '@dt-mail/i18n':
+        specifier: workspace:*
+        version: link:../i18n
+
   packages/test-mail:
     dependencies:
       imapflow:

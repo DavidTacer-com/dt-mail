@@ -424,5 +424,13 @@
   "pwa.iosHint.dismiss": "OK",
   "settings.app.ios.step1": "In Safari, tap Share.",
   "settings.app.ios.step2": "Choose Add to Home Screen.",
-  "settings.app.ios.step3": "Open DT Mail from the Home Screen."
+  "settings.app.ios.step3": "Open DT Mail from the Home Screen.",
+  "push.hidden": "New message in {mailbox}",
+  "push.unknownSender": "Unknown sender",
+  "push.count.one": "{count} new message",
+  "push.count.two": "{count} new messages",
+  "push.count.few": "{count} new messages",
+  "push.count.other": "{count} new messages",
+  "push.test.title": "DT Mail – test notification",
+  "push.test.body": "Notifications work on this device."
 }
