@@ -136,14 +136,13 @@ test.describe("side by side (1440 px)", () => {
     await expect(page.getByRole("status").getByRole("button", { name: "Razveljavi" })).toBeVisible();
   });
 
-  test("never while typing: the inline reply (TipTap), the search field, the composer's subject", async ({ page, api }) => {
+  test("never while typing: the reply's editor (TipTap), the search field, the composer's subject", async ({ page, api }) => {
     await page.goto("/mail/inbox");
     const [a] = await ids(page);
     await link(page, a!).click();
     await reader(page).getByRole("button", { name: "Odgovori", exact: true }).click();
-    const body = reader(page).getByRole("textbox", { name: "Besedilo sporočila" });
-    await body.click();
-    await page.keyboard.press("Control+Home");
+    const body = page.getByRole("dialog").getByRole("textbox", { name: "Besedilo sporočila" });
+    await expect(body).toBeFocused(); // the caret is at the start of the body, above the signature and the quote
     await page.keyboard.type("Qqabcd");
     await page.keyboard.press("Backspace");
     await page.keyboard.press("Backspace");

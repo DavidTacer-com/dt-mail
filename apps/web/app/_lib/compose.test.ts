@@ -65,6 +65,12 @@ describe("replyInit", () => {
     expect(init.replyToMessageId).toBe("m1");
   });
 
+  it("the draft body links the answered message (the api derives In-Reply-To/References from it), never a forward", () => {
+    const init = replyInit("reply", meta({}), thread, [], quote);
+    const fields: ComposeFields = { mailboxId: init.mailboxId!, to: init.to!, cc: init.cc!, bcc: [], subject: init.subject!, html: init.html!, text: "", attachments: [], replyToMessageId: init.replyToMessageId ?? null, forwardOfMessageId: null };
+    expect(draftInput(fields)).toMatchObject({ replyToMessageId: "m1", forwardOfMessageId: null, subject: "Re: Termin" });
+  });
+
   it("quotes the text body escaped, keeps the thread's mailbox, never carries attachments", () => {
     const init = replyInit("reply", meta({ attachments: [{ id: "a1", filename: "x.pdf", mime: "application/pdf", size: 1, inline: false, contentId: null, downloadUrl: "", previewUrl: null }] }), thread, [], quote);
     expect(init).toMatchObject({ mailboxId: "mb1", subject: "Re: Termin", replyToMessageId: "m1" });

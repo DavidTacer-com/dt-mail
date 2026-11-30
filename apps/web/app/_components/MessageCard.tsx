@@ -130,8 +130,8 @@ function Body({ meta, original, onColours }: { meta: MessageMeta; original: bool
 }
 
 /**
- * Reply, reply all: the composer opens under the conversation with recipients, subject and the quoted body. Forward
- * (TASK-018d): the api makes the draft (forwarded part, copies of the attachments) and it opens like a new message.
+ * Reply, reply all (TASK-018e): the docked composer opens like a new message, with recipients, subject and the quoted
+ * body. Forward (TASK-018d): the api makes the draft (forwarded part, copies of the attachments) and it opens the same way.
  */
 function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: string | null; mailboxId: string } }) {
   const { t, locale } = useT();
@@ -171,7 +171,7 @@ function ReplyBar({ meta, thread }: { meta: MessageMeta; thread: { subject: stri
     setBusy(false);
     const name = meta.from?.name ?? meta.from?.address ?? t("read.noSender");
     const header = t("compose.quoteHeader", { name, date: fullDate(meta.sentAt ?? meta.receivedAt, locale) });
-    open({ init: replyInit(kind, meta, thread, own, { header, body: body?.state === "fetched" ? body : null }), inline: meta.threadId });
+    open({ init: replyInit(kind, meta, thread, own, { header, body: body?.state === "fetched" ? body : null })});
   };
   const button = "flex min-h-10 items-center gap-2 rounded-control border border-field px-3.5 font-semibold hover:bg-hover disabled:opacity-60";
   return (

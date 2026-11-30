@@ -51,12 +51,12 @@ for (const scheme of ["light", "dark"] as const) {
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: `../../docs/tasks/TASK-018/${info.project.name}-${scheme}-reply.png` });
     if (info.project.name === "desktop") {
-      // The whole reply as written under the conversation (the pane scrolls), then a new message in the dock.
-      await page.getByRole("region", { name: "Pogovor" }).getByRole("region", { name: "Odgovor" }).screenshot({ path: `../../docs/tasks/TASK-018/desktop-${scheme}-reply-full.png` });
+      // The reply window (docked since TASK-018e), then a new message in the dock.
+      await page.getByRole("dialog", { name: "Odgovor" }).screenshot({ path: `../../docs/tasks/TASK-018/desktop-${scheme}-reply-full.png` });
       await page.getByRole("combobox", { name: "Za", exact: true }).first().fill("");
       await page.getByRole("button", { name: "Odstrani tomaz@klima-servis" }).click();
-      await page.getByRole("region", { name: "Odgovor" }).getByRole("button", { name: "Shrani in zapri" }).click();
-      await page.getByRole("region", { name: "Odgovor" }).waitFor({ state: "detached" });
+      await page.getByRole("dialog", { name: "Odgovor" }).getByRole("button", { name: "Shrani in zapri" }).click();
+      await page.getByRole("dialog", { name: "Odgovor" }).waitFor({ state: "detached" });
       await page.getByRole("complementary").getByRole("button", { name: "Novo sporočilo" }).click();
       await page.getByRole("dialog").getByRole("combobox", { name: "Za", exact: true }).fill("ana@primer.si,");
       await page.getByRole("dialog").getByRole("textbox", { name: "Zadeva" }).fill("Termin za ogled prostorov");
@@ -65,6 +65,19 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByRole("dialog").getByText(/^Shranjeno ob/).first().waitFor();
       await page.screenshot({ path: `../../docs/tasks/TASK-018/desktop-${scheme}-new.png` });
     }
+  });
+
+  test(`reply docked ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page);
+    await page.goto("/mail/inbox");
+    await page.getByRole("list", { name: "Prejeto" }).getByRole("link").first().click();
+    await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Odgovori", exact: true }).click();
+    await page.getByRole("dialog", { name: "Odgovor" }).getByRole("textbox", { name: "Besedilo sporočila" }).waitFor();
+    await page.keyboard.type("Hvala, potrjujem.");
+    await page.getByText(/^Shranjeno ob/).first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `../../docs/tasks/TASK-018e/${info.project.name}-${scheme}-reply.png` });
   });
 
   test(`send ${scheme}`, async ({ page }, info) => {
