@@ -3,6 +3,7 @@ import type { ExpungeEvent, FetchMessageObject, ImapFlow } from "imapflow";
 import { describeError } from "../folders/sync.js";
 import { connectMailbox } from "../imap/connect.js";
 import type { MailboxAccount } from "../mailbox/account.js";
+import { queueNewMailPush } from "../push/queue.js";
 import { threadMessages } from "../threads/assign.js";
 import { ENVELOPE_QUERY, envelopeRow, flagState } from "./parse.js";
 import { advanceFolder, applyFlagChanges, beginFolderPass, removeLocations, storeEnvelopeBatch, type FlagRow } from "./store.js";
@@ -54,6 +55,8 @@ export interface FolderState {
   highestmodseq: string | null;
   /** `folders.full_diff_requested_at` as text (exact) when this pass read it: a full diff is due (TASK-013-1). */
   fullDiffRequested?: string | null;
+  /** `folders.special_use`: new mail in the Inbox is queued for push notifications (TASK-022-2). */
+  specialUse?: string | null;
 }
 
 /** What phase A saw: the SELECT's state, which phase B stores when it has finished. */
@@ -114,7 +117,9 @@ export async function storeNewMail(
           if (msg.envelope && msg.uid >= chunk[0]! && msg.uid <= chunk[chunk.length - 1]!) rows.push(envelopeRow(msg));
         }
         // The floor argument only ever lowers initial_sync_floor; a UID above it leaves it as it is.
-        const stored = await storeEnvelopeBatch(db, mailbox, target, rows, chunk[0]!);
+        // Only here (new UIDs of an already synced folder), never in the initial pass or after a UIDVALIDITY reset: new
+        // Inbox mail is queued for a push notification (TASK-022-2, ADR-058).
+        const stored = await storeEnvelopeBatch(db, mailbox, target, rows, chunk[0]!, folder.specialUse === "inbox" ? { created: async (trx, ids) => void (await queueNewMailPush(trx, mailbox, folder.id, ids)) } : {});
         result.newMessages += stored.messages;
         result.newLocations += stored.locations;
         await options.touched?.(stored.messageIds);
@@ -274,7 +279,7 @@ export async function syncMailboxIncremental(
   try {
     for (const f of folders) {
       if (f.uidvalidity === null || f.uidnext === null) continue;
-      const folder: FolderState = { id: f.id, path: f.path, uidvalidity: f.uidvalidity, uidnext: f.uidnext, highestmodseq: f.highestmodseq, fullDiffRequested: f.full_diff };
+      const folder: FolderState = { id: f.id, path: f.path, uidvalidity: f.uidvalidity, uidnext: f.uidnext, highestmodseq: f.highestmodseq, fullDiffRequested: f.full_diff, specialUse: f.special_use };
       const r = emptyResult();
       try {
         states.push({ folder, snap: await storeNewMail(deps.db, client, account, folder, r, { ...(options.batchSize !== undefined ? { batchSize: options.batchSize } : {}), touched: thread }), r, failed: false });

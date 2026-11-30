@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type SendResult, type Upload } from "./types";
+import { ApiError, type ActionResult, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Upload } from "./types";
 import { apiQuery } from "./threads";
 
 /**
@@ -40,7 +40,8 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     onResponse?.(response);
     const json: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
     if (!response.ok) throw fail(response.status, json, response.headers.get("retry-after"));
-    if (response.status === 204) return undefined as T;
+    // 204, or 202 "queued" without a body (`POST /push/test`).
+    if (response.status === 204 || (response.status === 202 && json === undefined)) return undefined as T;
     if (json === undefined || json === null || typeof json !== "object") throw new ApiError(response.status, "internal");
     return json as T;
   }
@@ -152,6 +153,14 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       return unwrap(client.GET("/api/v1/outbox/{id}", { params: { path: { id } } }));
     },
     cancelSend: (id) => send<void>("DELETE", `/api/v1/outbox/${encodeURIComponent(id)}`),
+    pushSettings: () => unwrap(client.GET("/api/v1/push/settings")),
+    updatePushSettings: (input) => send<PushSettings>("PATCH", "/api/v1/push/settings", input),
+    async pushTargets() {
+      return (await unwrap(client.GET("/api/v1/push/targets"))).items;
+    },
+    subscribePush: (subscription) => send<PushTarget>("POST", "/api/v1/push/targets", subscription),
+    removePushTarget: (id) => send<void>("DELETE", `/api/v1/push/targets/${encodeURIComponent(id)}`),
+    testPush: () => send<void>("POST", "/api/v1/push/test"),
   };
   return api;
 }

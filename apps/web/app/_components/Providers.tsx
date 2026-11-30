@@ -6,6 +6,7 @@ import { ApiProvider, useApi } from "../_lib/api-context";
 import { useLocale } from "../_lib/i18n";
 import { tenantCss } from "../_lib/tenant-theme";
 import { resolveTheme, useUi } from "../_lib/ui-store";
+import { ServiceWorkerSetup } from "./ServiceWorkerSetup";
 
 /** Keeps <html data-theme> in step with the preference and the system setting. */
 function ThemeSync() {
@@ -50,6 +51,7 @@ export function Providers({ children }: { children: ReactNode }) {
         <ThemeSync />
         <TenantTheme />
         <LangSync />
+        <ServiceWorkerSetup />
         {children}
       </ApiProvider>
     </QueryClientProvider>

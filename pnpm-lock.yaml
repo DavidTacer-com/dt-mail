@@ -50,6 +50,9 @@ importers:
       '@dt-mail/mail-servers':
         specifier: workspace:*
         version: link:../../packages/mail-servers
+      '@dt-mail/push':
+        specifier: workspace:*
+        version: link:../../packages/push
       '@dt-mail/vault':
         specifier: workspace:*
         version: link:../../packages/vault
@@ -178,6 +181,9 @@ importers:
       '@dt-mail/mime':
         specifier: workspace:*
         version: link:../../packages/mime
+      '@dt-mail/push':
+        specifier: workspace:*
+        version: link:../../packages/push
       '@dt-mail/vault':
         specifier: workspace:*
         version: link:../../packages/vault
@@ -272,6 +278,12 @@ importers:
       mailparser:
         specifier: ^3.15.0
         version: 3.15.0
+
+  packages/push:
+    dependencies:
+      '@dt-mail/i18n':
+        specifier: workspace:*
+        version: link:../i18n
 
   packages/test-mail:
     dependencies:

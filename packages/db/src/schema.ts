@@ -31,6 +31,8 @@ export interface UsersTable {
   status: Generated<UserStatus>;
   created_at: CreatedAt;
   updated_at: Timestamp;
+  /** Notifications say only "Novo sporočilo v …" (no sender or subject) on every device (TASK-022-2). */
+  push_hide_content: Generated<boolean>;
 }
 
 export interface SessionsTable {
@@ -468,6 +470,51 @@ export interface MailboxesTable {
   cache_purged_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** The one-time seed of `display_name` from Sent ran, or the user set or cleared the name (TASK-037, ADR-050). */
   display_name_seeded_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** New Inbox mail of this mailbox is pushed to the user's devices (TASK-022-2); on by default. */
+  push_new_mail: Generated<boolean>;
+}
+
+export type PushTargetKind = "webpush" | "apns" | "fcm" | "expo";
+
+/** Where a user's notifications go (TASK-022-2, ADR-058, channel-neutral per ADR-013). */
+export interface PushTargetsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  kind: Generated<PushTargetKind>;
+  /** The push service's capability URL; never logged, never returned by the api. */
+  endpoint: string;
+  p256dh: string | null;
+  auth: string | null;
+  /** Server public key the subscription was made with (base64url). */
+  vapid_key: string | null;
+  label: Generated<string>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+  last_success_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  failure_count: Generated<number>;
+  retry_after: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  last_status: number | null;
+}
+
+/** Subscribe and test calls, for rate limits (TASK-022-2). */
+export interface PushRequestsTable {
+  tenant_id: string;
+  user_id: string;
+  action: "subscribe" | "test";
+  at: Generated<Date>;
+}
+
+/** A message to notify about (unique: dedupe) or a test notification (TASK-022-2). */
+export interface PushEventsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  kind: "mail" | "test";
+  mailbox_id: string | null;
+  message_id: string | null;
+  created_at: CreatedAt;
+  sent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 /** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
@@ -629,6 +676,9 @@ export interface Database {
   mail_jobs: MailJobsTable;
   outbox: OutboxTable;
   contacts: ContactsTable;
+  push_targets: PushTargetsTable;
+  push_events: PushEventsTable;
+  push_requests: PushRequestsTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -659,7 +709,7 @@ type ColumnList<T> = readonly (keyof T & string)[];
 
 export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Database[K]> } = {
   tenants: ["id", "name", "slug", "primary_domain", "is_default", "theme", "status", "created_at", "updated_at"],
-  users: ["id", "tenant_id", "primary_mailbox_id", "locale", "status", "created_at", "updated_at"],
+  users: ["id", "tenant_id", "primary_mailbox_id", "locale", "status", "created_at", "updated_at", "push_hide_content"],
   sessions: [
     "id",
     "tenant_id",
@@ -754,6 +804,9 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
   message_search: ["message_id", "tenant_id", "mailbox_id", "tsv", "indexed_at"],
   contacts: ["tenant_id", "user_id", "mailbox_id", "address", "name", "name_key", "name_at", "sent_count", "received_count", "last_sent_at", "last_seen_at"],
+  push_targets: ["id", "tenant_id", "user_id", "kind", "endpoint", "p256dh", "auth", "vapid_key", "label", "created_at", "updated_at", "last_success_at", "failure_count", "retry_after", "last_status"],
+  push_events: ["id", "tenant_id", "user_id", "kind", "mailbox_id", "message_id", "created_at", "sent_at"],
+  push_requests: ["tenant_id", "user_id", "action", "at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
   threads: [
     "id",
@@ -851,6 +904,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "cache_purged_at",
     "display_name_seeded_at",
     "sign_in",
+    "push_new_mail",
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],

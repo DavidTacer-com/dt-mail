@@ -489,3 +489,17 @@ them; by count and recency (`rankContact`). Left out: the caller's own addresses
 sent to (`AUTOMATED_LOCAL_PARTS` in `@dt-mail/core`). Scoped by tenant, user and the caller's mailboxes (`scopeOf`; a mailbox
 being removed is out). Neither `q` nor the result is logged. Tests: `contacts.int.test.ts`, `pnpm test:load:contacts`
 (worst p95 25 ms on 50k messages). Status: Built.
+
+## Web Push (TASK-022-4, ADR-058)
+`apps/api/src/push`, all `Cache-Control: no-store`, the caller's own data only (another user's device or mailbox → 404),
+mutations with CSRF (cookies) and same-origin checks:
+- `GET /push/settings` → `{ publicKey, hideContent, mailboxes: [{ mailboxId, address, enabled }] }`; `publicKey` null while
+  the server has no VAPID key (`DT_VAPID_KEY_FILE`, `push.md`). `PATCH /push/settings` `{ hideContent?, mailboxes? }` (all or
+  nothing).
+- `GET /push/targets` → `{ items: [{ id, kind, label, createdAt, lastSuccessAt, failing, stale }] }` (never the endpoint).
+  `POST /push/targets` `PushSubscription.toJSON()` → 201 target; only the browsers' push services (400 `endpoint`/
+  `not_allowed`), valid P-256 keys (400 `keys`/`invalid`), 503 without a key; an endpoint stored for another user moves to the
+  caller; 20 devices per user (least recently used goes), 30 calls per hour (429 + `Retry-After`). `DELETE /push/targets/:id` 204.
+- `POST /push/test` → 202, queued for the worker; 409 without devices; 5 per 10 minutes.
+Label from the User-Agent ("Safari · iPhone"), the User-Agent itself is not stored. Tests: `push.int.test.ts`. Status: Built.
+

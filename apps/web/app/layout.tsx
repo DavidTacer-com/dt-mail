@@ -13,9 +13,17 @@ import { themeBootstrap } from "./_lib/ui-store";
 
 export const metadata: Metadata = {
   title: t(defaultLocale, "app.name"),
+  description: t(defaultLocale, "app.description"),
+  applicationName: t(defaultLocale, "app.name"),
+  // Home Screen app on iOS (TASK-022-1, ADR-057): its own window; the status bar keeps its own strip (no content
+  // under it), so the shell needs no top inset in portrait.
+  appleWebApp: { capable: true, title: t(defaultLocale, "app.name"), statusBarStyle: "default" },
+  formatDetection: { telephone: false },
 };
 
 export const viewport: Viewport = {
+  // The whole screen; the shell pads the safe-area insets (notch in landscape, home indicator).
+  viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: tokens.color.light.surface },
     { media: "(prefers-color-scheme: dark)", color: tokens.color.dark.surface },
