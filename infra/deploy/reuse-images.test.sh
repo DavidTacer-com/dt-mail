@@ -48,6 +48,10 @@ expect 0 "all three images stamped and pushed" run
 [ "$(pushed)" = 3 ] && echo "ok   three pushes" || { echo "FAIL pushes: $(pushed)"; fails=$((fails + 1)); }
 grep -q "build-arg GIT_SHA=$SHA" "$tmp/log" && echo "ok   stamped with the release sha" || { echo "FAIL stamp"; fails=$((fails + 1)); }
 
+REUSE_DRY_RUN=1 expect 0 "dry run stamps and pushes nothing" run
+[ "$(pushed)" = 0 ] && echo "ok   dry run: no push" || { echo "FAIL dry run pushed"; fails=$((fails + 1)); }
+expect 0 "all three images stamped and pushed (again)" run
+
 STUB_DL_FAIL=1 expect 1 "artifact gone: nothing pushed" run
 [ "$(pushed)" = 0 ] && echo "ok   no push after a failed download" || { echo "FAIL pushed after failed download"; fails=$((fails + 1)); }
 STUB_WORKER_TREE=1111111111111111111111111111111111111111 expect 1 "an image from another tree is refused" run

@@ -179,12 +179,12 @@ jobs:
     timeout-minutes: 15
     env:
       # A PR to main is a release PR: its images are kept as an artifact for the deploy to reuse (deploy-prod.yml).
-      SAVE_IMAGES: ${{ github.base_ref == 'main' }}
+      SAVE_IMAGES: ${{ github.base_ref == 'main' || contains(github.event.pull_request.title, '[rehearse-images]') }}
     steps:
       # A release PR builds its own head commit, so the artifact belongs to a tree the deploy can check.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.base_ref == 'main' && github.event.pull_request.head.sha || '' }}
+          ref: ${{ (github.base_ref == 'main' || contains(github.event.pull_request.title, '[rehearse-images]')) && github.event.pull_request.head.sha || '' }}
           persist-credentials: false
       - id: tree
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -237,12 +237,44 @@ jobs:
           retention-days: 7
           compression-level: 1
 
+  # Release PRs (or a PR titled "[rehearse-images]"): runs the deploy's reuse steps on the artifact just built, without
+  # pushing, so a broken artifact, label or stamp shows on the PR and not at the merge.
+  rehearse-reuse:
+    name: rehearse-reuse
+    needs: images
+    if: needs.images.result == 'success' && (github.base_ref == 'main' || contains(github.event.pull_request.title, '[rehearse-images]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: Download, load, check the label and stamp (no push)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ steps.tree.outputs.tree }}
+          REUSE_DRY_RUN: "1"
+        run: sh infra/deploy/reuse-images.sh "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$TREE" "$(git rev-parse HEAD)" local
+      - name: The stamped image reports the release SHA
+        run: |
+          sha=$(git rev-parse HEAD)
+          for t in api worker web; do
+            got=$(docker run --rm --entrypoint node "local/dt-mail-$t:$sha" -e 'process.stdout.write(process.env.DT_GIT_SHA)')
+            [ "$got" = "$sha" ] || { echo "dt-mail-$t reports '$got'" >&2; exit 1; }
+          done
+
   # The one check to require in branch protection: green when every job that had to run passed and the others were
   # skipped on purpose; red when any failed or was cancelled.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, verify, integration, e2e, images]
+    needs: [changes, verify, integration, e2e, images, rehearse-reuse]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

@@ -5,6 +5,7 @@
 # 2. refuses any image whose label dev.dt-mail.source-tree is not <tree>;
 # 3. stamps each image with the release SHA (infra/deploy/relabel.Dockerfile: ENV + label only, no new filesystem layer);
 # 4. pushes <registry>/dt-mail-{api,worker,web}:<release-sha>. Nothing is pushed unless all three passed steps 1-3.
+# REUSE_DRY_RUN=1 stops before step 4 (CI rehearsal on release PRs: proves download, load, label check and stamping).
 # Exit 0 only when all three images are pushed; any other exit means "build from source instead".
 set -eu
 repo=${1:?repository} run=${2:?run id} tree=${3:?tree} sha=${4:?release sha} registry=${5:?registry}
@@ -31,6 +32,7 @@ for t in api worker web; do
   env_sha=$(docker image inspect --format '{{ range .Config.Env }}{{ println . }}{{ end }}' "$registry/dt-mail-$t:$sha" | sed -n 's/^DT_GIT_SHA=//p')
   [ "$env_sha" = "$sha" ] || { echo "reuse-images: dt-mail-$t reports sha '$env_sha' after stamping" >&2; exit 1; }
 done
+if [ -n "${REUSE_DRY_RUN:-}" ]; then echo "reuse-images: dry run, stamped $registry/dt-mail-{api,worker,web}:$sha, nothing pushed"; exit 0; fi
 for t in api worker web; do
   docker push --quiet "$registry/dt-mail-$t:$sha" >/dev/null
 done
