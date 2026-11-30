@@ -12,7 +12,7 @@ flowchart LR
   PR[PR to dev or main] -->|ci.yml| C[changes: which jobs does the diff need]
   C --> V[verify: lint, typecheck, test, build]
   C --> I[integration ×2: IMAP, SMTP, Postgres, Redis]
-  C --> E[e2e ×3: Playwright]
+  C --> E[e2e ×2: Playwright]
   C --> IM[images: build web, api, worker, no push; release PR keeps them as an artifact]
   M[Owner merges dev → main] -->|deploy-prod.yml| R{CI already built this tree?}
   R -->|yes: stamp with the merge SHA| B[push to GHCR by SHA]
@@ -171,7 +171,7 @@ Restore and other operations: `docs/SERVER.md` §B.5. Off-server copies: TASK-02
 
 ## CI
 
-`ci.yml` (pull requests to `dev` and `main`): a `changes` job picks the jobs, `verify`, `integration` (2 shards), `e2e` (3
+`ci.yml` (pull requests to `dev` and `main`): a `changes` job picks the jobs, `verify`, `integration` (2 shards), `e2e` (2
 shards) and `images` run in parallel, `ci-ok` is the single check to require. Details, triggers and the job table:
 `monorepo.md` §CI; reasons: ADR-056; measurements: `docs/tasks/TASK-040-ci-speed.md`. `images` builds the three targets
 with `docker/build-push-action` without pushing and **without the GitHub layer cache** (it held only the dependency layer, which

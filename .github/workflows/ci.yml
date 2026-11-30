@@ -110,16 +110,16 @@ jobs:
         run: pnpm env:down
 
   e2e:
-    name: e2e (${{ matrix.shard }}/3)
+    name: e2e (${{ matrix.shard }}/2)
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-latest
-    # One shard takes about a third of the suite (docs/tasks/TASK-040-ci-speed.md); 12 min leaves room for a slow runner.
+    # One shard takes about half of the suite (docs/tasks/TASK-040-ci-speed.md); 12 min leaves room for a slow runner.
     timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     env:
       # Release PRs and changes that can touch every spec run the whole desktop + mobile matrix; other PRs run the
       # desktop project in full and the mobile project on the layout-critical specs (TASK-040).
@@ -162,7 +162,7 @@ jobs:
         working-directory: apps/web
         env:
           SHARD: ${{ matrix.shard }}
-        run: sh ../../infra/ci/e2e-run.sh "$SHARD" 3
+        run: sh ../../infra/ci/e2e-run.sh "$SHARD" 2
       - name: Playwright report on failure (synthetic data only)
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
