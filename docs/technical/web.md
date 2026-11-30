@@ -105,8 +105,9 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - One document `keydown` listener in `ThreadList`; pure guards in `_lib/list-keys.ts`. Keys apply only with focus inside
   `<main data-list-keys>` (list and reading pane) or on `<body>`; never in text entry (inputs except checkboxes,
   textarea, select, contenteditable, textbox/combobox/menu/listbox/radiogroup roles), in a composer (`data-composer`)
-  or dialog, while a modal is open (`dialog[open]`, `[aria-modal=true]`), with any modifier (Shift included), during IME
-  composition, or after another handler's `preventDefault`. Backspace/Delete ignore auto-repeat.
+  or dialog, while a modal is open (`dialog[open]`, `[aria-modal=true]`), with any modifier (Shift included, except Shift with
+  ↑/↓ alone, TASK-015c), during IME composition, or after another handler's `preventDefault`. Backspace/Delete/Space
+  ignore auto-repeat.
 - ↑/↓ one row, Home/End first/last loaded row: real focus moves to the row's link (roving tabindex: one link has
   `tabindex=0`), the row scrolls into view, and within 5 rows of the end the next page is fetched (`wantMore`, retried
   until more rows arrive). Side by side (`SIDE_BY_SIDE`) the thread opens with `router.replace` and the view leaves
@@ -117,6 +118,21 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - Escape below 1280 px closes the open conversation; focus returns to its row.
 - The focused row: inset 2px ink ring on the `<li>` (`:has(>a:focus-visible)`) and the hover background; the link's own
   outline is off. "Izbriši" tooltips show "⌫" (`TRASH_KEY`), buttons carry `aria-keyshortcuts="Backspace Delete"`.
+
+## Range selection (TASK-015c)
+- Pure rules in `_lib/range-select.ts` (`span`, `toggleOne`, `rangeSelect`, `extendSelect`); `ThreadList` keeps the
+  anchor in a ref (the list remounts with the scope, so selection and anchor start empty together).
+- The anchor is the last row clicked, ticked, toggled or moved to (plain arrows) without Shift. Shift-click on a row's
+  checkbox or text selects every loaded row from the anchor to it, inclusive, in the order shown; on a checked target it
+  unchecks that range. The anchor stays. No anchor, or its row left the list: a plain toggle, the target is the anchor.
+  Nothing is loaded for it. Shift-click and Cmd/Ctrl-click on the text never open the thread (default prevented);
+  Cmd/Ctrl-click toggles the row. `mousedown` with Shift is prevented on the row (no browser text highlight) and
+  focuses the clicked checkbox or link; the click also clears any existing text selection.
+- Keys: `listKey` allows Shift only with ↑/↓ (`extendUp`/`extendDown`), still never while typing, in a dialog/composer,
+  with a modal open or during IME. They work from a row or `<body>`, move focus along the rows and extend the selection
+  from the anchor (`extendSelect`: moving back toward the anchor unchecks); the reading pane does not follow. Space
+  (`toggle`) on a row's link toggles that row; on a checkbox or button it keeps its native action.
+- Bulk bar and Backspace/Delete act on the selection as before, so on the whole range.
 
 ## Delete forever and Empty Trash (TASK-023-1)
 - Trash only: the row's hover actions are Restore, "Trajno izbriši" (`deleteForever`, icon `trashForever`), read state;

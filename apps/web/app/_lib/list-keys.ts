@@ -3,7 +3,7 @@
 // guards are unit tested: a key typed into a field, the composer, a dialog or an IME composition never reaches the list.
 
 /** What a key does in the list, or null when it must be left alone. */
-export type ListKey = "up" | "down" | "first" | "last" | "trash" | "close";
+export type ListKey = "up" | "down" | "first" | "last" | "trash" | "close" | "extendUp" | "extendDown" | "toggle";
 
 /** The parts of a `KeyboardEvent` the decision reads. */
 export interface KeyInput {
@@ -49,22 +49,25 @@ const KEYS: Readonly<Record<string, ListKey>> = {
   Backspace: "trash",
   Delete: "trash",
   Escape: "close",
+  " ": "toggle",
 };
 
 /**
  * The list key for a key press, or null:
  * - only in the list, the reading pane or on `<body>`, never while typing or in a dialog or composer (`where`);
  * - never while a modal is open (`modal`: an open `<dialog>`, the drawer, a full-screen composer);
- * - no modifier at all (Ctrl, ⌘, Alt, also Shift), no IME composition (`isComposing`, key code 229);
+ * - no modifier at all (Ctrl, ⌘, Alt, Shift), no IME composition (`isComposing`, key code 229); the one exception is
+ *   Shift with ↑/↓ alone, which extends the selection (TASK-015c);
  * - not when something else already handled it (`defaultPrevented`);
- * - Backspace and Delete never repeat: holding the key moves one thread, not the whole list.
+ * - Backspace, Delete and Space never repeat: holding the key moves or toggles one thread, not the whole list.
  */
 export function listKey(e: KeyInput, where: Where, modal: boolean): ListKey | null {
   if (where === "typing" || where === "elsewhere" || modal) return null;
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return null;
-  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return null;
+  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (e.shiftKey) return e.key === "ArrowUp" ? "extendUp" : e.key === "ArrowDown" ? "extendDown" : null;
   const key = KEYS[e.key] ?? null;
-  if (key === "trash" && e.repeat) return null;
+  if ((key === "trash" || key === "toggle") && e.repeat) return null;
   return key;
 }
 
