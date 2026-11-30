@@ -1,9 +1,9 @@
 import { Module } from "@nestjs/common";
-import { DraftsController } from "./drafts.controller.js";
+import { DraftsController, ForwardController } from "./drafts.controller.js";
 import { DraftsService } from "./drafts.service.js";
 import { OutboxController } from "./outbox.controller.js";
 import { OutboxService } from "./outbox.service.js";
 import { UploadsController } from "./uploads.controller.js";
 
-@Module({ controllers: [DraftsController, UploadsController, OutboxController], providers: [DraftsService, OutboxService] })
+@Module({ controllers: [DraftsController, ForwardController, UploadsController, OutboxController], providers: [DraftsService, OutboxService] })
 export class DraftsModule {}

@@ -1,5 +1,5 @@
 import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, AddMailboxInput, Draft, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, AddMailboxInput, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -420,9 +420,18 @@ export function fixtureIdentities(now: number, mailboxes: Mailbox[] = fixtureMai
 }
 
 /** In-memory drafts and uploads with the api's version rule (PUT with another version → conflict). */
+/** A stored attachment; a forwarded copy turns ready at `readyAt` (the worker's IMAP fetch) unless it `fails`. */
+type StoredAttachment = DraftAttachment & { readyAt?: number; fails?: string };
+
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
 export class DraftStore {
   readonly drafts = new Map<string, Draft>();
-  readonly uploads = new Map<string, Upload>();
+  readonly uploads = new Map<string, StoredAttachment>();
+  /** Forwarded copies are ready this long after the forward (TASK-018d). */
+  forwardMs = 1500;
+  /** Copies of attachments with these file names fail (`unavailable`) instead of turning ready. */
+  readonly forwardFails = new Set<string>();
   private seq = 0;
   constructor(private readonly now: () => number, mailboxId: string) {
     const at = new Date(now() - 3_600_000).toISOString();
@@ -430,14 +439,23 @@ export class DraftStore {
       id: FIXTURE_DRAFT_ID, mailboxId, version: 3, replyToMessageId: null, forwardOfMessageId: null,
       to: [{ name: "Eva Kos", address: "eva.kos@zgled-studio.si" }], cc: [], bcc: [],
       subject: "Re: Zapisnik sestanka", html: "<p>Hvala za zapisnik. Dodala bi še …</p>", text: "Hvala za zapisnik. Dodala bi še …",
-      attachmentIds: [], attachments: [], createdAt: at, updatedAt: at,
+      attachmentIds: [], attachments: [], forwardedHtml: "", forwardedText: "", createdAt: at, updatedAt: at,
     });
   }
-  private fill(base: Pick<Draft, "id" | "version" | "createdAt">, input: DraftInput): Draft {
+  /** The attachment as the api reports it now. */
+  private current(u: StoredAttachment): DraftAttachment {
+    const { readyAt, fails, ...a } = u;
+    if (a.state !== "pending" || readyAt === undefined || this.now() < readyAt) return a;
+    return fails ? { ...a, state: "failed", errorCode: fails } : { ...a, state: "ready" };
+  }
+  private withAttachments(d: Draft): Draft {
+    return { ...d, attachments: d.attachmentIds.map((id) => this.current(this.uploads.get(id)!)) };
+  }
+  private fill(base: Pick<Draft, "id" | "version" | "createdAt" | "forwardedHtml" | "forwardedText">, input: DraftInput): Draft {
     const attachments = input.attachmentIds.map((id) => {
       const u = this.uploads.get(id);
       if (!u) throw new Error("unknown_upload");
-      return u;
+      return this.current(u);
     });
     return {
       ...base,
@@ -453,7 +471,33 @@ export class DraftStore {
     };
   }
   get(id: string): Draft | "not_found" {
-    return this.drafts.get(id) ?? "not_found";
+    const d = this.drafts.get(id);
+    return d ? this.withAttachments(d) : "not_found";
+  }
+  /** POST /messages/:id/forward (TASK-018d): a draft with the forwarded part and pending copies of the files. */
+  forward(meta: MessageMeta, body: MessageBody, subject: string | null, mailboxId: string): Draft {
+    const id = `40000000-0000-4000-8000-${String(100 + ++this.seq).padStart(12, "0")}`;
+    const at = this.now();
+    const ids = meta.attachments
+      .filter((a) => !a.inline)
+      .map((a) => {
+        const copy = `50000000-0000-4000-8000-${String(++this.seq).padStart(12, "0")}`;
+        this.uploads.set(copy, { id: copy, filename: a.filename ?? "attachment", mime: a.mime, size: a.size, state: "pending", errorCode: null, inline: false, readyAt: at + this.forwardMs, ...(this.forwardFails.has(a.filename ?? "") ? { fails: "unavailable" } : {}) });
+        return copy;
+      });
+    const who = (list: { name: string | null; address: string }[]) => list.map((a) => (a.name ? `${a.name} <${a.address}>` : a.address)).join(", ");
+    const lines = [`Od: ${who(meta.from ? [meta.from] : [])}`, `Datum: ${new Date(meta.sentAt ?? meta.receivedAt).toUTCString()}`, `Zadeva: ${subject ?? ""}`, `Za: ${who(meta.to)}`, ...(meta.cc.length ? [`Kp: ${who(meta.cc)}`] : [])];
+    const original = body.html ? `<div class="dt-forwarded">${body.html}</div>` : `<div class="dt-forwarded" style="white-space: pre-wrap">${escapeHtml(body.text ?? "")}</div>`;
+    const draft: Draft = {
+      id, mailboxId, version: 1, replyToMessageId: null, forwardOfMessageId: meta.id, to: [], cc: [], bcc: [],
+      subject: /^\s*(fw|fwd|posl\.?)\s*:/i.test(subject ?? "") ? subject! : `Fwd: ${(subject ?? "").replace(/^\s*((re|odg)\s*:\s*)+/i, "")}`.trim(),
+      html: "<p></p>", text: "",
+      forwardedHtml: `<div class="dt-forward"><div class="dt-forward-header">---------- Posredovano sporočilo ----------<br>${lines.map(escapeHtml).join("<br>")}</div><br>${original}</div>`,
+      forwardedText: ["---------- Posredovano sporočilo ----------", ...lines, "", body.text ?? ""].join("\n"),
+      attachmentIds: ids, attachments: [], createdAt: new Date(at).toISOString(), updatedAt: new Date(at).toISOString(),
+    };
+    this.drafts.set(id, draft);
+    return this.withAttachments(draft);
   }
   /** Send outcomes after the undo window (TASK-019 contract): `sent`, or `failed` with an error code. */
   sendOutcome: { state: "sent" } | { state: "failed"; errorCode: string } = { state: "sent" };
@@ -483,12 +527,16 @@ export class DraftStore {
     }
     return null;
   }
-  send(draftId: string, undoSeconds: number): SendResult | "not_found" | "required" | "sending" | "sent" {
-    const draft = this.drafts.get(draftId);
-    if (!draft) return "not_found";
+  send(draftId: string, undoSeconds: number): SendResult | "not_found" | "required" | "sending" | "sent" | "attachments_pending" | "attachments_failed" | "attachments_too_large" {
+    const stored = this.drafts.get(draftId);
+    if (!stored) return "not_found";
+    const draft = this.withAttachments(stored);
     const frozen = this.frozen(draftId);
     if (frozen) return frozen;
     if (!draft.to.length && !draft.cc.length && !draft.bcc.length) return "required";
+    if (draft.attachments.some((a) => a.state === "pending")) return "attachments_pending";
+    if (draft.attachments.some((a) => a.state === "failed")) return "attachments_failed";
+    if (draft.attachments.reduce((n, a) => n + a.size, 0) > 25 * 1024 * 1024) return "attachments_too_large";
     const id = `60000000-0000-4000-8000-${String(++this.seq).padStart(12, "0")}`;
     const sendAt = this.now() + undoSeconds * 1000;
     this.outbox.set(id, { id, draftId, sendAt, cancelled: false, outcome: this.sendOutcome });
@@ -505,7 +553,7 @@ export class DraftStore {
   }
   create(input: DraftInput): Draft {
     const id = `40000000-0000-4000-8000-${String(100 + ++this.seq).padStart(12, "0")}`;
-    const draft = this.fill({ id, version: 1, createdAt: new Date(this.now()).toISOString() }, input);
+    const draft = this.fill({ id, version: 1, createdAt: new Date(this.now()).toISOString(), forwardedHtml: "", forwardedText: "" }, input);
     this.drafts.set(id, draft);
     return draft;
   }
@@ -516,7 +564,7 @@ export class DraftStore {
     if (frozen) return frozen;
     if (current.version !== input.version) return "conflict";
     const { version, ...rest } = input;
-    const draft = this.fill({ id, version: version + 1, createdAt: current.createdAt }, rest);
+    const draft = this.fill({ id, version: version + 1, createdAt: current.createdAt, forwardedHtml: current.forwardedHtml, forwardedText: current.forwardedText }, rest);
     this.drafts.set(id, draft);
     return draft;
   }
@@ -527,7 +575,7 @@ export class DraftStore {
   upload(filename: string, mime: string, size: number): Upload {
     const id = `50000000-0000-4000-8000-${String(++this.seq).padStart(12, "0")}`;
     const upload = { id, filename, mime: mime || "application/octet-stream", size };
-    this.uploads.set(id, upload);
+    this.uploads.set(id, { ...upload, state: "ready", errorCode: null, inline: false });
     return upload;
   }
 }

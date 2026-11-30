@@ -90,7 +90,7 @@ export const useSends = create<SendsState>((set) => ({
 
 /** Why a send request was refused, as the composer shows it. */
 export type SendError =
-  | { kind: "required" | "invalid" | "tooMany" | "rejected" | "save" | "sending" | "sent" | "gone" | "failed" }
+  | { kind: "required" | "invalid" | "tooMany" | "rejected" | "save" | "sending" | "sent" | "gone" | "failed" | "attachmentsPending" | "attachmentsFailed" | "attachmentsTooLarge" }
   | { kind: "rateLimited"; retryAfter: number | null };
 
 export function sendErrorOf(error: unknown): SendError {
@@ -101,12 +101,16 @@ export function sendErrorOf(error: unknown): SendError {
     // Only the api's own "frozen by a send" answer means it is sending; another 409 (a key still in progress) does not.
     const issue = error.code === "conflict" ? conflictIssue(error) : null;
     if (issue === "sent" || issue === "sending") return { kind: issue };
+    if (error.code === "conflict" && error.details.some((d) => d.field === "attachmentIds" && d.issue === "pending")) return { kind: "attachmentsPending" };
     return { kind: "failed" };
   }
   if (error.status === 400) {
     const to = error.details.find((d) => d.field === "to");
     if (to?.issue === "required") return { kind: "required" };
     if (to?.issue === "too_many") return { kind: "tooMany" };
+    const att = error.details.find((d) => d.field === "attachmentIds");
+    if (att?.issue === "failed") return { kind: "attachmentsFailed" };
+    if (att?.issue === "too_large") return { kind: "attachmentsTooLarge" };
     return { kind: "rejected" };
   }
   return { kind: "failed" };

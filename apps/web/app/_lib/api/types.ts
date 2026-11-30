@@ -34,6 +34,8 @@ export type Identity = Schemas["IdentityDto"];
 export type Draft = Schemas["DraftDto"];
 export type DraftInput = Schemas["DraftInputDto"];
 export type Upload = Schemas["UploadDto"];
+/** An attachment of a draft: an upload, or a forwarded attachment being copied (`state`, TASK-018d). */
+export type DraftAttachment = Schemas["DraftAttachmentDto"];
 export type SendResult = Schemas["SendResultDto"];
 export type Outbox = Schemas["OutboxDto"];
 export type Undo = Schemas["UndoDto"];
@@ -125,6 +127,12 @@ export interface MailApi {
   /** 409 `conflict` when `version` is not the stored one (saved elsewhere meanwhile). */
   updateDraft(id: string, input: DraftInput & { version: number }, idempotencyKey?: string): Promise<Draft>;
   deleteDraft(id: string): Promise<void>;
+  /**
+   * Forward (TASK-018d): a new draft with the forwarded part and copies of the message's attachments (`pending` until
+   * the worker fetched them). 404 for a message that is not the caller's; 409 `conflict` with issue `body_pending` while
+   * its body is not downloaded yet. `timeZone`: for the date in the forwarded header.
+   */
+  forwardMessage(messageId: string, timeZone: string, idempotencyKey?: string): Promise<Draft>;
   upload(file: File): Promise<Upload>;
   /**
    * Schedules the draft's send after `undoSeconds` (TASK-019); the draft is frozen until then. 409 `conflict` with

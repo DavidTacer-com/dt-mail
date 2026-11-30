@@ -498,10 +498,21 @@ export interface UploadsTable {
   user_id: string;
   filename: string;
   mime: string;
+  /** Bytes; a pending forwarded copy carries the original's size on the server until the worker fetched it. */
   size: number;
-  content: Buffer;
+  /** Null until `ready` (TASK-018d: forwarded copies are filled by the worker). */
+  content: Buffer | null;
+  /** `pending`: a forwarded attachment the worker still fetches from IMAP; `failed`: it could not (`error_code`). */
+  state: Generated<UploadState>;
+  error_code: string | null;
+  /** The original part a forwarded copy is fetched from (null once that message is gone). */
+  source_attachment_id: string | null;
+  /** Content-ID of an inline image the forwarded HTML refers to (`cid:`); sent as an inline part. */
+  content_id: string | null;
   created_at: CreatedAt;
 }
+
+export type UploadState = "pending" | "ready" | "failed";
 
 export interface DraftsTable {
   id: Generated<string>;
@@ -519,6 +530,9 @@ export interface DraftsTable {
   html: Generated<string>;
   text: Generated<string>;
   attachment_ids: ColumnType<string[], string[] | undefined, string[]>;
+  /** TASK-018d: the forwarded original (header block + body), built by the api once; appended when the MIME is built. */
+  forwarded_html: Generated<string>;
+  forwarded_text: Generated<string>;
   deleted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   created_at: CreatedAt;
   updated_at: Timestamp;
@@ -816,7 +830,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],
-  uploads: ["id", "tenant_id", "user_id", "filename", "mime", "size", "content", "created_at"],
+  uploads: ["id", "tenant_id", "user_id", "filename", "mime", "size", "content", "created_at", "state", "error_code", "source_attachment_id", "content_id"],
   drafts: [
     "id",
     "tenant_id",
@@ -835,6 +849,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "deleted_at",
     "created_at",
     "updated_at",
+    "forwarded_html",
+    "forwarded_text",
   ],
   mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
   outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at"],

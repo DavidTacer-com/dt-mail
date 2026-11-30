@@ -248,7 +248,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   "Novo" button, a message's Odgovori / Odgovori vsem / Posreduj (`ReplyBar` in `MessageCard`, on the latest message
   that is not a draft) and "Nadaljuj z urejanjem" on a draft message that has a `draftId`.
 - `Composer.tsx`: ≥ 768 px docked bottom right (560 px, newest on the right), minimise, "Povečaj" (centred, 920 px,
-  modal); a reply or forward (`inline: threadId`) is written under its conversation (`InlineComposers` in `ThreadView`,
+  modal); a reply (`inline: threadId`) is written under its conversation (`InlineComposers` in `ThreadView`,
   send row sticky at the pane's bottom) and docks when that conversation is closed; below 768 px the newest window
   takes the screen and the page behind is inert. Fields: Od (identities, `GET /identities`), Za, Kp/Skp
   (`RecipientField`: chips on `,` `;` Enter Tab or blur, pasted lists split, invalid entries kept as marked chips and never
@@ -258,11 +258,22 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   something is typed (an untouched message is never stored) then `PUT /drafts/:id` with `version`; 409 → "Osnutek je
   bil medtem spremenjen …" with "Naloži novejšo" / "Obdrži mojo" (no save until chosen); 5xx/network → retry after
   5 s; 400 → "Preverite prejemnike in priloge". Unsaved changes ask before leaving the page. Discard deletes the draft.
-- `_lib/compose.ts`: the api's address rule (copy of `PLAIN_ADDRESS`), recipient parsing, reply / reply all / forward
-  (`replyInit`: Reply-To else From, own addresses left out of reply all, `Re:` / `Fwd:` once, quoted body), `draftInput`,
-  `safeLink` (http, https, mailto only). A new message starts with the identity's `signatureHtml` when there is one. Changing "Od" swaps that block for the new
+- `_lib/compose.ts`: the api's address rule (copy of `PLAIN_ADDRESS`), recipient parsing, reply / reply all
+  (`replyInit`: Reply-To else From, own addresses left out of reply all, `Re:` once, quoted body under "Dne {date} je
+  {name} napisal:", never attachments), `draftInput`, `safeLink` (http, https, mailto only), `attachmentProblem` and
+  `mergeAttachmentStates` (forward). A new message starts with the identity's `signatureHtml` when there is one. Changing "Od" swaps that block for the new
   identity's (TASK-038): only while it is still the tail of the body exactly as the editor serialised it at insert; once
   edited, deleted or moved it is left alone. Windows from a stored draft, reply or forward never swap.
+- Forward (TASK-018d, ADR-054): "Posreduj" calls `POST /messages/:id/forward` (`api.forwardMessage`, the browser's time
+  zone, one Idempotency-Key until it succeeds), seeds `["draft", id]` and opens the draft like "Novo sporočilo" (docked
+  or expanded, a dialog; full screen on a phone), focus in Za. 409 `body_pending` → toast "Sporočilo se še nalaga …";
+  other failures → "Posredovanja ni bilo mogoče pripraviti …". The window shows the forwarded part below the editor in a
+  `MailFrame` (region "Posredovano sporočilo", not editable) and the copied files as chips (inline images are not
+  chips; they go with the forwarded HTML). While any copy is `pending` the window polls `GET /drafts/:id` every
+  1.5 s (`ATTACHMENT_POLL_MS`) and merges only the states ("pripravljam …", "Pripravljam priponke …"); a `failed` copy
+  is a red chip ("ni na voljo", "prevelika (največ 25 MB)") to remove; over 25 MB together → alert "Priponke skupaj
+  presegajo 25 MB …". "Pošlji" says why it cannot send yet (pending, failed, too large) before asking the api, and maps
+  the api's same refusals (`sendErrorOf`).
 
 ## Send and undo (TASK-018b)
 - "Pošlji" (or Ctrl/Cmd+Enter; TipTap's own Mod-Enter line break is switched off, Shift+Enter still breaks the line)

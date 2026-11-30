@@ -89,6 +89,8 @@ export interface MockState {
   drafts: DraftStore;
   /** Every draft write: method, id (PUT/DELETE), body, CSRF header. */
   draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null; key: string | null }[];
+  /** POST /messages/:id/forward requests (TASK-018d). */
+  forwards: { messageId: string; body: Record<string, unknown>; csrf: string | null; key: string | null }[];
   /** Multipart uploads: filename, size, CSRF header. */
   uploads: { filename: string; size: number; csrf: string | null }[];
   draftsFail: number | null;
@@ -132,7 +134,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
-    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
+    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     changes: [],
     change(entity, entityId) {
@@ -356,6 +358,16 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       }
       return reply.json ? route.fulfill({ status: reply.status, json: reply.json }) : error(route, reply.status, reply.status === 409 ? "conflict" : "not_found");
     }
+    const forwardMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/forward$/);
+    if (forwardMatch && req.method() === "POST") {
+      const key = req.headers()["idempotency-key"] ?? null;
+      state.forwards.push({ messageId: forwardMatch[1]!, body: req.postDataJSON() as Record<string, unknown>, csrf: req.headers()["x-csrf-token"] ?? null, key });
+      const meta = state.threads.message(forwardMatch[1]!);
+      const detail = meta ? state.threads.detail(meta.threadId) : null;
+      if (!meta || !detail) return error(route, 404, "not_found");
+      const draft = state.drafts.forward(meta, fixtureBody(meta, "blocked"), detail.subject, detail.mailboxId);
+      return route.fulfill({ status: 201, json: draft });
+    }
     const sendMatch = path.match(/^\/api\/v1\/drafts\/([0-9a-f-]{36})\/send$/);
     if (sendMatch && req.method() === "POST") {
       const body = req.postDataJSON() as { undoSeconds?: unknown };
@@ -378,6 +390,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (r === "not_found") return error(route, 404, "not_found");
       if (r === "required") return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "to", issue: "required" }] } } });
       if (r === "sending" || r === "sent") return conflict(route, r);
+      if (r === "attachments_pending" || r === "attachments_failed" || r === "attachments_too_large") {
+        const pendingCopies = r === "attachments_pending";
+        return route.fulfill({ status: pendingCopies ? 409 : 400, json: { error: { code: pendingCopies ? "conflict" : "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "attachmentIds", issue: pendingCopies ? "pending" : r === "attachments_failed" ? "failed" : "too_large" }] } } });
+      }
       if (key) sendReplies.set(key, r);
       if (state.loseNextSendResponse) {
         state.loseNextSendResponse = false;

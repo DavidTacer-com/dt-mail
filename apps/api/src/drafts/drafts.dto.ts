@@ -107,6 +107,23 @@ export class UploadDto {
   @ApiProperty({ type: Number }) size!: number;
 }
 
+/** An attachment of a draft: an upload, or a copy of a forwarded message's attachment (TASK-018d). */
+export class DraftAttachmentDto extends UploadDto {
+  @ApiProperty({ enum: ["pending", "ready", "failed"], enumName: "DraftAttachmentState", description: "pending: a forwarded attachment the worker still fetches from the mail server; failed: it could not (errorCode)" })
+  state!: "pending" | "ready" | "failed";
+  @ApiProperty({ type: String, nullable: true, description: "Why a forwarded attachment failed: too_large, unavailable" }) errorCode!: string | null;
+  @ApiProperty({ type: Boolean, description: "An inline image of the forwarded HTML (not shown as a file; removed with the forwarded part only)" }) inline!: boolean;
+}
+
+export class ForwardDto {
+  @ApiProperty({ type: String, required: false, maxLength: 64, description: "IANA time zone for the date in the forwarded header (default Europe/Ljubljana)" })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  @Matches(/^[A-Za-z0-9_+\-/]+$/)
+  timeZone?: string;
+}
+
 export class DraftAddrDto {
   @ApiProperty({ type: String, nullable: true }) name!: string | null;
   @ApiProperty({ type: String }) address!: string;
@@ -125,7 +142,11 @@ export class DraftDto {
   @ApiProperty({ type: String, description: "Sanitised HTML" }) html!: string;
   @ApiProperty({ type: String }) text!: string;
   @ApiProperty({ type: [String] }) attachmentIds!: string[];
-  @ApiProperty({ type: () => [UploadDto] }) attachments!: UploadDto[];
+  @ApiProperty({ type: () => [DraftAttachmentDto] }) attachments!: DraftAttachmentDto[];
+  @ApiProperty({ type: String, description: "Forward drafts: the forwarded header block and original as sanitised HTML (not editable; sent below `html`). Remote images stay blocked in data-dt-src, inline images point at short-lived attachment URLs. Empty otherwise." })
+  forwardedHtml!: string;
+  @ApiProperty({ type: String, description: "Forward drafts: the forwarded part as text (sent below `text`). Empty otherwise." })
+  forwardedText!: string;
   @ApiProperty({ type: String, format: "date-time" }) createdAt!: string;
   @ApiProperty({ type: String, format: "date-time" }) updatedAt!: string;
 }

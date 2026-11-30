@@ -229,7 +229,7 @@ describe("POST /api/v1/uploads", () => {
     const ok = await upload(a.p, "../../etc/poročilo.pdf", Buffer.from("%PDF-1.4"), "application/pdf");
     expect(ok).toEqual({ status: 201, body: { id: expect.any(String), filename: "poročilo.pdf", mime: "application/pdf", size: 8 } });
     const stored = await t.t.db.selectFrom("uploads").select(["content", "user_id"]).where("id", "=", ok.body.id as string).executeTakeFirstOrThrow();
-    expect([stored.content.toString(), stored.user_id]).toEqual(["%PDF-1.4", a.p.userId]);
+    expect([stored.content?.toString(), stored.user_id]).toEqual(["%PDF-1.4", a.p.userId]);
 
     const tooBig = await upload(a.p, "big.bin", Buffer.alloc(MAX_UPLOAD_BYTES + 1));
     expect([tooBig.status, tooBig.body.error]).toEqual([400, expect.objectContaining({ code: "validation_failed", details: [{ field: "file", issue: "too_large" }] })]);

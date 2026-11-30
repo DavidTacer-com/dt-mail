@@ -1189,3 +1189,35 @@ Decision:
 - Autosave writes one change per save (a burst is already debounced to one request); no further collapsing.
 Consequences: Every device refreshes Osnutki within the usual live-sync delay. A save also makes the saving device
 refetch its own lists once. Old clients ignore the unknown entity (they invalidate nothing for it).
+
+## ADR-054 — Forward is made by the api: `POST /messages/:id/forward`, attachments copied by a worker job
+Date: 2026-11-30 · Status: Accepted (agent; Owner feedback 2026-11-30, relayed by the coordinator) · Refines: TASK-018
+§Reply and forward, ADR-011 (attachments fetched on demand)
+
+Context: On prod "Posreduj" opened a small reply box under the conversation with an empty body, and the original's
+attachments were not included; the Owner had to upload them again. He wants them included by default, removable.
+Decision:
+- Endpoint `POST /messages/:id/forward` (body `{ timeZone? }`), not `POST /drafts { forwardOf }`: it names the resource
+  acted on, gets the message ownership check (404) the message routes already use, and keeps `POST /drafts` one shape.
+  Idempotency-Key as everywhere: a repeat replays the same draft.
+- The api builds the draft, so every client gets the same forward (ADR-013): `Fwd:` once, empty To, the header block
+  ("---------- Posredovano sporočilo ----------", Od, Datum, Zadeva, Za, Kp; English labels for English users) and the
+  original. The forwarded part is stored apart from the editable body (`drafts.forwarded_html`/`forwarded_text`) and
+  appended by the worker when it builds the MIME: the editor (TipTap) would rewrite mail HTML (tables, styles), so the
+  original stays as received and the composer shows it read-only in the same sandboxed frame as the reader.
+- Attachments are copied server-side, never through the browser: the api adds `pending` uploads that point at the
+  original parts (`source_attachment_id`), and a `forward.fetch` mail job on the original's mailbox downloads each part
+  over IMAP into the copy. Attachment content is never cached (ADR-011, `storage_key` always null), so this is the only
+  path; it reuses the job runner (lease, retries, per-mailbox lock, paused-mailbox deferral) instead of IMAP in the
+  request. The composer shows "pripravljam …" and polls the draft until the copies are `ready` or `failed`
+  (`too_large`, `unavailable`); a job that ends for good fails what is still pending, never leaves it waiting.
+- Inline images carried only when the HTML refers to them (`cid:`), sent as inline parts with their Content-ID. Copies
+  are removable like uploads (they are uploads).
+- Limits: nothing is dropped. The forward keeps every file; the composer and the api refuse the send while a copy is
+  pending, failed or the total is over 25 MB (a draft may keep an oversized set it got from a forward, not grow it).
+- No In-Reply-To/References on a forward, and no `X-Forwarded-Message-Id`: the original's Message-ID would tell new
+  recipients about a message they never got and no client we target uses it; the draft's `forward_of_message_id`
+  links it locally.
+Consequences: forwarding needs the worker to own the original's mailbox (a paused one keeps copies pending until the
+next sign-in). Copies count toward the 250 MB upload quota until uploads are cleaned up (TASK-024). Signatures do not
+exist yet; a forward starts with an empty line and will start with the signature once identities have one.

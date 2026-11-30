@@ -520,3 +520,30 @@ test.describe("sender name", () => {
     });
   }
 });
+
+// TASK-018d: Posreduj opens the full composer with the forwarded message and its attachments.
+for (const scheme of ["light", "dark"] as const) {
+  test(`forward ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const api = await mockApi(page);
+    api.drafts.forwardMs = 60_000; // keep the chips "pripravljam …" for the first shot
+    await page.goto("/mail/inbox");
+    await page.getByRole("list", { name: "Prejeto" }).getByRole("link").filter({ hasText: "Fotografije z odprtja razstave" }).first().click();
+    await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Posreduj" }).click();
+    const dialog = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
+    await dialog.getByRole("region", { name: "Posredovano sporočilo" }).frameLocator("iframe").getByText("Posredovano sporočilo").first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `../../docs/tasks/TASK-018d/${info.project.name}-${scheme}-preparing.png` });
+    await dialog.getByRole("button", { name: "Zavrzi osnutek" }).click();
+    await page.getByText("Osnutek je zavržen.").waitFor();
+    await page.getByText("Osnutek je zavržen.").waitFor({ state: "detached", timeout: 15_000 });
+    api.drafts.forwardMs = 0;
+    api.drafts.forwardFails.add("Tloris.png");
+    await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Posreduj" }).click();
+    await dialog.getByText("ni na voljo").waitFor();
+    await dialog.getByRole("textbox", { name: "Za", exact: true }).fill("bor@primer.si,");
+    if (info.project.name === "desktop") await dialog.getByRole("button", { name: "Povečaj" }).click();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `../../docs/tasks/TASK-018d/${info.project.name}-${scheme}-ready${info.project.name === "desktop" ? "-expanded" : ""}.png` });
+  });
+}
