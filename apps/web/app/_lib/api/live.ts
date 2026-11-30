@@ -65,6 +65,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     addMailbox: (input, key) => send<Mailbox>("POST", "/api/v1/mailboxes", input, key),
     updateMailbox: (id, input) => send<Mailbox>("PATCH", `/api/v1/mailboxes/${encodeURIComponent(id)}`, input),
     removeMailbox: (id) => send<void>("DELETE", `/api/v1/mailboxes/${encodeURIComponent(id)}`),
+    makePrimary: (id, password) => send<Mailbox>("POST", `/api/v1/mailboxes/${encodeURIComponent(id)}/primary`, { password }),
     async signIn(email, password) {
       const result = await unwrap(client.POST("/api/v1/auth/sign-in", { body: { email, password } }));
       csrfToken = result.csrfToken;
@@ -132,6 +133,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     createDraft: (input, key) => send<Draft>("POST", "/api/v1/drafts", input, key),
     updateDraft: (id, input, key) => send<Draft>("PUT", `/api/v1/drafts/${encodeURIComponent(id)}`, input, key),
     deleteDraft: (id) => send<void>("DELETE", `/api/v1/drafts/${encodeURIComponent(id)}`),
+    forwardMessage: (messageId, timeZone, key) => send<Draft>("POST", `/api/v1/messages/${encodeURIComponent(messageId)}/forward`, { timeZone }, key),
     upload(file) {
       const form = new FormData();
       form.append("file", file, file.name);

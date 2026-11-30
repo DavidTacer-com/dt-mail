@@ -138,3 +138,20 @@ describe("fake api: removing a mailbox (TASK-023-2)", () => {
     });
   });
 });
+
+describe("fake api: the primary address (TASK-036)", () => {
+  const EVA = "00000000-0000-4000-8000-000000000102";
+  it("moves the primary with the right password; the old one keeps signing in and can be removed; /me follows", async () => {
+    const api = createFakeApi();
+    const old = (await api.mailboxes()).find((m) => m.isPrimary)!;
+    await expect(api.makePrimary(EVA, "napacno")).rejects.toMatchObject({ status: 400, details: [{ field: "password", issue: "invalid_credentials" }] });
+    await expect(api.makePrimary(old.id, "pravilno-geslo")).rejects.toMatchObject({ status: 409, details: [{ field: "id", issue: "already_primary" }] });
+    expect(await api.makePrimary(EVA, "pravilno-geslo")).toMatchObject({ id: EVA, isPrimary: true, signIn: true });
+    const after = await api.mailboxes();
+    expect(after.filter((m) => m.isPrimary).map((m) => m.id)).toEqual([EVA]);
+    expect(after.find((m) => m.id === old.id)).toMatchObject({ isPrimary: false, signIn: true });
+    expect((await api.me()).user.email).toBe("eva@zgled-studio.si");
+    await api.removeMailbox(old.id);
+    expect((await api.mailboxes()).map((m) => m.id)).not.toContain(old.id);
+  });
+});

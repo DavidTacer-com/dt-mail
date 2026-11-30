@@ -18,10 +18,14 @@ const HOST_ISSUE: Record<string, MessageKey> = {
   invalid: "mailbox.error.hostInvalid",
 };
 
-export function mailboxOutcome(error: unknown, context: "add" | "password" = "add"): MailboxOutcome {
+export function mailboxOutcome(error: unknown, context: "add" | "password" | "primary" = "add"): MailboxOutcome {
   if (!(error instanceof ApiError)) return { kind: "error", key: "mailbox.error.network" };
   const has = (field: string, issue?: string) => error.details.some((d) => d.field === field && (!issue || d.issue === issue));
   if (error.status === 429) return { kind: "error", key: "mailbox.error.rate", retryAfter: error.retryAfter };
+  // Switching the primary address (TASK-036): another account signs in with it, a manual server, a stale list.
+  if (error.status === 409 && has("id", "sign_in_taken")) return { kind: "error", key: "mailbox.primary.taken" };
+  if (error.status === 409 && has("id", "not_sign_in_server")) return { kind: "error", key: "mailbox.primary.notSignIn" };
+  if (error.status === 409 && has("id", "already_primary")) return { kind: "error", key: "mailbox.primary.already" };
   // Removed a moment ago: its data is still being purged (TASK-023-2).
   if (error.status === 409 && has("email", "removing")) return { kind: "error", key: "mailbox.error.removing", field: "email" };
   if (error.status === 409 && has("email", "already_added")) return { kind: "error", key: "mailbox.error.alreadyAdded", field: "email" };
@@ -39,7 +43,7 @@ export function mailboxOutcome(error: unknown, context: "add" | "password" = "ad
     if (has("manual", "known_server")) return { kind: "error", key: "mailbox.error.knownServer", field: "imapHost" };
     if (has("manual.username", "known_server")) return { kind: "error", key: "mailbox.error.knownUsername", field: "username" };
     if (has("password", "invalid_credentials"))
-      return { kind: "error", key: context === "add" ? "mailbox.error.credentials" : "mailbox.error.passwordRefused", field: "password" };
+      return { kind: "error", key: context === "add" ? "mailbox.error.credentials" : context === "primary" ? "mailbox.primary.wrongPassword" : "mailbox.error.passwordRefused", field: "password" };
     // PATCH: the mailbox's stored server is no longer allowed (e.g. its host now resolves to a private address).
     if (error.details.some((d) => d.field.startsWith("server."))) return { kind: "error", key: "mailbox.error.serverNotAllowed" };
     if (has("email", "too_many_mailboxes")) return { kind: "error", key: "mailbox.error.tooMany" };
@@ -52,7 +56,7 @@ export function mailboxOutcome(error: unknown, context: "add" | "password" = "ad
     if (has("manual.smtp.port")) return { kind: "error", key: "mailbox.error.port", field: "smtpPort" };
     if (has("manual.username")) return { kind: "error", key: "mailbox.error.username", field: "username" };
   }
-  return { kind: "error", key: context === "add" ? "mailbox.error.other" : "mailbox.error.otherPassword" };
+  return { kind: "error", key: context === "add" ? "mailbox.error.other" : context === "primary" ? "mailbox.primary.failed" : "mailbox.error.otherPassword" };
 }
 
 /** Server step defaults: implicit TLS on the usual ports (the common case for hosted mail). */

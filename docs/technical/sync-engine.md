@@ -445,7 +445,7 @@ IMAP write-backs queued by the api (and later by stream B's write-back paths, TA
 change, run by the worker. One table for every kind:
 | Column | Meaning |
 |---|---|
-| `kind` | `draft.append`, `draft.remove` (TASK-018); stream B adds its kinds (`flags.*`, `move`, `delete` …) |
+| `kind` | `draft.append`, `draft.remove` (TASK-018), `forward.fetch` (TASK-018d); stream B adds its kinds (`flags.*`, `move`, `delete` …) |
 | `payload` | jsonb, kind-specific (`{ draftId, version }`, `{ draftId, mailboxId }`); never mail content or addresses |
 | `dedupe_key` | debounce: at most one **queued** job per `(mailbox_id, dedupe_key)`; a new one merges into it (kind and payload replaced, attempts reset, the earlier `run_after` kept), a **running** one never blocks the next |
 | `state` | `queued` → `running` → `done` / `failed`; `attempts`, `run_after` (backoff), `last_error_code` (a code, never server text) |
@@ -508,6 +508,25 @@ Drafts (`jobs/drafts.ts`):
   remove other `\Deleted` messages the user left there).
 - Folder: synced `drafts` special-use folder, else the server's `\Drafts`, else a selectable folder named `Drafts`, else
   (append only) created at the path the server reports and subscribed. How a created folder gets its role and reaches the cache within seconds: §Own writes.
+
+Forward (`jobs/forward.ts`, TASK-018d, ADR-054), kind `forward.fetch` (`{ draftId }`, key `forward:<draftId>`), queued
+by `POST /messages/:id/forward` on the **original's** mailbox:
+- Reads the draft's `pending` uploads with their source part (`uploads.source_attachment_id` → `attachments` → message).
+  A copy whose source is gone or whose message now lives in another mailbox fails `unavailable`; one whose encoded size
+  on the server cannot decode to ≤ 25 MB fails `too_large` without a download.
+- Per message: the first location in this mailbox with a real UID, a known UIDVALIDITY and a present, selectable folder;
+  `EXAMINE` (read-only), UIDVALIDITY compared, then `download(uid, part, decodeText: false)` per part (transfer encoding
+  removed, bytes and charset kept), read with a 25 MB cap (more → `too_large`). A part the server does not have →
+  `unavailable`; another location is tried when the folder is gone or its UIDVALIDITY changed; none left → all of that
+  message's copies `unavailable`. A copy is written only while still `pending` (`state ready`, `content`, real `size`).
+- A dropped connection throws (retried by the runner; copies already in stay in). When the job ends for good,
+  `failForwardCopies` marks what is still pending `unavailable`: a copy never waits forever.
+- Then `draft.append` is queued for the draft (merged with a queued one), so the Drafts copy carries the parts.
+- `draft.append` and `outbox.send` build the body with `draftContent` (`jobs/draft-content.ts`): the user's HTML/text,
+  then the forwarded part (`drafts.forwarded_html`, remote images back from `data-dt-src` to `src`; `forwarded_text`
+  after a blank line), and the ready uploads (an upload with `content_id` is an inline part, `multipart/related`). An
+  append leaves pending/failed copies out; a send with any of them fails (`draft_missing`; the api refuses it first).
+  A forward has no In-Reply-To/References and no `X-Forwarded-Message-Id`.
 
 ## Change records (TASK-031-2)
 Every change a client can see becomes a record for `GET /api/v1/sync` (`changes`, ADR-013), written by

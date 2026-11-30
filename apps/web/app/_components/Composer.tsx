@@ -3,8 +3,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Editor } from "@tiptap/react";
 import type { Draft, Identity, Upload } from "../_lib/api";
+import { MailFrame } from "./MailFrame";
 import { useApi } from "../_lib/api-context";
-import { fieldsFromDraft, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, type ComposeFields, type ComposeInit } from "../_lib/compose";
+import { attachmentProblem, fieldsFromDraft, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, mergeAttachmentStates, readyAttachment, type ComposeFields, type ComposeInit } from "../_lib/compose";
 import { useCompose, type ComposeWindow } from "../_lib/compose-store";
 import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
@@ -43,9 +44,12 @@ function initialFields(init: ComposeInit | undefined, identities: Identity[]): C
     text: "",
     attachments: [],
     replyToMessageId: init?.replyToMessageId ?? null,
-    forwardOfMessageId: init?.forwardOfMessageId ?? null,
+    forwardOfMessageId: null,
   };
 }
+
+/** How often a window asks for its forwarded attachments while the worker still fetches them (TASK-018d). */
+export const ATTACHMENT_POLL_MS = 1500;
 
 function StatusLine({ status, savedAt }: { status: SaveStatus; savedAt: Date | null }) {
   const { t, locale } = useT();
@@ -131,6 +135,34 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   // The store keeps a window with unsaved changes open when more windows are opened (B4 in review round 1).
   useEffect(() => setUnsaved(win.key, save.unsaved), [save.unsaved, setUnsaved, win.key]);
 
+  // Forwarded attachments the worker still fetches (TASK-018d): their states follow the stored draft until all are in.
+  const preparing = fields.attachments.some((a) => a.state === "pending");
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    if (!preparing) return;
+    let stopped = false;
+    const tick = async () => {
+      const id = saveRef.current.draftId();
+      if (!id) return;
+      try {
+        const stored = await api.draft(id);
+        if (stopped) return;
+        const next = mergeAttachmentStates(ref.current.attachments, stored.attachments);
+        if (next === ref.current.attachments) return;
+        ref.current = { ...ref.current, attachments: next };
+        setFields(ref.current);
+      } catch {
+        // the next tick asks again
+      }
+    };
+    const timer = setInterval(() => void tick(), ATTACHMENT_POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [preparing, api]);
+
   // Focus goes back to whatever opened the window (Novo sporočilo, Odgovori, …) when it closes.
   const opener = win.opener;
   useEffect(() => {
@@ -201,7 +233,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
         try {
           const upload: Upload = await api.upload(file);
           setPending((p) => p.filter((x) => x.key !== key));
-          update({ attachments: [...ref.current.attachments, upload] });
+          update({ attachments: [...ref.current.attachments, readyAttachment(upload)] });
         } catch {
           setPending((p) => p.map((x) => (x.key === key ? { ...x, error: "failed" } : x)));
         } finally {
@@ -239,6 +271,9 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
     const all = [...ref.current.to, ...ref.current.cc, ...ref.current.bcc];
     if (all.some((r) => !r.valid)) return setSendError({ kind: "invalid" });
     if (!all.length) return setSendError({ kind: "required" });
+    // Forwarded attachments still being fetched, failed or over 25 MB together: the api would refuse; say why here.
+    const problem = attachmentProblem(ref.current.attachments);
+    if (problem) return setSendError({ kind: problem === "pending" ? "attachmentsPending" : problem === "failed" ? "attachmentsFailed" : "attachmentsTooLarge" });
     closingRef.current = true;
     setSending(true);
     setSendError(null);
@@ -378,6 +413,10 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
     if (layout === "inline") root.current?.scrollIntoView({ block: "start" }); // fields and text in view, the send row sticks below
   }, [layout]);
   const identity = identities.find((i) => i.mailboxId === fields.mailboxId);
+  const forwardedHtml = draft?.forwardedHtml ?? "";
+  // Inline images of a forwarded HTML go with it; only files are chips.
+  const files = fields.attachments.filter((a) => !a.inline);
+  const tooLarge = attachmentProblem(fields.attachments) === "tooLarge";
   // The sender's mailbox colour, as on its threads in All inboxes.
   const fromMarker = useMailboxes().byId.get(fields.mailboxId)?.marker;
   // Already a recipient in any of the three fields: not suggested again (TASK-039).
@@ -418,7 +457,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
       className={
         layout === "inline"
           ? `${frame} flex-col bg-surface text-ink`
-          : `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} min-h-0 flex-col overflow-hidden bg-surface text-ink md:relative md:inset-auto md:z-auto md:flex md:border md:border-field md:shadow-[0_16px_40px_rgb(30_28_23/0.24),0_2px_6px_rgb(30_28_23/0.12)] dark:md:border-field dark:md:shadow-[0_16px_40px_rgb(0_0_0/0.65)] ${frame}`
+          : `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} min-h-0 flex-col overflow-hidden bg-surface text-ink ${layout === "expanded" ? "" : "md:relative md:inset-auto md:z-auto"} md:flex md:border md:border-field md:shadow-[0_16px_40px_rgb(30_28_23/0.24),0_2px_6px_rgb(30_28_23/0.12)] dark:md:border-field dark:md:shadow-[0_16px_40px_rgb(0_0_0/0.65)] ${frame}`
       }
     >
       <header className="flex items-center gap-1 border-b border-line bg-paper py-1.5 pr-1.5 pl-4">
@@ -491,9 +530,9 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
                 className="w-full min-w-0 resize-none bg-transparent py-2.5 leading-snug outline-none [field-sizing:content]"
               />
             </label>
-            <RichEditor key={editorKey} editorRef={editorRef} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })}
+            <RichEditor key={editorKey} editorRef={editorRef} roomy={!!forwardedHtml} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })}
               // Under a conversation the send row stays at the bottom of the reading pane while the reply is in view.
-              dockClassName={layout === "inline" ? "sticky bottom-0 rounded-b-[8px] bg-surface" : ""}
+              dockClassName={layout === "inline" ? "sticky bottom-0 rounded-b-[8px] bg-surface" : forwardedHtml ? "sticky bottom-0 bg-surface" : ""}
               footer={
           <footer className="flex flex-wrap items-center gap-2 px-4 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:pb-[max(1rem,env(safe-area-inset-bottom))]">
             <button
@@ -520,13 +559,24 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
           </footer>
               }
             >
-            {(fields.attachments.length > 0 || pending.length > 0) && (
-              <ul aria-label={t("read.attachments")} className="flex flex-wrap gap-2 border-t border-line px-4 py-3">
-                {fields.attachments.map((a) => (
-                  <li key={a.id} className="flex max-w-full items-center gap-2 rounded-control border border-line py-1.5 pr-1 pl-3 text-sm">
+            {(preparing || tooLarge) && (
+              <p role={tooLarge ? "alert" : "status"} className={`border-t border-line px-4 pt-3 text-sm ${tooLarge ? "text-danger" : "text-muted"}`}>
+                {tooLarge ? t("compose.attachmentsTooLarge") : t("compose.preparingAttachments")}
+              </p>
+            )}
+            {(files.length > 0 || pending.length > 0) && (
+              <ul aria-label={t("read.attachments")} className={`flex flex-wrap gap-2 px-4 py-3 ${preparing || tooLarge ? "" : "border-t border-line"}`}>
+                {files.map((a) => (
+                  <li key={a.id} className={`flex max-w-full items-center gap-2 rounded-control border py-1.5 pr-1 pl-3 text-sm ${a.state === "failed" ? "border-danger text-danger" : "border-line"}`}>
                     <Icon name="clip" size={16} />
                     <span className="max-w-[24ch] truncate">{a.filename}</span>
-                    <span className="text-muted">{fileSize(a.size, locale)}</span>
+                    {a.state === "pending" ? (
+                      <span role="status" className="text-muted">{t("compose.preparing")}</span>
+                    ) : a.state === "failed" ? (
+                      <span role="alert">{t(a.errorCode === "too_large" ? "compose.forwardTooLarge" : "compose.forwardUnavailable")}</span>
+                    ) : (
+                      <span className="text-muted">{fileSize(a.size, locale)}</span>
+                    )}
                     <button type="button" aria-label={t("compose.removeAttachment", { name: a.filename })} onClick={() => update({ attachments: ref.current.attachments.filter((x) => x.id !== a.id) })} className="grid size-7 place-items-center rounded-control hover:bg-hover">
                       <Icon name="close" size={14} />
                     </button>
@@ -546,6 +596,16 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
                   </li>
                 ))}
               </ul>
+            )}
+            {/* The forwarded message as it will be sent, below what the user writes and the files; not editable (TASK-018d). */}
+            {forwardedHtml && (
+              <section aria-labelledby={`${titleId}-fwd`} className="px-4 pt-1 pb-3">
+                {/* Read-only, set apart like a quote: a caption and a rule on the left. */}
+                <p id={`${titleId}-fwd`} className="mb-2 text-sm text-muted">{t("compose.forwardedPart")}</p>
+                <div className="border-l-2 border-line pl-3">
+                  <MailFrame html={forwardedHtml} title={t("compose.forwardedPart")} />
+                </div>
+              </section>
             )}
             </RichEditor>
           </div>

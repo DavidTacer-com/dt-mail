@@ -3,14 +3,14 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { listDate } from "@dt-mail/core";
-import { staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
+import { ApiError, staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { actionsFor, quickActions, useEmptyTrash, useThreadAction } from "../_lib/thread-actions";
 import { browserTimeZone, listHref, markMatches, matchWords } from "../_lib/search";
-import { useKept, withKept } from "../_lib/unread-view";
+import { reconcile, SETTLE_AFTER_HIDDEN_MS, settleUnread, useKept, withKept } from "../_lib/unread-view";
 import { useMailboxes, useScopeCounts, useScopeMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
 import { useConfirm } from "./ConfirmDialog";
 import { Icon, type IconName } from "./Icon";
@@ -327,14 +327,42 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
   const act = useThreadAction(actionView, searching ? SEARCH_LIST : undefined);
   const words = useMemo(() => (searching ? matchWords(search) : []), [searching, search]);
   const stays = searching ? staysInSearch : (a: ThreadAction) => staysInView(view, a);
-  // The Unread view also lists what was read in it since the user came (ADR-041); cleared when the view is left.
+  // The Unread view also lists what was read in it since the user came (ADR-041, TASK-034b); cleared when the view is
+  // left. What the server stops listing is checked (read here or elsewhere: stays; moved out or deleted: goes).
   const kept = useKept((s) => s.rows);
   const clearKept = useKept((s) => s.clear);
+  const queryClient = useQueryClient();
   useEffect(() => clearKept, [clearKept]);
+  const sticky = view === "unread" && !searching;
+  const { dataUpdatedAt, isFetching } = query;
+  useEffect(() => {
+    // Not while an action runs (its optimistic rows are not the server's) or a fetch is under way.
+    if (!sticky || isFetching || !query.data || queryClient.isMutating() > 0) return;
+    const check = (id: string) =>
+      queryClient.fetchQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), staleTime: 10_000 }).catch((e: unknown) => {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      });
+    void reconcile(query.data.pages.flatMap((p) => p.items), !query.hasNextPage, check);
+  }, [sticky, dataUpdatedAt, isFetching]);
+  // A tab hidden for a long time comes back settled (the read rows go, the server's list shows).
+  useEffect(() => {
+    if (!sticky) return;
+    let hiddenAt: number | null = null;
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      else if (hiddenAt !== null && Date.now() - hiddenAt > SETTLE_AFTER_HIDDEN_MS) {
+        hiddenAt = null;
+        settleUnread(queryClient);
+      } else hiddenAt = null;
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [sticky, queryClient]);
   const items = useMemo(() => {
     const loaded = query.data?.pages.flatMap((p) => p.items) ?? [];
-    return view === "unread" && !searching ? withKept(loaded, kept, !query.hasNextPage) : loaded;
-  }, [query.data, query.hasNextPage, kept, view, searching]);
+    return sticky ? withKept(loaded, kept, !query.hasNextPage) : loaded;
+  }, [query.data, query.hasNextPage, kept, sticky]);
   const { list: mailboxes, byId } = useMailboxes();
   const cues = !mailboxId && mailboxes.length > 1;
   // In a domain group the header names the domain: the chips show the local part, as the sidebar rows do (TASK-035-2,

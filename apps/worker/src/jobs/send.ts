@@ -6,6 +6,7 @@ import { type Endpoint, getServerProfile, pinProfile, type PinOptions, ServerNot
 import { buildMessage } from "@dt-mail/mime";
 import type { MailboxAccount } from "../mailbox/account.js";
 import { recordSendContacts } from "../contacts/send.js";
+import { draftContent } from "./draft-content.js";
 import { DraftTooLargeError, MAX_DRAFT_BYTES } from "./drafts.js";
 
 // The send step of TASK-019-2. `outbox.send` takes the outbox row from `scheduled` to `sending` under its row lock
@@ -248,7 +249,7 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
 
   const draft = await db
     .selectFrom("drafts")
-    .select(["id", "tenant_id", "user_id", "reply_to_message_id", "to_addrs", "cc_addrs", "bcc_addrs", "subject", "html", "text", "attachment_ids"])
+    .select(["id", "tenant_id", "user_id", "reply_to_message_id", "to_addrs", "cc_addrs", "bcc_addrs", "subject", "html", "text", "attachment_ids", "forwarded_html", "forwarded_text"])
     .where("id", "=", started.draft_id)
     .where("tenant_id", "=", account.tenantId)
     .where("mailbox_id", "=", account.mailboxId)
@@ -273,21 +274,18 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
       references = [...orig.references.filter((r) => MESSAGE_ID.test(r)), orig.message_id_hdr].slice(-20);
     }
   }
-  const uploads = draft.attachment_ids.length
-    ? await db.selectFrom("uploads").select(["id", "filename", "mime", "content"]).where("id", "in", draft.attachment_ids).where("tenant_id", "=", draft.tenant_id).where("user_id", "=", draft.user_id).execute()
-    : [];
-  // A message never goes out without an attachment the user added.
-  if (uploads.length !== new Set(draft.attachment_ids).size) throw new SendInvalidError("attachment gone");
-  const byId = new Map(uploads.map((u) => [u.id, u]));
+  const content = await draftContent(db, draft);
+  // A message never goes out without an attachment the user added (or a forwarded one not fetched: the api refuses).
+  if (content.missing > 0) throw new SendInvalidError("attachment gone");
   const base = {
     from: { name: mailbox.display_name, address: mailbox.address },
     to: draft.to_addrs,
     cc: draft.cc_addrs,
     bcc: draft.bcc_addrs,
     subject: draft.subject,
-    html: draft.html,
-    text: draft.text,
-    attachments: draft.attachment_ids.map((id) => byId.get(id)!).map((u) => ({ filename: u.filename, mime: u.mime, content: u.content })),
+    html: content.html,
+    text: content.text,
+    attachments: content.attachments,
     messageId,
     inReplyTo,
     references,

@@ -3,6 +3,7 @@ import { enqueueMailJob, sql, type Database, type Kysely } from "@dt-mail/db";
 import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
+import { MAX_ATTACHMENTS_BYTES } from "./drafts.service.js";
 import type { OutboxDto, SendResultDto } from "./outbox.dto.js";
 
 // Send pipeline, api side (TASK-019). A send request freezes the draft (one active outbox row per draft) and queues
@@ -38,7 +39,7 @@ export class OutboxService {
     return this.db.transaction().execute(async (trx) => {
       const draft = await trx
         .selectFrom("drafts")
-        .select(["id", "mailbox_id", "to_addrs", "cc_addrs", "bcc_addrs"])
+        .select(["id", "mailbox_id", "to_addrs", "cc_addrs", "bcc_addrs", "attachment_ids"])
         .where("id", "=", draftId)
         .where("tenant_id", "=", p.tenantId)
         .where("user_id", "=", p.userId)
@@ -49,6 +50,13 @@ export class OutboxService {
       const recipients = draft.to_addrs.length + draft.cc_addrs.length + draft.bcc_addrs.length;
       if (recipients === 0) throw new ApiException("validation_failed", "Request validation failed", [{ field: "to", issue: "required" }]);
       if (recipients > MAX_SEND_RECIPIENTS) throw new ApiException("validation_failed", "Request validation failed", [{ field: "to", issue: "too_many" }]);
+      // Forwarded attachments (TASK-018d): all fetched, none failed, together within the cap (a forward may hold more).
+      if (draft.attachment_ids.length) {
+        const parts = await trx.selectFrom("uploads").select(["state", "size"]).where("id", "in", draft.attachment_ids).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
+        if (parts.some((u) => u.state === "pending")) throw new ApiException("conflict", "Attachments are still being prepared", [{ field: "attachmentIds", issue: "pending" }]);
+        if (parts.some((u) => u.state === "failed")) throw new ApiException("validation_failed", "Request validation failed", [{ field: "attachmentIds", issue: "failed" }]);
+        if (parts.reduce((n, u) => n + u.size, 0) > MAX_ATTACHMENTS_BYTES) throw new ApiException("validation_failed", "Request validation failed", [{ field: "attachmentIds", issue: "too_large" }]);
+      }
       // Scheduled, sending or already sent (the worker deletes a sent draft; until then it is never sent twice).
       const earlier = await trx.selectFrom("outbox").select("state").where("draft_id", "=", draftId).where("state", "in", ["scheduled", "sending", "sent"]).executeTakeFirst();
       if (earlier) throw new ApiException("conflict", "Draft is already being sent", [{ field: "id", issue: earlier.state === "sent" ? "sent" : "sending" }]);

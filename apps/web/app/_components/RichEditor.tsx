@@ -109,13 +109,15 @@ function LinkField({ editor, onDone }: { editor: Editor; onDone: () => void }) {
   );
 }
 
-export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, children, footer, dockClassName = "", editorRef }: {
+export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, children, footer, dockClassName = "", editorRef, roomy = false }: {
   /** Receives the editor while it is mounted (the composer swaps the signature through it). */
   editorRef?: MutableRefObject<Editor | null>;
   /** The send row, under the toolbar. */
   footer?: ReactNode;
   /** Classes of the toolbar + send row block (sticky when inline). */
   dockClassName?: string;
+  /** Content follows below the text (a forwarded message): the text keeps room to write instead of shrinking. */
+  roomy?: boolean;
   /** Shown between the text and the toolbar (the attachments). */
   children?: ReactNode;
   initialHtml: string;
@@ -179,7 +181,7 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <EditorContent editor={editor} className="min-h-0 flex-1 overflow-y-auto" />
+      <EditorContent editor={editor} className={roomy ? "min-h-20 shrink-0 md:min-h-24" : "min-h-0 flex-1 overflow-y-auto"} />
       {children}
       <div data-compose-dock className={dockClassName}>
       {linking && <LinkField editor={editor} onDone={() => setLinking(false)} />}

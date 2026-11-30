@@ -149,7 +149,9 @@ test("reply quotes the message and links it; reply all is offered only with seve
   await expect(subject(page)).toHaveValue("Re: Ponudba za prenovo pisarne – popravljena različica");
   await expect(composer(page).getByRole("list", { name: "Za" })).toContainText("Mojca Kranjc");
   await expect(body(page).locator("blockquote")).toContainText("Sejna miza je zdaj krajša");
-  await expect(body(page).locator("blockquote")).toContainText("Od: Mojca Kranjc");
+  // The attribution as other clients write it: "Dne … je … napisal:" (TASK-018d), and never the original's files.
+  await expect(body(page).locator("blockquote")).toContainText(/^Dne .+ je Mojca Kranjc napisal:/);
+  await expect(composer(page).getByRole("list", { name: "Priponke" })).toHaveCount(0);
   await expect(body(page)).toBeFocused();
   await page.keyboard.type("Hvala, potrjujem.");
   await expect.poll(() => api.draftWrites.at(-1)?.body?.replyToMessageId).toMatch(/^10000000-/);

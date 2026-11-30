@@ -431,7 +431,7 @@ test.describe("remove mailbox", () => {
       };
       let n = await nav();
       await n.getByRole("button", { name: "Možnosti: info@zgled-studio.si" }).click();
-      await n.getByText(/^Prijavnega nabiralnika/).waitFor();
+      await n.getByText(/^Glavnega naslova ni mogoče/).waitFor();
       await page.screenshot({ path: `${dir}-menu-primary.png` });
       await page.keyboard.press("Escape");
       if (info.project.name === "mobile") await page.keyboard.press("Escape"); // the drawer too
@@ -520,6 +520,33 @@ test.describe("sender name", () => {
     });
   }
 });
+
+// TASK-018d: Posreduj opens the full composer with the forwarded message and its attachments.
+for (const scheme of ["light", "dark"] as const) {
+  test(`forward ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const api = await mockApi(page);
+    api.drafts.forwardMs = 60_000; // keep the chips "pripravljam …" for the first shot
+    await page.goto("/mail/inbox");
+    await page.getByRole("list", { name: "Prejeto" }).getByRole("link").filter({ hasText: "Fotografije z odprtja razstave" }).first().click();
+    await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Posreduj" }).click();
+    const dialog = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
+    await dialog.getByRole("region", { name: "Posredovano sporočilo" }).frameLocator("iframe").getByText("Posredovano sporočilo").first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `../../docs/tasks/TASK-018d/${info.project.name}-${scheme}-preparing.png` });
+    await dialog.getByRole("button", { name: "Zavrzi osnutek" }).click();
+    await page.getByText("Osnutek je zavržen.").waitFor();
+    await page.getByText("Osnutek je zavržen.").waitFor({ state: "detached", timeout: 15_000 });
+    api.drafts.forwardMs = 0;
+    api.drafts.forwardFails.add("Tloris.png");
+    await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Posreduj" }).click();
+    await dialog.getByText("ni na voljo").waitFor();
+    await dialog.getByRole("combobox", { name: "Za", exact: true }).fill("bor@primer.si,");
+    if (info.project.name === "desktop") await dialog.getByRole("button", { name: "Povečaj" }).click();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `../../docs/tasks/TASK-018d/${info.project.name}-${scheme}-ready${info.project.name === "desktop" ? "-expanded" : ""}.png` });
+  });
+}
 
 // TASK-039: the recipient suggestions under Za (2×; SHOT_DIR overrides): the list with the second row highlighted, and
 // the same on Kp with a recipient already added.

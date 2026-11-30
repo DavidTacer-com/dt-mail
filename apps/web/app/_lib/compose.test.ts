@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MessageMeta } from "./api";
-import { addRecipients, draftInput, forwardSubject, isAddress, isEmpty, parseRecipients, replyInit, replySubject, safeLink, textToHtml, type ComposeFields } from "./compose";
+import { addRecipients, attachmentProblem, draftInput, isAddress, mergeAttachmentStates, isEmpty, parseRecipients, replyInit, replySubject, safeLink, textToHtml, type ComposeFields } from "./compose";
 
 describe("addresses", () => {
   it("accepts what the api accepts", () => {
@@ -39,7 +39,6 @@ describe("subjects", () => {
     expect(replySubject("Re: Termin")).toBe("Re: Termin");
     expect(replySubject("Fwd: Termin")).toBe("Re: Termin");
     expect(replySubject(null)).toBe("Re:");
-    expect(forwardSubject("Re: AW: Termin")).toBe("Fwd: Termin");
   });
 });
 
@@ -66,13 +65,30 @@ describe("replyInit", () => {
     expect(init.replyToMessageId).toBe("m1");
   });
 
-  it("quotes the text body escaped, keeps the thread's mailbox; forward has no recipients", () => {
-    const init = replyInit("forward", meta({}), thread, [], quote);
-    expect(init).toMatchObject({ mailboxId: "mb1", subject: "Fwd: Termin", forwardOfMessageId: "m1" });
-    expect(init.to).toBeUndefined();
+  it("quotes the text body escaped, keeps the thread's mailbox, never carries attachments", () => {
+    const init = replyInit("reply", meta({ attachments: [{ id: "a1", filename: "x.pdf", mime: "application/pdf", size: 1, inline: false, contentId: null, downloadUrl: "", previewUrl: null }] }), thread, [], quote);
+    expect(init).toMatchObject({ mailboxId: "mb1", subject: "Re: Termin", replyToMessageId: "m1" });
+    expect(Object.keys(init)).not.toContain("attachments");
     expect(init.html).toBe("<p></p><blockquote><p>Ana je napisala:</p><p>Prva &lt;vrstica&gt;<br>Druga</p><p>Nov odstavek</p></blockquote>");
     const html = { ...quote, body: { ...quote.body, html: '<p>A</p><p><img src="x"></p><p> </p><p>B</p>', text: null } };
     expect(replyInit("reply", meta({}), thread, [], html).html).toBe("<p></p><blockquote><p>Ana je napisala:</p><p>A</p><p>B</p></blockquote>");
+  });
+});
+
+describe("forwarded attachments", () => {
+  const att = (id: string, state: "pending" | "ready" | "failed", size = 10) => ({ id, filename: `${id}.pdf`, mime: "application/pdf", size, state, errorCode: state === "failed" ? "unavailable" : null, inline: false });
+  it("pending first, then failed, then too large together", () => {
+    expect(attachmentProblem([])).toBeNull();
+    expect(attachmentProblem([att("a", "ready"), att("b", "pending"), att("c", "failed")])).toBe("pending");
+    expect(attachmentProblem([att("a", "ready"), att("c", "failed")])).toBe("failed");
+    expect(attachmentProblem([att("a", "ready", 20 * 1024 * 1024), att("b", "ready", 5 * 1024 * 1024)])).toBeNull();
+    expect(attachmentProblem([att("a", "ready", 20 * 1024 * 1024), att("b", "ready", 5 * 1024 * 1024 + 1)])).toBe("tooLarge");
+  });
+  it("merges newer states into the user's list, never adding back what the user removed", () => {
+    const mine = [att("a", "pending"), att("b", "pending")];
+    expect(mergeAttachmentStates(mine, [att("a", "pending"), att("b", "pending")])).toBe(mine);
+    const next = mergeAttachmentStates(mine, [att("a", "ready", 7), att("b", "failed"), att("c", "ready")]);
+    expect(next.map((x) => [x.id, x.state, x.size])).toEqual([["a", "ready", 7], ["b", "failed", 10]]);
   });
 });
 
@@ -82,7 +98,7 @@ describe("draft body", () => {
     subject: "", html: "<p></p>", text: "", attachments: [], replyToMessageId: null, forwardOfMessageId: null,
   };
   it("sends only valid recipients and attachment ids", () => {
-    const input = draftInput({ ...fields, attachments: [{ id: "u1", filename: "a.pdf", mime: "application/pdf", size: 1 }] });
+    const input = draftInput({ ...fields, attachments: [{ id: "u1", filename: "a.pdf", mime: "application/pdf", size: 1, state: "ready", errorCode: null, inline: false }] });
     expect(input.to).toEqual([{ name: "Ana", address: "ana@primer.si" }]);
     expect(input.attachmentIds).toEqual(["u1"]);
   });

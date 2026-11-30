@@ -113,7 +113,7 @@ address's earlier failures. Wrong password, unknown server, non-address and refu
 `Invalid email or password`. A successful sign-in sets `auth_failed` mailboxes back to `active` (ADR-012).
 Existing accounts: an address that already has a mailbox signs in only (a) through that mailbox's own server profile
 (a forged MX answer pointing at another configured server cannot replace its password), (b) with the stored login
-name, (c) if it is the user's primary mailbox, (d) while the user is `active`. An address that is only other
+name, (c) if it is one of the user's sign-in mailboxes (`sign_in`: the primary or an earlier primary, ADR-052), (d) while the user is `active`. An address that is only other
 accounts' further mailbox is no existing account: its first sign-in creates one (ADR-037, "sign-in always works"). Suspended users' sessions stop working
 too.
 
@@ -146,9 +146,10 @@ All need a principal and filter by tenant and user (`apps/api/src/account/`).
 | Endpoint | Response |
 |---|---|
 | `GET /api/v1/me` | adds `user: { id, name, email, locale }` (name and email of the primary mailbox) and `tenant: { id, name, theme: { logoUrl, tokens } }`; earlier fields stay |
-| `GET /api/v1/mailboxes` | `{ items: [{ id, address, displayName, syncState: ok \| syncing \| error, lastSyncedAt, isPrimary, cachePurged }] }` — `cachePurged` = paused 7 days, cache deleted (TASK-023-3); — `error` = the server refused the stored password (fix with `PATCH … { password }`); `syncing` = the inbox has not finished its first sync (other folders do not hold it back); `isPrimary` = the sign-in mailbox |
+| `GET /api/v1/mailboxes` | `{ items: [{ id, address, displayName, syncState: ok \| syncing \| error, lastSyncedAt, isPrimary, cachePurged }] }` — `cachePurged` = paused 7 days, cache deleted (TASK-023-3); — `error` = the server refused the stored password (fix with `PATCH … { password }`); `syncing` = the inbox has not finished its first sync (other folders do not hold it back); `isPrimary` = the account's primary address; `signIn` = its address signs in to this account (the primary and earlier primaries, ADR-052); `manual` = added with manual server settings (cannot become primary) |
 | `POST /api/v1/mailboxes` | TASK-007b: `{ email, password, displayName?, manual?: { imap: { host, port: 993\|143, tls: tls\|starttls }, smtp: { host, port: 465\|587\|25, tls }, username? } }` → 201 the new `MailboxDto`. 400 `validation_failed` details: `server`/`unknown_server` (send `manual`), `manual`/`known_server`, `manual.<imap\|smtp>.host`/`not_allowed\|unresolvable\|invalid`, `password`/`invalid_credentials`; an address other accounts also hold is accepted (ADR-037), `email`/`invalid\|too_many_mailboxes`; 409 `email`/`already_added`; 429 + `Retry-After`; 503 `server`/`dns`, `imap\|smtp`/`unreachable`. Rules: `accounts.md` |
 | `DELETE /api/v1/mailboxes/:id` | TASK-023-2: 204; a further mailbox is gone from every endpoint at once, its cache is purged by the worker, the server is not touched; 409 `id`/`primary_mailbox`; 404 for another user's id or one already removed (`accounts.md` §Remove) |
+| `POST /api/v1/mailboxes/:id/primary` | TASK-036: `{ password }` → 200 the new primary's `MailboxDto`; the old primary keeps signing in; 400 `password`/`invalid_credentials`; 409 `id`/`already_primary`, `not_sign_in_server`, `sign_in_taken` (told only after the password was accepted); 404; 429 + `Retry-After`; 503 (`accounts.md` §Switch) |
 | `PATCH /api/v1/mailboxes/:id` | `{ displayName?, password? }` (at least one) → 200 `MailboxDto`; a password is checked by IMAP login + SMTP AUTH, stored, and resumes an `auth_failed` mailbox; 404 for another user's id; same 400/429/503 as above |
 | `GET /api/v1/folders?mailboxId=` | `{ items: [{ id, mailboxId, name, path, parentPath, specialUse, unreadCount, totalCount }] }`, selectable and present folders only; another user's `mailboxId` → 404 |
 | `GET /api/v1/views` | `{ items: [{ view: inbox \| starred \| drafts \| sent \| archive \| trash \| junk, unreadCount, totalCount }] }` over all the user's mailboxes |
@@ -348,8 +349,10 @@ attachment that is not that user's) answers the same 404 `not_found`, so a token
 | `PUT /api/v1/drafts/:id` | same fields + `version` → `Draft` with `version + 1`; another version → 409 `conflict` (`details: [{ field: "version", issue: "stale" }]`) |
 | `DELETE /api/v1/drafts/:id` | 204 |
 | `POST /api/v1/uploads` | multipart, one field `file` → 201 `{ id, filename, mime, size }` |
+| `POST /api/v1/messages/:id/forward` | `{ timeZone? }` → 201 `Draft` (TASK-018d, below) |
 `Draft` = `{ id, mailboxId, version, replyToMessageId, forwardOfMessageId, to, cc, bcc, subject, html, text,
-attachmentIds, attachments: [{ id, filename, mime, size }], createdAt, updatedAt }`.
+attachmentIds, attachments: [{ id, filename, mime, size, state, errorCode, inline }], forwardedHtml, forwardedText,
+createdAt, updatedAt }`. `state` is `ready` for uploads; forwarded copies start `pending`.
 - Ownership: `mailboxId`, the reply/forward message and every upload must be the caller's, else 400
   `validation_failed` with `details: [{ field, issue: "unknown" }]`; another user's draft is 404.
 - Addresses: a plain `local@domain.tld` (Unicode allowed; no quoted local part, spaces, controls, quotes, commas,
@@ -374,6 +377,32 @@ attachmentIds, attachments: [{ id, filename, mime, size }], createdAt, updatedAt
 - Drafts are in `changes` (TASK-038, ADR-053): create and update record `entity: "draft"`, `op: "upsert"`; DELETE and a
   completed send record `op: "delete"`, in the same transaction, for the owner only. The record has the draft id and
   nothing else (no subject, address or text). Other devices refresh Osnutki and its counts from it.
+
+### Forward (TASK-018d, ADR-054)
+`POST /api/v1/messages/:id/forward` (`ForwardController` in `drafts/`, service `DraftsService.forward`, builder
+`drafts/forward.ts`); `Idempotency-Key` as on every POST (a repeat replays the same draft).
+- The message must be in one of the caller's mailboxes that is not being removed, else 404 (nothing is made). A body
+  still `pending` → 409 `conflict` with `details: [{ field: "id", issue: "body_pending" }]` (and the body is requested,
+  as `GET /messages/:id/body` does); a `failed` body forwards with the header block only.
+- The draft: the original's mailbox; `subject` `Fwd: …` (an existing `Fwd:`/`FW:`/`WG:`/`Posl.:` prefix stays as it is,
+  `Re:`-like prefixes give way); To/Cc/Bcc empty; `html` `<p></p>` (identities have no signature yet: `signatureHtml`
+  null); `forwardOfMessageId`; `forwardedHtml`/`forwardedText` = `---------- Posredovano sporočilo ----------` (English
+  users: `---------- Forwarded message ----------`) with Od/Datum/Zadeva/Za and Kp (only with Cc), the date in
+  `timeZone` (IANA name, `[A-Za-z0-9_+-/]` ≤ 64, an unknown zone → `Europe/Ljubljana`), then the original: sanitised
+  HTML as stored (remote images still blocked in `data-dt-src`), or the text escaped with `white-space: pre-wrap`.
+  The text form carries the original text below the header (no `>` quoting). `PUT` never changes these two fields.
+  In the response `cid:` images of `forwardedHtml` point at short-lived URLs of the original's parts (blocked when no
+  vault key is loaded); the stored value keeps `cid:`.
+- Attachments: every non-inline attachment of the original, and the inline images its HTML refers to (`cid:`), become
+  new uploads of the caller (`state: pending`, `source_attachment_id`, `content_id` for inline ones; new ids) in the
+  order of their parts; inline parts the HTML never refers to are not carried (the reader does not show them either).
+  More than 50 → 400 `attachments: too_many`; the user's 250 MB upload quota counts them with the original's size
+  (`attachments: quota`). `forward.fetch` is queued on the original's mailbox (`sync-engine.md` §Mail jobs) with the
+  usual `draft.append`.
+- Limits: the 25 MB total does not stop the forward; a draft may keep (or shrink) an attachment set over 25 MB on `PUT`,
+  never grow it (`attachmentIds: too_large`). `POST /drafts/:id/send` refuses while a copy is `pending` (409 `conflict`,
+  `attachmentIds: pending`), with a `failed` one (400, `attachmentIds: failed`) or over 25 MB together (400,
+  `attachmentIds: too_large`): nothing is dropped silently; the user removes what does not fit.
 
 ## Send (TASK-019)
 `apps/api/src/drafts/outbox.*`. All need a principal; the draft and outbox rows must be the caller's (else 404).

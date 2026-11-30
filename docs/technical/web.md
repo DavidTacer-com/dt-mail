@@ -87,6 +87,13 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   `_lib/unread-view.ts` `useKept` holds those summaries (set by `useThreadAction` for view `unread`; dropped by a move out
   of the Inbox, updated by later actions) and `withKept` puts them back in list order among the server's rows (while
   more pages exist, only up to the last loaded row). `ThreadList` clears it on unmount (another view or scope).
+  TASK-034b: stickiness no longer depends on the local mark-read. `useKept.listed` remembers the unread rows the server
+  listed; when a refetch stops listing one (within the range the loaded pages cover), `reconcile` makes it a kept row
+  at once and checks `GET /threads/{id}` (`verdict`): read and still in every folder it was listed in → stays; deleted,
+  moved out of the Inbox, or still unread (beyond the loaded pages) → removed. Kept rows are re-checked on every
+  server answer (≤ 25, `fetchQuery` staleTime 10 s), but never while a mutation runs. The list is settled (kept rows
+  dropped, unread list refetched) by leaving the view, a reload, the header's "Osveži" (shown only while a row is
+  kept) and a tab that was hidden more than 10 minutes (`SETTLE_AFTER_HIDDEN_MS`). Counts always come from the server.
 - `_lib/toast.ts` + `Toaster.tsx`: one toast, bottom left of the content area (never over the sidebar; on a phone above the safe area, and above the bottom bar of a full-screen composer: the Composer publishes the bar's height as `--dt-toast-bottom`); 8 s with undo,
   5 s without, paused while hovered or focused; `z` runs the undo outside text fields.
 - Dates: `listDate` from `@dt-mail/core` (today → time, yesterday by calendar day, day + month, full date).
@@ -231,6 +238,24 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   stay open after mark-read; focus goes to the subject (h2); closing replaces the history entry. "Prikaži slike" asks for
   `images=shown`: remote images then load through the signed same-origin proxy.
 
+## Primary address (TASK-036, ADR-052)
+- "⋯" of a further mailbox that is not on a manual server (`canMakePrimary`) adds "Nastavi kot glavni" (flag icon)
+  between "Ime pošiljatelja" and "Odstrani nabiralnik". (Shorter than the spec's "Nastavi kot glavni naslov": the
+  desktop menu cannot be wider than its row, and the longer label wrapped; design review.)
+- `MailboxDialog` kind `primary` (`PrimaryForm`): title "Glavni naslov", the mailbox chip, what changes (named
+  address, future tense), that the current primary still signs in, the field "Geslo nabiralnika" with hint, "Nastavi kot
+  glavni". `mailboxOutcome(…, "primary")`: wrong password on the field ("Geslo ni pravilno. Poskusite znova."),
+  `sign_in_taken`, `not_sign_in_server`, `already_primary`, rate limit, unreachable, gone. Success: the list is updated
+  in place, then `mailboxes`, `me`, `identities`, counts refetched: the footer shows the new primary, its domain group
+  comes first (`groupByDomain`), the composer's default sender follows. Toast "<address> je zdaj glavni naslov."
+- Removing an earlier primary (`signIn` without `isPrimary`): the confirm adds "S tem naslovom se potem ne boste več
+  mogli prijaviti v ta račun." The primary's menu says "Glavnega naslova ni mogoče odstraniti. Najprej nastavite drug
+  nabiralnik kot glavni naslov."
+- A row's unread count gives way to "⋯" only on keyboard focus (`:focus-visible`), hover or an open menu, so a row whose
+  dialog just closed (focus back on "⋯" after a pointer click) keeps its count.
+- Fixtures: `MailboxStore.makePrimary`; e2e `switch-primary.spec.ts` (mock forces `sign_in_taken` with
+  `mailboxWriteError`).
+
 ## Sender name (TASK-037, ADR-050)
 - "⋯" (`MailboxMenu`) starts with "Ime pošiljatelja" for every mailbox (primary too; it takes focus when the menu opens,
   and the drawer scrolls the whole panel into view), then Remove or the primary explanation.
@@ -248,7 +273,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   "Novo" button, a message's Odgovori / Odgovori vsem / Posreduj (`ReplyBar` in `MessageCard`, on the latest message
   that is not a draft) and "Nadaljuj z urejanjem" on a draft message that has a `draftId`.
 - `Composer.tsx`: ≥ 768 px docked bottom right (560 px, newest on the right), minimise, "Povečaj" (centred, 920 px,
-  modal); a reply or forward (`inline: threadId`) is written under its conversation (`InlineComposers` in `ThreadView`,
+  modal); a reply (`inline: threadId`) is written under its conversation (`InlineComposers` in `ThreadView`,
   send row sticky at the pane's bottom) and docks when that conversation is closed; below 768 px the newest window
   takes the screen and the page behind is inert. Fields: Od (identities, `GET /identities`), Za, Kp/Skp
   (`RecipientField`: chips on `,` `;` Enter Tab or blur, pasted lists split, invalid entries kept as marked chips and never
@@ -258,11 +283,22 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   something is typed (an untouched message is never stored) then `PUT /drafts/:id` with `version`; 409 → "Osnutek je
   bil medtem spremenjen …" with "Naloži novejšo" / "Obdrži mojo" (no save until chosen); 5xx/network → retry after
   5 s; 400 → "Preverite prejemnike in priloge". Unsaved changes ask before leaving the page. Discard deletes the draft.
-- `_lib/compose.ts`: the api's address rule (copy of `PLAIN_ADDRESS`), recipient parsing, reply / reply all / forward
-  (`replyInit`: Reply-To else From, own addresses left out of reply all, `Re:` / `Fwd:` once, quoted body), `draftInput`,
-  `safeLink` (http, https, mailto only). A new message starts with the identity's `signatureHtml` when there is one. Changing "Od" swaps that block for the new
+- `_lib/compose.ts`: the api's address rule (copy of `PLAIN_ADDRESS`), recipient parsing, reply / reply all
+  (`replyInit`: Reply-To else From, own addresses left out of reply all, `Re:` once, quoted body under "Dne {date} je
+  {name} napisal:", never attachments), `draftInput`, `safeLink` (http, https, mailto only), `attachmentProblem` and
+  `mergeAttachmentStates` (forward). A new message starts with the identity's `signatureHtml` when there is one. Changing "Od" swaps that block for the new
   identity's (TASK-038): only while it is still the tail of the body exactly as the editor serialised it at insert; once
   edited, deleted or moved it is left alone. Windows from a stored draft, reply or forward never swap.
+- Forward (TASK-018d, ADR-054): "Posreduj" calls `POST /messages/:id/forward` (`api.forwardMessage`, the browser's time
+  zone, one Idempotency-Key until it succeeds), seeds `["draft", id]` and opens the draft like "Novo sporočilo" (docked
+  or expanded, a dialog; full screen on a phone), focus in Za. 409 `body_pending` → toast "Sporočilo se še nalaga …";
+  other failures → "Posredovanja ni bilo mogoče pripraviti …". The window shows the forwarded part below the editor in a
+  `MailFrame` (region "Posredovano sporočilo", not editable) and the copied files as chips (inline images are not
+  chips; they go with the forwarded HTML). While any copy is `pending` the window polls `GET /drafts/:id` every
+  1.5 s (`ATTACHMENT_POLL_MS`) and merges only the states ("pripravljam …", "Pripravljam priponke …"); a `failed` copy
+  is a red chip ("ni na voljo", "prevelika (največ 25 MB)") to remove; over 25 MB together → alert "Priponke skupaj
+  presegajo 25 MB …". "Pošlji" says why it cannot send yet (pending, failed, too large) before asking the api, and maps
+  the api's same refusals (`sendErrorOf`).
 
 ## Send and undo (TASK-018b)
 - "Pošlji" (or Ctrl/Cmd+Enter; TipTap's own Mod-Enter line break is switched off, Shift+Enter still breaks the line)

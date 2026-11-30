@@ -1173,6 +1173,45 @@ Consequences: During an outage the window stays busy for up to 150 s before it g
 it). The api is unchanged; a shorter lease or releasing keys on shutdown would shorten the wait and can come later.
 
 
+## ADR-052 — Sign-in identities: `mailboxes.sign_in` on several rows of an account, `is_primary` the one shown; switching the primary
+Date: 2026-11-30 · Status: Accepted (Owner decision 2026-11-29, option B, relayed by the coordinator; agent: model and
+mechanism) · Amends: ADR-037 ("uniqueness per tenant only for primaries", "sign-in looks only at the primary mailbox of
+the address"); refines ADR-046 (removal) and ADR-048 (paused purge)
+
+Context: TASK-036 lets the Owner make a further mailbox the account's primary address. Under ADR-037 only the primary
+signs in, so after a switch the old primary address would create a new, empty account on its next sign-in. The Owner
+decided (2026-11-29, option B) that the old primary keeps signing in to the same account. "Signs in" and "is shown as
+the account's address" therefore become two properties.
+Decision:
+- `mailboxes.sign_in` marks a sign-in identity; an account can have several. `is_primary` stays one per account (new
+  unique index on `user_id`), mirrors `users.primary_mailbox_id` and is the display/default mailbox. A primary is always
+  a sign-in identity: a check, and a trigger that sets `sign_in` whenever a row becomes primary, so rows written by code
+  that does not know the column (a rollback to the previous image) keep it. Sign-in identities are never on manual
+  servers (check). Migration 0032 is expand-only and backfills `sign_in = is_primary`.
+- Uniqueness per tenant moves from primaries to sign-in identities (`(tenant_id, lower(address)) where sign_in`). A
+  further mailbox in another account with the same address stays allowed and is never changed by a switch.
+- Sign-in enters the account of the address's sign-in row (same server profile, active user), whichever of the
+  account's identities it is, and refreshes that mailbox's credential as before.
+- `POST /mailboxes/:id/primary { password }`: refusals that test no password come first (gone 404, already primary,
+  manual server); then sign-in's limiter (address, IP, plus the user), the address must still resolve to the mailbox's
+  server profile, and an IMAP login with the typed password, like sign-in. Only then, in one transaction under sign-in's
+  advisory lock on the address and the user row lock: another account's sign-in row for the address → 409
+  `sign_in_taken`; else credential replaced (the password is proven current), mailbox resumed, `is_primary` moves,
+  `sign_in` set, `users.primary_mailbox_id` follows, audit `user.primary_mailbox_changed`, `mailbox` changes for both
+  rows. Sessions are not touched.
+- Removing a non-primary sign-in identity is allowed (the Owner should be able to drop an old address); the same
+  transaction clears `sign_in`, so the address stops signing in at once and its next sign-in creates a new account
+  (ADR-037). The confirm dialog says so. The primary still cannot be removed.
+- The paused purge and the removal's last guard treat every sign-in identity like a primary: never purged, never
+  deleted while `sign_in`.
+Consequences: An account can be entered through any of its sign-in addresses with that mailbox's current password, so
+the account is as safe as its weakest sign-in mailbox (the Owner's choice; removing an old address ends it). Whoever
+switched learns whether another account signs in with that address, but only after proving its password. A rollback
+to an image before this ADR, after a switch, refuses sign-in with an old primary address (unique index, 500) instead of
+creating an empty account; the new primary signs in as before. `mailboxes_tenant_primary_address` is now redundant and
+can be dropped in a later contract migration. Stopping an address from signing in without removing the mailbox is
+future work.
+
 ## ADR-053 — Draft saves and deletes are change records (entity `draft`), ids only
 Date: 2026-11-30 · Status: Accepted (agent; Owner feedback 2026-11-30, relayed by the coordinator) · Refines: ADR-042
 (realtime), TASK-018 (drafts)
@@ -1189,6 +1228,38 @@ Decision:
 - Autosave writes one change per save (a burst is already debounced to one request); no further collapsing.
 Consequences: Every device refreshes Osnutki within the usual live-sync delay. A save also makes the saving device
 refetch its own lists once. Old clients ignore the unknown entity (they invalidate nothing for it).
+
+## ADR-054 — Forward is made by the api: `POST /messages/:id/forward`, attachments copied by a worker job
+Date: 2026-11-30 · Status: Accepted (agent; Owner feedback 2026-11-30, relayed by the coordinator) · Refines: TASK-018
+§Reply and forward, ADR-011 (attachments fetched on demand)
+
+Context: On prod "Posreduj" opened a small reply box under the conversation with an empty body, and the original's
+attachments were not included; the Owner had to upload them again. He wants them included by default, removable.
+Decision:
+- Endpoint `POST /messages/:id/forward` (body `{ timeZone? }`), not `POST /drafts { forwardOf }`: it names the resource
+  acted on, gets the message ownership check (404) the message routes already use, and keeps `POST /drafts` one shape.
+  Idempotency-Key as everywhere: a repeat replays the same draft.
+- The api builds the draft, so every client gets the same forward (ADR-013): `Fwd:` once, empty To, the header block
+  ("---------- Posredovano sporočilo ----------", Od, Datum, Zadeva, Za, Kp; English labels for English users) and the
+  original. The forwarded part is stored apart from the editable body (`drafts.forwarded_html`/`forwarded_text`) and
+  appended by the worker when it builds the MIME: the editor (TipTap) would rewrite mail HTML (tables, styles), so the
+  original stays as received and the composer shows it read-only in the same sandboxed frame as the reader.
+- Attachments are copied server-side, never through the browser: the api adds `pending` uploads that point at the
+  original parts (`source_attachment_id`), and a `forward.fetch` mail job on the original's mailbox downloads each part
+  over IMAP into the copy. Attachment content is never cached (ADR-011, `storage_key` always null), so this is the only
+  path; it reuses the job runner (lease, retries, per-mailbox lock, paused-mailbox deferral) instead of IMAP in the
+  request. The composer shows "pripravljam …" and polls the draft until the copies are `ready` or `failed`
+  (`too_large`, `unavailable`); a job that ends for good fails what is still pending, never leaves it waiting.
+- Inline images carried only when the HTML refers to them (`cid:`), sent as inline parts with their Content-ID. Copies
+  are removable like uploads (they are uploads).
+- Limits: nothing is dropped. The forward keeps every file; the composer and the api refuse the send while a copy is
+  pending, failed or the total is over 25 MB (a draft may keep an oversized set it got from a forward, not grow it).
+- No In-Reply-To/References on a forward, and no `X-Forwarded-Message-Id`: the original's Message-ID would tell new
+  recipients about a message they never got and no client we target uses it; the draft's `forward_of_message_id`
+  links it locally.
+Consequences: forwarding needs the worker to own the original's mailbox (a paused one keeps copies pending until the
+next sign-in). Copies count toward the 250 MB upload quota until uploads are cleaned up (TASK-024). Signatures do not
+exist yet; a forward starts with an empty line and will start with the signature once identities have one.
 
 ## ADR-055 — Recipient suggestions: a derived `contacts` table filled by the worker, matched and ranked by the api
 Date: 2026-11-30 · Status: Accepted (agent; Owner feedback on prod 2026-11-30: dt-mail suggests nothing while typing a

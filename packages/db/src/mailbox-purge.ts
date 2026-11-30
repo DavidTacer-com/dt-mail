@@ -46,9 +46,10 @@ export async function purgeMailboxData(db: Kysely<Database>, mailboxId: string, 
   /** One batch: the mailbox row locked (or skipped), `fn` returns how many rows it removed. */
   const step = async (fn: (trx: Kysely<Database>, mb: { tenant_id: string; user_id: string }) => Promise<number>): Promise<number | null> =>
     db.transaction().execute(async (trx) => {
-      const mb = await trx.selectFrom("mailboxes").select(["tenant_id", "user_id", "status"]).where("id", "=", mailboxId).forUpdate().skipLocked().executeTakeFirst();
+      const mb = await trx.selectFrom("mailboxes").select(["tenant_id", "user_id", "status", "sign_in"]).where("id", "=", mailboxId).forUpdate().skipLocked().executeTakeFirst();
       if (!mb) return null;
-      if (options.keepMailbox && mb.status !== "auth_failed") return null;
+      // A sign-in identity's cache is never purged (ADR-052), also when it became one during the purge (a switch).
+      if (options.keepMailbox && (mb.status !== "auth_failed" || mb.sign_in)) return null;
       return fn(trx, mb);
     });
   /** Repeats `fn` until a batch removes fewer than `batch` rows. */
@@ -120,9 +121,10 @@ export async function purgeMailboxData(db: Kysely<Database>, mailboxId: string, 
   const done = await step(async (trx, mb) => {
     await trx.deleteFrom("mailbox_leases").where("mailbox_id", "=", mailboxId).execute();
     if (options.keepMailbox) return 1;
-    const row = await trx.selectFrom("mailboxes").select(["credential_id", "mail_server_id", "is_primary"]).where("id", "=", mailboxId).executeTakeFirstOrThrow();
-    // The sign-in identity is never removed (ADR-037); the api refuses it, this is the last guard.
-    if (row.is_primary) throw new Error("refusing to remove a primary mailbox");
+    const row = await trx.selectFrom("mailboxes").select(["credential_id", "mail_server_id", "is_primary", "sign_in"]).where("id", "=", mailboxId).executeTakeFirstOrThrow();
+    // A sign-in identity is never removed (ADR-037, ADR-052): the api refuses the primary and clears `sign_in` when it
+    // removes an earlier primary; this is the last guard.
+    if (row.is_primary || row.sign_in) throw new Error("refusing to remove a primary or sign-in mailbox");
     // The mailbox's own change records go; one delete record stays for its clients.
     counts.changes += await dropChanges(trx, mb.user_id, [mailboxId]);
     await trx.deleteFrom("mailboxes").where("id", "=", mailboxId).execute();

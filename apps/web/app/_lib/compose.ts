@@ -1,4 +1,4 @@
-import type { Draft, DraftInput, MessageBody, MessageMeta, Upload } from "./api";
+import type { Draft, DraftAttachment, DraftInput, MessageBody, MessageMeta, Upload } from "./api";
 
 /** Pure composer logic (TASK-018): recipients, reply/forward set-up, the draft body sent to the api. */
 
@@ -9,7 +9,8 @@ export interface Recipient {
   valid: boolean;
 }
 
-export type ReplyKind = "reply" | "replyAll" | "forward";
+/** Forward is made by the api (`forwardMessage`, TASK-018d): the forwarded part and the attachments are server-side. */
+export type ReplyKind = "reply" | "replyAll";
 
 /** What a new composer window starts with. */
 export interface ComposeInit {
@@ -19,7 +20,6 @@ export interface ComposeInit {
   subject?: string;
   html?: string;
   replyToMessageId?: string;
-  forwardOfMessageId?: string;
 }
 
 export interface ComposeFields {
@@ -30,7 +30,7 @@ export interface ComposeFields {
   subject: string;
   html: string;
   text: string;
-  attachments: Upload[];
+  attachments: DraftAttachment[];
   replyToMessageId: string | null;
   forwardOfMessageId: string | null;
 }
@@ -109,10 +109,6 @@ export function replySubject(subject: string | null): string {
   return /^\s*(re|odg|aw|sv)\s*:/i.test(s) ? s : `Re: ${s.replace(PREFIX, "")}`.trim();
 }
 
-export function forwardSubject(subject: string | null): string {
-  return `Fwd: ${(subject ?? "").trim().replace(PREFIX, "")}`.trim();
-}
-
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
@@ -130,7 +126,7 @@ export function textToHtml(text: string): string {
 const toRecipient = (a: { name: string | null; address: string }): Recipient => ({ name: a.name, address: a.address, valid: isAddress(a.address) });
 
 /**
- * Recipients, subject and quoted body for reply, reply all or forward of `meta`. `own` are the user's addresses:
+ * Recipients, subject and quoted body for reply or reply all of `meta` (never attachments). `own` are the user's addresses:
  * they are never added as recipients of a reply all; replying to one's own message goes to its recipients.
  */
 export function replyInit(
@@ -145,9 +141,6 @@ export function replyInit(
   const original = (quote.body?.html ?? (quote.body?.text ? textToHtml(quote.body.text) : "")).replace(/<p[^>]*>(?:\s|&nbsp;|<img[^>]*>|<br\s*\/?>)*<\/p>/gi, "");
   // The attribution belongs to the quote (muted with it), not to the reply.
   const quoted = `<p></p><blockquote><p>${escapeHtml(quote.header)}</p>${original}</blockquote>`;
-  if (kind === "forward")
-    return { mailboxId: thread.mailboxId, subject: forwardSubject(thread.subject), html: quoted, forwardOfMessageId: meta.id };
-
   const base = meta.isSelf ? meta.to : meta.replyTo.length ? meta.replyTo : meta.from ? [meta.from] : [];
   const to = addRecipients([], base.map(toRecipient));
   let cc: Recipient[] = [];
@@ -213,3 +206,30 @@ export function safeLink(input: string): string | null {
 
 /** The api's attachment cap (api.md §Drafts): 25 MB per file and together. */
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
+/** An upload as a draft attachment (its bytes are in). */
+export const readyAttachment = (u: Upload): DraftAttachment => ({ ...u, state: "ready", errorCode: null, inline: false });
+
+/**
+ * Why the draft cannot be sent yet because of its attachments (TASK-018d), in the order the user can act on:
+ * forwarded copies still being fetched, copies that failed (remove them), or more than 25 MB together.
+ */
+export function attachmentProblem(list: DraftAttachment[]): "pending" | "failed" | "tooLarge" | null {
+  if (list.some((a) => a.state === "pending")) return "pending";
+  if (list.some((a) => a.state === "failed")) return "failed";
+  if (list.reduce((n, a) => n + a.size, 0) > MAX_ATTACHMENT_BYTES) return "tooLarge";
+  return null;
+}
+
+/** Newer states of the same attachments from the api (polled while copies are pending); the user's list wins. */
+export function mergeAttachmentStates(list: DraftAttachment[], fresh: DraftAttachment[]): DraftAttachment[] {
+  const byId = new Map(fresh.map((a) => [a.id, a]));
+  let changed = false;
+  const out = list.map((a) => {
+    const f = byId.get(a.id);
+    if (!f || (f.state === a.state && f.size === a.size && f.errorCode === a.errorCode)) return a;
+    changed = true;
+    return { ...a, state: f.state, size: f.size, errorCode: f.errorCode };
+  });
+  return changed ? out : list;
+}
