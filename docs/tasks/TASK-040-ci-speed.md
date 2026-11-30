@@ -42,7 +42,7 @@ PR only, and nothing runs on `dev`, so no cache could be shared between PRs.
   check to require.
 
 ### 2. Parallelism and shards
-- integration and e2e no longer wait for verify. integration 2 shards (`vitest --shard`), e2e 3 shards (`playwright --shard`).
+- integration and e2e no longer wait for verify. integration 2 shards (`vitest --shard`), e2e 3 shards (`playwright --shard`). Two shards were tried too (run 46414895807: wall 5.8 min, 24 billed minutes against 4.2 min and 24-25 with three), so three stay.
   Cost: a lint failure also spends the other jobs' minutes; cancel-in-progress stops them on the next push.
 - E2E matrix: release PRs and root/workflow changes run desktop + mobile in full. A feature PR runs desktop in full and mobile
   for `shell threads thread-view compose small-fixes mail-body` + the specs the PR changed (`infra/ci/e2e-run.sh`,
@@ -98,8 +98,52 @@ proved by their own runs on this PR (below). Local: e2e shard script, `playwrigh
 ## Allowed dependencies
 None (no new npm packages; no third-party action beyond the pinned ones already used + `actions/cache`).
 
+## After (this PR's own runs, `ubuntu-latest` as of today)
+The PR changes `ci.yml`, so every run below is the worst case: all jobs, full desktop + mobile matrix. Baseline = the unchanged
+pipeline on the same runners, run on a throwaway PR (#123, closed unmerged, run 46412042411).
+
+| | before (46412042411) | after (46411251677 / 46412009542 / 46414065982) |
+|---|---|---|
+| wall time of a full PR run | 10.6 min | **3.7–4.8 min** (median 4.2) |
+| billed minutes, full run | 20 | 24–25 (changes 1, ci-ok 1, a 3-way shard rounds up three times) |
+| compute minutes | 19.0 | 18.8–21.3 |
+| verify | 109 s | 90 s |
+| integration | 344 s | 165 s ‖ 138 s (2 shards) |
+| e2e | 525 s | 177 / 248 / 272 s (3 shards; test part 116–208 s, setup ≈ 65 s each) |
+| images | 162 s (api step 119 s, with cache import/export) | 99 s (api step 63–78 s, no cache) |
+| `ci-ok` / `changes` / `rehearse-reuse` | – | 4 s / 7 s / 19 s |
+
+Older private-repo runners (the 20-run medians above): wall 14.9 min, 28 billed minutes.
+**Minutes** of a full run do not fall (small jobs and shard setup are paid in whole minutes); they fall where jobs are skipped.
+Replay of the last 50 PRs merged to `dev` through `changes.mjs`: 10 docs-only (0 minutes before, now 2: `changes` + `ci-ok`, ≈ 15 s of
+work), 25 touch api/worker/db or shared packages (integration), 36 touch the web closure (e2e), only 5 need images, 4 need the full
+matrix. With the measured job times that is ≈ 16 billed minutes per PR on average against ≈ 16 before (20 for PRs with CI, 0 for
+docs-only): **about equal in minutes, 60 % less wall time.** The repo being public makes the minutes free now; they matter again
+only if it goes private. If minutes must fall further, the Owner's options, cheapest first: mobile e2e only on release PRs (−35 % of
+e2e), integration only for api/worker/db paths (already), 2 e2e shards (same minutes, +1.5 min wall).
+
+Merge to live (*Deploy prod*): before images 3.4 min + deploy 0.7 min ≈ 4.1 min.
+After, with reuse: checkout 3 s + `find-prebuilt.sh` (verified against the real API on this PR's run: it returns the run id for the
+tree) + download, load, label check and stamp 10 s (measured by `rehearse-reuse`: 19 s whole job) + registry login and push of 97 MB
+(~20 s, **not measured**: only a push to `main` can do it) + deploy 0.7 min ≈ **1.5 min**. Fallback (tree differs, artifact
+expired): build without the layer cache, api step 63–78 s instead of 119–149 s ≈ 2 min images + 0.7 min deploy.
+
 ## Owner steps
-(see feedback file; GitHub Settings only, nothing on the server)
+GitHub only, nothing on the server (deploy hook, compose and `smoke.sh` are unchanged):
+1. Settings → Actions → General → *Fork pull request workflows from outside collaborators*: **Require approval for all outside
+   collaborators** (the repo is public).
+2. Same page → *Workflow permissions*: **Read repository contents and packages permissions**; leave *Allow GitHub Actions to create
+   and approve pull requests* off. Keep *Send write tokens* / *Send secrets to workflows from pull requests* off (defaults).
+3. Same page → *Actions permissions*: allow GitHub-owned and the listed actions only, and turn on **Require actions to be pinned to a
+   full-length commit SHA** (all actions in the repo are).
+4. Secrets: only in environment `prod` (`PROD_SSH_HOST`, `PROD_SSH_PRIVATE_KEY`, `PROD_SSH_KNOWN_HOSTS`), none at repository level; `prod`
+   deployment branches: `main` only (already). A fork PR cannot reach them: `ci.yml` has no secrets and `pull_request` from a fork gets none.
+5. Optional: Settings → Branches → rule for `dev` and `main` requiring the check **`ci-ok`** (green when the needed jobs passed and the
+   rest were skipped). Docs-only PRs now show `changes` + `ci-ok` (before: no checks).
+6. After this merges, the first push to `dev` that touches the lockfile (or *Actions → Cache warm → Run workflow*) fills the shared
+   Playwright/pnpm caches; until then each PR run installs the browsers (+18 s per e2e shard).
+7. At the first release PR: `rehearse-reuse` must be green; at its merge *Deploy prod* logs "CI run … built and validated tree". If it
+   says "building from source" the deploy still works, just slower.
 
 ## Acceptance criteria
 - Numbers before/after in the feedback and below. CI green; `ci-ok` green.
