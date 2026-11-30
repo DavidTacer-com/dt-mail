@@ -172,7 +172,7 @@ test.describe("tooltips", () => {
     console.log(`tooltip shown ${elapsed.toFixed(1)} ms after pointer enter`);
     expect(elapsed).toBeLessThanOrEqual(100);
     const tip = page.getByRole("tooltip");
-    await expect(tip).toHaveText("Izbriši");
+    await expect(tip).toHaveText("Izbriši⌫"); // the Backspace/Delete key hint (TASK-021b)
     const describedBy = await del.getAttribute("aria-describedby");
     expect(describedBy).toBe(await tip.getAttribute("id"));
     await expect(del).toHaveAccessibleName(/^Izbriši: /);

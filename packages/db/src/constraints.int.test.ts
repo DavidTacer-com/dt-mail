@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { sql } from "kysely";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createTestDatabase, pgCode, type TestDatabase } from "./db.test-util.js";
+import { createTestDatabase, createTestMailbox, pgCode, type TestDatabase } from "./db.test-util.js";
 import { migrateToLatest } from "./migrate.js";
 import { DEFAULT_TENANT_ID } from "./schema.js";
 
@@ -108,5 +108,44 @@ describe("deleting a user", () => {
     expect(await pgCode(ins("session-created"))).toBe("23514");
     expect(await pgCode(ins("session"))).toBe("23514");
     await ins("session.created");
+  });
+});
+
+describe("mailboxes: sign-in identities (TASK-036, ADR-052)", () => {
+  const set = (id: string, v: { is_primary?: boolean; sign_in?: boolean; manual?: boolean }) => t.db.updateTable("mailboxes").set(v).where("id", "=", id).execute();
+  const signIn = async (id: string) => (await t.db.selectFrom("mailboxes").select("sign_in").where("id", "=", id).executeTakeFirstOrThrow()).sign_in;
+
+  it("a primary is always a sign-in identity: set by the trigger, cannot be cleared", async () => {
+    const mb = await createTestMailbox(t.db);
+    expect(await signIn(mb)).toBe(false);
+    await set(mb, { is_primary: true });
+    expect(await signIn(mb)).toBe(true);
+    await set(mb, { sign_in: false });
+    expect(await signIn(mb)).toBe(true);
+    // Leaving the primary keeps it (an earlier primary still signs in).
+    await set(mb, { is_primary: false });
+    expect(await signIn(mb)).toBe(true);
+  });
+
+  it("one sign-in row per address and tenant; further rows of the same address stay allowed; one primary per user", async () => {
+    const address = `s-${randomBytes(4).toString("hex")}@test.example`;
+    const a = await createTestMailbox(t.db, { address });
+    const b = await createTestMailbox(t.db, { address: address.toUpperCase() });
+    await set(a, { sign_in: true });
+    expect(await pgCode(set(b, { sign_in: true }))).toBe("23505");
+    expect(await pgCode(set(b, { is_primary: true }))).toBe("23505");
+    const elsewhere = await createTestMailbox(t.db, { address, tenantId: otherTenant });
+    await set(elsewhere, { sign_in: true });
+
+    const user = (await t.db.selectFrom("mailboxes").select("user_id").where("id", "=", a).executeTakeFirstOrThrow()).user_id;
+    const second = await createTestMailbox(t.db, { userId: user });
+    await set(a, { is_primary: true });
+    expect(await pgCode(set(second, { is_primary: true }))).toBe("23505");
+  });
+
+  it("a sign-in identity is never on a manual server", async () => {
+    const mb = await createTestMailbox(t.db);
+    await set(mb, { manual: true });
+    expect(await pgCode(set(mb, { sign_in: true }))).toBe("23514");
   });
 });

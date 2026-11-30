@@ -89,7 +89,7 @@ export interface IdempotencyKeysTable {
   expires_at: ColumnType<Date, Date | string | undefined, Date | string>;
 }
 
-export type ChangeEntity = "thread" | "message" | "label" | "mailbox";
+export type ChangeEntity = "thread" | "message" | "label" | "mailbox" | "draft";
 export type ChangeOp = "upsert" | "delete";
 
 export interface ChangesTable {
@@ -204,6 +204,8 @@ export interface MessagesTable {
    * body was stored or replaced since. The worker indexes rows below the current version.
    */
   search_version: Generated<number>;
+  /** Contacts rules version the message was counted with (`CONTACTS_VERSION`, ADR-055); 0 = not counted yet. */
+  contacts_version: Generated<number>;
   body_state: Generated<BodyState>;
   /** Error kind/code of the last failed body fetch; never server or mail text. */
   body_error: string | null;
@@ -454,8 +456,10 @@ export interface MailboxesTable {
   status: Generated<MailboxStatus>;
   /** On a manual server: the address is unique per user only (TASK-007b), not per tenant. */
   manual: Generated<boolean>;
-  /** The account's sign-in mailbox (mirrors users.primary_mailbox_id); unique per tenant and address (TASK-007c). */
+  /** The account's primary mailbox, shown as its address (mirrors users.primary_mailbox_id); one per user (TASK-036). */
   is_primary: Generated<boolean>;
+  /** A sign-in identity of the account (several per account, always set on the primary); unique per tenant and address (ADR-052). */
+  sign_in: Generated<boolean>;
   created_at: CreatedAt;
   updated_at: Timestamp;
   /** When a refused password paused it (`auth_failed`); null while active (TASK-023-3). */
@@ -464,6 +468,22 @@ export interface MailboxesTable {
   cache_purged_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** The one-time seed of `display_name` from Sent ran, or the user set or cleared the name (TASK-037, ADR-050). */
   display_name_seeded_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+}
+
+/** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
+export interface ContactsTable {
+  tenant_id: string;
+  user_id: string;
+  mailbox_id: string;
+  /** Lower case; personal data, never logged. */
+  address: string;
+  name: Generated<string>;
+  name_key: Generated<string>;
+  name_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  sent_count: Generated<number>;
+  received_count: Generated<number>;
+  last_sent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  last_seen_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface DevicesTable {
@@ -498,10 +518,21 @@ export interface UploadsTable {
   user_id: string;
   filename: string;
   mime: string;
+  /** Bytes; a pending forwarded copy carries the original's size on the server until the worker fetched it. */
   size: number;
-  content: Buffer;
+  /** Null until `ready` (TASK-018d: forwarded copies are filled by the worker). */
+  content: Buffer | null;
+  /** `pending`: a forwarded attachment the worker still fetches from IMAP; `failed`: it could not (`error_code`). */
+  state: Generated<UploadState>;
+  error_code: string | null;
+  /** The original part a forwarded copy is fetched from (null once that message is gone). */
+  source_attachment_id: string | null;
+  /** Content-ID of an inline image the forwarded HTML refers to (`cid:`); sent as an inline part. */
+  content_id: string | null;
   created_at: CreatedAt;
 }
+
+export type UploadState = "pending" | "ready" | "failed";
 
 export interface DraftsTable {
   id: Generated<string>;
@@ -519,6 +550,9 @@ export interface DraftsTable {
   html: Generated<string>;
   text: Generated<string>;
   attachment_ids: ColumnType<string[], string[] | undefined, string[]>;
+  /** TASK-018d: the forwarded original (header block + body), built by the api once; appended when the MIME is built. */
+  forwarded_html: Generated<string>;
+  forwarded_text: Generated<string>;
   deleted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   created_at: CreatedAt;
   updated_at: Timestamp;
@@ -594,6 +628,7 @@ export interface Database {
   drafts: DraftsTable;
   mail_jobs: MailJobsTable;
   outbox: OutboxTable;
+  contacts: ContactsTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -714,9 +749,11 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "snippet_version",
     "body_version",
     "search_version",
+    "contacts_version",
   ],
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
   message_search: ["message_id", "tenant_id", "mailbox_id", "tsv", "indexed_at"],
+  contacts: ["tenant_id", "user_id", "mailbox_id", "address", "name", "name_key", "name_at", "sent_count", "received_count", "last_sent_at", "last_seen_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
   threads: [
     "id",
@@ -813,10 +850,11 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "paused_at",
     "cache_purged_at",
     "display_name_seeded_at",
+    "sign_in",
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],
-  uploads: ["id", "tenant_id", "user_id", "filename", "mime", "size", "content", "created_at"],
+  uploads: ["id", "tenant_id", "user_id", "filename", "mime", "size", "content", "created_at", "state", "error_code", "source_attachment_id", "content_id"],
   drafts: [
     "id",
     "tenant_id",
@@ -835,6 +873,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "deleted_at",
     "created_at",
     "updated_at",
+    "forwarded_html",
+    "forwarded_text",
   ],
   mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
   outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at"],

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Extension } from "@tiptap/core";
@@ -109,11 +109,15 @@ function LinkField({ editor, onDone }: { editor: Editor; onDone: () => void }) {
   );
 }
 
-export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, children, footer, dockClassName = "" }: {
+export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, children, footer, dockClassName = "", editorRef, roomy = false }: {
+  /** Receives the editor while it is mounted (the composer swaps the signature through it). */
+  editorRef?: MutableRefObject<Editor | null>;
   /** The send row, under the toolbar. */
   footer?: ReactNode;
   /** Classes of the toolbar + send row block (sticky when inline). */
   dockClassName?: string;
+  /** Content follows below the text (a forwarded message): the text keeps room to write instead of shrinking. */
+  roomy?: boolean;
   /** Shown between the text and the toolbar (the attachments). */
   children?: ReactNode;
   initialHtml: string;
@@ -145,6 +149,13 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
     onCreate: ({ editor: e }) => onStartRef.current({ html: e.getHTML(), text: e.getText({ blockSeparator: "\n\n" }) }),
     onUpdate: ({ editor: e }) => onChangeRef.current({ html: e.getHTML(), text: e.getText({ blockSeparator: "\n\n" }) }),
   });
+  useEffect(() => {
+    if (!editorRef) return;
+    editorRef.current = editor;
+    return () => {
+      editorRef.current = null;
+    };
+  }, [editor, editorRef]);
   // Own focus instead of TipTap's `autofocus`/`focus()`: on Android those focus the DOM first (ProseMirror then applies
   // its own selection transaction) and dispatch a transaction built before it ("Applying a mismatched transaction").
   const focusAtStart = useRef(autofocus);
@@ -170,9 +181,9 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <EditorContent editor={editor} className="min-h-0 flex-1 overflow-y-auto" />
+      <EditorContent editor={editor} className={roomy ? "min-h-20 shrink-0 md:min-h-24" : "min-h-0 flex-1 overflow-y-auto"} />
       {children}
-      <div className={dockClassName}>
+      <div data-compose-dock className={dockClassName}>
       {linking && <LinkField editor={editor} onDone={() => setLinking(false)} />}
       {/* Formatting sits with the send row (thumb reach on a phone), not between the fields and the text. */}
       <div role="toolbar" aria-label={t("compose.format")} className="flex flex-wrap items-center gap-0.5 border-t border-line px-3 py-1">

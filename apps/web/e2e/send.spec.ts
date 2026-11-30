@@ -55,7 +55,7 @@ async function writeMessage(page: Page, to = "ana@primer.si") {
   await page.getByRole("heading", { level: 1 }).waitFor();
   await page.getByRole("button", { name: /^(Novo sporočilo|Novo)$/ }).filter({ visible: true }).first().click();
   const c = composer(page).last();
-  if (to) await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${to},`);
+  if (to) await c.getByRole("combobox", { name: "Za", exact: true }).fill(`${to},`);
   await c.getByRole("textbox", { name: "Zadeva" }).fill("Ponudba za december");
   await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
   await page.keyboard.type("Pozdravljeni");
@@ -151,7 +151,7 @@ test("recipients are required and invalid ones block the send", async ({ page, a
   const c = await writeMessage(page, "");
   await c.getByRole("button", { name: "Pošlji" }).click();
   await expect(c.getByRole("alert")).toHaveText("Dodajte vsaj enega prejemnika.");
-  await c.getByRole("textbox", { name: "Za", exact: true }).fill("napaka,");
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill("napaka,");
   await c.getByRole("button", { name: "Pošlji" }).click();
   await expect(c.getByText("Popravite ali odstranite neveljavne naslove, nato pošljite.")).toBeVisible();
   expect(api.sends).toEqual([]);
@@ -249,7 +249,7 @@ test("a second send's countdown is not replaced by the first one's outcome", asy
   await advance(page, api, 8_000);
   await page.getByRole("button", { name: /^(Novo sporočilo|Novo)$/ }).filter({ visible: true }).first().click();
   const second = composer(page).last();
-  await second.getByRole("textbox", { name: "Za", exact: true }).fill("bor@primer.si,");
+  await second.getByRole("combobox", { name: "Za", exact: true }).fill("bor@primer.si,");
   await second.getByRole("textbox", { name: "Zadeva" }).fill("Drugo sporočilo");
   await send(page, second);
   await advance(page, api, 4_000); // the first one is sent now

@@ -4,7 +4,7 @@ import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
 import { ApiErrors } from "../common/errors.js";
 import type { HttpResponse } from "../common/http.js";
-import { DraftDto, DraftIdParam, DraftInputDto, DraftUpdateDto } from "./drafts.dto.js";
+import { DraftDto, DraftIdParam, DraftInputDto, DraftUpdateDto, ForwardDto } from "./drafts.dto.js";
 import { DraftsService } from "./drafts.service.js";
 import { SendDraftDto, SendResultDto } from "./outbox.dto.js";
 import { OutboxService, RateLimitedError } from "./outbox.service.js";
@@ -60,5 +60,23 @@ export class DraftsController {
   @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found")
   async remove(@CurrentPrincipal() p: Principal, @Param() params: DraftIdParam): Promise<void> {
     await this.drafts.remove(p, params.id);
+  }
+}
+
+/**
+ * Forward a message (TASK-018d, ADR-054): a new draft with the forwarded part and copies of the original's
+ * attachments, which the worker fetches from IMAP (`attachments[].state` pending → ready | failed).
+ */
+@ApiTags("drafts")
+@ApiAuth()
+@Controller("messages")
+export class ForwardController {
+  constructor(@Inject(DraftsService) private readonly drafts: DraftsService) {}
+
+  @Post(":id/forward")
+  @ApiCreatedResponse({ type: DraftDto })
+  @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found", "conflict")
+  forward(@CurrentPrincipal() p: Principal, @Param() params: DraftIdParam, @Body() body: ForwardDto): Promise<DraftDto> {
+    return this.drafts.forward(p, params.id, body.timeZone);
   }
 }

@@ -21,6 +21,7 @@ import { useMailboxes, useScopeCounts, useScopeMailboxes } from "../_lib/use-mai
 import { domainOf } from "../_lib/mailboxes";
 import { listHref, SEARCH_DEBOUNCE_MS, searchNavigation } from "../_lib/search";
 import { advancePlan, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
+import { settleUnread, useKept } from "../_lib/unread-view";
 import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
 import { SendTracker } from "./SendTracker";
@@ -134,7 +135,7 @@ function Drawer({ view, mailboxId, domain }: { view: View; mailboxId: string | u
  * `scopePending`: a mailbox is asked for but the mailbox list is not loaded yet (it may not be the user's). `search`
  * (not null): the list shows search results with their own header and a way out.
  */
-function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRemove }: { view: View; mailboxId: string | undefined; domain: string | undefined; openId: string | undefined; scopePending: boolean; search: string | null; onRemove: OnRemove }) {
+function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRemove, onClose }: { view: View; mailboxId: string | undefined; domain: string | undefined; openId: string | undefined; scopePending: boolean; search: string | null; onRemove: OnRemove; onClose: () => void }) {
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
@@ -146,6 +147,9 @@ function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRem
   const mailbox = mailboxId ? byId.get(mailboxId) : undefined;
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
   const leave = useLeaveSearch(view, mailboxId, domain);
+  // The Unread view keeps what was read in it; "Osveži" settles it (TASK-034b). Shown only while some row is kept.
+  const queryClient = useQueryClient();
+  const keptRows = useKept((s) => s.rows.size);
   return (
     <section aria-labelledby="list-title" className={`min-h-0 flex-col bg-surface md:border-r md:border-line ${openId ? "hidden xl:flex" : "flex"}`}>
       <SearchField view={view} mailboxId={mailboxId} domain={domain} className="mx-4 mt-4 mb-2 hidden md:flex" />
@@ -159,7 +163,14 @@ function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRem
             </button>
           </Tooltip>
         ) : (
-          unread > 0 && <span className="text-sm text-muted">{tn("list.unread", unread)}</span>
+          <span className="flex items-baseline gap-3 text-sm text-muted">
+            {unread > 0 && <span>{tn("list.unread", unread)}</span>}
+            {view === "unread" && keptRows > 0 && (
+              <button type="button" data-refresh aria-label={t("list.refreshLabel")} onClick={() => settleUnread(queryClient)} className="-my-2 min-h-11 min-w-11 font-semibold text-ink underline underline-offset-4">
+                {t("list.refresh")}
+              </button>
+            )}
+          </span>
         )}
         {/* What was searched, so the header says it without the field (which is out of view on phones when scrolled). */}
         {search !== null && search.trim() && <p className="basis-full truncate text-[15px] text-ink">{t("search.for", { q: search.trim() })}</p>}
@@ -221,7 +232,7 @@ function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRem
       {scopePending ? (
         <p className="border-t border-line px-5 py-6 text-muted">{t("list.loading")}</p>
       ) : (
-        <ThreadList key={`${view}-${mailboxId ?? (domain ? `@${domain}` : "all")}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} domain={domain} barSlot={barSlot} openId={openId} search={search} onRemove={onRemove} />
+        <ThreadList key={`${view}-${mailboxId ?? (domain ? `@${domain}` : "all")}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} domain={domain} barSlot={barSlot} openId={openId} search={search} onRemove={onRemove} onClose={onClose} />
       )}
     </section>
   );
@@ -334,8 +345,9 @@ export function MailShell({ view }: { view: View }) {
         <aside className="hidden min-h-0 md:block">
           <Sidebar current={view} mailboxId={mailboxId} domain={domain} searching={search !== null} />
         </aside>
-        <main id="main" tabIndex={-1} className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
-          <ListPane view={view} mailboxId={mailboxId} domain={domain} openId={openId} scopePending={scopePending} search={search} onRemove={advance} />
+        {/* The list's keys (TASK-021b) work in both panes: `data-list-keys` marks where they apply. */}
+        <main id="main" tabIndex={-1} data-list-keys className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
+          <ListPane view={view} mailboxId={mailboxId} domain={domain} openId={openId} scopePending={scopePending} search={search} onRemove={advance} onClose={closeThread} />
           <ReadingPane view={view} openId={openId} onClose={closeThread} onRemove={advance} searching={search !== null} />
         </main>
       </div>

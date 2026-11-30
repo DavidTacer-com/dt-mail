@@ -65,6 +65,9 @@ describe("purging paused attachments (TASK-023-3)", () => {
     await t.db.updateTable("users").set({ primary_mailbox_id: primary.account.mailboxId }).where("id", "=", owner).execute();
     const old = await synced("pp-old", ["o1", "o2", "o3"], owner);
     const recent = await synced("pp-recent", ["r1"], owner);
+    // An earlier primary of the account (TASK-036, ADR-052): not primary, still a sign-in identity, kept like the primary.
+    const earlier = await synced("pp-earlier", ["e1"], owner);
+    await t.db.updateTable("mailboxes").set({ sign_in: true }).where("id", "=", earlier.account.mailboxId).execute();
     const active = await synced("pp-active", ["a1"]);
     // Another account's further row for the same login as `old`: its own mailbox, not paused.
     const sameLogin = { ...old.account, mailboxId: crypto.randomUUID() };
@@ -73,6 +76,7 @@ describe("purging paused attachments (TASK-023-3)", () => {
     await syncEnvelopes({ ...old.deps, directory: new StaticMailboxDirectory([sameLogin]) }, sameLogin.mailboxId);
 
     await pause(primary.account.mailboxId, 30 * DAY);
+    await pause(earlier.account.mailboxId, 30 * DAY);
     await pause(old.account.mailboxId, PAUSED_PURGE_AFTER_MS + 60_000);
     await pause(recent.account.mailboxId, PAUSED_PURGE_AFTER_MS - 3_600_000);
     const before = await state(old.account.mailboxId);
@@ -86,7 +90,7 @@ describe("purging paused attachments (TASK-023-3)", () => {
     expect(after).toMatchObject({ status: "auth_failed", credential_id: before!.credential_id, mail_server_id: before!.mail_server_id });
     expect(after!.cache_purged_at).not.toBeNull();
     expect(await t.db.selectFrom("credentials").select("id").where("id", "=", before!.credential_id!).execute()).toHaveLength(1);
-    for (const kept of [primary.account.mailboxId, recent.account.mailboxId, active.account.mailboxId, sameLogin.mailboxId]) expect(await count("messages", kept)).toBeGreaterThan(0);
+    for (const kept of [primary.account.mailboxId, earlier.account.mailboxId, recent.account.mailboxId, active.account.mailboxId, sameLogin.mailboxId]) expect(await count("messages", kept)).toBeGreaterThan(0);
     expect(await count("messages", sameLogin.mailboxId)).toBe(3);
     expect(logs).toEqual([expect.objectContaining({ msg: "paused mailbox cache purged", mailboxId: old.account.mailboxId, messages: 3, threads: 3, folders: expect.any(Number) })]);
     expect(JSON.stringify(logs)).not.toMatch(/dt-mail\.test|Body|o1/);

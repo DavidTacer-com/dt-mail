@@ -130,7 +130,7 @@ describe("POST /api/v1/mailboxes", () => {
     const email = fresh("second");
     const r = await add(s, { email, password: mailEnv.password, displayName: "  Work  " });
     expect(r.status).toBe(201);
-    expect(r.body).toEqual({ id: expect.any(String), address: email, displayName: "Work", syncState: "syncing", lastSyncedAt: null, isPrimary: false, cachePurged: false });
+    expect(r.body).toEqual({ id: expect.any(String), address: email, displayName: "Work", syncState: "syncing", lastSyncedAt: null, isPrimary: false, signIn: false, manual: false, cachePurged: false });
     const row = await t.t.db.selectFrom("mailboxes").selectAll().where("id", "=", String(r.body.id)).executeTakeFirstOrThrow();
     expect(row).toMatchObject({ user_id: s.userId, username: email, manual: false, status: "active" });
     expect(await readCredential(t.t.db, vault, { id: row.credential_id!, tenantId: DEFAULT_TENANT_ID, userId: s.userId })).toBe(mailEnv.password);

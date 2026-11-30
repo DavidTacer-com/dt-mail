@@ -1172,3 +1172,135 @@ Decision:
 Consequences: During an outage the window stays busy for up to 150 s before it gives up (the user's text is safe in
 it). The api is unchanged; a shorter lease or releasing keys on shutdown would shorten the wait and can come later.
 
+
+## ADR-052 — Sign-in identities: `mailboxes.sign_in` on several rows of an account, `is_primary` the one shown; switching the primary
+Date: 2026-11-30 · Status: Accepted (Owner decision 2026-11-29, option B, relayed by the coordinator; agent: model and
+mechanism) · Amends: ADR-037 ("uniqueness per tenant only for primaries", "sign-in looks only at the primary mailbox of
+the address"); refines ADR-046 (removal) and ADR-048 (paused purge)
+
+Context: TASK-036 lets the Owner make a further mailbox the account's primary address. Under ADR-037 only the primary
+signs in, so after a switch the old primary address would create a new, empty account on its next sign-in. The Owner
+decided (2026-11-29, option B) that the old primary keeps signing in to the same account. "Signs in" and "is shown as
+the account's address" therefore become two properties.
+Decision:
+- `mailboxes.sign_in` marks a sign-in identity; an account can have several. `is_primary` stays one per account (new
+  unique index on `user_id`), mirrors `users.primary_mailbox_id` and is the display/default mailbox. A primary is always
+  a sign-in identity: a check, and a trigger that sets `sign_in` whenever a row becomes primary, so rows written by code
+  that does not know the column (a rollback to the previous image) keep it. Sign-in identities are never on manual
+  servers (check). Migration 0032 is expand-only and backfills `sign_in = is_primary`.
+- Uniqueness per tenant moves from primaries to sign-in identities (`(tenant_id, lower(address)) where sign_in`). A
+  further mailbox in another account with the same address stays allowed and is never changed by a switch.
+- Sign-in enters the account of the address's sign-in row (same server profile, active user), whichever of the
+  account's identities it is, and refreshes that mailbox's credential as before.
+- `POST /mailboxes/:id/primary { password }`: refusals that test no password come first (gone 404, already primary,
+  manual server); then sign-in's limiter (address, IP, plus the user), the address must still resolve to the mailbox's
+  server profile, and an IMAP login with the typed password, like sign-in. Only then, in one transaction under sign-in's
+  advisory lock on the address and the user row lock: another account's sign-in row for the address → 409
+  `sign_in_taken`; else credential replaced (the password is proven current), mailbox resumed, `is_primary` moves,
+  `sign_in` set, `users.primary_mailbox_id` follows, audit `user.primary_mailbox_changed`, `mailbox` changes for both
+  rows. Sessions are not touched.
+- Removing a non-primary sign-in identity is allowed (the Owner should be able to drop an old address); the same
+  transaction clears `sign_in`, so the address stops signing in at once and its next sign-in creates a new account
+  (ADR-037). The confirm dialog says so. The primary still cannot be removed.
+- The paused purge and the removal's last guard treat every sign-in identity like a primary: never purged, never
+  deleted while `sign_in`.
+Consequences: An account can be entered through any of its sign-in addresses with that mailbox's current password, so
+the account is as safe as its weakest sign-in mailbox (the Owner's choice; removing an old address ends it). Whoever
+switched learns whether another account signs in with that address, but only after proving its password. A rollback
+to an image before this ADR, after a switch, refuses sign-in with an old primary address (unique index, 500) instead of
+creating an empty account; the new primary signs in as before. `mailboxes_tenant_primary_address` is now redundant and
+can be dropped in a later contract migration. Stopping an address from signing in without removing the mailbox is
+future work.
+
+## ADR-053 — Draft saves and deletes are change records (entity `draft`), ids only
+Date: 2026-11-30 · Status: Accepted (agent; Owner feedback 2026-11-30, relayed by the coordinator) · Refines: ADR-042
+(realtime), TASK-018 (drafts)
+
+Context: A draft saved on one device did not appear in Osnutki on another until a manual refresh: drafts live in their
+own table and wrote nothing to `changes`, so LiveSync had nothing to replay (the IMAP copy only shows up after the
+`draft.append` job and a later sync).
+Decision:
+- `changes.entity` gains `draft` (migration 0031, a check-constraint swap). The api records `upsert` on draft create and
+  update, and `delete` on DELETE; the worker records `delete` when a send completes and the draft row is marked deleted.
+  Same transaction as the data change, for the draft's owner only, through `recordChange` (lock, notice).
+- The record holds the draft id and the op, never subject, recipients or text. A client that gets one only invalidates
+  its thread lists, view counts and folder counts (`invalidationKeys`); it fetches nothing about the draft itself.
+- Autosave writes one change per save (a burst is already debounced to one request); no further collapsing.
+Consequences: Every device refreshes Osnutki within the usual live-sync delay. A save also makes the saving device
+refetch its own lists once. Old clients ignore the unknown entity (they invalidate nothing for it).
+
+## ADR-054 — Forward is made by the api: `POST /messages/:id/forward`, attachments copied by a worker job
+Date: 2026-11-30 · Status: Accepted (agent; Owner feedback 2026-11-30, relayed by the coordinator) · Refines: TASK-018
+§Reply and forward, ADR-011 (attachments fetched on demand)
+
+Context: On prod "Posreduj" opened a small reply box under the conversation with an empty body, and the original's
+attachments were not included; the Owner had to upload them again. He wants them included by default, removable.
+Decision:
+- Endpoint `POST /messages/:id/forward` (body `{ timeZone? }`), not `POST /drafts { forwardOf }`: it names the resource
+  acted on, gets the message ownership check (404) the message routes already use, and keeps `POST /drafts` one shape.
+  Idempotency-Key as everywhere: a repeat replays the same draft.
+- The api builds the draft, so every client gets the same forward (ADR-013): `Fwd:` once, empty To, the header block
+  ("---------- Posredovano sporočilo ----------", Od, Datum, Zadeva, Za, Kp; English labels for English users) and the
+  original. The forwarded part is stored apart from the editable body (`drafts.forwarded_html`/`forwarded_text`) and
+  appended by the worker when it builds the MIME: the editor (TipTap) would rewrite mail HTML (tables, styles), so the
+  original stays as received and the composer shows it read-only in the same sandboxed frame as the reader.
+- Attachments are copied server-side, never through the browser: the api adds `pending` uploads that point at the
+  original parts (`source_attachment_id`), and a `forward.fetch` mail job on the original's mailbox downloads each part
+  over IMAP into the copy. Attachment content is never cached (ADR-011, `storage_key` always null), so this is the only
+  path; it reuses the job runner (lease, retries, per-mailbox lock, paused-mailbox deferral) instead of IMAP in the
+  request. The composer shows "pripravljam …" and polls the draft until the copies are `ready` or `failed`
+  (`too_large`, `unavailable`); a job that ends for good fails what is still pending, never leaves it waiting.
+- Inline images carried only when the HTML refers to them (`cid:`), sent as inline parts with their Content-ID. Copies
+  are removable like uploads (they are uploads).
+- Limits: nothing is dropped. The forward keeps every file; the composer and the api refuse the send while a copy is
+  pending, failed or the total is over 25 MB (a draft may keep an oversized set it got from a forward, not grow it).
+- No In-Reply-To/References on a forward, and no `X-Forwarded-Message-Id`: the original's Message-ID would tell new
+  recipients about a message they never got and no client we target uses it; the draft's `forward_of_message_id`
+  links it locally.
+Consequences: forwarding needs the worker to own the original's mailbox (a paused one keeps copies pending until the
+next sign-in). Copies count toward the 250 MB upload quota until uploads are cleaned up (TASK-024). Signatures do not
+exist yet; a forward starts with an empty line and will start with the signature once identities have one.
+
+## ADR-055 — Recipient suggestions: a derived `contacts` table filled by the worker, matched and ranked by the api
+Date: 2026-11-30 · Status: Accepted (agent; Owner feedback on prod 2026-11-30: dt-mail suggests nothing while typing a
+recipient, coordinator brief TASK-039) · Refines: ADR-002 (the cache is also the index), ADR-043 (same version-column pattern)
+
+Context: Za/Kp/Skp must suggest addresses the user sent to or received from, across all their mailboxes, p95 < 50 ms on
+50k messages, case- and accent-insensitive on the start of the address and of any word of the name. Addresses live in
+`messages.from_addrs/to_addrs/cc_addrs/bcc_addrs` (jsonb), and "sent" depends on the message's folder.
+Decision: **a derived table**, not a query on demand.
+- `contacts (tenant_id, user_id, mailbox_id, address, name, name_key, name_at, sent_count, received_count, last_sent_at,
+  last_seen_at)`, primary key (`mailbox_id`, `address`), FK to `mailboxes` on delete cascade (migration 0034). Per
+  mailbox, not per user: a mailbox's worker never touches another's rows (no lock contention), counts are exact, a
+  removed mailbox's contacts go with it (and are not suggested from the moment it is `removing`), and the api merges
+  the user's mailboxes with `group by address`.
+- Counting: `messages.contacts_version` (0 = not counted; `CONTACTS_VERSION` 1). `indexContacts` in the sync cycle takes
+  rows below the version newest first, 500 per transaction, `for update skip locked`, up to 20 batches per cycle. New
+  mail, Sent copies and the backfill of existing mail are this one step: resumable, database only, no job table, never
+  twice. A message in a Sent folder counts its To/Cc/Bcc as sent (a reply is a send, so "people replied to" are in
+  the first tier without reading `\Answered`); any other message counts its From as received; drafts and mail only in
+  Drafts/Trash/Junk count nothing. Counts are history and are not reduced when mail is deleted or moved later.
+- A completed send counts its recipients in the transaction that marks the outbox row `sent` (`recordSendContacts`),
+  so they are suggested at once. The Sent copy is matched by Message-ID: `indexContacts` skips a copy whose outbox row
+  is `sent`, and the send marks an already stored copy counted (or adds nothing when it was counted first).
+- Names: the newest non-empty name seen with the address wins (`name_at`); `name_key` is `contactKey(name)` of
+  `@dt-mail/core` (NFD without marks, a fold table for đ ł ø æ œ ß ð þ ħ ı, punctuation to one space), computed in code
+  on both sides, so matching needs no `unaccent()` (STABLE, not indexable) and cannot differ between worker and api.
+- Matching (api): `address like 'q%'` or `(' ' || name_key) like '% q%'` over the user's own rows (a few thousand, one
+  scan); LIKE characters escaped; at most 2 000 most recent matches ranked.
+- Ranking (`rankContact`, core): tier 0 = the user sent to the address, tier 1 = only received; inside a tier count ×
+  `0.5^(days since the last send or mail / 90)`, floor 0.02; ties by address. Own addresses (the caller's mailboxes) and
+  automated senders are filtered; an automated address stays when the user sent to it. The list of automated local
+  parts (`noreply`, `no-reply`, `donotreply`, `mailer-daemon`, `postmaster`, `bounce(s)`, `notification(s)`, `notify`,
+  `alert(s)`, `newsletter(s)`, `news`, `marketing`, `mailer`, `autoreply`, `automated`, `daemon`, `unsubscribe`, with an
+  optional `+tag`/`-x` suffix, and 20+ hex-digit tokens) is `AUTOMATED_LOCAL_PARTS` in core, the one place. It is
+  applied in code to the matches: as a PostgreSQL regex it cost 210 ms per query on 8 000 addresses.
+- Why not on demand: unnesting three jsonb arrays of 50k messages, joining locations and folders per keystroke is a
+  scan of the whole mailbox (hundreds of ms) and has no index; the table is the index.
+- Privacy: the query and the result are never logged; `Cache-Control: no-store`; every query is scoped by tenant, user and
+  the caller's own mailbox ids.
+Consequences: Suggestions lag a received contact by one sync cycle, and a recipient's contact row appears at once on
+send. A race of milliseconds (a Sent copy stored and counted between the send's check and its commit) can count one
+send twice; counts are ranking hints. Mail restored from Trash after being counted as skipped is not counted. Bulk
+senders without a telltale address are not detected (no `List-Unsubscribe` is stored); they rank below people the
+user sent to, and above no one. A contact cannot be removed from the suggestions by the user yet.

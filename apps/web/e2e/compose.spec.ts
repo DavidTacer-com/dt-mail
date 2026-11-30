@@ -39,7 +39,7 @@ async function openThread(page: Page, subject: string) {
 
 test("a new message autosaves once typed: valid recipients only, formatting kept, then versioned updates", async ({ page, api }) => {
   await newMessage(page);
-  const to = composer(page).getByRole("textbox", { name: "Za", exact: true });
+  const to = composer(page).getByRole("combobox", { name: "Za", exact: true });
   await expect(to).toBeFocused();
   await to.fill("Ana Novak <ana@primer.si>, napaka,");
   await expect(composer(page).getByRole("list", { name: "Za" }).getByRole("listitem")).toHaveCount(2);
@@ -149,7 +149,9 @@ test("reply quotes the message and links it; reply all is offered only with seve
   await expect(subject(page)).toHaveValue("Re: Ponudba za prenovo pisarne – popravljena različica");
   await expect(composer(page).getByRole("list", { name: "Za" })).toContainText("Mojca Kranjc");
   await expect(body(page).locator("blockquote")).toContainText("Sejna miza je zdaj krajša");
-  await expect(body(page).locator("blockquote")).toContainText("Od: Mojca Kranjc");
+  // The attribution as other clients write it: "Dne … je … napisal:" (TASK-018d), and never the original's files.
+  await expect(body(page).locator("blockquote")).toContainText(/^Dne .+ je Mojca Kranjc napisal:/);
+  await expect(composer(page).getByRole("list", { name: "Priponke" })).toHaveCount(0);
   await expect(body(page)).toBeFocused();
   await page.keyboard.type("Hvala, potrjujem.");
   await expect.poll(() => api.draftWrites.at(-1)?.body?.replyToMessageId).toMatch(/^10000000-/);
@@ -165,13 +167,13 @@ test("reply quotes the message and links it; reply all is offered only with seve
   await reader.getByRole("button", { name: "Posreduj" }).click();
   await expect(subject(page)).toHaveValue("Fwd: Ponudba za prenovo pisarne – popravljena različica");
   await expect(composer(page).getByRole("list", { name: "Za" }).getByRole("listitem")).toHaveCount(0);
-  await composer(page).getByRole("textbox", { name: "Za", exact: true }).fill("bor@primer.si,");
+  await composer(page).getByRole("combobox", { name: "Za", exact: true }).fill("bor@primer.si,");
   await expect.poll(() => api.draftWrites.at(-1)?.body?.forwardOfMessageId).toMatch(/^10000000-/);
 });
 
 test("attachments upload, save with the draft and can be removed; failures are shown, nothing is lost", async ({ page, api }) => {
   await newMessage(page);
-  await composer(page).getByRole("textbox", { name: "Za", exact: true }).fill("ana@primer.si,");
+  await composer(page).getByRole("combobox", { name: "Za", exact: true }).fill("ana@primer.si,");
   const input = composer(page).locator('input[type="file"]');
   await input.setInputFiles({ name: "Ponudba – čista.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 synthetic") });
   const chip = composer(page).getByRole("list", { name: "Priponke" }).getByRole("listitem");

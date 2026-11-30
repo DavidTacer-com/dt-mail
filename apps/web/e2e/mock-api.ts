@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { DraftStore, MailboxStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
-import type { DraftInput, Mailbox } from "../app/_lib/api/types";
+import { DraftStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
+import type { ContactSuggestion, DraftInput, Identity, Mailbox } from "../app/_lib/api/types";
 import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
 
 export interface MockOptions {
@@ -39,14 +39,22 @@ export interface MockOptions {
   loseNextDraftResponse?: boolean;
   /** POST /drafts/:id/send answers 429 with this Retry-After (seconds) while `state.sendLimited` is set. */
   sendRateLimited?: number;
+  /** Change the identities (e.g. give a second mailbox a signature). */
+  identities?: (ids: Identity[]) => Identity[];
   /** Change the fixture mailboxes (e.g. one in `syncState: "error"`, or only one mailbox). */
   mailboxes?: (boxes: Mailbox[]) => Mailbox[];
-  /** POST /mailboxes and PATCH /mailboxes/:id answer this error instead (429 adds `Retry-After`), while set. */
+  /** POST /mailboxes, PATCH /mailboxes/:id and POST /mailboxes/:id/primary answer this error instead (429 adds `Retry-After`), while set. */
   mailboxWriteError?: { status: number; code: string; details?: { field: string; issue: string }[]; retryAfter?: number };
   /** DELETE /mailboxes/:id answers this status (e.g. 500). */
   mailboxRemoveFails?: number;
   /** DELETE /outbox/:id answers 409 with this issue (e.g. "expired": the server's window ended first). */
   cancelConflict?: string;
+  /** The address book GET /contacts/suggest answers from (default `fixtureContacts`); matching as the api does it (TASK-039). */
+  contacts?: ContactSuggestion[];
+  /** GET /contacts/suggest answers 500. */
+  suggestFails?: boolean;
+  /** GET /contacts/suggest answers after this many milliseconds (to test that a late answer for old text is ignored). */
+  suggestDelayMs?: (q: string) => number;
   /**
    * GET /sync/events serves a stream (TASK-017): `ready` with the head cursor, `changes` when `state.change()` ran since
    * the last connection; each answer ends, so the browser reconnects after 300 ms. Off: 204 (no live stream).
@@ -78,6 +86,8 @@ export interface MockState {
   listQueries: URLSearchParams[];
   /** Query strings of GET /search, in order (synthetic fixture words only). */
   searchQueries: URLSearchParams[];
+  /** Query strings of GET /contacts/suggest, in order (synthetic words only), with the time each arrived. */
+  suggestQueries: { q: string; limit: number; at: number }[];
   /** Paths of GET /img/<token> (proxied images actually loaded). */
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
@@ -87,6 +97,8 @@ export interface MockState {
   drafts: DraftStore;
   /** Every draft write: method, id (PUT/DELETE), body, CSRF header. */
   draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null; key: string | null }[];
+  /** POST /messages/:id/forward requests (TASK-018d). */
+  forwards: { messageId: string; body: Record<string, unknown>; csrf: string | null; key: string | null }[];
   /** Multipart uploads: filename, size, CSRF header. */
   uploads: { filename: string; size: number; csrf: string | null }[];
   draftsFail: number | null;
@@ -128,9 +140,9 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const clock = { skew: 0 };
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [], meCalls: 0, email: fixtureMe.user.email ?? "",
-    threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], folderQueries: [],
+    threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], suggestQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
-    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
+    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     changes: [],
     change(entity, entityId) {
@@ -202,6 +214,18 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if ("status" in r) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
       return route.fulfill({ status: req.method() === "POST" ? 201 : 200, json: r });
     }
+    const primaryMatch = path.match(/^\/api\/v1\/mailboxes\/([0-9a-f-]{36})\/primary$/);
+    if (primaryMatch && req.method() === "POST") {
+      const body = req.postDataJSON() as { password?: string };
+      state.mailboxWrites.push({ method: "POST", id: primaryMatch[1]!, body, csrf: req.headers()["x-csrf-token"] ?? null, key: req.headers()["idempotency-key"] ?? null });
+      const forced = state.mailboxWriteError;
+      if (forced) return route.fulfill({ status: forced.status, headers: forced.retryAfter ? { "retry-after": String(forced.retryAfter) } : {}, json: { error: { code: forced.code, message: forced.code, requestId: "00000000-0000-4000-8000-000000000000", details: forced.details ?? [] } } });
+      const r = state.mailboxes.makePrimary(primaryMatch[1]!, body.password ?? "");
+      if ("status" in r) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
+      // GET /me follows the primary, as the api's does.
+      state.email = r.address;
+      return route.fulfill({ json: r });
+    }
     if (path === "/api/v1/sync/events") {
       state.streamOpens++;
       if (!options.live) return route.fulfill({ status: 204 });
@@ -256,6 +280,16 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         limit: Number(q.get("limit") ?? 50),
       });
       return route.fulfill({ json: page });
+    }
+    if (path === "/api/v1/contacts/suggest" && req.method() === "GET") {
+      const q = new URL(req.url()).searchParams;
+      const text = q.get("q") ?? "";
+      const limit = Number(q.get("limit") ?? 8);
+      state.suggestQueries.push({ q: text, limit, at: Date.now() });
+      if (options.suggestFails) return error(route, 500, "internal_error");
+      const delay = options.suggestDelayMs?.(text) ?? 0;
+      if (delay) await new Promise((r) => setTimeout(r, delay));
+      return route.fulfill({ json: { items: matchContacts(options.contacts ?? fixtureContacts, text, limit) } });
     }
     if (path === "/api/v1/search" && req.method() === "GET") {
       const q = new URL(req.url()).searchParams;
@@ -319,7 +353,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
     if (path === "/api/v1/identities") {
       const own = new Set(mailboxes.map((m) => m.id));
-      return route.fulfill({ json: { items: fixtureIdentities(Date.now(), mailboxes).filter((i) => own.has(i.mailboxId)) } });
+      return route.fulfill({ json: { items: (options.identities ?? ((x) => x))(fixtureIdentities(Date.now(), mailboxes)).filter((i) => own.has(i.mailboxId)) } });
     }
     const draftMatch = path.match(/^\/api\/v1\/drafts(?:\/([0-9a-f-]{36}))?$/);
     if (draftMatch) {
@@ -354,6 +388,16 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       }
       return reply.json ? route.fulfill({ status: reply.status, json: reply.json }) : error(route, reply.status, reply.status === 409 ? "conflict" : "not_found");
     }
+    const forwardMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/forward$/);
+    if (forwardMatch && req.method() === "POST") {
+      const key = req.headers()["idempotency-key"] ?? null;
+      state.forwards.push({ messageId: forwardMatch[1]!, body: req.postDataJSON() as Record<string, unknown>, csrf: req.headers()["x-csrf-token"] ?? null, key });
+      const meta = state.threads.message(forwardMatch[1]!);
+      const detail = meta ? state.threads.detail(meta.threadId) : null;
+      if (!meta || !detail) return error(route, 404, "not_found");
+      const draft = state.drafts.forward(meta, fixtureBody(meta, "blocked"), detail.subject, detail.mailboxId);
+      return route.fulfill({ status: 201, json: draft });
+    }
     const sendMatch = path.match(/^\/api\/v1\/drafts\/([0-9a-f-]{36})\/send$/);
     if (sendMatch && req.method() === "POST") {
       const body = req.postDataJSON() as { undoSeconds?: unknown };
@@ -376,6 +420,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (r === "not_found") return error(route, 404, "not_found");
       if (r === "required") return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "to", issue: "required" }] } } });
       if (r === "sending" || r === "sent") return conflict(route, r);
+      if (r === "attachments_pending" || r === "attachments_failed" || r === "attachments_too_large") {
+        const pendingCopies = r === "attachments_pending";
+        return route.fulfill({ status: pendingCopies ? 409 : 400, json: { error: { code: pendingCopies ? "conflict" : "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "attachmentIds", issue: pendingCopies ? "pending" : r === "attachments_failed" ? "failed" : "too_large" }] } } });
+      }
       if (key) sendReplies.set(key, r);
       if (state.loseNextSendResponse) {
         state.loseNextSendResponse = false;

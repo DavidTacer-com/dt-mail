@@ -55,7 +55,7 @@ function Account() {
     router.replace("/sign-in");
   }
   return (
-    <div className="flex flex-col gap-1 border-t border-line pt-3">
+    <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-2">
         <span className="truncate" title={me.data?.user.name ?? undefined}>
           {me.data?.user.email}
@@ -208,7 +208,7 @@ function Mailboxes({ current, mailboxId, domain, onNavigate }: { current: View; 
             )}
             {/* The count gives way to "⋯" whenever that is shown on desktop (hover, focus, menu open, its confirm open);
                 the two never show at once. No transition: they swap instantly. */}
-            <span className="md:group-focus-within/mailbox:invisible md:group-hover/mailbox:invisible md:group-has-[[aria-expanded=true]]/mailbox:invisible md:group-has-[[data-confirm-opener]]/mailbox:invisible">
+            <span className="md:group-has-[:focus-visible]/mailbox:invisible md:group-hover/mailbox:invisible md:group-has-[[aria-expanded=true]]/mailbox:invisible md:group-has-[[data-confirm-opener]]/mailbox:invisible">
               <Unread n={unread} />
             </span>
             {m.syncState === "syncing" && <span className="col-span-2 col-start-2 text-[13px] font-normal text-muted">{t("shell.mailboxSyncing")}</span>}
@@ -310,7 +310,9 @@ export function Sidebar({ current, mailboxId, domain, onNavigate, searching = fa
   const countOf = (v: View) => counts?.find((c) => c.view === countView(v));
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto bg-paper px-3.5 pt-5 pb-6 text-ink">
+    <div className="flex h-full min-h-0 flex-col bg-paper text-ink">
+      {/* Navigation and mailboxes scroll on their own; the footer below stays in view at any height (TASK-038). */}
+      <div data-testid="sidebar-scroll" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3.5 pt-5 pb-4">
       <div className="px-2.5 pt-1">
         <Lockup />
       </div>
@@ -354,7 +356,8 @@ export function Sidebar({ current, mailboxId, domain, onNavigate, searching = fa
 
       <Mailboxes current={current} mailboxId={mailboxId} domain={domain} onNavigate={onNavigate} />
 
-      <div className="mt-auto flex flex-col gap-3 px-3 pt-3 text-sm text-muted">
+      </div>
+      <div data-testid="sidebar-footer" className="flex shrink-0 flex-col gap-3 border-t border-line px-[26px] pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-sm text-muted">
         {mailboxes.data && <SyncStatus mailboxes={mailboxes.data} />}
         <Preferences />
         <Account />

@@ -14,6 +14,8 @@ export interface MimeAttachment {
   /** type/subtype */
   mime: string;
   content: Buffer;
+  /** Content-ID (without angle brackets) of an inline image the HTML refers to as `cid:`; sent inline (TASK-018d). */
+  cid?: string | null;
 }
 
 export interface MimeMessageInput {
@@ -92,7 +94,12 @@ export async function buildMessage(input: MimeMessageInput): Promise<Buffer> {
     ...(input.references?.length ? { references: input.references.map((r) => `<${r}>`) } : {}),
     date: input.date ?? new Date(),
     headers,
-    attachments: input.attachments.map((a) => ({ filename: a.filename, contentType: a.mime, content: a.content, contentDisposition: "attachment" as const })),
+    attachments: input.attachments.map((a) => {
+      if (!a.cid) return { filename: a.filename, contentType: a.mime, content: a.content, contentDisposition: "attachment" as const };
+      assertSingleLine("cid", a.cid);
+      if (/[<>\s]/.test(a.cid)) throw new MimeBuildError("cid must be a single token");
+      return { filename: a.filename, contentType: a.mime, content: a.content, contentDisposition: "inline" as const, cid: a.cid };
+    }),
     // No external resources are fetched while building: contents are given as buffers, paths and URLs are refused.
     disableFileAccess: true,
     disableUrlAccess: true,

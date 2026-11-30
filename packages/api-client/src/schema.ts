@@ -85,6 +85,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/contacts/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ContactsController_suggest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices": {
         parameters: {
             query?: never;
@@ -261,6 +277,22 @@ export interface paths {
         patch: operations["MailboxesController_update"];
         trace?: never;
     };
+    "/api/v1/mailboxes/{id}/primary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MailboxesController_makePrimary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -303,6 +335,22 @@ export interface paths {
         get: operations["MessagesController_body"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/messages/{id}/forward": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ForwardController_forward"];
         delete?: never;
         options?: never;
         head?: never;
@@ -518,7 +566,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            entity: "thread" | "message" | "label" | "mailbox";
+            entity: "thread" | "message" | "label" | "mailbox" | "draft";
             /** Format: uuid */
             entityId: string;
             /** @enum {string} */
@@ -528,6 +576,16 @@ export interface components {
              * @example 42
              */
             seq: string;
+        };
+        ContactSuggestionDto: {
+            /** @description Lower-case address */
+            address: string;
+            /** @description The newest name seen with the address; null when none */
+            name: string | null;
+        };
+        ContactSuggestionsDto: {
+            /** @description Best first: people the user sent to, then people who only wrote to the user */
+            items: components["schemas"]["ContactSuggestionDto"][];
         };
         DeviceDto: {
             /** Format: date-time */
@@ -549,15 +607,37 @@ export interface components {
             address: string;
             name: string | null;
         };
+        DraftAttachmentDto: {
+            /** @description Why a forwarded attachment failed: too_large, unavailable */
+            errorCode: string | null;
+            filename: string;
+            /** Format: uuid */
+            id: string;
+            /** @description An inline image of the forwarded HTML (not shown as a file; removed with the forwarded part only) */
+            inline: boolean;
+            mime: string;
+            size: number;
+            /** @description pending: a forwarded attachment the worker still fetches from the mail server; failed: it could not (errorCode) */
+            state: components["schemas"]["DraftAttachmentState"];
+        };
+        /**
+         * @description pending: a forwarded attachment the worker still fetches from the mail server; failed: it could not (errorCode)
+         * @enum {string}
+         */
+        DraftAttachmentState: "pending" | "ready" | "failed";
         DraftDto: {
             attachmentIds: string[];
-            attachments: components["schemas"]["UploadDto"][];
+            attachments: components["schemas"]["DraftAttachmentDto"][];
             bcc: components["schemas"]["DraftAddrDto"][];
             cc: components["schemas"]["DraftAddrDto"][];
             /** Format: date-time */
             createdAt: string;
             /** Format: uuid */
             forwardOfMessageId: string | null;
+            /** @description Forward drafts: the forwarded header block and original as sanitised HTML (not editable; sent below `html`). Remote images stay blocked in data-dt-src, inline images point at short-lived attachment URLs. Empty otherwise. */
+            forwardedHtml: string;
+            /** @description Forward drafts: the forwarded part as text (sent below `text`). Empty otherwise. */
+            forwardedText: string;
             /** @description Sanitised HTML */
             html: string;
             /** Format: uuid */
@@ -650,6 +730,10 @@ export interface components {
         FolderListDto: {
             items: components["schemas"]["FolderDto"][];
         };
+        ForwardDto: {
+            /** @description IANA time zone for the date in the forwarded header (default Europe/Ljubljana) */
+            timeZone?: string;
+        };
         HealthChecksDto: {
             /** @enum {string} */
             db: "ok" | "fail";
@@ -685,10 +769,14 @@ export interface components {
             displayName: string | null;
             /** Format: uuid */
             id: string;
-            /** @description The mailbox the account signs in with; it cannot be removed */
+            /** @description The account's primary address (shown as the account, default sender); it cannot be removed */
             isPrimary: boolean;
             /** Format: date-time */
             lastSyncedAt: string | null;
+            /** @description Added with manual server settings: it cannot become the primary (sign-in uses known servers only) */
+            manual: boolean;
+            /** @description Its address signs in to this account: the primary and earlier primaries (ADR-052). Removing such a further mailbox ends that */
+            signIn: boolean;
             /**
              * @description error: the server refused the stored password (sign in again); syncing: the inbox has not finished its first sync
              * @enum {string}
@@ -697,6 +785,10 @@ export interface components {
         };
         MailboxListDto: {
             items: components["schemas"]["MailboxDto"][];
+        };
+        MakePrimaryDto: {
+            /** @description The mailbox's current password; checked by IMAP login like sign-in */
+            password: string;
         };
         ManualImapDto: {
             /**
@@ -1379,6 +1471,56 @@ export interface operations {
             };
             /** @description unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    ContactsController_suggest: {
+        parameters: {
+            query: {
+                /** @description What the user typed in a recipient field. Matches the start of the address and the start of any word of the name, case- and accent-insensitive (`zan` finds `Žan`). Never logged. */
+                q: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactSuggestionsDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2445,6 +2587,115 @@ export interface operations {
             };
         };
     };
+    MailboxesController_makePrimary: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MakePrimaryDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailboxDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
     AuthController_me: {
         parameters: {
             query?: never;
@@ -2613,6 +2864,97 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    ForwardController_forward: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForwardDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

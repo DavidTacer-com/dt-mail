@@ -5,8 +5,11 @@ import { useApi } from "./api-context";
 import { useT } from "./i18n";
 import { useToast } from "./toast";
 
-/** Only further mailboxes can be removed: the primary one is how the user signs in (TASK-023-2). */
+/** Only further mailboxes can be removed: the primary one is the account's address (TASK-023-2, TASK-036). */
 export const canRemove = (m: Pick<Mailbox, "isPrimary">): boolean => !m.isPrimary;
+
+/** Only a further mailbox on a known server can become the primary address (sign-in never uses manual servers, TASK-036). */
+export const canMakePrimary = (m: Pick<Mailbox, "isPrimary" | "manual">): boolean => !m.isPrimary && !m.manual;
 
 /** The mailbox list without the removed one (optimistic; a copy, never changed in place). */
 export function withoutMailbox<T extends Pick<Mailbox, "id">>(list: T[] | undefined, id: string): T[] | undefined {

@@ -56,6 +56,18 @@ describe("buildMessage", () => {
     }
   });
 
+  it("an attachment with a cid is an inline part of the HTML (multipart/related); a bad cid is refused", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const raw = await buildMessage({ ...base, html: '<p>x</p><img src="cid:logo@dt-mail.test">', attachments: [...base.attachments, { filename: "logo.png", mime: "image/png", content: png, cid: "logo@dt-mail.test" }] });
+    expect(raw.toString("latin1")).toMatch(/content-type: multipart\/related/i);
+    const m = await simpleParser(raw, { skipImageLinks: true });
+    expect(m.attachments.map((a) => [a.filename, a.contentDisposition, a.contentId ?? null]).sort()).toEqual([
+      ["logo.png", "inline", "<logo@dt-mail.test>"],
+      ["poročilo.pdf", "attachment", null],
+    ]);
+    for (const cid of ["a\r\nX: y", "<a@b>", "a b"]) await expect(buildMessage({ ...base, attachments: [{ filename: "x.png", mime: "image/png", content: png, cid }] })).rejects.toThrow(MimeBuildError);
+  });
+
   it("never reads files or URLs given as attachment content", async () => {
     const raw = await buildMessage({ ...base, attachments: [{ filename: "x", mime: "text/plain", content: Buffer.from("/etc/passwd") }] });
     expect(raw.toString()).not.toContain("root:");

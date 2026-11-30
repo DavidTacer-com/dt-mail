@@ -34,6 +34,8 @@ export type Identity = Schemas["IdentityDto"];
 export type Draft = Schemas["DraftDto"];
 export type DraftInput = Schemas["DraftInputDto"];
 export type Upload = Schemas["UploadDto"];
+/** An attachment of a draft: an upload, or a forwarded attachment being copied (`state`, TASK-018d). */
+export type DraftAttachment = Schemas["DraftAttachmentDto"];
 export type SendResult = Schemas["SendResultDto"];
 export type Outbox = Schemas["OutboxDto"];
 export type Undo = Schemas["UndoDto"];
@@ -78,6 +80,12 @@ export function isUnauthenticated(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401;
 }
 
+/** A recipient suggestion (`GET /contacts/suggest`, TASK-039). */
+export interface ContactSuggestion {
+  address: string;
+  name: string | null;
+}
+
 export interface MailApi {
   me(): Promise<Me>;
   /** The caller's change records after `cursor` (`GET /sync`, TASK-017). */
@@ -103,11 +111,19 @@ export interface MailApi {
    * address again answers 409 `email`/`removing` while its data is purged (a few seconds).
    */
   removeMailbox(id: string): Promise<void>;
+  /**
+   * Makes a further mailbox the account's primary address (TASK-036), confirmed with its current password. The old
+   * primary keeps signing in to this account. 400 `password`/`invalid_credentials`; 409 `id`/`already_primary`,
+   * `not_sign_in_server`, `sign_in_taken` (another account signs in with it); 404; 429; 503.
+   */
+  makePrimary(id: string, password: string): Promise<Mailbox>;
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;
   /** Threads matching a search (`GET /search`, TASK-020), in the list's order; the same summaries and cursor. */
   search(query: SearchQuery): Promise<Page<ThreadSummary>>;
+  /** Addresses the user sent to or got mail from that match what is typed in a recipient field (`GET /contacts/suggest`, TASK-039), best first. */
+  suggestContacts(q: string, limit?: number): Promise<ContactSuggestion[]>;
   threadAction(threadIds: string[], action: ThreadAction): Promise<ActionResult>;
   /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
   restoreThreads(undoToken: string): Promise<ThreadSummary[]>;
@@ -125,6 +141,12 @@ export interface MailApi {
   /** 409 `conflict` when `version` is not the stored one (saved elsewhere meanwhile). */
   updateDraft(id: string, input: DraftInput & { version: number }, idempotencyKey?: string): Promise<Draft>;
   deleteDraft(id: string): Promise<void>;
+  /**
+   * Forward (TASK-018d): a new draft with the forwarded part and copies of the message's attachments (`pending` until
+   * the worker fetched them). 404 for a message that is not the caller's; 409 `conflict` with issue `body_pending` while
+   * its body is not downloaded yet. `timeZone`: for the date in the forwarded header.
+   */
+  forwardMessage(messageId: string, timeZone: string, idempotencyKey?: string): Promise<Draft>;
   upload(file: File): Promise<Upload>;
   /**
    * Schedules the draft's send after `undoSeconds` (TASK-019); the draft is frozen until then. 409 `conflict` with
