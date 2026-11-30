@@ -180,6 +180,8 @@
   "compose.mode.draft": "Osnutek",
   "compose.locked": "To sporočilo se pošilja ali je že poslano, zato sprememb ni mogoče shraniti.",
   "send.inProgress": "Pošiljanje …",
+  "send.retry": "Poskusi znova",
+  "send.retrying": "Strežnik se ne odziva. Pošiljanje se nadaljuje …",
   "send.scheduled": "Sporočilo bo poslano.",
   "send.sending": "Pošiljanje …",
   "send.slow": "Pošiljanje traja dlje kot običajno. Ko bo sporočilo poslano, vas obvestimo.",

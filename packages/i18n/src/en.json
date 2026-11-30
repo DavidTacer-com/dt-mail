@@ -180,6 +180,8 @@
   "compose.mode.draft": "Draft",
   "compose.locked": "This message is being sent or was already sent, so changes can't be saved.",
   "send.inProgress": "Sending…",
+  "send.retry": "Try again",
+  "send.retrying": "The server is not answering. Still trying to send…",
   "send.scheduled": "Message will be sent.",
   "send.sending": "Sending…",
   "send.slow": "Sending is taking longer than usual. We'll let you know when it's sent.",

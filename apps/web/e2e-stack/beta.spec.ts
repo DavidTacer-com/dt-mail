@@ -272,6 +272,41 @@ test("a send undone within the window never reaches Mailpit; the reopened draft 
   await expect.poll(async () => (await mailpit(subject)).length, { timeout: 30_000 }).toBe(1);
 });
 
+test("a 503 on the send (the api scheduled it, the answer was lost) is retried with the same key: Mailpit gets one message (TASK-018c)", async ({ page, errors }) => {
+  await signIn(page);
+  await waitForThread(page, "Order list");
+  // The first send request reaches the api, but the browser gets a 503 instead of the answer (a proxy during a deploy).
+  const sends: { key: string | null; status: number }[] = [];
+  await page.route("**/api/v1/drafts/*/send", async (route) => {
+    const response = await route.fetch();
+    const key = route.request().headers()["idempotency-key"] ?? null;
+    if (sends.length === 0) {
+      sends.push({ key, status: 503 });
+      return route.fulfill({ status: 503, contentType: "text/plain", body: "Service Unavailable" });
+    }
+    sends.push({ key, status: response.status() });
+    return route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Novo sporočilo" }).click();
+  const c = page.getByRole("dialog").last();
+  const subject = `Retried once ${run}`;
+  await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("textbox", { name: "Zadeva" }).fill(subject);
+  await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
+  await page.keyboard.type("Sent once, even after a lost answer.");
+  await c.getByRole("button", { name: "Pošlji" }).click();
+  await expect(toast(page)).toContainText("Sporočilo bo poslano.");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(sends).toEqual([{ key: expect.any(String), status: 503 }, { key: sends[0]!.key, status: 201 }]);
+  await expect(toast(page)).toContainText("Sporočilo je poslano.", { timeout: 60_000 });
+  await expect.poll(async () => (await mailpit(subject)).length, { timeout: 30_000 }).toBe(1);
+  // Well past the worker's next ticks: still exactly one.
+  await page.waitForTimeout(10_000);
+  expect(await mailpit(subject)).toHaveLength(1);
+  // The deliberate 503 is the only server error of this test.
+  expect(errors.splice(0)).toEqual([expect.stringMatching(/^503 \/api\/v1\/drafts\/[0-9a-f-]{36}\/send$/)]);
+});
+
 test("sender name from the mailbox menu: the sent message's From is `Name <address>`, RFC 2047-encoded (TASK-037)", async ({ page, isMobile }) => {
   test.skip(isMobile, "the desktop switcher is enough; the dialog is covered on mobile by the mock suite");
   await signIn(page);

@@ -1151,3 +1151,24 @@ Decision:
   choice always wins, also against a concurrent seed. Existing mailboxes without a name get the seed once after release.
 Consequences: Clearing the name is final (no refill). A mailbox whose newest Sent message was nameless stays nameless
 until the user sets one. Signatures and per-identity names (aliases) remain future work.
+
+## ADR-051 — A send counts only once the api accepted it; failures on the way are retried with the same key
+Date: 2026-11-29 · Status: Accepted (agent; Owner bug report 2026-11-29, relayed by the coordinator) · Refines: ADR-032,
+TASK-018b, TASK-004b-2 (Idempotency-Key lease)
+
+Context: On prod a first send looked sent but no outbox row existed. A request cut off inside the api during a deploy
+leaves its key `in_progress` for 120 s; the retry with the same key got 409 `idempotency_in_progress`, which the web read
+as "already sending", locked the draft and let the window close.
+Decision:
+- The composer closes, and the countdown and undo appear, only after `POST /drafts/:id/send` answered 201 (the outbox
+  row exists). No optimistic close: rolling back a closed window would race autosave and inline replies for no gain
+  over a "Pošiljanje …" state.
+- No answer, 408, 5xx and 409 `idempotency_in_progress` are transient: retried with the same Idempotency-Key after
+  1, 2, 4, 8 s, then every 15 s, for up to 150 s (a deploy plus the in-progress lease). The api replays a request that
+  did run, and keeps one active outbox row per draft, so no retry sends twice. Other answers are final.
+- Only 409 `conflict` with issue `sending`/`sent` locks the draft. A final failure keeps the window and its content and
+  shows a sticky error toast with "Poskusi znova".
+- Autosave treats 409 `idempotency_in_progress` as transient too.
+Consequences: During an outage the window stays busy for up to 150 s before it gives up (the user's text is safe in
+it). The api is unchanged; a shorter lease or releasing keys on shutdown would shorten the wait and can come later.
+
