@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { Mailbox } from "../_lib/api";
 import { useT } from "../_lib/i18n";
-import { canRemove, useRemoveMailbox } from "../_lib/remove-mailbox";
+import { canMakePrimary, canRemove, useRemoveMailbox } from "../_lib/remove-mailbox";
 import { useConfirm } from "./ConfirmDialog";
 import { useMailboxDialog } from "./MailboxDialog";
 import { Icon } from "./Icon";
@@ -11,13 +11,13 @@ import { Tooltip } from "./Tooltip";
 /**
  * The "⋯" options of one mailbox row in the switcher (TASK-023-2), placed inside the row (`li.group/mailbox`): shown on
  * hover and keyboard focus on desktop, always on phones and touch screens. A disclosure, not an ARIA menu: every mailbox
- * offers "Ime pošiljatelja" (TASK-037); a further one also "Odstrani nabiralnik" (confirm first), the primary one only
- * says why it cannot be removed. Escape, a
+ * offers "Ime pošiljatelja" (TASK-037); a further one also "Nastavi kot glavni naslov" (TASK-036, not on a manual server)
+ * and "Odstrani nabiralnik" (confirm first), the primary one only says why it cannot be removed. Escape, a
  * click outside or focus leaving the row closes it; Escape returns focus to the button.
  */
 const item = "flex min-h-11 w-full items-center gap-2.5 rounded-control px-3 text-left font-semibold text-ink hover:bg-hover md:min-h-10";
 
-export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "id" | "address" | "isPrimary" | "displayName">; onNavigate: (() => void) | undefined }) {
+export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "id" | "address" | "isPrimary" | "displayName" | "signIn" | "manual">; onNavigate: (() => void) | undefined }) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -53,6 +53,13 @@ export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "i
     showDialog({ kind: "name", mailbox });
   };
 
+  const makePrimary = () => {
+    setOpen(false);
+    onNavigate?.();
+    button.current?.focus();
+    showDialog({ kind: "primary", mailbox });
+  };
+
   const choose = () => {
     setOpen(false);
     // The phone drawer closes first (as for the other mailbox dialogs); on desktop focus returns to "⋯" after the dialog.
@@ -61,7 +68,8 @@ export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "i
     ask({
       title: t("mailbox.remove.title", { address: mailbox.address }),
       keepTogether: mailbox.address,
-      body: t("mailbox.remove.body"),
+      // An earlier primary still signs in to this account (TASK-036): removing it ends that.
+      body: mailbox.signIn ? `${t("mailbox.remove.body")} ${t("mailbox.remove.signIn")}` : t("mailbox.remove.body"),
       confirmLabel: t("mailbox.remove.confirm"),
       onConfirm: () => {
         remove(mailbox);
@@ -107,6 +115,12 @@ export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "i
             <Icon name="person" size={18} />
             {t("mailbox.name")}
           </button>
+          {canMakePrimary(mailbox) && (
+            <button type="button" onClick={makePrimary} className={item}>
+              <Icon name="flag" size={18} />
+              {t("mailbox.primary")}
+            </button>
+          )}
           {removable ? (
             <button type="button" onClick={choose} className={item}>
               <Icon name="trash" size={18} />

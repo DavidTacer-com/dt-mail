@@ -154,6 +154,15 @@ describe("purgeMailboxData (TASK-023-2)", () => {
     await t.db.updateTable("mailboxes").set({ is_primary: true }).where("id", "=", primary).execute();
     await expect(purgeMailboxData(t.db, primary)).rejects.toThrow(/primary/);
     expect(await t.db.selectFrom("mailboxes").select("id").where("id", "=", primary).execute()).toHaveLength(1);
+
+    // An earlier primary that still signs in (ADR-052): never deleted, its cache never purged as paused.
+    const earlier = await createTestMailbox(t.db);
+    await fill(earlier, 2);
+    await t.db.updateTable("mailboxes").set({ sign_in: true, status: "auth_failed" }).where("id", "=", earlier).execute();
+    expect(await purgeMailboxData(t.db, earlier, { keepMailbox: true })).toBeNull();
+    expect(await t.db.selectFrom("messages").select("id").where("mailbox_id", "=", earlier).execute()).toHaveLength(2);
+    await expect(purgeMailboxData(t.db, earlier)).rejects.toThrow(/sign-in/);
+    expect(await t.db.selectFrom("mailboxes").select("id").where("id", "=", earlier).execute()).toHaveLength(1);
   });
 
   it("keepMailbox empties the cache but keeps the row, its credential and its server; a second run finds nothing", async () => {

@@ -208,7 +208,7 @@ function Mailboxes({ current, mailboxId, domain, onNavigate }: { current: View; 
             )}
             {/* The count gives way to "⋯" whenever that is shown on desktop (hover, focus, menu open, its confirm open);
                 the two never show at once. No transition: they swap instantly. */}
-            <span className="md:group-focus-within/mailbox:invisible md:group-hover/mailbox:invisible md:group-has-[[aria-expanded=true]]/mailbox:invisible md:group-has-[[data-confirm-opener]]/mailbox:invisible">
+            <span className="md:group-has-[:focus-visible]/mailbox:invisible md:group-hover/mailbox:invisible md:group-has-[[aria-expanded=true]]/mailbox:invisible md:group-has-[[data-confirm-opener]]/mailbox:invisible">
               <Unread n={unread} />
             </span>
             {m.syncState === "syncing" && <span className="col-span-2 col-start-2 text-[13px] font-normal text-muted">{t("shell.mailboxSyncing")}</span>}

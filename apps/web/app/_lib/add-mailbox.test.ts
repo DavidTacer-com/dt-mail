@@ -38,6 +38,18 @@ describe("mailboxOutcome", () => {
   });
 });
 
+describe("mailboxOutcome: making a mailbox the primary address (TASK-036)", () => {
+  const conflict = (issue: string) => new ApiError(409, "conflict", [{ field: "id", issue }]);
+  it("names each refusal; a wrong password is on the field; anything else is the dialog's own failure", () => {
+    expect(mailboxOutcome(conflict("sign_in_taken"), "primary")).toEqual({ kind: "error", key: "mailbox.primary.taken" });
+    expect(mailboxOutcome(conflict("not_sign_in_server"), "primary")).toEqual({ kind: "error", key: "mailbox.primary.notSignIn" });
+    expect(mailboxOutcome(conflict("already_primary"), "primary")).toEqual({ kind: "error", key: "mailbox.primary.already" });
+    expect(mailboxOutcome(new ApiError(400, "validation_failed", [{ field: "password", issue: "invalid_credentials" }]), "primary")).toEqual({ kind: "error", key: "mailbox.primary.wrongPassword", field: "password" });
+    expect(mailboxOutcome(new ApiError(404, "not_found"), "primary")).toEqual({ kind: "error", key: "mailbox.error.gone" });
+    expect(mailboxOutcome(new ApiError(500, "internal"), "primary")).toEqual({ kind: "error", key: "mailbox.primary.failed" });
+  });
+});
+
 describe("addMailboxInput", () => {
   it("sends only the address and password without the server step", () => {
     expect(addMailboxInput(" ana@primer.si ", "geslo", null)).toEqual({ email: "ana@primer.si", password: "geslo" });

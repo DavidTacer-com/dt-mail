@@ -238,6 +238,24 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   stay open after mark-read; focus goes to the subject (h2); closing replaces the history entry. "Prikaži slike" asks for
   `images=shown`: remote images then load through the signed same-origin proxy.
 
+## Primary address (TASK-036, ADR-052)
+- "⋯" of a further mailbox that is not on a manual server (`canMakePrimary`) adds "Nastavi kot glavni" (flag icon)
+  between "Ime pošiljatelja" and "Odstrani nabiralnik". (Shorter than the spec's "Nastavi kot glavni naslov": the
+  desktop menu cannot be wider than its row, and the longer label wrapped; design review.)
+- `MailboxDialog` kind `primary` (`PrimaryForm`): title "Glavni naslov", the mailbox chip, what changes (named
+  address, future tense), that the current primary still signs in, the field "Geslo nabiralnika" with hint, "Nastavi kot
+  glavni". `mailboxOutcome(…, "primary")`: wrong password on the field ("Geslo ni pravilno. Poskusite znova."),
+  `sign_in_taken`, `not_sign_in_server`, `already_primary`, rate limit, unreachable, gone. Success: the list is updated
+  in place, then `mailboxes`, `me`, `identities`, counts refetched: the footer shows the new primary, its domain group
+  comes first (`groupByDomain`), the composer's default sender follows. Toast "<address> je zdaj glavni naslov."
+- Removing an earlier primary (`signIn` without `isPrimary`): the confirm adds "S tem naslovom se potem ne boste več
+  mogli prijaviti v ta račun." The primary's menu says "Glavnega naslova ni mogoče odstraniti. Najprej nastavite drug
+  nabiralnik kot glavni naslov."
+- A row's unread count gives way to "⋯" only on keyboard focus (`:focus-visible`), hover or an open menu, so a row whose
+  dialog just closed (focus back on "⋯" after a pointer click) keeps its count.
+- Fixtures: `MailboxStore.makePrimary`; e2e `switch-primary.spec.ts` (mock forces `sign_in_taken` with
+  `mailboxWriteError`).
+
 ## Sender name (TASK-037, ADR-050)
 - "⋯" (`MailboxMenu`) starts with "Ime pošiljatelja" for every mailbox (primary too; it takes focus when the menu opens,
   and the drawer scrolls the whole panel into view), then Remove or the primary explanation.

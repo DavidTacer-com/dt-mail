@@ -46,6 +46,7 @@ export const MAX_MAILBOXES_PER_USER = 20;
 const invalid = (field: string, issue: string, message = "Request validation failed") => new ApiException("validation_failed", message, [{ field, issue }]);
 /** Wrong password or refused SMTP AUTH: one answer, nothing to tell them apart. */
 const CREDENTIALS = () => invalid("password", "invalid_credentials", "Could not sign in to the mailbox");
+const conflict = (issue: string, message: string) => new ApiException("conflict", message, [{ field: "id", issue }]);
 const unavailable = (details: ErrorDetail[]) => new ApiException("unavailable", "Mail server unavailable", details);
 const tlsMode = (t: ManualTls): TlsMode => (t === "tls" ? "implicit" : "starttls");
 /** Limiter key of a manual attempt: login name at the IMAP host (as typed, lower case). */
@@ -65,6 +66,8 @@ export async function mailboxDtos(db: Kysely<Database>, p: Principal, id?: strin
       "m.status",
       "m.created_at",
       "m.cache_purged_at",
+      "m.sign_in",
+      "m.manual",
       sql<boolean>`m.id = u.primary_mailbox_id`.as("is_primary"),
       sql<Date | null>`max(f.last_synced_at)`.as("last_synced_at"),
       sql<boolean>`bool_or(f.special_use = 'inbox' and f.initial_synced_at is not null)`.as("inbox_ready"),
@@ -72,7 +75,7 @@ export async function mailboxDtos(db: Kysely<Database>, p: Principal, id?: strin
     .where("m.tenant_id", "=", p.tenantId)
     .where("m.user_id", "=", p.userId)
     .where("m.status", "<>", "removing")
-    .groupBy(["m.id", "m.address", "m.display_name", "m.status", "m.created_at", "m.cache_purged_at", "u.primary_mailbox_id"])
+    .groupBy(["m.id", "m.address", "m.display_name", "m.status", "m.created_at", "m.cache_purged_at", "m.sign_in", "m.manual", "u.primary_mailbox_id"])
     .orderBy("m.created_at")
     .orderBy("m.id");
   if (id) q = q.where("m.id", "=", id);
@@ -85,6 +88,8 @@ export async function mailboxDtos(db: Kysely<Database>, p: Principal, id?: strin
     syncState: r.status === "auth_failed" ? "error" : r.inbox_ready ? "ok" : "syncing",
     lastSyncedAt: r.last_synced_at ? new Date(r.last_synced_at).toISOString() : null,
     isPrimary: r.is_primary === true,
+    signIn: r.sign_in,
+    manual: r.manual,
     cachePurged: r.cache_purged_at !== null,
   }));
 }
@@ -271,7 +276,8 @@ export class MailboxesService {
    * Removes a further mailbox from the account (TASK-023-2, ADR-046): at once the row becomes `removing` (hidden from
    * every endpoint, never synced again), its credential is deleted from the vault and its sync lease goes (the owning
    * worker drops it on its next lease tick, ≤ 5 s, closing IDLE); the worker then purges the cached data in batches and
-   * deletes the row. The IMAP server is not touched. The primary mailbox (sign-in identity, ADR-037) → 409.
+   * deletes the row. The IMAP server is not touched. The primary mailbox → 409. An earlier primary that still signs in
+   * (ADR-052) can be removed: it stops signing in in the same transaction.
    */
   async remove(p: Principal, id: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
@@ -287,7 +293,8 @@ export class MailboxesService {
         .executeTakeFirst();
       if (!row) throw new ApiException("not_found", "Mailbox not found");
       if (row.is_primary || row.primary_mailbox_id === row.id) throw new ApiException("conflict", "The primary mailbox cannot be removed", [{ field: "id", issue: "primary_mailbox" }]);
-      await trx.updateTable("mailboxes").set({ status: "removing", credential_id: null, updated_at: sql`now()` }).where("id", "=", id).execute();
+      // `sign_in` goes too: the address no longer enters this account; its next sign-in creates one (ADR-037, ADR-052).
+      await trx.updateTable("mailboxes").set({ status: "removing", credential_id: null, sign_in: false, updated_at: sql`now()` }).where("id", "=", id).execute();
       if (row.credential_id) await trx.deleteFrom("credentials").where("id", "=", row.credential_id).where("tenant_id", "=", p.tenantId).execute();
       await trx.deleteFrom("mailbox_leases").where("mailbox_id", "=", id).execute();
       // Stored answers of the mailbox endpoints name the address (24 h replay window): they go too.
@@ -295,6 +302,87 @@ export class MailboxesService {
       await trx.insertInto("audit_log").values({ tenant_id: p.tenantId, user_id: p.userId, action: "mailbox.removed", target: `mailbox:${id}` }).execute();
       await recordChange(trx, { tenantId: p.tenantId, userId: p.userId, entity: "mailbox", entityId: id, op: "delete" });
     });
+  }
+
+  /**
+   * Makes a further mailbox the account's primary address (TASK-036, ADR-052). Refusals that test no password come
+   * first; then the password is checked by IMAP login like sign-in, sharing its limiter; only then is another account's
+   * sign-in use of the address told (409 `sign_in_taken`). The old primary keeps signing in to this account (Owner
+   * 2026-11-29, option B). Sessions are not touched.
+   */
+  async makePrimary(p: Principal, id: string, password: string, ip: string): Promise<MailboxDto> {
+    const row = await this.db
+      .selectFrom("mailboxes")
+      .select(["id", "address", "username", "mail_server_id", "credential_id", "manual", "is_primary"])
+      .where("id", "=", id)
+      .where("tenant_id", "=", p.tenantId)
+      .where("user_id", "=", p.userId)
+      .where("status", "<>", "removing")
+      .executeTakeFirst();
+    if (!row || !row.credential_id) throw new ApiException("not_found", "Mailbox not found");
+    if (row.is_primary) throw conflict("already_primary", "Mailbox is already the primary");
+    // Sign-in reaches only preconfigured servers (ADR-035): a manual mailbox could never sign in.
+    if (row.manual) throw conflict("not_sign_in_server", "This mailbox cannot be used to sign in");
+    const lower = row.address.toLowerCase();
+    const credentialId = row.credential_id;
+
+    const keys: RateKeys = { address: lower, ip: ipKey(ip), user: p.userId };
+    const reservation = await this.reserve(p.tenantId, keys);
+    const giveBack = async (error: ApiException): Promise<never> => {
+      await this.limits.release(reservation.ids);
+      throw error;
+    };
+    // Sign-in finds the mailbox through the address's profile: it must still be this mailbox's server (an MX change
+    // would send the new primary's sign-in elsewhere).
+    const resolution = await resolveServerProfile(this.db, { tenantId: p.tenantId, address: row.address }, this.mx);
+    if (resolution.kind === "dns_error") return giveBack(unavailable([{ field: "server", issue: "dns" }]));
+    if (resolution.kind !== "found" || resolution.profile.id !== row.mail_server_id) return giveBack(conflict("not_sign_in_server", "This mailbox cannot be used to sign in"));
+    const login = await this.imapLogin(resolution.profile.imap, row.username, password);
+    if (login === "invalid_credentials") throw CREDENTIALS();
+    if (login === "unavailable") return giveBack(unavailable([{ field: "imap", issue: "unreachable" }]));
+    const vault = this.vaultOr503();
+    if (!vault) return giveBack(unavailable([{ field: "server", issue: "credential_store" }]));
+    await this.limits.succeeded(p.tenantId, keys, reservation.ids);
+
+    try {
+      await this.db.transaction().execute(async (trx) => {
+        // Sign-in's lock on the address: no first sign-in of it (creating an account) runs alongside.
+        await sql`select pg_advisory_xact_lock(hashtextextended(${`signin:${p.tenantId}:${lower}`}, 0))`.execute(trx);
+        // The account row: two switches of one account run one after the other.
+        const user = await trx.selectFrom("users").select("primary_mailbox_id").where("id", "=", p.userId).where("tenant_id", "=", p.tenantId).forUpdate().executeTakeFirstOrThrow();
+        const target = await trx.selectFrom("mailboxes").select(["is_primary"]).where("id", "=", id).where("user_id", "=", p.userId).where("status", "<>", "removing").forUpdate().executeTakeFirst();
+        if (!target) throw new ApiException("not_found", "Mailbox not found");
+        // The same switch, just made by a concurrent request: done.
+        if (target.is_primary) return;
+        const taken = await trx
+          .selectFrom("mailboxes")
+          .select("id")
+          .where("tenant_id", "=", p.tenantId)
+          .where(sql`lower(address)`, "=", lower)
+          .where("sign_in", "=", true)
+          .where("user_id", "<>", p.userId)
+          .executeTakeFirst();
+        if (taken) throw conflict("sign_in_taken", "Another account signs in with this address");
+        // The password was just accepted by the server: stored, and a paused mailbox resumes (as sign-in does).
+        await replaceCredential(trx, vault, { id: credentialId, tenantId: p.tenantId, userId: p.userId }, password);
+        // The old primary first (one primary per user, `mailboxes_user_primary`); it keeps `sign_in` (option B).
+        await trx.updateTable("mailboxes").set({ is_primary: false, updated_at: sql`now()` }).where("user_id", "=", p.userId).where("is_primary", "=", true).execute();
+        await trx
+          .updateTable("mailboxes")
+          .set({ is_primary: true, sign_in: true, status: "active", paused_at: null, cache_purged_at: null, updated_at: sql`now()` })
+          .where("id", "=", id)
+          .execute();
+        await trx.updateTable("users").set({ primary_mailbox_id: id, updated_at: sql`now()` }).where("id", "=", p.userId).execute();
+        await trx.insertInto("audit_log").values({ tenant_id: p.tenantId, user_id: p.userId, action: "user.primary_mailbox_changed", target: `mailbox:${id}` }).execute();
+        const changed = [id, ...(user.primary_mailbox_id && user.primary_mailbox_id !== id ? [user.primary_mailbox_id] : [])];
+        for (const entityId of changed) await recordChange(trx, { tenantId: p.tenantId, userId: p.userId, entity: "mailbox", entityId, op: "upsert" });
+      });
+    } catch (error) {
+      // The unique index is the last word (a sign-in row created around the check): the same answer, never its message.
+      if (isUniqueViolation(error, "mailboxes_tenant_sign_in_address")) throw conflict("sign_in_taken", "Another account signs in with this address");
+      throw error;
+    }
+    return (await mailboxDtos(this.db, p, id))[0]!;
   }
 
   /** 409 when the caller already has this address; `removing` while the worker is still purging a removed one. */

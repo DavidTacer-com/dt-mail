@@ -14,9 +14,17 @@ import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 import { MailboxMarker } from "./MailboxMarker";
 
-/** Which mailbox dialog is open: adding one, a new password for a mailbox the server refused (TASK-033-2), or its sender name (TASK-037). */
-type Open = { kind: "add" } | { kind: "password"; mailbox: Pick<Mailbox, "id" | "address"> } | { kind: "name"; mailbox: Pick<Mailbox, "id" | "address" | "displayName"> } | null;
-const TITLE = { add: "mailbox.add.title", password: "mailbox.password.title", name: "mailbox.name.title" } as const;
+/**
+ * Which mailbox dialog is open: adding one, a new password for a mailbox the server refused (TASK-033-2), its sender
+ * name (TASK-037), or making it the primary address (TASK-036).
+ */
+type Open =
+  | { kind: "add" }
+  | { kind: "password"; mailbox: Pick<Mailbox, "id" | "address"> }
+  | { kind: "name"; mailbox: Pick<Mailbox, "id" | "address" | "displayName"> }
+  | { kind: "primary"; mailbox: Pick<Mailbox, "id" | "address"> }
+  | null;
+const TITLE = { add: "mailbox.add.title", password: "mailbox.password.title", name: "mailbox.name.title", primary: "mailbox.primary.title" } as const;
 export const useMailboxDialog = create<{ open: Open; show(open: Open): void }>((set) => ({ open: null, show: (open) => set({ open }) }));
 
 type ErrorOutcome = Extract<MailboxOutcome, { kind: "error" }>;
@@ -428,6 +436,77 @@ function PasswordForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbox
   );
 }
 
+/**
+ * Makes a further mailbox the primary address (TASK-036): what changes, that the current primary still signs in, and the
+ * mailbox's current password as confirmation (checked by the server like a sign-in). Success refetches the account
+ * (footer), the mailbox list (group order) and identities (default sender).
+ */
+function PrimaryForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbox, "id" | "address">; close: () => void; setBusy: (b: boolean) => void; busy: boolean }) {
+  const { t } = useT();
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const toast = useToast((s) => s.show);
+  const errorText = useErrorText();
+  const errorId = useId();
+  const alive = useAlive();
+  const form = useRef<HTMLFormElement>(null);
+  const [error, setError] = useState<ErrorOutcome | null>(null);
+  const { byId, list } = useMailboxes();
+  const current = list.find((m) => m.isPrimary);
+  useFocusError(form, error);
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const password = String(new FormData(e.currentTarget).get("password") ?? "");
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.makePrimary(mailbox.id, password);
+      if (!alive.current) return;
+      queryClient.setQueryData<Mailbox[]>(["mailboxes"], (list) => list?.map((m) => (m.id === updated.id ? updated : m.isPrimary ? { ...m, isPrimary: false } : m)));
+      refreshAfterMailboxChange(queryClient);
+      void queryClient.invalidateQueries({ queryKey: ["me"] });
+      toast({ message: t("mailbox.primary.done", { address: mailbox.address }) });
+      close();
+    } catch (err) {
+      if (!alive.current) return;
+      const outcome = mailboxOutcome(err, "primary");
+      setError(outcome.kind === "error" ? outcome : { kind: "error", key: "mailbox.primary.failed" });
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+  const message = error ? errorText(error) : null;
+  return (
+    <form ref={form} method="post" onSubmit={(e) => void submit(e)} className="flex min-h-0 flex-1 flex-col" aria-busy={busy}>
+      <Frame
+        title={t("mailbox.primary.title")}
+        close={close}
+        busy={busy}
+        actions={
+          <>
+            <button type="button" disabled={busy} onClick={close} className={secondary}>
+              {t("mailbox.add.cancel")}
+            </button>
+            <button type="submit" disabled={busy} className={primary}>
+              {busy ? t("mailbox.add.checking") : t("mailbox.primary.submit")}
+            </button>
+          </>
+        }
+      >
+        <p className="flex items-center gap-2 font-semibold">
+          <MailboxMarker marker={byId.get(mailbox.id)?.marker ?? 0} />
+          <span className="min-w-0 break-all">{mailbox.address}</span>
+        </p>
+        <p className="text-muted">{t("mailbox.primary.intro", { address: mailbox.address })}</p>
+        {current && <p className="text-muted">{t("mailbox.primary.keeps", { address: current.address })}</p>}
+        <PasswordInput label={t("mailbox.add.password")} hint={t("mailbox.primary.password")} error={error?.field === "password"} errorId={errorId} errorText={error?.field === "password" ? message : null} autoFocus />
+        <ErrorLine id={`${errorId}-form`} text={error?.field === "password" ? null : message} />
+      </Frame>
+    </form>
+  );
+}
+
 /** The sender name recipients see next to the address (TASK-037): one field, saved with PATCH; empty clears it. */
 function NameForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbox, "id" | "address" | "displayName">; close: () => void; setBusy: (b: boolean) => void; busy: boolean }) {
   const { t } = useT();
@@ -580,6 +659,7 @@ export function MailboxDialog() {
       {open?.kind === "add" && <AddForm close={close} busy={busy} setBusy={setBusy} />}
       {open?.kind === "password" && <PasswordForm mailbox={open.mailbox} close={close} busy={busy} setBusy={setBusy} />}
       {open?.kind === "name" && <NameForm mailbox={open.mailbox} close={close} busy={busy} setBusy={setBusy} />}
+      {open?.kind === "primary" && <PrimaryForm mailbox={open.mailbox} close={close} busy={busy} setBusy={setBusy} />}
     </dialog>
   );
 }

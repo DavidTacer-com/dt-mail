@@ -261,6 +261,22 @@ export interface paths {
         patch: operations["MailboxesController_update"];
         trace?: never;
     };
+    "/api/v1/mailboxes/{id}/primary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MailboxesController_makePrimary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -685,10 +701,14 @@ export interface components {
             displayName: string | null;
             /** Format: uuid */
             id: string;
-            /** @description The mailbox the account signs in with; it cannot be removed */
+            /** @description The account's primary address (shown as the account, default sender); it cannot be removed */
             isPrimary: boolean;
             /** Format: date-time */
             lastSyncedAt: string | null;
+            /** @description Added with manual server settings: it cannot become the primary (sign-in uses known servers only) */
+            manual: boolean;
+            /** @description Its address signs in to this account: the primary and earlier primaries (ADR-052). Removing such a further mailbox ends that */
+            signIn: boolean;
             /**
              * @description error: the server refused the stored password (sign in again); syncing: the inbox has not finished its first sync
              * @enum {string}
@@ -697,6 +717,10 @@ export interface components {
         };
         MailboxListDto: {
             items: components["schemas"]["MailboxDto"][];
+        };
+        MakePrimaryDto: {
+            /** @description The mailbox's current password; checked by IMAP login like sign-in */
+            password: string;
         };
         ManualImapDto: {
             /**
@@ -2399,6 +2423,115 @@ export interface operations {
                 };
             };
             /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    MailboxesController_makePrimary: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MakePrimaryDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailboxDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description conflict */
             409: {
                 headers: {
                     [name: string]: unknown;
