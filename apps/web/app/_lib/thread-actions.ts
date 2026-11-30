@@ -39,11 +39,16 @@ export function quickMove(view: View): ThreadAction {
 
 /**
  * A row's hover actions (TASK-034), in this order: the view's move, Delete (to Trash; in Trash itself Delete forever,
- * TASK-023-1, after a confirm), mark read or unread.
+ * TASK-023-1, after a confirm), mark read or unread, and last the star (TASK-034c; not in Trash and Junk, where the
+ * bulk bar has none either).
  */
-export function quickActions(view: View, unread: boolean): ThreadAction[] {
-  return [quickMove(view), view === "trash" ? "deleteForever" : "trash", unread ? "markRead" : "markUnread"];
+export function quickActions(view: View, unread: boolean, flagged = false): ThreadAction[] {
+  const base = [quickMove(view), view === "trash" ? "deleteForever" : "trash", unread ? "markRead" : "markUnread"] satisfies ThreadAction[];
+  return canStar(view) ? [...base, flagged ? "unstar" : "star"] : base;
 }
+
+/** Starring is offered where the bulk bar offers it: not in Trash and Junk. */
+export const canStar = (view: View) => view !== "trash" && view !== "junk";
 
 /**
  * The Trash lists after emptying Trash (optimistic, TASK-023-1): the rows of the emptied mailboxes go (one mailbox's,

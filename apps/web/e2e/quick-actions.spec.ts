@@ -33,14 +33,14 @@ const folders = async (page: Page, isMobile: boolean) => (await sidebar(page, is
 test.describe("hover actions", () => {
   test.skip(({ isMobile }) => isMobile, "hover actions are a desktop pointer feature (phones select by tapping the block)");
 
-  test("a row offers Archive, Delete, Mark read in this order; Delete moves to Trash and undo restores it", async ({ page, api }) => {
+  test("a row offers Archive, Delete, Mark read, Star in this order; Delete moves to Trash and undo restores it", async ({ page, api }) => {
     await page.goto("/mail/inbox");
     const row = rows(page).nth(1);
     const id = (await row.getAttribute("data-thread-id"))!;
     await row.hover();
     const buttons = row.locator("button[data-action]");
-    await expect(buttons).toHaveCount(3);
-    expect(await buttons.evaluateAll((els) => els.map((e) => e.getAttribute("data-action")))).toEqual(["archive", "trash", "markRead"]);
+    await expect(buttons).toHaveCount(4);
+    expect(await buttons.evaluateAll((els) => els.map((e) => e.getAttribute("data-action")))).toEqual(["archive", "trash", "markRead", "star"]);
     await row.getByRole("button", { name: /^Izbriši: / }).click();
 
     await expect(page.locator(`li[data-thread-id="${id}"]`)).toHaveCount(0);

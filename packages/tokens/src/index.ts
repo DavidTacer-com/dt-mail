@@ -17,6 +17,7 @@ export const colorTokens = [
   "inverse", // text on ink surfaces
   "brand", // DT green: only the unread block and the logo
   "danger",
+  "star", // the filled star of a starred thread (TASK-034c); amber, ≥ 3:1 on every list surface
 ] as const;
 export type ColorToken = (typeof colorTokens)[number];
 export type Theme = "light" | "dark";
@@ -38,6 +39,7 @@ export const tokens = {
       inverse: "#FBF9F4",
       brand: "#92F90A",
       danger: "#A3261B",
+      star: "#9A6700",
     },
     dark: {
       paper: "#161512",
@@ -54,6 +56,7 @@ export const tokens = {
       inverse: "#161512",
       brand: "#92F90A",
       danger: "#F08A7E",
+      star: "#E3B341",
     },
   } satisfies Record<Theme, Record<ColorToken, string>>,
   /**

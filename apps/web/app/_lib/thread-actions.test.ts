@@ -27,16 +27,19 @@ describe("quickMove and unreadDelta", () => {
   });
 });
 
-describe("quickActions (hover row, TASK-034)", () => {
-  it("move, Delete, read state — in this order; in Trash Delete forever instead of Delete", () => {
-    expect(quickActions("inbox", true)).toEqual(["archive", "trash", "markRead"]);
-    expect(quickActions("inbox", false)).toEqual(["archive", "trash", "markUnread"]);
-    expect(quickActions("unread", true)).toEqual(["archive", "trash", "markRead"]);
-    expect(quickActions("archive", false)).toEqual(["moveToInbox", "trash", "markUnread"]);
+describe("quickActions (hover row, TASK-034, TASK-034c)", () => {
+  it("move, Delete, read state, star — in this order; in Trash Delete forever instead of Delete, no star in Trash and Junk", () => {
+    expect(quickActions("inbox", true)).toEqual(["archive", "trash", "markRead", "star"]);
+    expect(quickActions("inbox", false, true)).toEqual(["archive", "trash", "markUnread", "unstar"]);
+    expect(quickActions("unread", true)).toEqual(["archive", "trash", "markRead", "star"]);
+    expect(quickActions("archive", false)).toEqual(["moveToInbox", "trash", "markUnread", "star"]);
+    expect(quickActions("starred", false, true)).toEqual(["archive", "trash", "markUnread", "unstar"]);
     expect(quickActions("junk", true)).toEqual(["notSpam", "trash", "markRead"]);
-    expect(quickActions("starred", false)).toEqual(["archive", "trash", "markUnread"]);
     expect(quickActions("trash", false)).toEqual(["untrash", "deleteForever", "markUnread"]);
     expect(quickActions("trash", true)).toEqual(["untrash", "deleteForever", "markRead"]);
+  });
+  it("the hover star is offered exactly where the bulk bar offers one", () => {
+    for (const view of views) expect(quickActions(view, false).includes("star"), view).toBe(actionsFor(view, false, false).includes("star"));
   });
   it("offers Delete forever in Trash only, on rows and for a selection (TASK-023-1)", () => {
     for (const view of views.filter((v) => v !== "trash"))

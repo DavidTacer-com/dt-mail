@@ -19,6 +19,7 @@
   --color-inverse: var(--dt-color-inverse);
   --color-brand: var(--dt-color-brand);
   --color-danger: var(--dt-color-danger);
+  --color-star: var(--dt-color-star);
   --font-ui: var(--dt-font-ui);
   --font-read: var(--dt-font-read);
   --radius-control: var(--dt-radius-control);
