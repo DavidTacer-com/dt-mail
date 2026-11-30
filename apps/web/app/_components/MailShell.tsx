@@ -244,7 +244,7 @@ function ReadingPane({ view, openId, onClose, onRemove, searching }: { view: Vie
   const { t } = useT();
   if (openId)
     return (
-      <section aria-label={t("read.region")} className="flex min-h-0 flex-col bg-surface">
+      <section aria-label={t("read.region")} className="flex min-h-0 min-w-0 flex-col bg-surface">
         <ThreadView key={openId} id={openId} view={view} onClose={onClose} onRemove={onRemove} searching={searching} />
       </section>
     );
