@@ -34,6 +34,9 @@ services:
       PGDATABASE: dtmail
       PGPASSWORD: ${DT_PG_PASSWORD:?set DT_PG_PASSWORD in .env}
       DT_VAULT_KEYS_FILE: /run/dt-secrets/vault-keys
+      # Web Push key (TASK-022, ADR-058) in the same directory; missing file = push off. docs/technical/push.md.
+      DT_VAPID_KEY_FILE: /run/dt-secrets/vapid-key.pem
+      DT_VAPID_SUBJECT: ${DT_VAPID_SUBJECT:-https://dtmail.davidtacer.com}
     # Vault master keys (TASK-005/007, ADR-024): a directory, not a compose secret, so a missing key file only makes
     # sign-in answer 503 instead of failing `up` (docker creates a missing directory). docs/technical/vault.md.
     volumes:
@@ -76,6 +79,8 @@ services:
       PGDATABASE: dtmail
       PGPASSWORD: ${DT_PG_PASSWORD:?set DT_PG_PASSWORD in .env}
       DT_VAULT_KEYS_FILE: /run/dt-secrets/vault-keys
+      DT_VAPID_KEY_FILE: /run/dt-secrets/vapid-key.pem
+      DT_VAPID_SUBJECT: ${DT_VAPID_SUBJECT:-https://dtmail.davidtacer.com}
     volumes:
       - ./secrets:/run/dt-secrets:ro
     mem_limit: 256m

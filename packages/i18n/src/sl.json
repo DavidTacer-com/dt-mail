@@ -424,5 +424,13 @@
   "pwa.iosHint.dismiss": "V redu",
   "settings.app.ios.step1": "V Safariju pritisnite Deli.",
   "settings.app.ios.step2": "Izberite Dodaj na začetni zaslon.",
-  "settings.app.ios.step3": "Odprite DT Mail z začetnega zaslona."
+  "settings.app.ios.step3": "Odprite DT Mail z začetnega zaslona.",
+  "push.hidden": "Novo sporočilo v {mailbox}",
+  "push.unknownSender": "Neznan pošiljatelj",
+  "push.count.one": "{count} novo sporočilo",
+  "push.count.two": "{count} novi sporočili",
+  "push.count.few": "{count} nova sporočila",
+  "push.count.other": "{count} novih sporočil",
+  "push.test.title": "DT Mail – testno obvestilo",
+  "push.test.body": "Obvestila na tej napravi delujejo."
 }

@@ -9,8 +9,10 @@ Owner priority 2026-11-30, tested on his iPhone 17 Pro (latest iOS): DT Mail ins
 (Android, desktop), starts fast, shows a friendly screen offline, offers new versions, and notifies about new Inbox mail on the
 lock screen, with an app badge. iOS Web Push needs an app added to the Home Screen (iOS 16.4+) and a tap to ask permission.
 
-Three PRs (≤ ~1200 lines each): **022-1** PWA shell and install UX · **022-2** push server (data, VAPID, sender, worker,
-api) · **022-3** web: notification settings, worker push handling, badge.
+Five PRs (≤ ~1200 lines each, generated client files aside): **022-1** PWA shell and install UX · **022-2** `@dt-mail/push`
+(encryption, VAPID, text) and the Owner's key step · **022-3** migration 0035, queue in the sync, worker sender · **022-4**
+`/push/*` api and the generated client · **022-5** web: notification settings, worker push handling, badge. (Planned as three;
+the server part alone was ~3,300 lines.)
 
 ## Scope
 ### 1. PWA (022-1, ADR-057)
@@ -28,7 +30,7 @@ api) · **022-3** web: notification settings, worker push handling, badge.
 - Install UX: Settings (new dialog from the sidebar footer) → "Aplikacija": `beforeinstallprompt` button "Namesti DT Mail"
   (Chromium), iOS Share-menu steps, "nameščeno" when standalone, a note elsewhere. iOS outside the Home Screen app: a one-time
   hint "Deli → Dodaj na začetni zaslon" (dismissed for good with "V redu", localStorage).
-### 2. Push server (022-2, migration 0035, ADR-058)
+### 2. Push server (022-2 package, 022-3 data + worker, 022-4 api; migration 0035, ADR-058)
 - `push_targets` (channel-neutral, ADR-013): tenant, user, `kind` ('webpush'; later 'apns'/'fcm'/'expo'), `endpoint` (unique),
   `p256dh`, `auth`, `vapid_key` (public key it was made with), `label` (device label from the user agent, no full UA),
   `created_at`, `last_success_at`, `failure_count`, `retry_after`. `mailboxes.push_new_mail` (default true),
@@ -53,7 +55,7 @@ api) · **022-3** web: notification settings, worker push handling, badge.
   count; 429/5xx/network → backoff `retry_after` (1 min × 2^n, max 6 h, honours Retry-After); 20 failures in a row → deleted.
 - Egress: the server must reach `web.push.apple.com`, `fcm.googleapis.com`, `updates.push.services.mozilla.com`,
   `*.notify.windows.com` on 443 (documented in SERVER.md).
-### 3. Web (022-3)
+### 3. Web (022-5)
 - Settings → "Obvestila": "Vklopi obvestila na tej napravi" (permission asked on the click only), per-mailbox toggles, "Skrij
   vsebino v obvestilih", "Pošlji testno obvestilo", this user's devices with "Odstrani" ("ta naprava" marked). States: not
   supported, iOS not installed (points to the Home Screen steps), denied (how to allow in system settings), push off on the
@@ -75,7 +77,7 @@ ADR-008 (PWA first, iOS needs Home Screen), ADR-013 (`push_targets` channel-neut
   never notify; hide-content; a worker test with a local fake push endpoint that decrypts the payload to the right fields.
 - E2E: installability (Chrome `Page.getInstallabilityErrors` empty: the cheap stand-in for a Lighthouse PWA audit, which
   Lighthouse 12 removed), no `/api` in Cache Storage, offline screen, update offer, install prompt, iOS hint; notification
-  settings with a mocked Push API (022-3).
+  settings with a mocked Push API (022-5).
 - Design review of Settings and the iOS hint (light/dark, desktop/mobile).
 
 ## Must not touch
@@ -83,6 +85,23 @@ Prod, servers, DNS, secrets; other streams' areas beyond the hook points named a
 
 ## Allowed dependencies
 None new (`node:crypto`, `fetch`).
+
+## Owner step: VAPID key (once, on the server, before the release with 022-3)
+Run on the Rendera server as root (also in `docs/technical/push.md`). The private key is never printed; the last line is
+the public key, which is public by design.
+```sh
+hostname -I | grep -q 178.105.246.70 && echo "OK: Rendera server" || echo "WRONG SERVER — STOP"
+install -d -m 700 -o 1000 -g 1000 /opt/dt-mail/secrets
+f=/opt/dt-mail/secrets/vapid-key.pem
+if [ -e "$f" ]; then echo "vapid-key.pem exists, left as it is"; else
+  (umask 077; openssl ecparam -name prime256v1 -genkey -noout -out "$f") && chown 1000:1000 "$f" && chmod 600 "$f" && echo "vapid-key.pem created"
+fi
+ls -l "$f"
+openssl ec -in "$f" -pubout -outform DER 2>/dev/null | tail -c 65 | base64 | tr '/+' '_-' | tr -d '=\n'; echo
+```
+Expected: `vapid-key.pem created`, `-rw------- 1 1000 1000 … vapid-key.pem`, one line starting with `B` (87 characters).
+No restart is needed (api and worker look for the key once a minute). Optional: copy the file's content into the password
+manager (losing it only makes devices subscribe again). Egress to the push services needs no change (no outbound firewall).
 
 ## Owner test plan (iPhone 17 Pro, after the release with 022-1…3 and the VAPID key step in `docs/technical/push.md`)
 1. V Safariju odpri `https://dtmail.davidtacer.com` in se prijavi.
