@@ -188,21 +188,20 @@ test("a draft being sent elsewhere is locked: edits are not saved and the window
   await expect(composer(page)).toHaveCount(0);
 });
 
-test("a reply sent under its conversation and undone opens there again", async ({ page, api }, info) => {
-  test.skip(info.project.name === "mobile", "replies are written full screen on a phone");
+test("a reply sent from its docked window and undone opens there again", async ({ page, api }) => {
   await page.goto("/mail/inbox");
   await page.getByRole("list", { name: "Prejeto" }).getByRole("link").filter({ hasText: "Ponudba za prenovo pisarne – popravljena različica" }).first().click();
   const reader = page.getByRole("region", { name: "Pogovor" });
   await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
-  const reply = reader.getByRole("region").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
-  await reply.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
+  const reply = composer(page);
+  await expect(reply.getByRole("textbox", { name: "Besedilo sporočila" })).toBeFocused();
   await page.keyboard.type("Potrjujem.");
   await reply.getByRole("button", { name: "Pošlji" }).click();
   await expect(reply).toHaveCount(0);
   expect(api.sends).toHaveLength(1);
   await toast(page).getByRole("button", { name: "Razveljavi pošiljanje" }).click();
-  await expect(reader.getByRole("region").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) })).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(composer(page).getByRole("textbox", { name: "Besedilo sporočila" })).toBeVisible();
+  await expect(reader.getByRole("textbox", { name: "Besedilo sporočila" })).toHaveCount(0);
 });
 
 test("the send request itself finds the draft already sending: the window says so and can still close", async ({ page, api }) => {

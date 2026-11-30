@@ -1,9 +1,9 @@
 // The thread list's few keys (TASK-021b; rules in docs/tasks/TASK-021b-list-keys.md): ↑/↓ and Home/End move through
-// the list, Backspace/Delete move the thread to Trash, Escape closes the conversation in a single pane. Pure, so the
+// the list, Backspace/Delete move the thread to Trash, "s" stars or unstars it (TASK-034c), Escape closes the conversation in a single pane. Pure, so the
 // guards are unit tested: a key typed into a field, the composer, a dialog or an IME composition never reaches the list.
 
 /** What a key does in the list, or null when it must be left alone. */
-export type ListKey = "up" | "down" | "first" | "last" | "trash" | "close";
+export type ListKey = "up" | "down" | "first" | "last" | "trash" | "close" | "extendUp" | "extendDown" | "toggle" | "star";
 
 /** The parts of a `KeyboardEvent` the decision reads. */
 export interface KeyInput {
@@ -24,7 +24,7 @@ export type Where = "page" | "scope" | "typing" | "elsewhere";
 /** Text entry and widgets that use arrows or Backspace themselves (checkboxes are not text: Backspace on one acts). */
 export const TYPING =
   "input:not([type=checkbox]), textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox], [role=combobox], [role=searchbox], [role=listbox], [role=menu], [role=menubar], [role=radiogroup], [role=slider], [role=spinbutton]";
-/** Dialogs (the confirm and mailbox dialogs, the drawer, a docked composer) and every composer, also an inline reply. */
+/** Dialogs (the confirm and mailbox dialogs, the drawer, a docked composer) and every composer. */
 export const SHIELDED = "dialog, [role=dialog], [role=alertdialog], [data-composer]";
 /** The list pane and the reading pane (`data-list-keys` on both sections). */
 export const SCOPE = "[data-list-keys]";
@@ -49,22 +49,27 @@ const KEYS: Readonly<Record<string, ListKey>> = {
   Backspace: "trash",
   Delete: "trash",
   Escape: "close",
+  " ": "toggle",
+  s: "star",
+  S: "star", // Caps Lock
 };
 
 /**
  * The list key for a key press, or null:
  * - only in the list, the reading pane or on `<body>`, never while typing or in a dialog or composer (`where`);
  * - never while a modal is open (`modal`: an open `<dialog>`, the drawer, a full-screen composer);
- * - no modifier at all (Ctrl, ⌘, Alt, also Shift), no IME composition (`isComposing`, key code 229);
+ * - no modifier at all (Ctrl, ⌘, Alt, Shift), no IME composition (`isComposing`, key code 229); the one exception is
+ *   Shift with ↑/↓ alone, which extends the selection (TASK-015c);
  * - not when something else already handled it (`defaultPrevented`);
- * - Backspace and Delete never repeat: holding the key moves one thread, not the whole list.
+ * - Backspace, Delete and Space never repeat: holding the key moves or toggles one thread, not the whole list.
  */
 export function listKey(e: KeyInput, where: Where, modal: boolean): ListKey | null {
   if (where === "typing" || where === "elsewhere" || modal) return null;
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return null;
-  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return null;
+  if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  if (e.shiftKey) return e.key === "ArrowUp" ? "extendUp" : e.key === "ArrowDown" ? "extendDown" : null;
   const key = KEYS[e.key] ?? null;
-  if (key === "trash" && e.repeat) return null;
+  if ((key === "trash" || key === "toggle" || key === "star") && e.repeat) return null;
   return key;
 }
 

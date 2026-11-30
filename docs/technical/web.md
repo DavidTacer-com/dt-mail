@@ -40,6 +40,10 @@ A build with `NEXT_PUBLIC_DT_API=fake` uses `createFakeApi` (shared synthetic fi
 work without a backend; there `?fake=fail|slow|tenant` exercise error, loading and white-label states.
 
 ## Thread list (TASK-015)
+- Row star (TASK-034c): the hover bar ends with a star toggle (not in Trash and Junk); a starred row shows a filled star (token
+  `star`) by the date that is a 36 px button over a slot reserved on every row and unstars in one click, outside the row's
+  link (no open, selection or anchor change); key `s` toggles the focused or open thread under the `listKey` guards. Unstarring
+  in Z zvezdico removes the row with the undo toast.
 - `ThreadList.tsx`: `useInfiniteQuery` per `["threads", view, mailboxId | "all"]`, pages of 50 with a keyset
   `nextCursor`; an IntersectionObserver sentinel (400 px ahead) and a "Naloži starejše" button load older pages. A failed
   page keeps the loaded rows and shows an inline retry (the sentinel stops until then); only a list that never loaded
@@ -105,8 +109,9 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - One document `keydown` listener in `ThreadList`; pure guards in `_lib/list-keys.ts`. Keys apply only with focus inside
   `<main data-list-keys>` (list and reading pane) or on `<body>`; never in text entry (inputs except checkboxes,
   textarea, select, contenteditable, textbox/combobox/menu/listbox/radiogroup roles), in a composer (`data-composer`)
-  or dialog, while a modal is open (`dialog[open]`, `[aria-modal=true]`), with any modifier (Shift included), during IME
-  composition, or after another handler's `preventDefault`. Backspace/Delete ignore auto-repeat.
+  or dialog, while a modal is open (`dialog[open]`, `[aria-modal=true]`), with any modifier (Shift included, except Shift with
+  ↑/↓ alone, TASK-015c), during IME composition, or after another handler's `preventDefault`. Backspace/Delete/Space
+  ignore auto-repeat.
 - ↑/↓ one row, Home/End first/last loaded row: real focus moves to the row's link (roving tabindex: one link has
   `tabindex=0`), the row scrolls into view, and within 5 rows of the end the next page is fetched (`wantMore`, retried
   until more rows arrive). Side by side (`SIDE_BY_SIDE`) the thread opens with `router.replace` and the view leaves
@@ -117,6 +122,21 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - Escape below 1280 px closes the open conversation; focus returns to its row.
 - The focused row: inset 2px ink ring on the `<li>` (`:has(>a:focus-visible)`) and the hover background; the link's own
   outline is off. "Izbriši" tooltips show "⌫" (`TRASH_KEY`), buttons carry `aria-keyshortcuts="Backspace Delete"`.
+
+## Range selection (TASK-015c)
+- Pure rules in `_lib/range-select.ts` (`span`, `toggleOne`, `rangeSelect`, `extendSelect`); `ThreadList` keeps the
+  anchor in a ref (the list remounts with the scope, so selection and anchor start empty together).
+- The anchor is the last row clicked, ticked, toggled or moved to (plain arrows) without Shift. Shift-click on a row's
+  checkbox or text selects every loaded row from the anchor to it, inclusive, in the order shown; on a checked target it
+  unchecks that range. The anchor stays. No anchor, or its row left the list: a plain toggle, the target is the anchor.
+  Nothing is loaded for it. Shift-click and Cmd/Ctrl-click on the text never open the thread (default prevented);
+  Cmd/Ctrl-click toggles the row. `mousedown` with Shift is prevented on the row (no browser text highlight) and
+  focuses the clicked checkbox or link; the click also clears any existing text selection.
+- Keys: `listKey` allows Shift only with ↑/↓ (`extendUp`/`extendDown`), still never while typing, in a dialog/composer,
+  with a modal open or during IME. They work from a row or `<body>`, move focus along the rows and extend the selection
+  from the anchor (`extendSelect`: moving back toward the anchor unchecks); the reading pane does not follow. Space
+  (`toggle`) on a row's link toggles that row; on a checkbox or button it keeps its native action.
+- Bulk bar and Backspace/Delete act on the selection as before, so on the whole range.
 
 ## Delete forever and Empty Trash (TASK-023-1)
 - Trash only: the row's hover actions are Restore, "Trajno izbriši" (`deleteForever`, icon `trashForever`), read state;
@@ -273,8 +293,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   "Novo" button, a message's Odgovori / Odgovori vsem / Posreduj (`ReplyBar` in `MessageCard`, on the latest message
   that is not a draft) and "Nadaljuj z urejanjem" on a draft message that has a `draftId`.
 - `Composer.tsx`: ≥ 768 px docked bottom right (560 px, newest on the right), minimise, "Povečaj" (centred, 920 px,
-  modal); a reply (`inline: threadId`) is written under its conversation (`InlineComposers` in `ThreadView`,
-  send row sticky at the pane's bottom) and docks when that conversation is closed; below 768 px the newest window
+  modal); replies, forwards and new messages all use this one window (TASK-018e removed the inline reply box); below 768 px the newest window
   takes the screen and the page behind is inert. Fields: Od (identities, `GET /identities`), Za, Kp/Skp
   (`RecipientField`: chips on `,` `;` Enter Tab or blur, pasted lists split, invalid entries kept as marked chips and never
   sent), Zadeva, body (`RichEditor`, TipTap, ADR-030), attachments (`POST /uploads`, 25 MB in total checked before
@@ -313,8 +332,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - The countdown toast ("Sporočilo bo poslano." + "Razveljavi 9", accessible name "Razveljavi pošiljanje", shortcut
   `z`) ends `UNDO_MARGIN_MS` (750 ms) before the window, counted from when the answer arrived (a wrong device clock
   cannot stretch it); hover does not extend it (the window ends on the server, ADR-032); the duration is read out once (`hint`). The seconds are `aria-hidden`, so the
-  live region speaks once. Undo → `DELETE /outbox/:id` → the draft reopens in a composer (under its conversation for
-  an inline reply); 409 `expired`/`sending` → "Prepozno za razveljavitev …" and the outcome still follows.
+  live region speaks once. Undo → `DELETE /outbox/:id` → the draft reopens in the docked composer; 409 `expired`/`sending` → "Prepozno za razveljavitev …" and the outcome still follows.
 - `SendTracker` (mounted in `MailShell`) follows each send of this tab from `useSends`: after the window it polls
   `GET /outbox/:id` (1.5 s, after 20 s every 5 s with a "takes longer" note, after 2 min every 15 s, gives up after
   15 min) and reports once: sent → "Sporočilo je poslano." and thread lists, views and threads are refetched; failed →
@@ -427,7 +445,7 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
   (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Dark mail (`mail-dark.spec.ts`): adapted transactional fixtures with every text ≥ 4.5:1 against its computed ground, no frame in which an unadapted coloured mail is visible (rAF sampler), logo backing, re-adaptation after "Prikaži slike" and a theme switch, the toggle with per-sender memory across a reload, padding of flush boxes. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required
-  and invalid recipients, Ctrl+Enter and a replayed lost answer, locked draft, inline reply undo. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
+  and invalid recipients, Ctrl+Enter and a replayed lost answer, locked draft, reply undo. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
   header, an outside `next` ignored.
   Delete forever (`delete-forever.spec.ts`): hover action only in Trash, Cancel / confirm with the request body, not
   offered elsewhere, bulk with the plural title, Empty Trash in one mailbox and in All inboxes, Escape and focus return,

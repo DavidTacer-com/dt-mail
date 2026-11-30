@@ -1,4 +1,4 @@
-# Handoff — state as of 2026-11-29 16:30 CET
+# Handoff — state as of 2026-11-30 14:00 CET
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -199,6 +199,22 @@ hover bar; clicking a domain group shows that domain's mailboxes together. Noted
 900 px height (since #95); data export (TASK-023 later part); live drafts; Web Push under TASK-022.
 Owner request 2026-11-29: switching the primary (sign-in) mailbox, TASK-036 in the task index, not started. Owner
 decision (option B): the old primary address keeps signing in to the same account after the switch.
+Releases since: #107 (030cb5b: search UI, delete forever, remove mailbox, paused purge), #113 (a943202: open next
+thread, domain group view, sender name), #115 (f05f407: hotfix TASK-018c, a failed send never looks sent), #124
+(9691e7c, *Deploy prod* 46421020365, smoke OK: #116 small fixes + live drafts 0031, #117 list keys, #119 Unread sticky,
+#118 switch primary 0032 ADR-052 (Owner option B), #120 forward with attachments 0033 ADR-054, #121 recipient
+suggestions 0034 ADR-055). Release checks on 79469f6: stack E2E 12/12; prod-compose upgrade/rollback/forward.
+#122 TASK-040 (ADR-056) merged to dev after #124: sharded, path-filtered CI with single required check `ci-ok`; Deploy
+prod reuses images CI built for a validated release-PR tree (else builds). First release after it: check
+`rehearse-reuse` and the deploy log line "CI run … built and validated tree".
+2026-11-30: Actions minutes (2,000/month) ran out; the Owner made the repo public. No secrets found in the repo.
+Owner steps for the public repo (TASK-040 feedback): fork-PR approval for outside collaborators, read-only workflow
+token, SHA-pinned actions required, secrets only in environment `prod`, run "Cache warm" once.
+Owner priorities 2026-11-30: next PWA + Web Push (TASK-022, tested on his iPhone 17 Pro, latest iOS), then AI
+(TASK-026+), last TASK-024 (restore/rollback drills, alerts). Stream models: cheaper models for simple tasks
+(Owner request). Open follow-ups: idempotency in-progress lease shorter / released on shutdown (TASK-018c); orphan
+upload cleanup (forward copies count toward quota); contacts cannot be removed by the user; drop redundant index
+mailboxes_tenant_primary_address in a later contract migration.
 Owner decision 2026-11-28 (TASK-007c follow-up): attaching a mailbox to another account with its password is accepted,
 as with any mail client on several computers; no notice to the primary owner. Small task to plan: purge the cache of
 an attachment paused by a password change after 7 days.
@@ -208,7 +224,7 @@ search, TASK-022 PWA, AI (TASK-026+).
 Next time the deploy hook changes for another reason: start postgres with `up -d --wait --no-recreate postgres` before
 `run --no-deps migrate` (TASK-004b feedback).
 Latest TASK number: 033 (spec files TASK-001…019, 030, 030a, 030c, 031, 032, 033, plus 007b/007c, 012c, 016b/016c).
-Latest ADR: ADR-048. Latest migration: 0029.
+Latest ADR: ADR-056. Latest migration: 0034.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.

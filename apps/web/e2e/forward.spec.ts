@@ -100,6 +100,27 @@ test("send waits for attachments being prepared; a copy that failed is shown and
   expect(api.sends).toHaveLength(1);
 });
 
+test("the original's body shows under the header block, in full: plain-text and HTML originals, docked window", async ({ page }) => {
+  for (const [subject, text, last] of [
+    ["Obračun za oktober", /Pošiljamo obračun DDV za oktober/, /Lep pozdrav/],
+    ["Ponudba za prenovo pisarne – popravljena različica", /Sejna miza je zdaj krajša/, /Mojca/],
+  ] as const) {
+    await forward(page, subject);
+    const frame = composer(page).getByRole("region", { name: "Posredovano sporočilo" }).frameLocator("iframe");
+    await expect(frame.getByText("---------- Posredovano sporočilo ----------")).toBeVisible();
+    await expect(frame.getByText(text).first()).toBeVisible();
+    // The frame is as tall as its content: the last line is inside it, not cut off.
+    const last_ = frame.getByText(last).last();
+    await last_.scrollIntoViewIfNeeded();
+    await expect(last_).toBeVisible();
+    const iframe = composer(page).getByRole("region", { name: "Posredovano sporočilo" }).locator("iframe");
+    const [outer, inner] = [(await iframe.boundingBox())!.height, await frame.locator("body").evaluate((b) => b.scrollHeight)];
+    expect(outer).toBeGreaterThanOrEqual(inner - 2);
+    await composer(page).getByRole("button", { name: "Shrani in zapri" }).click();
+    await expect(composer(page)).toHaveCount(0);
+  }
+});
+
 test("an HTML original is shown as it was received; a message without files has no chips", async ({ page }) => {
   await forward(page, "Obračun za oktober");
   await expect(chips(page)).toHaveCount(0);

@@ -39,9 +39,22 @@ describe("tokens", () => {
     for (const [fg, bg] of pairs) expect(contrast(fg, bg), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
   });
 
+  it.each(["light", "dark"] as const)("%s: the tooltip (inverse text on ink, key hint at 80%%) meets WCAG AA", (theme) => {
+    const c = tokens.color[theme];
+    const mix = (fg: string, bg: string, a: number) =>
+      "#" + [1, 3, 5].map((i) => Math.round(parseInt(fg.slice(i, i + 2), 16) * a + parseInt(bg.slice(i, i + 2), 16) * (1 - a)).toString(16).padStart(2, "0")).join("");
+    expect(contrast(c.inverse, c.ink)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(mix(c.inverse, c.ink, 0.8), c.ink)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it.each(["light", "dark"] as const)("%s: input borders meet 3:1 (WCAG 1.4.11)", (theme) => {
     const c = tokens.color[theme];
     for (const bg of [c.paper, c.surface]) expect(contrast(c.field, bg), `${c.field} on ${bg}`).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(["light", "dark"] as const)("%s: the star meets 3:1 on every list surface", (theme) => {
+    const c = tokens.color[theme];
+    for (const bg of [c.paper, c.surface, c.hover, c.selected]) expect(contrast(c.star, bg), `${c.star} on ${bg}`).toBeGreaterThanOrEqual(3);
   });
 
   it.each(["light", "dark"] as const)("%s: mailbox markers meet 3:1 on every list surface", (theme) => {

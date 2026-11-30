@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { MAX_WINDOWS, useCompose } from "./compose-store";
 
 describe("compose windows", () => {
-  beforeEach(() => useCompose.setState({ windows: [], expanded: null, openThread: null }));
+  beforeEach(() => useCompose.setState({ windows: [], expanded: null }));
   const keys = () => useCompose.getState().windows.map((w) => w.key);
 
   it("beyond the limit the oldest saved window gives way, never one with unsaved changes", () => {

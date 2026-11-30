@@ -53,8 +53,19 @@ describe("listKey", () => {
     }
   });
 
+  it("s stars (TASK-034c): in the scope and on the page, never while typing, with a modifier or held down", () => {
+    for (const where of ["scope", "page"] as const) expect(listKey(key("s"), where, false)).toBe("star");
+    expect(listKey(key("S"), "scope", false)).toBe("star"); // Caps Lock
+    expect(listKey(key("s"), "typing", false)).toBeNull();
+    expect(listKey(key("s"), "elsewhere", false)).toBeNull();
+    expect(listKey(key("s"), "scope", true)).toBeNull();
+    for (const mod of ["ctrlKey", "metaKey", "altKey", "shiftKey"] as const) expect(listKey(key("s", { [mod]: true }), "scope", false)).toBeNull();
+    expect(listKey(key("s", { repeat: true }), "scope", false)).toBeNull();
+    expect(listKey(key("s", { isComposing: true }), "scope", false)).toBeNull();
+  });
+
   it("ignores every other key", () => {
-    for (const k of ["Enter", " ", "a", "z", "#", "ArrowLeft", "ArrowRight", "PageDown", "Tab"]) expect(listKey(key(k), "scope", false)).toBeNull();
+    for (const k of ["Enter", "a", "z", "#", "ArrowLeft", "ArrowRight", "PageDown", "Tab"]) expect(listKey(key(k), "scope", false)).toBeNull();
   });
 
   it("never acts while typing, in a dialog or composer, or outside the panes", () => {
@@ -69,11 +80,35 @@ describe("listKey", () => {
     expect(listKey(key("ArrowDown"), "scope", true)).toBeNull();
   });
 
-  it("never acts with a modifier, Shift included", () => {
+  it("never acts with a modifier, Shift included (Shift with ↑/↓ alone is the one exception)", () => {
     for (const mod of ["ctrlKey", "metaKey", "altKey", "shiftKey"] as const) {
       expect(listKey(key("Backspace", { [mod]: true }), "scope", false)).toBeNull();
-      expect(listKey(key("ArrowDown", { [mod]: true }), "page", false)).toBeNull();
+      expect(listKey(key("Home", { [mod]: true }), "page", false)).toBeNull();
+      expect(listKey(key(" ", { [mod]: true }), "scope", false)).toBeNull();
     }
+    for (const mod of ["ctrlKey", "metaKey", "altKey"] as const) expect(listKey(key("ArrowDown", { [mod]: true }), "page", false)).toBeNull();
+    expect(listKey(key("ArrowDown", { shiftKey: true, ctrlKey: true }), "scope", false)).toBeNull();
+    expect(listKey(key("ArrowUp", { shiftKey: true, altKey: true }), "scope", false)).toBeNull();
+  });
+
+  it("Shift+↑/↓ extend the selection; Space toggles the focused row", () => {
+    expect(listKey(key("ArrowDown", { shiftKey: true }), "scope", false)).toBe("extendDown");
+    expect(listKey(key("ArrowUp", { shiftKey: true }), "page", false)).toBe("extendUp");
+    expect(listKey(key("ArrowDown", { shiftKey: true, repeat: true }), "scope", false)).toBe("extendDown");
+    expect(listKey(key(" "), "scope", false)).toBe("toggle");
+    expect(listKey(key(" ", { repeat: true }), "scope", false)).toBeNull();
+  });
+
+  it("the Shift exception still never applies while typing, in a dialog, a modal, IME or a handled key", () => {
+    const s = { shiftKey: true };
+    expect(listKey(key("ArrowDown", s), "typing", false)).toBeNull();
+    expect(listKey(key("ArrowDown", s), "elsewhere", false)).toBeNull();
+    expect(listKey(key("ArrowDown", s), "scope", true)).toBeNull();
+    expect(listKey(key("ArrowDown", { ...s, isComposing: true }), "scope", false)).toBeNull();
+    expect(listKey(key("ArrowDown", { ...s, keyCode: 229 }), "scope", false)).toBeNull();
+    expect(listKey(key("ArrowUp", { ...s, defaultPrevented: true }), "scope", false)).toBeNull();
+    expect(listKey(key(" "), "typing", false)).toBeNull();
+    for (const k of ["ArrowLeft", "Home", "End", "Backspace", "Delete", "Escape"]) expect(listKey(key(k, s), "scope", false)).toBeNull();
   });
 
   it("never acts during IME composition (isComposing or key code 229)", () => {

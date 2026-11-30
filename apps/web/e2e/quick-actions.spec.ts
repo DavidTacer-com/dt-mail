@@ -33,14 +33,14 @@ const folders = async (page: Page, isMobile: boolean) => (await sidebar(page, is
 test.describe("hover actions", () => {
   test.skip(({ isMobile }) => isMobile, "hover actions are a desktop pointer feature (phones select by tapping the block)");
 
-  test("a row offers Archive, Delete, Mark read in this order; Delete moves to Trash and undo restores it", async ({ page, api }) => {
+  test("a row offers Archive, Delete, Mark read, Star in this order; Delete moves to Trash and undo restores it", async ({ page, api }) => {
     await page.goto("/mail/inbox");
     const row = rows(page).nth(1);
     const id = (await row.getAttribute("data-thread-id"))!;
     await row.hover();
     const buttons = row.locator("button[data-action]");
-    await expect(buttons).toHaveCount(3);
-    expect(await buttons.evaluateAll((els) => els.map((e) => e.getAttribute("data-action")))).toEqual(["archive", "trash", "markRead"]);
+    await expect(buttons).toHaveCount(4);
+    expect(await buttons.evaluateAll((els) => els.map((e) => e.getAttribute("data-action")))).toEqual(["archive", "trash", "markRead", "star"]);
     await row.getByRole("button", { name: /^Izbriši: / }).click();
 
     await expect(page.locator(`li[data-thread-id="${id}"]`)).toHaveCount(0);
@@ -147,6 +147,35 @@ test.describe("Unread view", () => {
 
 test.describe("tooltips", () => {
   test.skip(({ isMobile }) => isMobile, "tooltips are for mouse and keyboard; touch shows none (separate test)");
+
+  test("a row's action tooltip sits beside its hover bar: it covers no button, no date and nothing of the next row (TASK-034d)", async ({ page }) => {
+    if (process.env.TASK_SCHEME === "dark") await page.emulateMedia({ colorScheme: "dark" });
+    await page.goto("/mail/inbox");
+    const row = rows(page).first();
+    await row.hover();
+    const bar = (await row.locator("[data-row-bar]").boundingBox())!;
+    const buttons = row.locator("button[data-action]");
+    for (let i = 0; i < (await buttons.count()); i++) {
+      await buttons.nth(i).hover();
+      await expect(page.getByRole("tooltip")).toBeVisible();
+      if (process.env.TASK_SHOTS && i === 3) {
+        await page.waitForTimeout(200); // past the 80 ms fade-in
+        const dark = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
+        await page.screenshot({ path: `../../docs/tasks/TASK-034d/tooltip-beside-${dark ? "dark" : "light"}.png`, clip: { x: 248, y: 140, width: 440, height: 180 } });
+      }
+      const tip = (await page.getByRole("tooltip").boundingBox())!;
+      expect(tip.x + tip.width, `tooltip ${i} ends before the bar`).toBeLessThanOrEqual(bar.x);
+      const rowBox = (await row.boundingBox())!;
+      expect(tip.y, "inside the row, vertically").toBeGreaterThanOrEqual(rowBox.y);
+      expect(tip.y + tip.height).toBeLessThanOrEqual(rowBox.y + rowBox.height);
+      // No row's date is under it.
+      for (const time of await page.locator("li[data-thread-id] time").all()) {
+        const t = (await time.boundingBox())!;
+        const overlap = tip.x < t.x + t.width && tip.x + tip.width > t.x && tip.y < t.y + t.height && tip.y + tip.height > t.y;
+        expect(overlap, "tooltip over a date").toBe(false);
+      }
+    }
+  });
 
   test("appear within 100 ms on hover, describe the button, close on leave; no native title", async ({ page }) => {
     await page.goto("/mail/inbox");

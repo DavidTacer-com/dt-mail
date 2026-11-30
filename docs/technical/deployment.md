@@ -9,10 +9,14 @@ command), ADR-019 (no deployed dev; `main` → prod at `https://dtmail.davidtace
 
 ```mermaid
 flowchart LR
-  PR[PR to dev or main] -->|ci.yml| V[verify: lint, typecheck, test, build]
-  V --> I[integration: IMAP, SMTP, Postgres, Redis]
-  V --> IM[images: build web, api, worker, no push]
-  M[Owner merges dev → main] -->|deploy-prod.yml, TASK-003b| B[build + push to GHCR by SHA]
+  PR[PR to dev or main] -->|ci.yml| C[changes: which jobs does the diff need]
+  C --> V[verify: lint, typecheck, test, build]
+  C --> I[integration ×2: IMAP, SMTP, Postgres, Redis]
+  C --> E[e2e ×3: Playwright]
+  C --> IM[images: build web, api, worker, no push; release PR keeps them as an artifact]
+  M[Owner merges dev → main] -->|deploy-prod.yml| R{CI already built this tree?}
+  R -->|yes: stamp with the merge SHA| B[push to GHCR by SHA]
+  R -->|no: build from source| B
   B --> D[SSH forced command → deploy-hook on server]
   D --> S[smoke.sh against https://dtmail.davidtacer.com]
 ```
@@ -135,7 +139,7 @@ usage exits 2. POSIX `sh` + `curl` + `grep` only. In prod the API base URL is th
 
 | Trigger | Jobs |
 |---|---|
-| push to `main` (code paths) | `images`: build + push `ghcr.io/davidtacer-com/dt-mail-<app>:<sha>` (own cache scopes `main-<app>`) → `deploy` |
+| push to `main` (code paths) | `images`: reuse the release PR's images when its CI built this exact tree (§CI), else build; push `ghcr.io/davidtacer-com/dt-mail-<app>:<sha>` → `deploy` |
 | manual run on `main` with input `sha` (rollback) | `images` skipped → `deploy` of the existing tag |
 
 `deploy` runs in GitHub environment `prod` (deployment branch `main` only), `concurrency: deploy-prod` (never
@@ -167,9 +171,20 @@ Restore and other operations: `docs/SERVER.md` §B.5. Off-server copies: TASK-02
 
 ## CI
 
-`ci.yml` (pull requests to `dev` and `main` only): `verify` → `integration` and `images` in parallel. `images` builds
-the three targets with `docker/build-push-action` and the GitHub Actions cache (one scope per target,
-`dt-mail-<target>`), without pushing. GitHub keeps a PR's cache to that PR's ref: later PRs can read caches written
-on `dev`/`main`, but the deploy build on `main` cannot read a PR's cache, so TASK-003b writes its own cache on `main`
-and measures the cold build.
-`verify` also runs `pnpm test:sh` (guard and deploy-hook tests). Details: `monorepo.md` §CI.
+`ci.yml` (pull requests to `dev` and `main`): a `changes` job picks the jobs, `verify`, `integration` (2 shards), `e2e` (3
+shards) and `images` run in parallel, `ci-ok` is the single check to require. Details, triggers and the job table:
+`monorepo.md` §CI; reasons: ADR-056; measurements: `docs/tasks/TASK-040-ci-speed.md`. `images` builds the three targets
+with `docker/build-push-action` without pushing and **without the GitHub layer cache** (it held only the dependency layer, which
+took as long to download as to fetch). `verify` also runs `pnpm test:sh` (guard, deploy-hook, find-prebuilt and
+reuse-images tests, `infra/ci` tests).
+
+### Reusing the release PR's images (TASK-040)
+On a PR to `main`, `images` builds from the PR **head** commit, labels the images `dev.dt-mail.source-tree=<tree>` and uploads them
+as artifact `dt-mail-images-<tree>` (7 days). On the push to `main`, `deploy-prod.yml` job `images` computes the tree of the merge
+commit and runs `infra/deploy/find-prebuilt.sh`: the artifact's run must be this repository's `.github/workflows/ci.yml` on
+`pull_request` (not a fork), `completed` with `success` (all jobs), and its head commit must have exactly this tree. Then
+`infra/deploy/reuse-images.sh` downloads it, checks the label, stamps each image with the merge SHA through
+`infra/deploy/relabel.Dockerfile` (ENV `DT_GIT_SHA` + label; no new layer) and pushes `…:<merge sha>`. Any failure (no artifact, a
+squash or a different tree, expired, wrong label, push error) falls through to the normal build. So the health endpoints, the hook's
+worker check and `smoke.sh` keep seeing the merge SHA. A merge commit of `dev` into `main` has the tree of the `dev` head whenever
+`main` holds nothing that `dev` lacks; a squash merge has it too.

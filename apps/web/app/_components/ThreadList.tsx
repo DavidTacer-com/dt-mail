@@ -8,7 +8,7 @@ import { listDate } from "@dt-mail/core";
 import { ApiError, staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
-import { actionsFor, quickActions, useEmptyTrash, useThreadAction } from "../_lib/thread-actions";
+import { actionsFor, canStar, quickActions, useEmptyTrash, useThreadAction } from "../_lib/thread-actions";
 import { browserTimeZone, listHref, markMatches, matchWords } from "../_lib/search";
 import { reconcile, SETTLE_AFTER_HIDDEN_MS, settleUnread, useKept, withKept } from "../_lib/unread-view";
 import { useMailboxes, useScopeCounts, useScopeMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
@@ -18,6 +18,7 @@ import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
 import { SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
 import { listKey, moveTo, nearEnd, whereIs } from "../_lib/list-keys";
+import { extendSelect, rangeSelect, toggleOne } from "../_lib/range-select";
 import { localPartOf } from "../_lib/mailboxes";
 import type { OnRemove } from "./MailShell";
 
@@ -50,6 +51,10 @@ function useDeleteForever() {
       onConfirm: run,
     });
 }
+
+/** The star key's hint in tooltips and for assistive technology (TASK-034c). */
+export const STAR_KEY = ["S"];
+export const STAR_ARIA = "s";
 
 /** Delete forever: ink at rest like its neighbours, the danger colour on hover and keyboard focus. */
 const dangerOnHover = (a: ThreadAction) => (a === "deleteForever" ? "hover:text-danger focus-visible:text-danger" : "");
@@ -85,7 +90,7 @@ function SearchState({ title, children, live = false }: { title: string; childre
   );
 }
 
-function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act, stays, onRemove, words = [], roving }: {
+function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, stays, onRemove, words = [], roving }: {
   onRemove: OnRemove;
   /** The one row whose link is in the Tab order (roving tabindex, TASK-021b); the arrows move between the links. */
   roving: boolean;
@@ -96,7 +101,8 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
   mailbox: MailboxInfo | undefined;
   selected: boolean;
   selecting: boolean;
-  onToggle: () => void;
+  /** A checkbox change or a modified click: "toggle" the row, or "range" from the anchor to it (Shift, TASK-015c). */
+  onPick: (kind: "toggle" | "range") => void;
   view: View;
   href: string;
   open: boolean;
@@ -106,14 +112,28 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
   const { t, locale } = useT();
   const confirmDelete = useDeleteForever();
   const unread = th.unreadCount > 0;
-  const quick = quickActions(view, unread);
+  const quick = quickActions(view, unread, th.flagged);
+  const starAction: ThreadAction = th.flagged ? "unstar" : "star";
+  const starrable = canStar(view);
   const showBox = selected || selecting;
+  /** Unstar from the mark: like the hover bar's star (the open conversation leaving in Z zvezdico opens the next). */
+  const starRow = (li: HTMLElement | null) => {
+    if (!stays(starAction) && !onRemove([th.id])) focusAfterRemoval(li);
+    act([th.id], starAction, { undoable: true });
+  };
   return (
     <li
       data-selected={selected || undefined}
       data-unread={unread || undefined}
       data-thread-id={th.id}
       data-open={open || undefined}
+      // A Shift-click would extend the browser's text selection over the rows: it never starts (TASK-015c). The clicked
+      // checkbox or link still takes focus, so Shift+↑/↓ go on from this row.
+      onMouseDown={(e) => {
+        if (!e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        (e.target as HTMLElement).closest<HTMLElement>("input, a")?.focus({ preventScroll: true });
+      }}
       className="group relative grid grid-cols-[40px_1fr] border-t border-line pr-4 hover:bg-hover has-[>a:focus-visible]:bg-hover has-[>a:focus-visible]:[outline:2px_solid_var(--dt-color-ink)] has-[>a:focus-visible]:[outline-offset:-2px] data-open:bg-selected data-open:shadow-[inset_3px_0_0_var(--dt-color-ink)] data-selected:bg-selected data-selected:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:pr-5"
     >
       {/* One leading slot: the unread block at rest, the checkbox on hover, focus or while selecting. The whole slot is
@@ -122,7 +142,7 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
         <input
           type="checkbox"
           checked={selected}
-          onChange={onToggle}
+          onChange={(e) => onPick((e.nativeEvent as MouseEvent).shiftKey ? "range" : "toggle")}
           aria-label={`${t("list.select")}: ${subjectOf(th, t)}`}
           className={`dt-check relative z-10 ${showBox ? "" : "opacity-0 focus-visible:opacity-100 md:group-hover:opacity-100"}`}
         />
@@ -136,19 +156,34 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
       </label>
       {/* The text opens the conversation (?thread=); the checkbox slot and quick actions stay separate controls. Its
           keyboard focus is drawn as an inset ring around the whole row (above), clear of the text (TASK-021b). */}
-      <Link href={href} aria-current={open || undefined} tabIndex={roving ? 0 : -1} className="min-w-0 py-2 leading-snug focus-visible:outline-none">
+      <Link
+        href={href}
+        aria-current={open || undefined}
+        tabIndex={roving ? 0 : -1}
+        // Shift-click selects the range and Cmd/Ctrl-click toggles the row; neither opens the thread (TASK-015c).
+        onClick={(e) => {
+          if (!e.shiftKey && !e.metaKey && !e.ctrlKey) return;
+          e.preventDefault();
+          onPick(e.shiftKey ? "range" : "toggle");
+        }}
+        className="min-w-0 py-2 leading-snug focus-visible:outline-none"
+      >
         <p className="flex items-baseline gap-2">
           <span className={`min-w-0 flex-1 truncate ${unread ? "font-bold" : ""}`}>
             {sender(th)}
             {th.messageCount > 1 && <span className="ml-1.5 text-sm font-normal text-muted">{th.messageCount}</span>}
           </span>
           <span className="flex shrink-0 items-center gap-1.5 self-center text-muted">
-            {th.flagged && <Icon name="starred" size={15} label={t("list.starred")} />}
             {th.hasAttachments && <Icon name="clip" size={15} label={t("list.attachment")} />}
           </span>
           <time dateTime={th.lastMessageAt} className={`shrink-0 text-[13px] tabular-nums ${unread ? "font-bold text-ink" : "text-muted"}`}>
             {listDate(th.lastMessageAt, new Date(), locale)}
           </time>
+          {/* The starred mark's slot at the row's right edge, reserved on every row so the dates stay aligned. The mark
+              is drawn here; the button over it (below, outside the link) is its hit area. */}
+          <span className="flex w-5 shrink-0 items-center justify-end self-center text-star">
+            {th.flagged && <Icon name="starred" size={15} label={t("list.starred")} filled />}
+          </span>
         </p>
         <p className={`truncate ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}><Marked text={subjectOf(th, t)} words={words} /></p>
         <p className="flex min-w-0 items-baseline gap-2.5 text-[14.5px] text-muted">
@@ -162,6 +197,19 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
           <span className="min-w-0 flex-1 truncate"><Marked text={th.snippet ?? ""} words={words} /></span>
         </p>
       </Link>
+      {/* The starred mark unstars in one click (TASK-034c). A 36 px square over the mark, outside the link, so a click
+          neither opens the thread nor touches the selection or the range anchor; kept out of the Tab order (the hover
+          bar's star and the "s" key are the keyboard way). Where starring is not offered (Trash, Junk) it is not a button. */}
+      {th.flagged && starrable && (
+        <button
+          type="button"
+          data-row-star
+          tabIndex={-1}
+          aria-label={`${t("action.unstar")}: ${subjectOf(th, t)}`}
+          onClick={(e) => starRow(e.currentTarget.closest("li"))}
+          className="absolute top-px right-2 grid size-9 place-items-center rounded-control md:right-3"
+        />
+      )}
       {/* Quick actions on hover or keyboard focus (desktop), over the snippet's end; the time stays visible. Also while
           one of them has a confirm dialog open, so focus can return to it. Focus on the row's link or a button shows
           it; on the checkbox only keyboard focus (`:focus-visible`): after a mouse action focus moves to the next row's
@@ -172,13 +220,13 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
       <div data-row-actions className="pointer-events-none absolute right-3 bottom-1 flex items-center opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[a:focus,button:focus,input:focus-visible]:opacity-100 has-[[data-confirm-opener]]:opacity-100 max-md:!hidden">
         {/* The snippet fades out under the buttons instead of being cut mid-letter. */}
         <span aria-hidden className="h-8 w-14 bg-gradient-to-r from-transparent to-hover to-70% group-data-selected:to-selected group-data-open:to-selected" />
-        <div className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
+        <div data-row-bar className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
         {quick.map((a) => (
-          <Tooltip key={a} label={t(`action.${a}`)} shortcut={a === "trash" ? TRASH_KEY : undefined}>
+          <Tooltip key={a} beside="[data-row-bar]" label={t(`action.${a}`)} shortcut={a === "trash" ? TRASH_KEY : a === "star" || a === "unstar" ? STAR_KEY : undefined}>
           <button
             type="button"
             data-action={a}
-            aria-keyshortcuts={a === "trash" ? TRASH_ARIA : undefined}
+            aria-keyshortcuts={a === "trash" ? TRASH_ARIA : a === "star" || a === "unstar" ? STAR_ARIA : undefined}
             aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
             onClick={(e) => {
               const li = e.currentTarget.closest("li");
@@ -190,9 +238,9 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
               if (a === "deleteForever") confirmDelete([th], run);
               else run();
             }}
-            className={`grid size-7 place-items-center rounded-[4px] hover:bg-hover ${dangerOnHover(a)}`}
+            className={`grid size-7 place-items-center rounded-[4px] hover:bg-hover ${dangerOnHover(a)} ${a === "unstar" ? "text-star" : ""}`}
           >
-            <Icon name={ACTION_ICON[a]} size={18} />
+            <Icon name={ACTION_ICON[a]} size={18} filled={a === "unstar"} />
           </button>
           </Tooltip>
         ))}
@@ -242,9 +290,9 @@ function BulkBar({ view, items, selected, setSelected, act, stays, onRemove }: {
             if (a === "deleteForever") confirmDelete(chosen, run);
             else run();
           }}
-          className={`grid size-10 place-items-center rounded-control hover:bg-hover ${dangerOnHover(a)}`}
+          className={`grid size-10 place-items-center rounded-control hover:bg-hover ${dangerOnHover(a)} ${a === "unstar" ? "text-star" : ""}`}
         >
-          <Icon name={ACTION_ICON[a]} size={19} />
+          <Icon name={ACTION_ICON[a]} size={19} filled={a === "unstar"} />
         </button>
         </Tooltip>
       ))}
@@ -312,6 +360,9 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
   const { t } = useT();
   const api = useApi();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // The last row clicked, ticked or moved to without Shift: Shift-click and Shift+↑/↓ select from it (TASK-015c). A new
+  // scope remounts the list (see MailShell's key), so it starts empty with the selection.
+  const anchor = useRef<string | null>(null);
   const blank = searching && !search.trim();
   const query = useInfiniteQuery({
     queryKey: searching ? [...SEARCH_KEY, scopeKey, search] : ["threads", view, scopeKey],
@@ -422,7 +473,8 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
       const k = keys.current;
       const modal = !!document.querySelector("dialog[open], [aria-modal=true]");
       const focused = document.activeElement as HTMLElement | null;
-      const key = listKey(e, whereIs(focused), modal);
+      const where = whereIs(focused);
+      const key = listKey(e, where, modal);
       if (!key) return;
       const sideBySide = window.matchMedia(SIDE_BY_SIDE).matches;
       const rowOf = (id: string) => listEl.current?.querySelector<HTMLElement>(`li[data-thread-id="${CSS.escape(id)}"]`) ?? null;
@@ -454,10 +506,34 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
         }
         return;
       }
+      if (key === "star") {
+        // The focused row, else the open thread; not where starring is not offered (Trash, Junk).
+        if (!canStar(k.actionView)) return;
+        const id = focusedRow ?? k.openId;
+        const th = id ? k.items.find((x) => x.id === id) : undefined;
+        if (!th) return;
+        e.preventDefault();
+        const action: ThreadAction = th.flagged ? "unstar" : "star";
+        const li = rowOf(th.id);
+        if (!k.stays(action) && !k.onRemove([th.id]) && li) focusAfterRemoval(li);
+        k.act([th.id], action, { undoable: true });
+        return;
+      }
+      if (key === "toggle") {
+        // Space on a row's link (a checkbox or button toggles itself; elsewhere it scrolls).
+        if (!focusedRow || focused?.tagName !== "A" || focused.parentElement !== rowOf(focusedRow)) return;
+        e.preventDefault();
+        k.setSelected(toggleOne(k.selected, focusedRow));
+        anchor.current = focusedRow;
+        return;
+      }
       // The arrows need the list on screen: a single pane with a conversation open hides it.
+      const extend = key === "extendUp" || key === "extendDown";
+      // Shift+arrows work from the list or <body>, not from the reading pane's own controls.
+      if (extend && !focusedRow && where !== "page") return;
       const ids = k.items.map((th) => th.id);
       const from = ids.indexOf(focusedRow ?? k.openId ?? "");
-      const at = moveTo(key, from, ids.length);
+      const at = moveTo(key === "extendUp" ? "up" : key === "extendDown" ? "down" : key, from, ids.length);
       if (at === null) return;
       const id = ids[at]!;
       const li = rowOf(id);
@@ -465,6 +541,18 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
       if (!li || !link || !link.getClientRects().length) return;
       e.preventDefault();
       setActive(id);
+      if (extend) {
+        // Shift+↑/↓: the selection follows focus from the anchor; the reading pane stays on its thread (Outlook).
+        const start = ids[from] ?? id;
+        const base = anchor.current !== null && ids.includes(anchor.current) ? anchor.current : start;
+        anchor.current = base;
+        k.setSelected(extendSelect(k.selected, ids, base, start, id));
+        link.focus({ preventScroll: true });
+        li.scrollIntoView({ block: "nearest" });
+        if (nearEnd(at, ids.length) && k.hasNextPage) setWantMore(ids.length);
+        return;
+      }
+      anchor.current = id;
       link.focus({ preventScroll: true });
       li.scrollIntoView({ block: "nearest" });
       if (sideBySide && id !== k.openId) {
@@ -527,11 +615,16 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
       <p className="border-t border-line px-5 py-10 text-center text-muted">{t("list.empty")}</p>
     );
 
-  const toggle = (id: string) => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setSelected(next);
+  const pick = (id: string, kind: "toggle" | "range") => {
+    if (kind === "toggle") {
+      setSelected(toggleOne(current, id));
+      anchor.current = id;
+      return;
+    }
+    const r = rangeSelect(current, items.map((th) => th.id), anchor.current, id);
+    setSelected(r.selected);
+    anchor.current = r.anchor;
+    window.getSelection()?.removeAllRanges();
   };
   return (
     <div className="min-h-0 flex-1 overflow-y-auto pb-28 md:pb-6">
@@ -539,7 +632,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
       {view === "trash" && !searching && <EmptyTrashBar mailboxId={mailboxId} domain={domain} address={mailboxId ? byId.get(mailboxId)?.address : undefined} several={mailboxes.length > 1} onEmptied={() => onRemove(items.map((th) => th.id))} />}
       <ul ref={listEl} onFocus={(e) => setActive((e.target as HTMLElement).closest<HTMLElement>("li[data-thread-id]")?.dataset.threadId ?? null)} aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
         {items.map((th) => (
-          <Row key={th.id} roving={th.id === roving} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
+          <Row key={th.id} roving={th.id === roving} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} />
         ))}
       </ul>
       <div ref={sentinel} />

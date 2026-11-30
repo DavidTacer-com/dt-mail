@@ -18,8 +18,8 @@ const test = base.extend<{ errors: string[]; api: MockState; mockOptions: MockOp
   ],
 });
 
-// Docked or full-screen windows are dialogs; a reply under its conversation is a region inside "Pogovor".
-const composer = (page: Page) => page.locator('[role="dialog"], [role="region"]:not([aria-label="Pogovor"])').filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) }).last();
+// Docked, expanded or full-screen: every composer is a dialog (replies too, TASK-018e).
+const composer = (page: Page) => page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) }).last();
 const subject = (page: Page) => composer(page).getByRole("textbox", { name: "Zadeva" });
 const body = (page: Page) => composer(page).getByRole("textbox", { name: "Besedilo sporočila" });
 
@@ -157,11 +157,10 @@ test("reply quotes the message and links it; reply all is offered only with seve
   await expect.poll(() => api.draftWrites.at(-1)?.body?.replyToMessageId).toMatch(/^10000000-/);
   expect(api.draftWrites.at(-1)!.body!.html).toMatch(/^<p>Hvala, potrjujem\.<\/p>/);
 
-  if (info.project.name === "desktop") {
-    // Written under the conversation: the message being answered stays readable above it, the reply buttons give way.
-    await expect(reader.getByRole("region", { name: "Odgovor" })).toBeVisible();
-    await expect(reader.getByRole("button", { name: "Odgovori", exact: true })).toHaveCount(0);
-  }
+  // Never written under the conversation (TASK-018e): the conversation keeps its reply buttons and has no editor.
+  await expect(reader.getByRole("textbox", { name: "Besedilo sporočila" })).toHaveCount(0);
+  await expect(reader.getByRole("button", { name: "Odgovori", exact: true })).toBeVisible();
+  if (info.project.name === "desktop") await expect(composer(page).getByRole("button", { name: "Pomanjšaj", exact: true })).toBeVisible();
   await page.keyboard.press("Escape"); // saves and closes (on a phone the window covers the conversation)
   await expect(composer(page)).toHaveCount(0);
   await reader.getByRole("button", { name: "Posreduj" }).click();
@@ -169,6 +168,73 @@ test("reply quotes the message and links it; reply all is offered only with seve
   await expect(composer(page).getByRole("list", { name: "Za" }).getByRole("listitem")).toHaveCount(0);
   await composer(page).getByRole("combobox", { name: "Za", exact: true }).fill("bor@primer.si,");
   await expect.poll(() => api.draftWrites.at(-1)?.body?.forwardOfMessageId).toMatch(/^10000000-/);
+});
+
+test("reply opens the docked composer: To, Re: without doubling, signature above the quote, focus at the start of the body", async ({ page, api }, info) => {
+  await openThread(page, "Ponudba za prenovo pisarne – popravljena različica");
+  const reader = page.getByRole("region", { name: "Pogovor" });
+  await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
+  const c = composer(page);
+  await expect(c.getByRole("heading", { name: "Odgovor" })).toBeVisible();
+  await expect(c.getByRole("list", { name: "Za" })).toContainText("Mojca Kranjc");
+  await expect(subject(page)).toHaveValue("Re: Ponudba za prenovo pisarne – popravljena različica");
+  if (info.project.name === "desktop") {
+    // The same window as "Novo sporočilo": docked bottom right, with minimise and expand.
+    const box = (await c.boundingBox())!;
+    const view = page.viewportSize()!;
+    expect(box.x + box.width).toBeGreaterThan(view.width - 40);
+    expect(box.y + box.height).toBeGreaterThan(view.height - 8);
+    await expect(c.getByRole("button", { name: "Pomanjšaj", exact: true })).toBeVisible();
+  } else {
+    // A phone: full screen.
+    const box = (await c.boundingBox())!;
+    const view = page.viewportSize()!;
+    expect(Math.round(box.width)).toBe(view.width);
+    expect(Math.round(box.height)).toBe(view.height);
+  }
+  // The caret is in the empty first line: signature below it, then the quote (editable, as before).
+  await expect(body(page)).toBeFocused();
+  await page.keyboard.type("Hvala.");
+  await expect.poll(() => api.draftWrites.at(-1)?.body?.html).toMatch(/^<p>Hvala\.<\/p><p>Eva Zgled<br>Zgled studio<\/p><blockquote>/);
+  const text = await body(page).innerText();
+  expect(text.indexOf("Hvala.")).toBeLessThan(text.indexOf("Eva Zgled"));
+  expect(text.indexOf("Eva Zgled")).toBeLessThan(text.indexOf("Dne "));
+  await body(page).locator("blockquote").click();
+  await page.keyboard.type("!");
+  await expect.poll(() => api.draftWrites.at(-1)?.body?.html).toContain("!");
+  expect(api.draftWrites.at(-1)!.body!.replyToMessageId).toMatch(/^10000000-/);
+  if (info.project.name === "desktop") {
+    // Expand and dock again, like any composer.
+    await c.getByRole("button", { name: "Povečaj" }).click();
+    await c.getByRole("button", { name: "Pomanjšaj v kot" }).click();
+    await expect(c.getByRole("button", { name: "Povečaj" })).toBeVisible();
+  }
+});
+
+test("a reply keeps its signature above the quote when Od changes (TASK-038 rule)", async ({ page, api }) => {
+  await page.goto("/mail/inbox");
+  await page.getByRole("list", { name: "Prejeto" }).getByRole("link").first().click();
+  await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Odgovori", exact: true }).click();
+  const from = composer(page).getByRole("combobox", { name: "Od" });
+  await expect(from).toBeVisible();
+  await expect(body(page)).toContainText("Eva Zgled");
+  const before = await body(page).locator("blockquote").textContent();
+  const options = await from.locator("option").evaluateAll((o) => o.map((x) => (x as HTMLOptionElement).value));
+  await from.selectOption(options.find((v) => v !== (api.draftWrites.at(-1)?.body?.mailboxId ?? "")) ?? options[1]!);
+  // The quote is untouched whichever signature follows the new sender.
+  expect(await body(page).locator("blockquote").textContent()).toBe(before);
+  const text = await body(page).innerText();
+  expect(text.indexOf("Dne ")).toBeGreaterThan(0);
+});
+
+test("a reply draft reopens from Osnutki in the docked composer, with its quote", async ({ page }) => {
+  await page.goto("/mail/drafts");
+  await page.getByRole("heading", { level: 1, name: "Osnutki" }).waitFor();
+  await page.getByRole("list", { name: "Osnutki" }).getByRole("link").filter({ hasText: "Zapisnik sestanka" }).first().click();
+  await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Nadaljuj z urejanjem" }).click();
+  await expect(subject(page)).toHaveValue("Re: Zapisnik sestanka");
+  await expect(body(page)).toContainText("Hvala za zapisnik.");
+  await expect(page.getByRole("region", { name: "Pogovor" }).getByRole("textbox", { name: "Besedilo sporočila" })).toHaveCount(0);
 });
 
 test("attachments upload, save with the draft and can be removed; failures are shown, nothing is lost", async ({ page, api }) => {
