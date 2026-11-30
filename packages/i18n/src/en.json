@@ -156,6 +156,7 @@
   "compose.linkInvalid": "Enter a web address (https://…) or an email address.",
   "compose.minimize": "Minimise",
   "compose.restore": "Open",
+  "compose.restoreDraft": "Continue writing",
   "compose.expand": "Expand",
   "compose.dock": "Dock",
   "compose.close": "Save and close",
