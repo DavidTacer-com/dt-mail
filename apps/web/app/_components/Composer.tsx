@@ -675,7 +675,7 @@ export function usePhone(): boolean {
 export function useComposerCoversPage(): boolean {
   const phone = usePhone();
   const { windows, expanded } = useCompose();
-  return windows.length > 0 && (phone || windows.some((w) => w.key === expanded));
+  return windows.some((w) => w.key === expanded) || (phone && windows.some((w) => !w.minimized));
 }
 
 /** Opens a composer; says so when every open window still has unsaved changes and none can give way. */
@@ -691,25 +691,36 @@ export function useOpenCompose() {
 
 /** Bottom-right dock (≥ 768 px), newest on the right; below 768 px the newest window takes the screen. */
 export function ComposeDock() {
-  const { windows, expanded, setExpanded } = useCompose();
+  const { windows, expanded, setExpanded, setMinimized } = useCompose();
+  const { t } = useT();
   const phone = usePhone();
   if (!windows.length) return null;
+  // A phone shows the newest window that is not minimized; a minimized one (the app opened a thread from a
+  // notification) waits behind a button that brings it back.
+  const shown = [...windows].reverse().find((w) => !w.minimized);
+  const parked = phone && !shown ? windows[windows.length - 1] : undefined;
   const expandedOpen = windows.some((w) => w.key === expanded);
   return (
     <>
       {expandedOpen && <div aria-hidden className="fixed inset-0 z-30 hidden bg-[rgb(30_28_23/0.35)] md:block dark:bg-black/55" />}
       <div className="md:fixed md:right-4 md:bottom-0 md:z-30 md:flex md:max-w-[calc(100vw-2rem)] md:flex-row-reverse md:items-end md:gap-3">
-        {[...windows].reverse().map((w, i) => (
+        {[...windows].reverse().map((w) => (
           <Composer
             key={w.key}
             win={w}
             layout={w.key === expanded ? "expanded" : "docked"}
-            mobileVisible={i === 0}
+            mobileVisible={phone ? w === shown : w === windows[windows.length - 1]}
             phone={phone}
             onLayout={(l) => setExpanded(l === "expanded" ? w.key : null)}
           />
         ))}
       </div>
+      {parked && (
+        <button type="button" onClick={() => setMinimized(parked.key, false)} className="fixed bottom-5 left-4 z-10 flex items-center gap-2 rounded-control border border-line bg-surface px-4 py-3 font-semibold text-ink shadow-lg md:hidden">
+          <Icon name="compose" size={18} />
+          {t("compose.restoreDraft")}
+        </button>
+      )}
     </>
   );
 }

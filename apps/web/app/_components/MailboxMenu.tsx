@@ -4,6 +4,7 @@ import type { Mailbox } from "../_lib/api";
 import { useT } from "../_lib/i18n";
 import { canMakePrimary, canRemove, useRemoveMailbox } from "../_lib/remove-mailbox";
 import { useConfirm } from "./ConfirmDialog";
+import { DISMISS_OVERLAYS_EVENT } from "../_lib/outside-nav";
 import { useMailboxDialog } from "./MailboxDialog";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
@@ -27,6 +28,13 @@ export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "i
   const remove = useRemoveMailbox();
   const removable = canRemove(mailbox);
   const showDialog = useMailboxDialog((s) => s.show);
+
+  // The app opens a page from outside (a notification click): this menu closes with everything else.
+  useEffect(() => {
+    const close = () => setOpen(false);
+    window.addEventListener(DISMISS_OVERLAYS_EVENT, close);
+    return () => window.removeEventListener(DISMISS_OVERLAYS_EVENT, close);
+  }, []);
 
   useEffect(() => {
     if (!open) return;

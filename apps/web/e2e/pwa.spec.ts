@@ -142,3 +142,78 @@ test.describe("iOS", () => {
     await expect(page.getByTestId("settings-ios-steps").getByRole("listitem")).toHaveText(["V Safariju pritisnite Deli.", "Izberite Dodaj na začetni zaslon.", "Odprite DT Mail z začetnega zaslona."]);
   });
 });
+
+/** The service worker's `notificationclick` posts `{ type: "open", url }` to the window (TASK-022b); the worker is stood in for. */
+async function fakeWorkerMessages(page: Page) {
+  await page.addInitScript(() => {
+    const handlers: ((e: MessageEvent) => void)[] = [];
+    const container = {
+      controller: {},
+      addEventListener: (type: string, fn: (e: MessageEvent) => void) => type === "message" && handlers.push(fn),
+      removeEventListener: () => undefined,
+      register: async () => ({ waiting: null, installing: null, addEventListener: () => undefined, update: async () => undefined }),
+    };
+    Object.defineProperty(navigator, "serviceWorker", { value: container, configurable: true });
+    (window as unknown as { clickNotification: (url: string) => void }).clickNotification = (url) => handlers.forEach((fn) => fn(new MessageEvent("message", { data: { type: "open", url } })));
+  });
+}
+
+async function firstThreadUrl(page: Page): Promise<string> {
+  const link = page.getByRole("list", { name: "Prejeto", exact: true }).getByRole("link").first();
+  await expect(link).toBeVisible();
+  return (await link.getAttribute("href"))!;
+}
+
+const clickNotification = (page: Page, url: string) => page.evaluate((u) => (window as unknown as { clickNotification: (u: string) => void }).clickNotification(u), url);
+
+test("a notification click closes Settings and shows the thread", async ({ page }) => {
+  await fakeWorkerMessages(page);
+  await mockApi(page);
+  await page.goto("/mail/inbox");
+  const url = await firstThreadUrl(page);
+  if (await page.getByRole("button", { name: "Meni" }).isVisible()) await page.getByRole("button", { name: "Meni" }).click();
+  await page.getByRole("button", { name: "Nastavitve" }).click();
+  const dialog = page.getByRole("dialog", { name: "Nastavitve" });
+  await expect(dialog).toBeVisible();
+  await clickNotification(page, url);
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(/thread=/);
+  await expect(page.getByRole("region", { name: "Pogovor" }).getByRole("heading", { level: 2 })).toBeVisible();
+});
+
+test("a notification click minimises a composer with text and keeps it", async ({ page }) => {
+  await fakeWorkerMessages(page);
+  await mockApi(page);
+  await page.goto("/mail/inbox");
+  const url = await firstThreadUrl(page);
+  await page.getByRole("button", { name: /^(Novo sporočilo|Novo)$/ }).filter({ visible: true }).first().click();
+  const composer = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
+  await composer.getByRole("textbox", { name: "Zadeva" }).fill("Ostane");
+  await composer.getByRole("textbox", { name: "Besedilo sporočila" }).fill("Pomembno besedilo");
+  await clickNotification(page, url);
+  await expect(page).toHaveURL(/thread=/);
+  await expect(page.getByRole("region", { name: "Pogovor" }).getByRole("heading", { level: 2 })).toBeVisible();
+  // Minimised, not discarded: on a phone behind a button, docked on a desktop; either way restoring shows the text.
+  const restore = page.getByRole("button", { name: "Nadaljuj s pisanjem" });
+  if (await restore.isVisible()) await restore.click();
+  else await page.getByRole("button", { name: "Odpri", exact: true }).click();
+  await expect(composer.getByRole("textbox", { name: "Zadeva" })).toHaveValue("Ostane");
+  await expect(composer.getByRole("textbox", { name: "Besedilo sporočila" })).toContainText("Pomembno besedilo");
+});
+
+test.describe("phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("a notification click closes Settings and opens the thread full screen", async ({ page }) => {
+    await fakeWorkerMessages(page);
+    await mockApi(page);
+    await page.goto("/mail/inbox");
+    const url = await firstThreadUrl(page);
+    await page.getByRole("button", { name: "Meni" }).click();
+    await page.getByRole("button", { name: "Nastavitve" }).click();
+    await expect(page.getByRole("dialog", { name: "Nastavitve" })).toBeVisible();
+    await clickNotification(page, url);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Pogovor" }).getByRole("heading", { level: 2 })).toBeVisible();
+  });
+});

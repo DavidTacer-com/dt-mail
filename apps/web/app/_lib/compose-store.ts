@@ -59,7 +59,7 @@ export const useCompose = create<ComposeState>((set, get) => ({
     set(({ windows, expanded }) => ({ windows: windows.filter((w) => w.key !== key), expanded: expanded === key ? null : expanded }));
   },
   setMinimized(key, minimized) {
-    set(({ windows }) => ({ windows: windows.map((w) => (w.key === key ? { ...w, minimized } : w)) }));
+    set(({ windows, expanded }) => ({ windows: windows.map((w) => (w.key === key ? { ...w, minimized } : w)), expanded: minimized && expanded === key ? null : expanded }));
   },
   setExpanded(expanded) {
     set({ expanded });
