@@ -6,7 +6,7 @@ import { ApiException } from "../common/errors.js";
 import { quotaPeriod, resolveAccess, type Access, type ScopeSettings } from "./access.js";
 import type { AiConfig, ModelClass } from "./ai.config.js";
 import type { ManagedKeyRef } from "./managed-key.js";
-import { buildPrompt, type AiData } from "./prompt.js";
+import { buildPrompt, fitPrompt, type AiData } from "./prompt.js";
 import { AiProviderError, type AiProvider, type ProviderErrorCode, type StopReason } from "./provider.js";
 
 // The AI gateway (TASK-026, ADR-014/059): every model call of the product goes through `start`. It resolves access
@@ -23,15 +23,24 @@ export interface AiCall {
   prompt: string;
   /** Default 1024; at most the configured maximum. */
   maxTokens?: number;
+  /**
+   * Over the context cap: `refuse` (default) answers `ai_input_too_large`; `oldest_first` leaves out the oldest data blocks
+   * (data is ordered oldest first), cuts the start of the newest when it alone is too long, and tells the model (TASK-028).
+   */
+  fit?: "refuse" | "oldest_first";
 }
 
 export type AiEvent =
   | { type: "text"; text: string }
-  | { type: "done"; stopReason: StopReason; inputTokens: number; outputTokens: number; model: string; mode: "byok" | "managed" };
+  | { type: "done"; stopReason: StopReason; inputTokens: number; outputTokens: number; model: string; mode: "byok" | "managed"; omittedBlocks: number; cut: boolean };
 
 export interface AiStream extends AsyncIterable<AiEvent> {
   readonly mode: "byok" | "managed";
   readonly model: string;
+  /** Data blocks the context cap left out (`fit: "oldest_first"`). */
+  readonly omittedBlocks: number;
+  /** The oldest block kept was cut at its start. */
+  readonly cut: boolean;
 }
 
 const FEATURE = /^[a-z][a-z0-9_]{0,39}$/;
@@ -148,7 +157,7 @@ export class AiGateway {
   async start(p: Principal, call: AiCall, signal?: AbortSignal): Promise<AiStream> {
     if (!FEATURE.test(call.feature) || call.feature === KEY_CHECK_FEATURE) throw new Error(`invalid AI feature name: ${call.feature}`);
     const maxTokens = Math.min(call.maxTokens ?? 1024, this.config.maxOutputTokens);
-    const prompt = buildPrompt(call);
+    const prompt = call.fit === "oldest_first" ? fitPrompt(call, this.config.maxInputChars) : { ...buildPrompt(call), omitted: 0, cut: false };
     if (prompt.chars > this.config.maxInputChars) throw new ApiException("ai_input_too_large", "Too much content for one AI call", [{ field: "input", issue: "max_chars" }]);
 
     const access = await this.access(p);
@@ -196,7 +205,7 @@ export class AiGateway {
         }
         settled = true;
         await finish(usageId, "ok", usage);
-        yield { type: "done", stopReason: stop, inputTokens: usage.input, outputTokens: usage.output, model: choice.model, mode };
+        yield { type: "done", stopReason: stop, inputTokens: usage.input, outputTokens: usage.output, model: choice.model, mode, omittedBlocks: prompt.omitted, cut: prompt.cut };
       } catch (err) {
         settled = true;
         const code = err instanceof AiProviderError ? err.code : combined.aborted ? "aborted" : "internal";
@@ -210,7 +219,7 @@ export class AiGateway {
       }
     }
     const events = run();
-    return { mode, model: choice.model, [Symbol.asyncIterator]: () => events };
+    return { mode, model: choice.model, omittedBlocks: prompt.omitted, cut: prompt.cut, [Symbol.asyncIterator]: () => events };
   }
 
   /**

@@ -1,6 +1,7 @@
 # AI gateway (TASK-026, ADR-014, ADR-059)
 
-Status: Built (026-1: data, gateway, adapters; 026-2: `/api/v1/ai/*`, SSE helper). No AI feature yet (TASK-027+).
+Status: Built (026-1: data, gateway, adapters; 026-2: `/api/v1/ai/*`, SSE helper; 028-1: thread summary, draft reply,
+rewrite, ADR-061).
 Provider: Anthropic (Owner, 2026-11-30). AI is off until a user turns it on.
 
 ## Pieces
@@ -16,6 +17,8 @@ Provider: Anthropic (Owner, 2026-11-30). AI is off until a user turns it on.
 | Gateway | `apps/api/src/ai/gateway.ts` | `AiGateway.start` (stream), `checkKey`, `monthUsage`; `AiModule` exports it |
 | Endpoints | `apps/api/src/ai/ai.controller.ts`, `ai-settings.service.ts` | `/ai/settings`, `/ai/test`, `/ai/ping` (`api.md` §AI) |
 | SSE helper | `apps/api/src/ai/sse.ts` | `sendAiStream(req, res, start)`: refusals as JSON, then `delta`/`done`/`error` events |
+| Features | `apps/api/src/ai/assist.controller.ts`, `assist.service.ts` | `/ai/summarize`, `/ai/draft-reply`, `/ai/rewrite` (TASK-028) |
+| Prompts | `apps/api/src/ai/prompts/*.v1.ts`, `prompts/index.ts` | versioned constant instructions and task lines (ADR-061) |
 
 ## How a feature calls it
 ```ts
@@ -26,8 +29,9 @@ const stream = await gateway.start(principal, {
   data: messages.map((m, i) => ({ label: `message ${i + 1}`, text: m.text })), // untrusted content
   prompt: "Summarise the thread in Slovenian.",
   maxTokens: 600,
+  fit: "oldest_first",                  // optional: over the cap drop the oldest blocks instead of 413 (ADR-061)
 });
-for await (const e of stream) { /* { type: "text", text } … then { type: "done", inputTokens, outputTokens, model, mode } */ }
+for await (const e of stream) { /* { type: "text", text } … then { type: "done", inputTokens, outputTokens, model, mode, omittedBlocks, cut } */ }
 ```
 `start` checks everything that can be checked before a provider call and throws an `ApiException` (`ai_off`,
 `ai_quota_exceeded`, `rate_limited`, `ai_input_too_large`, `unavailable`); nothing has been sent then. A failure while
@@ -41,6 +45,24 @@ async summary(@CurrentPrincipal() p: Principal, @Req() req: HttpRequest, @Res() 
   await sendAiStream(req, res, (signal) => this.gateway.start(p, { /* call as above */ }, signal));
 }
 ```
+
+## Features (TASK-028, ADR-061)
+| Endpoint | Class | Metered as | Data blocks | Task line |
+|---|---|---|---|---|
+| `POST /ai/summarize { threadId, locale? }` | fast | `thread_summary` | the thread's messages, oldest first | `summaryTask(locale)`: 3–6 bullets, open questions heading |
+| `POST /ai/draft-reply { threadId, messageId?, instruction, tone? }` | smart | `draft_reply` | the thread up to the answered message (labelled `reply target`) | `draftReplyTask`: the user's instruction quoted, the tone |
+| `POST /ai/rewrite { text, action, targetLanguage? }` | smart (`fix`: fast) | `rewrite` | the composer text | `rewriteTask(action, target)` |
+
+- Thread content (`assist.service.ts`): the caller's own thread (`threadOf`, 404 otherwise), messages of its mailbox, drafts
+  left out, each message as `From: <name or address>[ (the user)]` + `Date:` + `messageText` (text part or visible HTML
+  text without quotes, attribution lines, signatures, URLs, tags). A message with no fetched body falls back to its snippet.
+- Thread features call the gateway with `fit: "oldest_first"`: over `DT_AI_MAX_INPUT_CHARS` the oldest messages are left out,
+  the newest alone is cut at its start (`[…]`), the model gets a fixed note in the user turn, and `done` carries
+  `omittedBlocks` / `cut`. The rewrite keeps the default (`ai_input_too_large`; its text is capped at 30,000 characters).
+- Outputs are plain text (bullets `- `, paragraphs separated by a blank line). The web turns drafts into editor paragraphs;
+  nothing is sent or saved by these endpoints.
+- Prompts: `prompts/summary.v1.ts`, `draft-reply.v1.ts`, `rewrite.v1.ts`; `prompts/index.ts` names the versions in use. A
+  wording change is a new file (`*.v2.ts`) and a switch in the index, reviewed in a PR. Never logged.
 
 ## Access (per request)
 1. Mode = the caller's own row, else the tenant row, else **off**. A user row with mode null follows the tenant.
@@ -120,9 +142,11 @@ and in the privacy policy / DPA (legal text, the Owner's).
 ## Tests
 - Unit (`pnpm test`): `access.test.ts`, `prompt.test.ts`, `anthropic.provider.test.ts` (local stand-in of the API).
 - Integration (`pnpm test:int`): `gateway.int.test.ts` (real Postgres and vault, fake provider).
-- Integration over HTTP: `ai.int.test.ts` (settings, key storage, B vs A, test, SSE end to end, quota, logs grepped).
+- Integration over HTTP: `ai.int.test.ts` (settings, key storage, B vs A, test, SSE end to end, quota, logs grepped);
+  `assist.int.test.ts` (TASK-028: each feature streams, B vs A, off, quota, context cap, hostile-mail fixture, logs).
 - The shared test app (`test-app.test-util.ts`) replaces the provider with the fake: no test reaches a provider.
 - Manual live smoke test, not in CI: `DT_AI_LIVE_ANTHROPIC_KEY=… pnpm test:live:ai` (`anthropic.live.ts`, config
-  `vitest.live.config.ts`): key check, a wrong key rejected, one short streamed answer per model class with usage. It fails on
+  `vitest.live.config.ts`): key check, a wrong key rejected, one short streamed answer per model class with usage, and the
+  TASK-028 summary and fix prompts with a hostile message (the answer keeps the task and the language). It fails on
   purpose without the key. The key comes from the shell of the person running it, never a file in the repository; a few
   tokens are billed to that key.

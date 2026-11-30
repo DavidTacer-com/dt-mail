@@ -1460,3 +1460,31 @@ Decision:
   clients; that text is outside the app and the Owner handles it.
 Consequences: TASK-027 uses the rules in `docs/technical/ai.md` §User-facing copy. The api keeps its technical `provider`
 field; the web shows it only in own-key mode. Users learn the processor from the privacy policy, not from the settings screen.
+
+## ADR-061 — AI reading aids: prompts as versioned files, the context cap drops oldest first, plain-text drafts, `fix` on the fast class
+Date: 2026-11-30 · Status: Accepted (agent, within ADR-014/059) · Refines: ADR-059 (context cap)
+
+Context: TASK-028 adds the first AI features (thread summary, draft reply, rewrite). The coordinator's brief asks for
+prompts in reviewed, versioned files that are never logged, long threads truncated oldest first with a note, drafts usable
+in TipTap, and a justified model class for "fix".
+Decision:
+- **Prompts** are TypeScript modules `apps/api/src/ai/prompts/<feature>.v<N>.ts` with constant instructions and a task-line
+  builder; `prompts/index.ts` names the versions in use. A new wording is a new file and a one-line switch, so every change is
+  a reviewed diff. They are code constants (not files read at runtime), so the build needs no asset copy; they are never
+  logged (the gateway logs codes only, ADR-059).
+- **Context cap**: the gateway keeps `fit: "refuse"` as default (413) and adds `fit: "oldest_first"` for thread features:
+  data blocks are ordered oldest first; the oldest are left out until the call fits `DT_AI_MAX_INPUT_CHARS`; when the newest
+  alone is too long its start is cut (marked `[…]`). The model gets a fixed note in the user turn (never in the system
+  prompt) and the stream's `done` event carries `omittedBlocks` and `cut` for the client's note.
+- **Thread content**: the caller's own messages only (404 otherwise), drafts left out, quoted history, signatures, URLs and
+  tags stripped by `messageText` (`@dt-mail/mail-html`, the snippet builder's rules without the length cut). Sender name and
+  date are inside the data block, marked "(the user)" for the caller's own addresses; no addresses of others are added.
+- **Drafts are plain text** with blank-line paragraphs: the web turns them into TipTap paragraphs, so no model-made HTML
+  reaches the editor or the sent mail.
+- **Classes**: summary `fast`; draft reply and rewrites `smart`; `fix` (spelling and grammar) on `fast`: a mechanical
+  correction told to change nothing else, where speed and cost matter more than style; the other rewrites change wording or
+  tone and use `smart`.
+- **Language**: the summary is written in the UI language the client sends (`sl`/`en`, default the account's); drafts follow
+  the thread's language unless the instruction names another; translate targets a fixed list of ISO 639-1 codes.
+Consequences: A summary of a very long thread covers its newest part (the UI says so). Rewriting a whole body sends any quoted
+text in it as data (the instructions tell the model to rewrite only the user's part). Prompt wording changes need a PR.

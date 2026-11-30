@@ -164,7 +164,7 @@ describe("ping (SSE through the gateway)", () => {
     const text = ev.filter((e) => e.event === "delta").map((e) => e.data.text).join("");
     expect(text).toBe("fake reply: 0 data block(s), prompt 12 chars");
     const done = ev.at(-1)!;
-    expect(done).toEqual({ event: "done", data: { stopReason: "end", inputTokens: expect.any(Number), outputTokens: 11, model: "claude-haiku-5-5", mode: "byok" } });
+    expect(done).toEqual({ event: "done", data: { stopReason: "end", inputTokens: expect.any(Number), outputTokens: 11, model: "claude-haiku-5-5", mode: "byok", omittedBlocks: 0, cut: false } });
     const usage = (await call(p, "GET", "/ai/settings")).body.usage as Record<string, number>;
     expect(usage.byokTokens).toBe((done.data.inputTokens as number) + 11);
     const rows = await t.t.db.selectFrom("ai_usage").select(["feature", "outcome"]).where("user_id", "=", p.userId).where("feature", "=", "ping").execute();
