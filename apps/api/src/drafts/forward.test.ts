@@ -39,6 +39,12 @@ describe("forwardedContent", () => {
     expect(out.text.split("\n").at(-1)).toBe("Hi");
     expect(out.text.split("\n")[0]).toBe("---------- Posredovano sporočilo ----------");
   });
+  it("falls back to the text part when the HTML shows nothing; keeps images-only HTML", () => {
+    const empty = forwardedContent({ ...src, html: "<div> </div>", text: "Prosim za potrditev." }, "sl", "UTC");
+    expect(empty.html).toContain('style="white-space: pre-wrap">Prosim za potrditev.</div>');
+    const img = forwardedContent({ ...src, html: '<p><img data-dt-src="x"></p>', text: "x" }, "sl", "UTC");
+    expect(img.html).toContain("<img");
+    });
   it("a text original is escaped and keeps its line breaks", () => {
     const out = forwardedContent({ ...src, html: null, text: "a < b\n\nc" }, "en", "UTC");
     expect(out.html).toContain('<div class="dt-forwarded" style="white-space: pre-wrap">a &lt; b\n\nc</div>');

@@ -231,7 +231,7 @@ test("reply: Mailpit receives it, threaded, and the Sent copy appears", async ({
   await list(page).getByRole("link").filter({ hasText: "Room booking for Thursday" }).first().click();
   const reader = page.getByRole("region", { name: "Pogovor" });
   await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
-  const reply = reader.getByRole("region").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
+  const reply = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
   const subject = `Re: Room booking for Thursday ${run}`;
   await reply.getByRole("textbox", { name: "Zadeva" }).fill(subject);
   await reply.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
@@ -417,7 +417,7 @@ test("bob's mailbox added as a second mailbox: All inboxes shows both, a reply f
   const reader = page.getByRole("region", { name: "Pogovor" });
   await expect(reader).toContainText(`V nabiralniku ${BOB}`);
   await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
-  const reply = reader.getByRole("region").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
+  const reply = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
   await expect(reply.getByRole("combobox", { name: "Od" }).locator("option:checked")).toContainText(BOB);
   await reply.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
   await page.keyboard.type("Hi Carol, Bob here.");

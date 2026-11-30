@@ -24,7 +24,7 @@ export type Where = "page" | "scope" | "typing" | "elsewhere";
 /** Text entry and widgets that use arrows or Backspace themselves (checkboxes are not text: Backspace on one acts). */
 export const TYPING =
   "input:not([type=checkbox]), textarea, select, [contenteditable]:not([contenteditable=false]), [role=textbox], [role=combobox], [role=searchbox], [role=listbox], [role=menu], [role=menubar], [role=radiogroup], [role=slider], [role=spinbutton]";
-/** Dialogs (the confirm and mailbox dialogs, the drawer, a docked composer) and every composer, also an inline reply. */
+/** Dialogs (the confirm and mailbox dialogs, the drawer, a docked composer) and every composer. */
 export const SHIELDED = "dialog, [role=dialog], [role=alertdialog], [data-composer]";
 /** The list pane and the reading pane (`data-list-keys` on both sections). */
 export const SCOPE = "[data-list-keys]";

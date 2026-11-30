@@ -10,8 +10,6 @@ import { MessageCard } from "./MessageCard";
 import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
 import { useMailboxes } from "../_lib/use-mailboxes";
-import { InlineComposers } from "./Composer";
-import { useCompose } from "../_lib/compose-store";
 import { useListOrder } from "../_lib/open-next";
 import type { OnRemove } from "./MailShell";
 import { SEARCH_LIST, TRASH_ARIA, TRASH_KEY } from "./ThreadList";
@@ -56,8 +54,6 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   const leaving = useListOrder((s) => s.leaving === id);
   const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1, enabled: !leaving });
   const heading = useRef<HTMLHeadingElement>(null);
-  // While a reply to this conversation is open under it, the reply buttons give way to it.
-  const replying = useCompose((s) => s.windows.some((w) => w.inline === id));
 
   // Which messages open is decided once, from the state at opening: marking read must not fold them again.
   const openAtStart = useRef<Set<string> | null>(null);
@@ -143,12 +139,9 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
             key={m.id}
             meta={m}
             open={(openAtStart.current?.has(m.id) ?? false) || m.id === replyTo}
-            {...(m.id === replyTo && !replying ? { thread: { subject: d.subject, mailboxId: d.mailboxId } } : {})}
+            {...(m.id === replyTo ? { thread: { subject: d.subject, mailboxId: d.mailboxId } } : {})}
           />
         ))}
-        <InlineComposers threadId={id} />
-        {/* Bottom space as an element, not padding: a sticky send row then sits on the pane's real edge. */}
-        <div aria-hidden className="hidden h-10 md:block" />
       </div>
     </div>
   );

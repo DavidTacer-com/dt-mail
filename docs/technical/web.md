@@ -293,8 +293,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   "Novo" button, a message's Odgovori / Odgovori vsem / Posreduj (`ReplyBar` in `MessageCard`, on the latest message
   that is not a draft) and "Nadaljuj z urejanjem" on a draft message that has a `draftId`.
 - `Composer.tsx`: ≥ 768 px docked bottom right (560 px, newest on the right), minimise, "Povečaj" (centred, 920 px,
-  modal); a reply (`inline: threadId`) is written under its conversation (`InlineComposers` in `ThreadView`,
-  send row sticky at the pane's bottom) and docks when that conversation is closed; below 768 px the newest window
+  modal); replies, forwards and new messages all use this one window (TASK-018e removed the inline reply box); below 768 px the newest window
   takes the screen and the page behind is inert. Fields: Od (identities, `GET /identities`), Za, Kp/Skp
   (`RecipientField`: chips on `,` `;` Enter Tab or blur, pasted lists split, invalid entries kept as marked chips and never
   sent), Zadeva, body (`RichEditor`, TipTap, ADR-030), attachments (`POST /uploads`, 25 MB in total checked before
@@ -333,8 +332,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - The countdown toast ("Sporočilo bo poslano." + "Razveljavi 9", accessible name "Razveljavi pošiljanje", shortcut
   `z`) ends `UNDO_MARGIN_MS` (750 ms) before the window, counted from when the answer arrived (a wrong device clock
   cannot stretch it); hover does not extend it (the window ends on the server, ADR-032); the duration is read out once (`hint`). The seconds are `aria-hidden`, so the
-  live region speaks once. Undo → `DELETE /outbox/:id` → the draft reopens in a composer (under its conversation for
-  an inline reply); 409 `expired`/`sending` → "Prepozno za razveljavitev …" and the outcome still follows.
+  live region speaks once. Undo → `DELETE /outbox/:id` → the draft reopens in the docked composer; 409 `expired`/`sending` → "Prepozno za razveljavitev …" and the outcome still follows.
 - `SendTracker` (mounted in `MailShell`) follows each send of this tab from `useSends`: after the window it polls
   `GET /outbox/:id` (1.5 s, after 20 s every 5 s with a "takes longer" note, after 2 min every 15 s, gives up after
   15 min) and reports once: sent → "Sporočilo je poslano." and thread lists, views and threads are refetched; failed →
@@ -447,7 +445,7 @@ colours, not the addresses in plain text, at most 500), every access in try/catc
   blocked → proxy, collapsed messages, archive from the view, attachments, phone Back, unknown thread. Security
   (`mail-security.spec.ts`): hostile HTML neutralised. Message bodies (`mail-body.spec.ts`, fixtures in `e2e/mail-bodies.ts`): frame height = content (no inner scroll) after images load and on resize, no card, theme vs paper, wide table scrolls by itself, no sideways page scroll. Dark mail (`mail-dark.spec.ts`): adapted transactional fixtures with every text ≥ 4.5:1 against its computed ground, no frame in which an unadapted coloured mail is visible (rAF sampler), logo backing, re-adaptation after "Prikaži slike" and a theme switch, the toggle with per-sender memory across a reload, padding of flush boxes. Send (`send.spec.ts`, `page.clock` moved together with the mock's
   clock): countdown and sent, undo reopens and edits, too-late undo, failure with "Odpri osnutek", rate limit, required
-  and invalid recipients, Ctrl+Enter and a replayed lost answer, locked draft, inline reply undo. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
+  and invalid recipients, Ctrl+Enter and a replayed lost answer, locked draft, reply undo. Sign-in: redirect with `next`, wrong password, success back to `next`, sign-out with the CSRF
   header, an outside `next` ignored.
   Delete forever (`delete-forever.spec.ts`): hover action only in Trash, Cancel / confirm with the request body, not
   offered elsewhere, bulk with the plural title, Empty Trash in one mailbox and in All inboxes, Escape and focus return,

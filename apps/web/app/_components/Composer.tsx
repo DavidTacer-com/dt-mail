@@ -32,8 +32,12 @@ const EMPTY_LINE = "<p></p>";
 
 function initialFields(init: ComposeInit | undefined, identities: Identity[]): ComposeFields {
   const identity = identities.find((i) => i.mailboxId === init?.mailboxId) ?? identities.find((i) => i.isDefault) ?? identities[0];
-  // A new message starts with the sender's signature; replies and forwards start with the quote.
-  const html = init?.html ?? (identity?.signatureHtml ? `<p></p>${identity.signatureHtml}` : "");
+  // A new message starts with the sender's signature; a reply starts with an empty line, the signature, then the quote
+  // (TASK-018e).
+  const signature = identity?.signatureHtml ?? "";
+  const html = init?.html
+    ? init.html.startsWith(EMPTY_LINE) ? EMPTY_LINE + signature + init.html.slice(EMPTY_LINE.length) : init.html
+    : signature ? `${EMPTY_LINE}${signature}` : "";
   return {
     mailboxId: identity?.mailboxId ?? init?.mailboxId ?? "",
     to: init?.to ?? [],
@@ -88,7 +92,7 @@ function SendErrorLine({ error }: { error: SendError }) {
   );
 }
 
-type Layout = "docked" | "expanded" | "inline";
+type Layout = "docked" | "expanded";
 
 function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }: {
   win: ComposeWindow;
@@ -126,11 +130,12 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   const root = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
   /**
-   * The signature block this window inserted (new messages only), as the editor serialised it: the identity it belongs
-   * to and its HTML, always the tail of the body. Null when the body came from a stored draft, a reply or a forward.
+   * The signature block this window inserted, as the editor serialised it: the identity it belongs to, its HTML and what
+   * follows it (empty for a new message, the quote of a reply). Null when the body came from a stored draft or a forward.
    */
-  const signature = useRef<{ mailboxId: string; html: string } | null>(null);
-  const signatureAtStart = useRef(!draft && !win.init?.html);
+  const signature = useRef<{ mailboxId: string; html: string; tail: string } | null>(null);
+  const signatureAtStart = useRef(!draft && (!win.init?.html || win.init.html.startsWith(EMPTY_LINE)));
+  const quoted = !!win.init?.html;
 
   // The store keeps a window with unsaved changes open when more windows are opened (B4 in review round 1).
   useEffect(() => setUnsaved(win.key, save.unsaved), [save.unsaved, setUnsaved, win.key]);
@@ -177,7 +182,11 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   const started = ({ html, text }: { html: string; text: string }) => {
     if (signatureAtStart.current) {
       signatureAtStart.current = false;
-      if (html.startsWith(EMPTY_LINE)) signature.current = { mailboxId: ref.current.mailboxId, html: html.slice(EMPTY_LINE.length) };
+      if (html.startsWith(EMPTY_LINE)) {
+        // A reply: the signature ends where the quote starts.
+        const cut = quoted ? html.indexOf("<blockquote", EMPTY_LINE.length) : html.length;
+        if (cut >= 0) signature.current = { mailboxId: ref.current.mailboxId, html: html.slice(EMPTY_LINE.length, cut), tail: html.slice(cut) };
+      }
     }
     const next = { ...ref.current, html, text };
     ref.current = next;
@@ -196,15 +205,16 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
     update({ mailboxId });
     if (!old || !editor || !next || old.mailboxId === mailboxId) return;
     const html = ref.current.html;
-    if (!html.endsWith(old.html)) {
+    if (!html.endsWith(old.html + old.tail)) {
       signature.current = null; // edited: the block is the user's now
       return;
     }
-    const head = html.slice(0, html.length - old.html.length);
-    editor.commands.setContent(head + (next.signatureHtml ?? ""), { emitUpdate: true });
+    const head = html.slice(0, html.length - old.html.length - old.tail.length);
+    editor.commands.setContent(head + (next.signatureHtml ?? "") + old.tail, { emitUpdate: true });
     const now = editor.getHTML();
-    // The editor's own serialisation of the new tail (it may differ from the raw signature HTML).
-    signature.current = now.startsWith(head) ? { mailboxId, html: now.slice(head.length) } : null;
+    // The editor's own serialisation of the new block (it may differ from the raw signature HTML).
+    const cut = now.length - old.tail.length;
+    signature.current = now.startsWith(head) && now.endsWith(old.tail) && cut >= head.length ? { mailboxId, html: now.slice(head.length, cut), tail: old.tail } : null;
   };
 
   const update = (patch: Partial<ComposeFields>) => {
@@ -305,7 +315,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
       sendKey.current = { draftId, version, key };
       save.stop();
       try {
-        await sendDraft(draftId, { key, onRetry: () => setRetrying(true), budgetMs: Math.max(0, SEND_RETRY_BUDGET_MS - (Date.now() - started)), ...(win.inline ? { inline: win.inline } : {}) });
+        await sendDraft(draftId, { key, onRetry: () => setRetrying(true), budgetMs: Math.max(0, SEND_RETRY_BUDGET_MS - (Date.now() - started)) });
       } catch (error) {
         const reason = sendErrorOf(error);
         // Already being sent or sent (another tab): nothing here may change it any more; the window may close.
@@ -381,7 +391,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
 
   // A full-screen composer on a phone: toasts sit just above its bottom bar (formatting + send row, safe area included)
   // instead of over it (TASK-038). The bar's height is published as a CSS variable the Toaster reads.
-  const onPhoneScreen = phone && mobileVisible && layout !== "inline";
+  const onPhoneScreen = phone && mobileVisible;
   useEffect(() => {
     if (!onPhoneScreen) return;
     let observer: ResizeObserver | undefined;
@@ -409,9 +419,6 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   // The window says what it is; the subject is shown once, in its own field.
   const title = t(fields.forwardOfMessageId ? "compose.mode.forward" : fields.replyToMessageId ? "compose.mode.reply" : draft ? "compose.mode.draft" : "compose.new");
   const minimized = win.minimized && layout === "docked";
-  useEffect(() => {
-    if (layout === "inline") root.current?.scrollIntoView({ block: "start" }); // fields and text in view, the send row sticks below
-  }, [layout]);
   const identity = identities.find((i) => i.mailboxId === fields.mailboxId);
   const forwardedHtml = draft?.forwardedHtml ?? "";
   // Inline images of a forwarded HTML go with it; only files are chips.
@@ -428,9 +435,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   );
 
   const frame =
-    layout === "inline"
-      ? "relative mt-6 flex max-w-[560px] rounded-[8px] border border-field"
-      : layout === "expanded"
+    layout === "expanded"
       ? "md:fixed md:inset-x-0 md:top-10 md:bottom-10 md:z-40 md:mx-auto md:w-[min(920px,calc(100vw-4rem))] md:rounded-[8px]"
       : minimized
         ? "md:w-[260px] md:rounded-t-[8px]"
@@ -438,9 +443,9 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   return (
     <div
       ref={root}
-      role={layout === "inline" ? "region" : "dialog"}
+      role="dialog"
       data-composer
-      aria-modal={layout === "inline" ? undefined : layout === "expanded" || phone}
+      aria-modal={layout === "expanded" || phone}
       aria-labelledby={titleId}
       aria-busy={sending || undefined}
       // While the send request is out nothing may change the draft (typing would be lost, discard would race it).
@@ -455,9 +460,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
         }
       }}
       className={
-        layout === "inline"
-          ? `${frame} flex-col bg-surface text-ink`
-          : `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} min-h-0 flex-col overflow-hidden bg-surface text-ink ${layout === "expanded" ? "" : "md:relative md:inset-auto md:z-auto"} md:flex md:border md:border-field md:shadow-[0_16px_40px_rgb(30_28_23/0.24),0_2px_6px_rgb(30_28_23/0.12)] dark:md:border-field dark:md:shadow-[0_16px_40px_rgb(0_0_0/0.65)] ${frame}`
+        `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} min-h-0 flex-col overflow-hidden bg-surface text-ink ${layout === "expanded" ? "" : "md:relative md:inset-auto md:z-auto"} md:flex md:border md:border-field md:shadow-[0_16px_40px_rgb(30_28_23/0.24),0_2px_6px_rgb(30_28_23/0.12)] dark:md:border-field dark:md:shadow-[0_16px_40px_rgb(0_0_0/0.65)] ${frame}`
       }
     >
       <header className="flex items-center gap-1 border-b border-line bg-paper py-1.5 pr-1.5 pl-4">
@@ -467,7 +470,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
         <Tooltip label={win.minimized ? t("compose.restore") : t("compose.minimize")}><button type="button" aria-label={win.minimized ? t("compose.restore") : t("compose.minimize")} onClick={() => setMinimized(win.key, !win.minimized)} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${layout === "docked" ? "md:grid" : ""}`}>
           <Icon name="minimize" size={18} />
         </button></Tooltip>
-        <Tooltip label={layout === "expanded" ? t("compose.dock") : t("compose.expand")}><button type="button" aria-label={layout === "expanded" ? t("compose.dock") : t("compose.expand")} onClick={() => onLayout(layout === "expanded" ? "docked" : "expanded")} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink ${layout === "inline" ? "" : "md:grid"}`}>
+        <Tooltip label={layout === "expanded" ? t("compose.dock") : t("compose.expand")}><button type="button" aria-label={layout === "expanded" ? t("compose.dock") : t("compose.expand")} onClick={() => onLayout(layout === "expanded" ? "docked" : "expanded")} className={`hidden size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink md:grid`}>
           <Icon name={layout === "expanded" ? "collapse" : "expand"} size={18} />
         </button></Tooltip>
         <Tooltip label={t("compose.close")} shortcut={["Esc"]}><button type="button" aria-label={t("compose.close")} disabled={closing} onClick={() => void finish()} className="grid size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
@@ -487,8 +490,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
               </button>
             </div>
           )}
-          {/* Inline it grows with the pane (no own scroller), so the send row can stick to the pane bottom. */}
-          <div className={`flex min-h-0 flex-1 flex-col ${layout === "inline" ? "" : "overflow-y-auto"}`}>
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
             {identities.length > 1 ? (
               <label className="flex min-h-11 items-center gap-1.5 border-b border-line px-4">
                 <span className="mr-1 w-[3.75rem] shrink-0 text-muted">{t("compose.from")}</span>
@@ -531,8 +533,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
               />
             </label>
             <RichEditor key={editorKey} editorRef={editorRef} roomy={!!forwardedHtml} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })}
-              // Under a conversation the send row stays at the bottom of the reading pane while the reply is in view.
-              dockClassName={layout === "inline" ? "sticky bottom-0 rounded-b-[8px] bg-surface" : forwardedHtml ? "sticky bottom-0 bg-surface" : ""}
+              dockClassName={forwardedHtml ? "sticky bottom-0 bg-surface" : ""}
               footer={
           <footer className="flex flex-wrap items-center gap-2 px-4 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:pb-[max(1rem,env(safe-area-inset-bottom))]">
             <button
@@ -629,13 +630,11 @@ export function Composer({ win, layout, mobileVisible, phone, onLayout }: { win:
     return <Form win={win} draft={draft.data ?? null} identities={identities.data} layout={layout} mobileVisible={mobileVisible} phone={phone} onLayout={onLayout} />;
   return (
     <div
-      role={layout === "inline" ? "region" : "dialog"}
+      role="dialog"
       data-composer
       aria-label={t("compose.new")}
       className={
-        layout === "inline"
-          ? "mt-6 flex max-w-[560px] flex-col gap-3 rounded-[8px] border border-field p-5"
-          : `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} flex-col gap-3 bg-surface p-5 md:relative md:inset-auto md:flex md:w-[min(560px,calc(100vw-2rem))] md:rounded-t-[8px] md:border md:border-line md:shadow-lg`
+        `${mobileVisible ? "fixed inset-0 z-40 flex" : "hidden"} flex-col gap-3 bg-surface p-5 md:relative md:inset-auto md:flex md:w-[min(560px,calc(100vw-2rem))] md:rounded-t-[8px] md:border md:border-line md:shadow-lg`
       }
     >
       {failed ? (
@@ -679,32 +678,12 @@ export function useComposerCoversPage(): boolean {
   return windows.length > 0 && (phone || windows.some((w) => w.key === expanded));
 }
 
-/** Replies and forwards to conversation `threadId`, written under it in the reading pane (≥ 768 px). */
-export function InlineComposers({ threadId }: { threadId: string }) {
-  const { windows, setOpenThread } = useCompose();
-  const phone = usePhone();
-  useEffect(() => {
-    setOpenThread(threadId);
-    return () => setOpenThread(null);
-  }, [threadId, setOpenThread]);
-  if (phone) return null;
-  return (
-    <>
-      {windows
-        .filter((w) => w.inline === threadId)
-        .map((w) => (
-          <Composer key={w.key} win={w} layout="inline" mobileVisible={false} phone={false} onLayout={() => undefined} />
-        ))}
-    </>
-  );
-}
-
 /** Opens a composer; says so when every open window still has unsaved changes and none can give way. */
 export function useOpenCompose() {
   const { t } = useT();
   const open = useCompose((s) => s.open);
   const toast = useToast((s) => s.show);
-  return (w: { draftId?: string; init?: ComposeInit; inline?: string }) => {
+  return (w: { draftId?: string; init?: ComposeInit }) => {
     const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     if (!open({ ...w, opener })) toast({ message: t("compose.tooManyWindows"), error: true });
   };
@@ -712,10 +691,8 @@ export function useOpenCompose() {
 
 /** Bottom-right dock (≥ 768 px), newest on the right; below 768 px the newest window takes the screen. */
 export function ComposeDock() {
-  const { windows: all, expanded, setExpanded, openThread } = useCompose();
+  const { windows, expanded, setExpanded } = useCompose();
   const phone = usePhone();
-  // A reply to the open conversation is written under it (ThreadView), not in the dock; on a phone it takes the screen.
-  const windows = all.filter((w) => phone || !w.inline || w.inline !== openThread);
   if (!windows.length) return null;
   const expandedOpen = windows.some((w) => w.key === expanded);
   return (

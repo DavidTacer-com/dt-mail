@@ -65,8 +65,6 @@ export async function withRetries<T>(call: () => Promise<T>, opts: { budgetMs?: 
 export interface TrackedSend {
   outboxId: string;
   draftId: string;
-  /** The conversation a reply was written under, so an undo reopens it there. */
-  inline?: string;
   /** Local epoch ms when the countdown ends (see UNDO_MARGIN_MS). */
   undoUntil: number;
   startedAt: number;
@@ -148,10 +146,10 @@ export function useReopen() {
   const queryClient = useQueryClient();
   const open = useCompose((s) => s.open);
   return useCallback(
-    (s: Pick<TrackedSend, "draftId" | "inline">) => {
+    (s: Pick<TrackedSend, "draftId">) => {
       queryClient.removeQueries({ queryKey: ["draft", s.draftId] });
       // Focus returns to the main area when this window closes (the toast that opened it is gone by then).
-      return open({ draftId: s.draftId, ...(s.inline ? { inline: s.inline } : {}), opener: document.getElementById("main") });
+      return open({ draftId: s.draftId, opener: document.getElementById("main") });
     },
     [open, queryClient],
   );
@@ -202,7 +200,7 @@ export function useSendDraft() {
   const add = useSends((s) => s.add);
   const undo = useUndoSend();
   return useCallback(
-    async (draftId: string, opts: { inline?: string; key: string; onRetry?: (attempt: number) => void; budgetMs?: number }) => {
+    async (draftId: string, opts: { key: string; onRetry?: (attempt: number) => void; budgetMs?: number }) => {
       const result = await withRetries(() => api.sendDraft(draftId, UNDO_SECONDS, opts.key), { ...(opts.onRetry ? { onRetry: opts.onRetry } : {}), ...(opts.budgetMs !== undefined ? { budgetMs: opts.budgetMs } : {}) });
       const now = Date.now();
       // Never longer than the window asked for; shorter when the server says less is left (a replayed answer).
@@ -210,7 +208,6 @@ export function useSendDraft() {
       const tracked: TrackedSend = {
         outboxId: result.outboxId,
         draftId,
-        ...(opts.inline ? { inline: opts.inline } : {}),
         undoUntil: now + Math.max(0, windowMs - UNDO_MARGIN_MS),
         startedAt: now,
       };
