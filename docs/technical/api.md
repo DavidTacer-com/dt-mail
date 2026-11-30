@@ -371,7 +371,9 @@ attachmentIds, attachments: [{ id, filename, mime, size }], createdAt, updatedAt
   time merge into one upload) and DELETE `draft.remove`
   (`{ draftId, mailboxId }`) in `mail_jobs`, in the same transaction, key `draft:<id>` (a queued job is merged with the
   next one: kind and payload replaced). Moving a draft to another mailbox also queues `draft.remove` for the old one. The worker writes the Drafts folder (`sync-engine.md` §Mail jobs).
-- Drafts are not yet in `changes`/`GET /sync`.
+- Drafts are in `changes` (TASK-038, ADR-053): create and update record `entity: "draft"`, `op: "upsert"`; DELETE and a
+  completed send record `op: "delete"`, in the same transaction, for the owner only. The record has the draft id and
+  nothing else (no subject, address or text). Other devices refresh Osnutki and its counts from it.
 
 ## Send (TASK-019)
 `apps/api/src/drafts/outbox.*`. All need a principal; the draft and outbox rows must be the caller's (else 404).

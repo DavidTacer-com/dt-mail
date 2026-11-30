@@ -518,7 +518,7 @@ export interface components {
             /** Format: date-time */
             at: string;
             /** @enum {string} */
-            entity: "thread" | "message" | "label" | "mailbox";
+            entity: "thread" | "message" | "label" | "mailbox" | "draft";
             /** Format: uuid */
             entityId: string;
             /** @enum {string} */

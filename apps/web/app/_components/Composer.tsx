@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import type { Editor } from "@tiptap/react";
 import type { Draft, Identity, Upload } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { fieldsFromDraft, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, type ComposeFields, type ComposeInit } from "../_lib/compose";
@@ -24,6 +25,9 @@ interface Pending {
   size: number;
   error?: "too_large" | "too_many" | "failed";
 }
+
+/** What the editor serialises for the empty first line a new message starts with (above the signature). */
+const EMPTY_LINE = "<p></p>";
 
 function initialFields(init: ComposeInit | undefined, identities: Identity[]): ComposeFields {
   const identity = identities.find((i) => i.mailboxId === init?.mailboxId) ?? identities.find((i) => i.isDefault) ?? identities[0];
@@ -116,6 +120,13 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   const sendKey = useRef<{ draftId: string; version: number; key: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<Editor | null>(null);
+  /**
+   * The signature block this window inserted (new messages only), as the editor serialised it: the identity it belongs
+   * to and its HTML, always the tail of the body. Null when the body came from a stored draft, a reply or a forward.
+   */
+  const signature = useRef<{ mailboxId: string; html: string } | null>(null);
+  const signatureAtStart = useRef(!draft && !win.init?.html);
 
   // The store keeps a window with unsaved changes open when more windows are opened (B4 in review round 1).
   useEffect(() => setUnsaved(win.key, save.unsaved), [save.unsaved, setUnsaved, win.key]);
@@ -132,10 +143,36 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
 
   /** The editor's own HTML and text for the content it started with: stored without counting as an edit. */
   const started = ({ html, text }: { html: string; text: string }) => {
+    if (signatureAtStart.current) {
+      signatureAtStart.current = false;
+      if (html.startsWith(EMPTY_LINE)) signature.current = { mailboxId: ref.current.mailboxId, html: html.slice(EMPTY_LINE.length) };
+    }
     const next = { ...ref.current, html, text };
     ref.current = next;
     setFields(next);
     save.start(next);
+  };
+
+  /**
+   * "Od" changed (TASK-038): the old identity's signature gives way to the new one's, but only while the signature block
+   * is still the tail of the body exactly as inserted. Edited, deleted or moved: it is left alone, like the text above it.
+   */
+  const changeFrom = (mailboxId: string) => {
+    const old = signature.current;
+    const editor = editorRef.current;
+    const next = identities.find((i) => i.mailboxId === mailboxId);
+    update({ mailboxId });
+    if (!old || !editor || !next || old.mailboxId === mailboxId) return;
+    const html = ref.current.html;
+    if (!html.endsWith(old.html)) {
+      signature.current = null; // edited: the block is the user's now
+      return;
+    }
+    const head = html.slice(0, html.length - old.html.length);
+    editor.commands.setContent(head + (next.signatureHtml ?? ""), { emitUpdate: true });
+    const now = editor.getHTML();
+    // The editor's own serialisation of the new tail (it may differ from the raw signature HTML).
+    signature.current = now.startsWith(head) ? { mailboxId, html: now.slice(head.length) } : null;
   };
 
   const update = (patch: Partial<ComposeFields>) => {
@@ -295,6 +332,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
       const next = fieldsFromDraft(stored);
       ref.current = next;
       setFields(next);
+      signature.current = null; // the stored body replaces it
       setEditorKey((k) => k + 1); // the editor takes its content once; a new key loads the stored body
     }
   };
@@ -305,6 +343,33 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   useEffect(() => {
     if (focusOnOpen.current) root.current?.querySelector<HTMLInputElement>("input[type=text]")?.focus();
   }, []);
+
+  // A full-screen composer on a phone: toasts sit just above its bottom bar (formatting + send row, safe area included)
+  // instead of over it (TASK-038). The bar's height is published as a CSS variable the Toaster reads.
+  const onPhoneScreen = phone && mobileVisible && layout !== "inline";
+  useEffect(() => {
+    if (!onPhoneScreen) return;
+    let observer: ResizeObserver | undefined;
+    let frame = 0;
+    // The bar mounts with the editor, a moment after the window: look for it until it is there.
+    const attach = () => {
+      const dock = root.current?.querySelector<HTMLElement>("[data-compose-dock]");
+      if (!dock) {
+        frame = requestAnimationFrame(attach);
+        return;
+      }
+      const publish = () => document.documentElement.style.setProperty("--dt-toast-bottom", `${Math.ceil(dock.getBoundingClientRect().height) + 12}px`);
+      publish();
+      observer = new ResizeObserver(publish);
+      observer.observe(dock);
+    };
+    attach();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      document.documentElement.style.removeProperty("--dt-toast-bottom");
+    };
+  }, [onPhoneScreen]);
 
   // The window says what it is; the subject is shown once, in its own field.
   const title = t(fields.forwardOfMessageId ? "compose.mode.forward" : fields.replyToMessageId ? "compose.mode.reply" : draft ? "compose.mode.draft" : "compose.new");
@@ -386,7 +451,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
               <label className="flex min-h-11 items-center gap-1.5 border-b border-line px-4">
                 <span className="mr-1 w-[3.75rem] shrink-0 text-muted">{t("compose.from")}</span>
                 {fromMarker !== undefined && <MailboxMarker marker={fromMarker} className="size-2.5" />}
-                <select value={fields.mailboxId} onChange={(e) => update({ mailboxId: e.target.value })} className="min-w-0 flex-1 appearance-none bg-transparent py-2 pr-6">
+                <select value={fields.mailboxId} onChange={(e) => changeFrom(e.target.value)} className="min-w-0 flex-1 appearance-none bg-transparent py-2 pr-6">
                   {identities.map((i) => (
                     <option key={i.mailboxId} value={i.mailboxId}>
                       {senderLabel(i)}
@@ -423,7 +488,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
                 className="w-full min-w-0 resize-none bg-transparent py-2.5 leading-snug outline-none [field-sizing:content]"
               />
             </label>
-            <RichEditor key={editorKey} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })}
+            <RichEditor key={editorKey} editorRef={editorRef} initialHtml={fields.html} label={t("compose.body")} autofocus={focusBody} onStart={started} onChange={({ html, text }) => update({ html, text })}
               // Under a conversation the send row stays at the bottom of the reading pane while the reply is in view.
               dockClassName={layout === "inline" ? "sticky bottom-0 rounded-b-[8px] bg-surface" : ""}
               footer={
