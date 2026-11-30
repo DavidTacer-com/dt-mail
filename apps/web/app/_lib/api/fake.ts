@@ -52,7 +52,8 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
   };
   const me = tenantTokens ? { ...fixtureMe, tenant: { ...fixtureMe.tenant, theme: { logoUrl: null, tokens: tenantTokens } } } : fixtureMe;
   return {
-    me: () => respond(() => me),
+    // The footer's address follows the primary (TASK-036).
+    me: () => respond(() => ({ ...me, user: { ...me.user, email: boxes.mailboxes.find((m) => m.isPrimary)?.address ?? me.user.email } })),
     // No server, no other writers: nothing to sync, no live stream.
     sync: (cursor) => respond(() => ({ changes: [], cursor, hasMore: false })),
     liveEvents: () => null,
@@ -65,6 +66,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         if (r !== true) throw new ApiError(r.status, r.code, r.details);
         store.removeMailbox(id);
       }),
+    makePrimary: (id, password) => respond(() => mailboxResult(boxes.makePrimary(id, password))),
     viewCounts: () => respond(() => store.viewCounts()),
     folders: (mailboxId) => respond(() => fixtureFolders(mailboxId, store)),
     signIn: () => respond(() => ({ userId: me.userId, mailboxId: me.mailboxes[0]!.id, created: false, csrfToken: me.csrfToken ?? "" })),

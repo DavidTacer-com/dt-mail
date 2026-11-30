@@ -83,9 +83,9 @@ export class SignInService {
     if (resolution.kind === "none") throw INVALID();
     const { profile } = resolution;
     const existing = await this.findMailbox(this.db, tenantId, address);
-    // An existing account signs in only through its own server, with its stored login name, through its primary
-    // mailbox, and only while the user is active: otherwise another server (forged MX) or another mailbox of the
-    // account could replace its password.
+    // An existing account signs in only through its own server, with its stored login name, through one of its
+    // sign-in mailboxes (ADR-052), and only while the user is active: otherwise another server (forged MX) or a further
+    // mailbox of the account could replace its password.
     if (existing && !this.mayUse(existing, profile.id)) throw INVALID();
     const result = await this.login(profile.imap, existing?.username ?? resolution.address, input.password);
     if (result === "unavailable") return unavailable("Mail server unavailable");
@@ -102,14 +102,18 @@ export class SignInService {
     try {
       return await this.createOrEnter(input, tenantId, address, profile, resolution, vault);
     } catch (error) {
-      // The primary-address index: the two primary markers out of step (only a manual fix could cause it). Never a 500
-      // whose message names the address.
-      if ((error as { code?: unknown; constraint?: unknown }).code === "23505" && (error as { constraint?: unknown }).constraint === "mailboxes_tenant_primary_address") throw INVALID();
+      // A sign-in or primary index: markers out of step (only a manual fix could cause it). Never a 500 whose message
+      // names the address.
+      const constraint = (error as { constraint?: unknown }).constraint;
+      if ((error as { code?: unknown }).code === "23505" && (constraint === "mailboxes_tenant_primary_address" || constraint === "mailboxes_tenant_sign_in_address")) throw INVALID();
       throw error;
     }
   }
 
-  /** Enters the address's account (replacing its credential) or creates the account with it as primary. */
+  /**
+   * Enters the account the address signs in to (replacing that mailbox's credential; the primary or an earlier primary,
+   * ADR-052) or creates the account with it as primary.
+   */
   private async createOrEnter(
     input: SignInInput,
     tenantId: string,
@@ -139,7 +143,7 @@ export class SignInService {
         mailboxId = (
           await trx
             .insertInto("mailboxes")
-            .values({ tenant_id: tenantId, user_id: userId, address: resolution.address, mail_server_id: profile.id, username: resolution.address, credential_id: credentialId, is_primary: true })
+            .values({ tenant_id: tenantId, user_id: userId, address: resolution.address, mail_server_id: profile.id, username: resolution.address, credential_id: credentialId, is_primary: true, sign_in: true })
             .returning("id")
             .executeTakeFirstOrThrow()
         ).id;
@@ -165,20 +169,20 @@ export class SignInService {
     return db
       .selectFrom("mailboxes as m")
       .innerJoin("users as u", "u.id", "m.user_id")
-      .select(["m.id", "m.user_id", "m.credential_id", "m.username", "m.mail_server_id", "u.status as user_status", "u.primary_mailbox_id"])
+      .select(["m.id", "m.user_id", "m.credential_id", "m.username", "m.mail_server_id", "u.status as user_status"])
       .where("m.tenant_id", "=", tenantId)
       .where(sql`lower(m.address)`, "=", address)
-      // Only an account's primary mailbox is a sign-in identity. The same address attached by other accounts as a
-      // further mailbox (or on a manual server) does not stop a sign-in: without a primary for it, sign-in creates the
-      // account (ADR-037, Owner 2026-11-28: "sign-in always works").
-      // Both markers: the unique index is on is_primary, the account link on primary_mailbox_id (review TASK-007c).
-      .where("m.is_primary", "=", true)
-      .whereRef("u.primary_mailbox_id", "=", "m.id")
+      // Only an account's sign-in mailboxes (its primary and earlier primaries, ADR-052; unique per address) are sign-in
+      // identities. The same address attached by other accounts as a further mailbox (or on a manual server) does not
+      // stop a sign-in: without a sign-in row for it, sign-in creates the account (ADR-037, Owner 2026-11-28: "sign-in
+      // always works"). A removed mailbox has lost the marker in the removal's transaction.
+      .where("m.sign_in", "=", true)
+      .where("m.status", "<>", "removing")
       .executeTakeFirst();
   }
 
-  private mayUse(m: { id: string; mail_server_id: string; user_status: string; primary_mailbox_id: string | null }, profileId: string): boolean {
-    return m.mail_server_id === profileId && m.primary_mailbox_id === m.id && m.user_status === "active";
+  private mayUse(m: { mail_server_id: string; user_status: string }, profileId: string): boolean {
+    return m.mail_server_id === profileId && m.user_status === "active";
   }
 
   /** New tokens for a device: one cookie session (web) or an access + refresh pair (native). */

@@ -431,7 +431,7 @@ test.describe("remove mailbox", () => {
       };
       let n = await nav();
       await n.getByRole("button", { name: "Možnosti: info@zgled-studio.si" }).click();
-      await n.getByText(/^Prijavnega nabiralnika/).waitFor();
+      await n.getByText(/^Glavnega naslova ni mogoče/).waitFor();
       await page.screenshot({ path: `${dir}-menu-primary.png` });
       await page.keyboard.press("Escape");
       if (info.project.name === "mobile") await page.keyboard.press("Escape"); // the drawer too

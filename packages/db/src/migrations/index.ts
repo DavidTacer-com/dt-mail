@@ -30,6 +30,7 @@ import * as m0028 from "./0028_mailbox_removal.js";
 import * as m0029 from "./0029_paused_purge.js";
 import * as m0030 from "./0030_display_name_seed.js";
 import * as m0031 from "./0031_draft_changes.js";
+import * as m0032 from "./0032_sign_in_identities.js";
 import * as m0033 from "./0033_forward.js";
 
 // Static registry (no file-system scanning, ADR-020). Add each new migration here; names sort by prefix.
@@ -65,5 +66,6 @@ export const migrations: Readonly<Record<string, Migration>> = {
   "0029_paused_purge": m0029,
   "0030_display_name_seed": m0030,
   "0031_draft_changes": m0031,
+  "0032_sign_in_identities": m0032,
   "0033_forward": m0033,
 };

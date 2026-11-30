@@ -43,7 +43,7 @@ export interface MockOptions {
   identities?: (ids: Identity[]) => Identity[];
   /** Change the fixture mailboxes (e.g. one in `syncState: "error"`, or only one mailbox). */
   mailboxes?: (boxes: Mailbox[]) => Mailbox[];
-  /** POST /mailboxes and PATCH /mailboxes/:id answer this error instead (429 adds `Retry-After`), while set. */
+  /** POST /mailboxes, PATCH /mailboxes/:id and POST /mailboxes/:id/primary answer this error instead (429 adds `Retry-After`), while set. */
   mailboxWriteError?: { status: number; code: string; details?: { field: string; issue: string }[]; retryAfter?: number };
   /** DELETE /mailboxes/:id answers this status (e.g. 500). */
   mailboxRemoveFails?: number;
@@ -205,6 +205,18 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const r = req.method() === "POST" ? state.mailboxes.add(body as never) : state.mailboxes.update(mailboxMatch[1] ?? "", body);
       if ("status" in r) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
       return route.fulfill({ status: req.method() === "POST" ? 201 : 200, json: r });
+    }
+    const primaryMatch = path.match(/^\/api\/v1\/mailboxes\/([0-9a-f-]{36})\/primary$/);
+    if (primaryMatch && req.method() === "POST") {
+      const body = req.postDataJSON() as { password?: string };
+      state.mailboxWrites.push({ method: "POST", id: primaryMatch[1]!, body, csrf: req.headers()["x-csrf-token"] ?? null, key: req.headers()["idempotency-key"] ?? null });
+      const forced = state.mailboxWriteError;
+      if (forced) return route.fulfill({ status: forced.status, headers: forced.retryAfter ? { "retry-after": String(forced.retryAfter) } : {}, json: { error: { code: forced.code, message: forced.code, requestId: "00000000-0000-4000-8000-000000000000", details: forced.details ?? [] } } });
+      const r = state.mailboxes.makePrimary(primaryMatch[1]!, body.password ?? "");
+      if ("status" in r) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
+      // GET /me follows the primary, as the api's does.
+      state.email = r.address;
+      return route.fulfill({ json: r });
     }
     if (path === "/api/v1/sync/events") {
       state.streamOpens++;

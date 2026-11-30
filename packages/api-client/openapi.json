@@ -800,13 +800,21 @@
             "type": "string"
           },
           "isPrimary": {
-            "description": "The mailbox the account signs in with; it cannot be removed",
+            "description": "The account's primary address (shown as the account, default sender); it cannot be removed",
             "type": "boolean"
           },
           "lastSyncedAt": {
             "format": "date-time",
             "nullable": true,
             "type": "string"
+          },
+          "manual": {
+            "description": "Added with manual server settings: it cannot become the primary (sign-in uses known servers only)",
+            "type": "boolean"
+          },
+          "signIn": {
+            "description": "Its address signs in to this account: the primary and earlier primaries (ADR-052). Removing such a further mailbox ends that",
+            "type": "boolean"
           },
           "syncState": {
             "description": "error: the server refused the stored password (sign in again); syncing: the inbox has not finished its first sync",
@@ -825,6 +833,8 @@
           "syncState",
           "lastSyncedAt",
           "isPrimary",
+          "signIn",
+          "manual",
           "cachePurged"
         ],
         "type": "object"
@@ -840,6 +850,19 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "MakePrimaryDto": {
+        "properties": {
+          "password": {
+            "description": "The mailbox's current password; checked by IMAP login like sign-in",
+            "maxLength": 1024,
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
         ],
         "type": "object"
       },
@@ -3698,6 +3721,156 @@
               }
             },
             "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/mailboxes/{id}/primary": {
+      "post": {
+        "operationId": "MailboxesController_makePrimary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakePrimaryDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailboxDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
           },
           "422": {
             "content": {

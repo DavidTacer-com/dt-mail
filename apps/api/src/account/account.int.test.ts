@@ -98,8 +98,8 @@ describe("GET /api/v1/mailboxes", () => {
     await t.t.db.updateTable("folders").set({ initial_synced_at: sql`now()`, last_synced_at: new Date("2026-11-27T10:00:00Z") }).where("id", "=", f).execute();
     const r = await get(a.p, "mailboxes");
     expect(r.body.items).toEqual([
-      { id: a.mailbox, address: expect.any(String), displayName: "A", syncState: "ok", lastSyncedAt: "2026-11-27T10:00:00.000Z", isPrimary: true, cachePurged: false },
-      { id: second, address: expect.any(String), displayName: null, syncState: "syncing", lastSyncedAt: null, isPrimary: false, cachePurged: false },
+      { id: a.mailbox, address: expect.any(String), displayName: "A", syncState: "ok", lastSyncedAt: "2026-11-27T10:00:00.000Z", isPrimary: true, signIn: false, manual: false, cachePurged: false },
+      { id: second, address: expect.any(String), displayName: null, syncState: "syncing", lastSyncedAt: null, isPrimary: false, signIn: false, manual: false, cachePurged: false },
     ]);
     // A synced non-inbox folder does not make it ok; a never-finishing extra folder does not keep the first one syncing.
     const other = await folder(second, "Archive");

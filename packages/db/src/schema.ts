@@ -454,8 +454,10 @@ export interface MailboxesTable {
   status: Generated<MailboxStatus>;
   /** On a manual server: the address is unique per user only (TASK-007b), not per tenant. */
   manual: Generated<boolean>;
-  /** The account's sign-in mailbox (mirrors users.primary_mailbox_id); unique per tenant and address (TASK-007c). */
+  /** The account's primary mailbox, shown as its address (mirrors users.primary_mailbox_id); one per user (TASK-036). */
   is_primary: Generated<boolean>;
+  /** A sign-in identity of the account (several per account, always set on the primary); unique per tenant and address (ADR-052). */
+  sign_in: Generated<boolean>;
   created_at: CreatedAt;
   updated_at: Timestamp;
   /** When a refused password paused it (`auth_failed`); null while active (TASK-023-3). */
@@ -827,6 +829,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "paused_at",
     "cache_purged_at",
     "display_name_seeded_at",
+    "sign_in",
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],

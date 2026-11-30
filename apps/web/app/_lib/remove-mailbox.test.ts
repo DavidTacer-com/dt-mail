@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
-import { canRemove, removeOutcome, withoutMailbox } from "./remove-mailbox";
+import { canMakePrimary, canRemove, removeOutcome, withoutMailbox } from "./remove-mailbox";
 
 describe("removing a mailbox (TASK-023-2)", () => {
   it("only further mailboxes can be removed", () => {
     expect(canRemove({ isPrimary: true })).toBe(false);
     expect(canRemove({ isPrimary: false })).toBe(true);
+  });
+
+  it("only a further mailbox on a known server can become the primary address (TASK-036)", () => {
+    expect(canMakePrimary({ isPrimary: true, manual: false })).toBe(false);
+    expect(canMakePrimary({ isPrimary: false, manual: true })).toBe(false);
+    expect(canMakePrimary({ isPrimary: false, manual: false })).toBe(true);
   });
 
   it("drops the mailbox from the list without changing the cached one", () => {

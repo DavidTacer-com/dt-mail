@@ -105,6 +105,12 @@ export interface MailApi {
    * address again answers 409 `email`/`removing` while its data is purged (a few seconds).
    */
   removeMailbox(id: string): Promise<void>;
+  /**
+   * Makes a further mailbox the account's primary address (TASK-036), confirmed with its current password. The old
+   * primary keeps signing in to this account. 400 `password`/`invalid_credentials`; 409 `id`/`already_primary`,
+   * `not_sign_in_server`, `sign_in_taken` (another account signs in with it); 404; 429; 503.
+   */
+  makePrimary(id: string, password: string): Promise<Mailbox>;
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;

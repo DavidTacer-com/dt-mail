@@ -19,7 +19,11 @@ export class MailboxDto {
   @ApiProperty({ type: String, enum: ["ok", "syncing", "error"], description: "error: the server refused the stored password (sign in again); syncing: the inbox has not finished its first sync" })
   syncState!: "ok" | "syncing" | "error";
   @ApiProperty({ type: String, format: "date-time", nullable: true }) lastSyncedAt!: string | null;
-  @ApiProperty({ type: Boolean, description: "The mailbox the account signs in with; it cannot be removed" }) isPrimary!: boolean;
+  @ApiProperty({ type: Boolean, description: "The account's primary address (shown as the account, default sender); it cannot be removed" }) isPrimary!: boolean;
+  @ApiProperty({ type: Boolean, description: "Its address signs in to this account: the primary and earlier primaries (ADR-052). Removing such a further mailbox ends that" })
+  signIn!: boolean;
+  @ApiProperty({ type: Boolean, description: "Added with manual server settings: it cannot become the primary (sign-in uses known servers only)" })
+  manual!: boolean;
   @ApiProperty({ type: Boolean, description: "Paused for 7 days: its cached mail was deleted (TASK-023-3); a new password syncs it again" })
   cachePurged!: boolean;
 }
@@ -114,6 +118,14 @@ export class UpdateMailboxDto {
   @MinLength(1)
   @MaxLength(1024)
   password?: string;
+}
+
+export class MakePrimaryDto {
+  @ApiProperty({ type: String, maxLength: 1024, description: "The mailbox's current password; checked by IMAP login like sign-in" })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(1024)
+  password!: string;
 }
 
 export class MailboxIdParam {
