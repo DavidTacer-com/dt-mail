@@ -22,7 +22,7 @@ the worker would derive (as the search load test writes documents); the worker l
 - Role change: Za/Kp/Skp inputs are now `combobox`; existing e2e (compose, send, send-reliability, screenshots, stack beta) updated
   from `textbox` to `combobox`. Other streams' new specs that look up Za by `textbox` must change the same way.
 
-## Decisions / limits (ADR-052)
+## Decisions / limits (ADR-054)
 Derived table per (mailbox, address); counts are history (not reduced on delete); Sent copy deduplicated by Message-ID (millisecond race
 possible); no `List-Unsubscribe` stored so bulk senders are caught by address only; no way yet to remove a contact.
 Design review: `docs/tasks/TASK-039/design-review.md` (self-review, one round of fixes).
