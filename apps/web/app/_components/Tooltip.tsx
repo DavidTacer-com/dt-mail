@@ -20,7 +20,7 @@ interface TriggerProps {
  * and kept inside the viewport. While shown, the control is described by it (`aria-describedby`); icon buttons keep
  * their own `aria-label`. `shortcut`: keys of the action's keyboard shortcut ("Mod" = ⌘ on Apple devices, else Ctrl).
  */
-export function Tooltip({ label, shortcut, children, className = "" }: { label: string; shortcut?: string[]; children: ReactElement<TriggerProps>; className?: string }) {
+export function Tooltip({ label, shortcut, children, className = "" }: { label: string; shortcut?: string[] | undefined; children: ReactElement<TriggerProps>; className?: string }) {
   const id = useId();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const tip = useRef<HTMLDivElement>(null);

@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { listDate } from "@dt-mail/core";
 import { staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
@@ -15,7 +16,8 @@ import { useConfirm } from "./ConfirmDialog";
 import { Icon, type IconName } from "./Icon";
 import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
-import { useListOrder } from "../_lib/open-next";
+import { SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
+import { listKey, moveTo, nearEnd, whereIs } from "../_lib/list-keys";
 import { localPartOf } from "../_lib/mailboxes";
 import type { OnRemove } from "./MailShell";
 
@@ -60,6 +62,10 @@ function focusAfterRemoval(li: HTMLElement | null) {
 
 type Act = ReturnType<typeof useThreadAction>;
 
+/** The key hint of Delete (to Trash) in its tooltips, and the keys for assistive technology (TASK-021b). */
+export const TRASH_KEY = ["⌫"];
+export const TRASH_ARIA = "Backspace Delete";
+
 /** Text with the searched words in semibold ink (search results; no colour, so it reads in both themes). */
 function Marked({ text, words }: { text: string; words: readonly string[] }) {
   if (!words.length) return text;
@@ -79,8 +85,10 @@ function SearchState({ title, children, live = false }: { title: string; childre
   );
 }
 
-function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act, stays, onRemove, words = [] }: {
+function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act, stays, onRemove, words = [], roving }: {
   onRemove: OnRemove;
+  /** The one row whose link is in the Tab order (roving tabindex, TASK-021b); the arrows move between the links. */
+  roving: boolean;
   /** Searched words, marked in the subject and snippet. */
   words?: readonly string[];
   th: ThreadSummary;
@@ -106,7 +114,7 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
       data-unread={unread || undefined}
       data-thread-id={th.id}
       data-open={open || undefined}
-      className="group relative grid grid-cols-[40px_1fr] border-t border-line pr-4 hover:bg-hover data-open:bg-selected data-open:shadow-[inset_3px_0_0_var(--dt-color-ink)] data-selected:bg-selected data-selected:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:pr-5"
+      className="group relative grid grid-cols-[40px_1fr] border-t border-line pr-4 hover:bg-hover has-[>a:focus-visible]:bg-hover has-[>a:focus-visible]:[outline:2px_solid_var(--dt-color-ink)] has-[>a:focus-visible]:[outline-offset:-2px] data-open:bg-selected data-open:shadow-[inset_3px_0_0_var(--dt-color-ink)] data-selected:bg-selected data-selected:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:pr-5"
     >
       {/* One leading slot: the unread block at rest, the checkbox on hover, focus or while selecting. The whole slot is
           the hit area (≥ 44 px tall), so on phones a tap on the block starts a selection. */}
@@ -126,8 +134,9 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
           />
         )}
       </label>
-      {/* The text opens the conversation (?thread=); the checkbox slot and quick actions stay separate controls. */}
-      <Link href={href} aria-current={open || undefined} className="min-w-0 py-2 leading-snug outline-offset-[-2px]">
+      {/* The text opens the conversation (?thread=); the checkbox slot and quick actions stay separate controls. Its
+          keyboard focus is drawn as an inset ring around the whole row (above), clear of the text (TASK-021b). */}
+      <Link href={href} aria-current={open || undefined} tabIndex={roving ? 0 : -1} className="min-w-0 py-2 leading-snug focus-visible:outline-none">
         <p className="flex items-baseline gap-2">
           <span className={`min-w-0 flex-1 truncate ${unread ? "font-bold" : ""}`}>
             {sender(th)}
@@ -162,13 +171,14 @@ function Row({ th, selected, selecting, onToggle, view, href, open, mailbox, act
           the link would drop the focus to <body>. Without the pointer it takes no clicks. */}
       <div data-row-actions className="pointer-events-none absolute right-3 bottom-1 flex items-center opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[a:focus,button:focus,input:focus-visible]:opacity-100 has-[[data-confirm-opener]]:opacity-100 max-md:!hidden">
         {/* The snippet fades out under the buttons instead of being cut mid-letter. */}
-        <span aria-hidden className="h-8 w-14 bg-gradient-to-r from-transparent to-hover to-70% group-data-selected:to-selected" />
+        <span aria-hidden className="h-8 w-14 bg-gradient-to-r from-transparent to-hover to-70% group-data-selected:to-selected group-data-open:to-selected" />
         <div className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
         {quick.map((a) => (
-          <Tooltip key={a} label={t(`action.${a}`)}>
+          <Tooltip key={a} label={t(`action.${a}`)} shortcut={a === "trash" ? TRASH_KEY : undefined}>
           <button
             type="button"
             data-action={a}
+            aria-keyshortcuts={a === "trash" ? TRASH_ARIA : undefined}
             aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
             onClick={(e) => {
               const li = e.currentTarget.closest("li");
@@ -216,10 +226,11 @@ function BulkBar({ view, items, selected, setSelected, act, stays, onRemove }: {
         {tn("list.selected", chosen.length)}
       </span>
       {actions.map((a) => (
-        <Tooltip key={a} label={t(`action.${a}`)}>
+        <Tooltip key={a} label={t(`action.${a}`)} shortcut={a === "trash" ? TRASH_KEY : undefined}>
         <button
           type="button"
           aria-label={t(`action.${a}`)}
+          aria-keyshortcuts={a === "trash" ? TRASH_ARIA : undefined}
           onClick={() => {
             const ids = [...selected];
             const run = () => {
@@ -293,7 +304,7 @@ export const SEARCH_LIST = { key: SEARCH_KEY, stays: staysInSearch, counts: fals
  * `barSlot`: where the bulk bar renders (over the list header), so selecting never moves the rows. `search` (not
  * null): the list shows the results of this query instead of the view; rows offer the Inbox's actions.
  */
-export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = null, onRemove = () => false }: { view: View; mailboxId: string | undefined; domain?: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; search?: string | null; onRemove?: OnRemove }) {
+export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = null, onRemove = () => false, onClose = () => undefined }: { view: View; mailboxId: string | undefined; domain?: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; search?: string | null; onRemove?: OnRemove; onClose?: () => void }) {
   const searching = search !== null;
   const hrefFor = (id: string) => listHref({ view, mailboxId, domain, q: search, thread: id });
   // The scope's cache key: one mailbox, a domain group (`@domain`, TASK-035-2) or all.
@@ -358,6 +369,87 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
 
   const sentinel = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+
+  // The row whose link is in the Tab order: the one last focused (any of its controls), else the open one, else the first.
+  const [active, setActive] = useState<string | null>(null);
+  const roving = (active && items.some((th) => th.id === active) ? active : undefined) ?? (openId && items.some((th) => th.id === openId) ? openId : items[0]?.id);
+  const listEl = useRef<HTMLUListElement>(null);
+  // Rows loaded when the keys reached the end of the list: the next page is asked for until more rows are there (a
+  // refetch after an action may be running at that moment, and the sentinel may sit just below the scrolled row).
+  const [wantMore, setWantMore] = useState(0);
+  const fetching = query.isFetching;
+  useEffect(() => {
+    if (!wantMore) return;
+    if (items.length > wantMore || !hasNextPage || isFetchNextPageError) setWantMore(0);
+    else if (!fetching) void fetchNextPage();
+  }, [wantMore, items.length, hasNextPage, isFetchNextPageError, fetching, fetchNextPage]);
+  const router = useRouter();
+  // The keys read the current render's values through a ref, so the listener is added once.
+  const keys = useRef({ items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected });
+  keys.current = { items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected };
+  useEffect(() => {
+    // TASK-021b: ↑/↓ Home/End move through the rows (side by side the reading pane follows), Backspace/Delete move to
+    // Trash (the selection, else the focused row, else the open thread), Escape closes the conversation in a single pane.
+    const onKey = (e: KeyboardEvent) => {
+      const k = keys.current;
+      const modal = !!document.querySelector("dialog[open], [aria-modal=true]");
+      const focused = document.activeElement as HTMLElement | null;
+      const key = listKey(e, whereIs(focused), modal);
+      if (!key) return;
+      const sideBySide = window.matchMedia(SIDE_BY_SIDE).matches;
+      const rowOf = (id: string) => listEl.current?.querySelector<HTMLElement>(`li[data-thread-id="${CSS.escape(id)}"]`) ?? null;
+      const focusedRow = (focused && listEl.current?.contains(focused) ? focused.closest<HTMLElement>("li[data-thread-id]") : null)?.dataset.threadId;
+      if (key === "close") {
+        // Side by side Escape has nothing to close (the list stays); the list's own Escape handlers ran first.
+        if (sideBySide || !k.openId) return;
+        e.preventDefault();
+        useListOrder.getState().setFocus(k.openId);
+        k.onClose();
+        return;
+      }
+      if (key === "trash") {
+        // In Trash, Delete forever stays behind its button and confirmation.
+        if (k.actionView === "trash" || k.stays("trash")) return;
+        e.preventDefault();
+        if (k.selected.size) {
+          const ids = [...k.selected];
+          const advanced = k.onRemove(ids);
+          k.act(ids, "trash", { undoable: true });
+          k.setSelected(new Set());
+          if (!advanced) requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+        } else {
+          const id = focusedRow ?? k.openId;
+          if (!id) return;
+          const li = rowOf(id);
+          if (!k.onRemove([id]) && li) focusAfterRemoval(li);
+          k.act([id], "trash", { undoable: true });
+        }
+        return;
+      }
+      // The arrows need the list on screen: a single pane with a conversation open hides it.
+      const ids = k.items.map((th) => th.id);
+      const from = ids.indexOf(focusedRow ?? k.openId ?? "");
+      const at = moveTo(key, from, ids.length);
+      if (at === null) return;
+      const id = ids[at]!;
+      const li = rowOf(id);
+      const link = li?.querySelector<HTMLElement>(":scope > a");
+      if (!li || !link || !link.getClientRects().length) return;
+      e.preventDefault();
+      setActive(id);
+      link.focus({ preventScroll: true });
+      li.scrollIntoView({ block: "nearest" });
+      if (sideBySide && id !== k.openId) {
+        // Like Outlook: the reading pane follows; focus stays on the row (the view does not take it), and Back leaves
+        // the list instead of stepping through every thread passed.
+        useListOrder.getState().setAdvanced(id);
+        k.router.replace(k.hrefFor(id));
+      }
+      if (nearEnd(at, ids.length) && k.hasNextPage) setWantMore(ids.length);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => {
     const el = sentinel.current;
     if (!el || !hasNextPage || isFetchNextPageError) return; // after a failed page, only the retry button loads more
@@ -417,9 +509,9 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
     <div className="min-h-0 flex-1 overflow-y-auto pb-28 md:pb-6">
       {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={setSelected} act={act} stays={stays} onRemove={onRemove} />, barSlot)}
       {view === "trash" && !searching && <EmptyTrashBar mailboxId={mailboxId} domain={domain} address={mailboxId ? byId.get(mailboxId)?.address : undefined} several={mailboxes.length > 1} onEmptied={() => onRemove(items.map((th) => th.id))} />}
-      <ul aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
+      <ul ref={listEl} onFocus={(e) => setActive((e.target as HTMLElement).closest<HTMLElement>("li[data-thread-id]")?.dataset.threadId ?? null)} aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
         {items.map((th) => (
-          <Row key={th.id} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
+          <Row key={th.id} roving={th.id === roving} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onToggle={() => toggle(th.id)} />
         ))}
       </ul>
       <div ref={sentinel} />
