@@ -1,6 +1,6 @@
 # Web Push — new mail notifications (TASK-022, ADR-058)
 
-Status: `@dt-mail/push`, key configuration, migration 0035, queue and worker sender Built (022-2, 022-3); api and web follow in 022-4, 022-5.
+Status: Built for the server (022-2 package and key, 022-3 data and worker, 022-4 api); web follows in 022-5.
 
 ## Pieces
 | Piece | Where | What |
@@ -70,4 +70,6 @@ initial backfill and UIDVALIDITY resync queue nothing; new Inbox mail queued onc
 \Seen, drafts, own address, old mail, a switched-off mailbox or a user without devices; one message → decrypted payload with
 sender, subject, mailbox, thread, badge and a VAPID header; several → one "3 nova sporočila"; hidden content; a burst waits;
 read meanwhile → nothing; 410 deletes, 500 backs off, 429 honours Retry-After, recovery resets; user isolation; stale key and
-foreign host skipped; no key → dropped; purge.
+foreign host skipped; no key → dropped; purge. Api (`apps/api/src/push/push.int.test.ts`): settings, switches (another
+user's mailbox 404, nothing changes), no key → 503, subscribe/refresh, endpoint and key validation, B never sees/removes/tests
+A's devices, endpoint moves to a new user, stale, 20 devices, 30/h (429 + Retry-After), cross-site 403, test limit 5/10 min.

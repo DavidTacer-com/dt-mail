@@ -17,6 +17,7 @@
     "@dt-mail/db": "workspace:*",
     "@dt-mail/mail-html": "workspace:*",
     "@dt-mail/mail-servers": "workspace:*",
+    "@dt-mail/push": "workspace:*",
     "@dt-mail/vault": "workspace:*",
     "@nestjs/common": "^12.6.1",
     "@nestjs/core": "^12.6.1",

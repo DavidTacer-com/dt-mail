@@ -100,3 +100,24 @@ thread, send, outcomes, purge after 7 days); `main.ts` starts it with a lazily l
 ### Found on the way
 An hourly subscribe limit counted on `push_targets` could never trigger (rows over the device limit are deleted), so
 `push_requests` logs calls for the api's limits (022-4).
+
+## Part 4 — `/push/*` api and the generated client (PR 022-4)
+Status: Built.
+
+### What I implemented
+`apps/api/src/push`: `GET/PATCH /push/settings`, `GET/POST /push/targets`, `DELETE /push/targets/:id`, `POST /push/test`;
+lazily loaded key (`lazyVapidKey`, null → push off), device label from the User-Agent, limits from `push_requests`
+(30 subscribe calls per hour, 5 tests per 10 minutes, under a per-user advisory lock), 20 devices per user; endpoint taken
+over by another user = delete + insert for the new owner (a concurrent insert by someone else → 409, never re-owned).
+OpenAPI and `packages/api-client` regenerated.
+
+### Test results (this session, 2026-11-30)
+`apps/api/src/push/push.int.test.ts`: 12 pass (settings, switches with another user's mailbox → 404 and nothing changed, no
+key → null/503, subscribe and refresh in place, endpoint/key validation, user B never lists/removes/tests A's devices,
+endpoint moving between users, stale key, 20-device limit, 30/h limit with Retry-After, cross-site 403, test limit 5/10 min,
+device labels). `pnpm api:check`: current.
+
+### Found on the way
+Kysely does not allow updating `created_at` (insert-only type), which led to the delete + insert for an endpoint changing
+owner instead of re-owning a row.
+
