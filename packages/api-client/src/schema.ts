@@ -601,7 +601,7 @@ export interface components {
         };
         ApiErrorBodyDto: {
             /** @enum {string} */
-            code: "validation_failed" | "unauthenticated" | "forbidden" | "not_found" | "conflict" | "idempotency_in_progress" | "idempotency_key_reuse" | "rate_limited" | "internal" | "unavailable";
+            code: "validation_failed" | "unauthenticated" | "forbidden" | "not_found" | "conflict" | "idempotency_in_progress" | "idempotency_key_reuse" | "rate_limited" | "internal" | "unavailable" | "ai_off" | "ai_input_too_large" | "ai_key_invalid" | "ai_quota_exceeded" | "ai_provider_error";
             details?: components["schemas"]["ErrorDetailDto"][];
             /** @description English, for developers; clients show text by code */
             message: string;

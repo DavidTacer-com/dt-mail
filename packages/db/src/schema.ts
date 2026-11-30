@@ -517,6 +517,45 @@ export interface PushEventsTable {
   sent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
+export type AiMode = "off" | "byok" | "managed";
+
+/**
+ * AI access settings (TASK-026, ADR-014/059): one row per tenant (`user_id` null) and per user. `mode` null on a user row
+ * = follow the tenant; no row = off.
+ */
+export interface AiSettingsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string | null;
+  mode: AiMode | null;
+  provider: Generated<"anthropic">;
+  /** BYOK key: a `credentials` row (purpose `ai_api_key`); the key itself is never here. */
+  credential_id: string | null;
+  key_last4: string | null;
+  /** Platform admin flag: the managed plan is enabled for this user or tenant. */
+  managed_allowed: Generated<boolean>;
+  /** Monthly token quota of the managed plan; null = the configured default. */
+  managed_monthly_tokens: ColumnType<string | null, number | string | null | undefined, number | string | null>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
+/** One provider call or key check (TASK-026): never a prompt, a completion or mail content. */
+export interface AiUsageTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  feature: string;
+  provider: string;
+  model: string;
+  mode: "byok" | "managed";
+  input_tokens: Generated<number>;
+  output_tokens: Generated<number>;
+  outcome: Generated<"pending" | "ok" | "error">;
+  error_code: string | null;
+  created_at: Generated<Date>;
+}
+
 /** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
 export interface ContactsTable {
   tenant_id: string;
@@ -679,6 +718,8 @@ export interface Database {
   push_targets: PushTargetsTable;
   push_events: PushEventsTable;
   push_requests: PushRequestsTable;
+  ai_settings: AiSettingsTable;
+  ai_usage: AiUsageTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -807,6 +848,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   push_targets: ["id", "tenant_id", "user_id", "kind", "endpoint", "p256dh", "auth", "vapid_key", "label", "created_at", "updated_at", "last_success_at", "failure_count", "retry_after", "last_status"],
   push_events: ["id", "tenant_id", "user_id", "kind", "mailbox_id", "message_id", "created_at", "sent_at"],
   push_requests: ["tenant_id", "user_id", "action", "at"],
+  ai_settings: ["id", "tenant_id", "user_id", "mode", "provider", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens", "created_at", "updated_at"],
+  ai_usage: ["id", "tenant_id", "user_id", "feature", "provider", "model", "mode", "input_tokens", "output_tokens", "outcome", "error_code", "created_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
   threads: [
     "id",
