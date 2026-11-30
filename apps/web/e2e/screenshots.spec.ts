@@ -1,4 +1,4 @@
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { mockApi } from "./mock-api";
 import { manyMailboxes } from "./many-mailboxes";
 import { BRAND_NEWSLETTER, NEWSLETTER, NOTIFICATION } from "@dt-mail/mail-html/fixtures";
@@ -595,3 +595,32 @@ test.describe("recipient suggestions", () => {
     });
   }
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`AI settings ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page, { aiManaged: { used: 240_000, quota: 2_000_000 } });
+    await page.goto("/mail/inbox");
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    if (await page.getByRole("button", { name: "Meni" }).isVisible()) await page.getByRole("button", { name: "Meni" }).click();
+    await page.getByRole("button", { name: "Nastavitve" }).click();
+    const dialog = page.getByRole("dialog", { name: "Nastavitve" });
+    const section = dialog.getByRole("region", { name: "AI pomočnik" });
+    await section.scrollIntoViewIfNeeded();
+    const shot = async (name: string) => {
+      await section.scrollIntoViewIfNeeded();
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: `../../docs/tasks/TASK-027/${info.project.name}-${scheme}-${name}.png` });
+    };
+    await shot("off");
+    await section.getByText("Vklopi AI pomočnika", { exact: true }).click();
+    await expect(section.getByText("Porabljeno 12 % mesečne kvote")).toBeVisible();
+    await shot("managed");
+    await section.getByRole("radio", { name: /Lasten ključ/ }).check();
+    await section.getByLabel("Anthropic API ključ").fill("sk-ant-fake-valid-0000000000001234");
+    await shot("key");
+    await section.getByRole("button", { name: "Shrani ključ" }).click();
+    await expect(section.getByTestId("ai-key-label")).toBeVisible();
+    await shot("saved");
+  });
+}

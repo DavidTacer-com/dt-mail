@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Upload } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Upload } from "./types";
 import { apiQuery } from "./threads";
 
 /**
@@ -161,6 +161,9 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     subscribePush: (subscription) => send<PushTarget>("POST", "/api/v1/push/targets", subscription),
     removePushTarget: (id) => send<void>("DELETE", `/api/v1/push/targets/${encodeURIComponent(id)}`),
     testPush: () => send<void>("POST", "/api/v1/push/test"),
+    aiSettings: () => unwrap(client.GET("/api/v1/ai/settings")),
+    updateAiSettings: (input) => send<AiSettings>("PUT", "/api/v1/ai/settings", input),
+    testAiKey: (apiKey) => send<AiTestResult>("POST", "/api/v1/ai/test", apiKey === undefined ? {} : { apiKey }),
   };
   return api;
 }

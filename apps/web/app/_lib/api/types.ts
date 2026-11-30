@@ -22,6 +22,9 @@ export type Me = Schemas["MeDto"];
 export type Mailbox = Schemas["MailboxDto"];
 export type ViewCount = Schemas["ViewDto"];
 export type Folder = Schemas["FolderDto"];
+export type AiSettings = Schemas["AiSettingsDto"];
+export type AiSettingsInput = Schemas["UpdateAiSettingsDto"];
+export type AiTestResult = Schemas["AiTestResultDto"];
 export type PushSettings = Schemas["PushSettingsDto"];
 export type PushSettingsInput = Schemas["UpdatePushSettingsDto"];
 export type PushTarget = Schemas["PushTargetDto"];
@@ -173,6 +176,15 @@ export interface MailApi {
   removePushTarget(id: string): Promise<void>;
   /** A test notification to all the caller's devices; 409 without devices, 429 after 5 in 10 minutes. */
   testPush(): Promise<void>;
+  /** AI settings (TASK-027): the caller's own mode, key label (never the key) and this month's usage. */
+  aiSettings(): Promise<AiSettings>;
+  /**
+   * `apiKey` is checked with the provider, then stored sealed (422 `ai_key_invalid`, 429 `rate_limited`, 503). The key
+   * travels only in this request's body and is never returned.
+   */
+  updateAiSettings(input: AiSettingsInput): Promise<AiSettings>;
+  /** Check the stored key, or `apiKey` without storing it; 409 without a stored key. */
+  testAiKey(apiKey?: string): Promise<AiTestResult>;
 }
 
 /** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */
