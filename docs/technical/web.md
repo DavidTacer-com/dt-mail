@@ -510,3 +510,24 @@ Status: Built.
   `pushsubscriptionchange` registers the renewed subscription (CSRF token from `/me`).
 - **Tests**: `_lib/push.test.ts`, worker push handlers in `_lib/sw/script.test.ts`, `e2e/push.spec.ts` with a stand-in Push API
   (permission, subscribe, switches, test, remove, denied, no key, sign-out, English, iOS).
+
+## AI summary and composer assist (TASK-028, ADR-061)
+Status: Built. Over `api.aiStream(request, onText, signal)` (`POST /api/v1/ai/summarize|draft-reply|rewrite`, read as an event
+stream with `createSseParser`; CSRF header, no Idempotency-Key: a stream is never replayed). `useAiReady()` reads the same
+`["ai","settings"]` query as Settings → AI pomočnik; `useAiStream()` runs one answer at a time (stop keeps what arrived,
+unmount aborts, the settings query is refreshed at the end so usage updates).
+- **Thread view**: "Povzetek" (sparkle icon) in the toolbar only when AI is ready. `SummaryPanel` above the messages streams
+  the summary in the UI language; bullets and the open-questions heading come from `summaryLines`. Header: stop while
+  streaming, then copy and regenerate, collapse, close. A note when the context cap left out older messages
+  (`done.omittedBlocks`). Errors are one sentence each (`assistErrorKey`); off or a bad key link to Settings.
+- **Composer**: "AI" at the end of the formatting toolbar opens `AiAssist` above it (like the link field). Replies get
+  "Osnutek odgovora …" (instruction + tone, `messageId` = the reply's message, so a reopened reply draft works too);
+  every message gets Skrajšaj, Razširi, Bolj formalno, Bolj prijazno, Popravi slovnico, Prevedi v … (15 languages, names from
+  `Intl.DisplayNames`). A rewrite applies to the selection, else to the user's own text: the body before the signature and
+  quote the composer inserted (while intact), else before the first top-level blockquote. The answer streams into a
+  preview; the editor is read-only meanwhile (the range stays valid). "Vstavi"/"Zamenjaj" puts it in as paragraphs
+  (`textToParagraphs`: plain text only, never model HTML) in one transaction; "Razveljavi" restores the HTML from before
+  (Ctrl+Z also works). A draft replaces an empty own part, else goes right above the signature/quote.
+- **AI off**: no "Povzetek"; the composer's AI panel says AI is off and "Vklopi AI v nastavitvah" opens Settings at the AI
+  section (`useSettings.show("ai")`, anchor `#settings-ai`, its title focused).
+- No provider name anywhere (ADR-060). Tests: `ai-assist.test.ts` (unit), `e2e/ai-assist.spec.ts` (mocked stream).

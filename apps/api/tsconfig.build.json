@@ -6,6 +6,7 @@
   },
   "exclude": [
     "src/**/*.test.ts",
-    "src/**/*.test-util.ts"
+    "src/**/*.test-util.ts",
+    "src/**/*.live.ts"
   ]
 }

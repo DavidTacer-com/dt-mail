@@ -62,6 +62,17 @@ export interface MockOptions {
   live?: boolean;
   /** Web Push (TASK-022-5): the server key `GET /push/settings` serves; null = push not set up. Default: a key. */
   pushKey?: string | null;
+  /** AI settings (TASK-027): the managed plan is allowed and available, with this month's tokens used and the quota. Default: not allowed. */
+  aiManaged?: { used: number; quota: number };
+  /** `PUT /ai/settings` and `POST /ai/test` answer with this error once per entry (queue), before checking the key. */
+  aiErrors?: { status: number; code: string }[];
+  /** TASK-028: AI starts on (own key saved, mode byok). */
+  aiOn?: boolean;
+  /** TASK-028: the streamed features answer with this error (JSON refusal) once per entry, or `stream: true` as `event: error` after one delta. */
+  aiStreamErrors?: { status: number; code: string; stream?: boolean }[];
+  /** TASK-028: the answers' text per feature (default: fixed synthetic text); `omittedBlocks` for the summary. */
+  aiReplies?: Partial<Record<"summarize" | "draft-reply" | "rewrite", string>>;
+  aiOmitted?: number;
 }
 
 /** A syntactically valid VAPID public key (65 bytes, base64url); never used to sign anything. */
@@ -69,6 +80,8 @@ export const MOCK_VAPID_KEY = `B${"A".repeat(86)}`;
 
 export interface MockState {
   signedIn: boolean;
+  /** AI settings state and every call that touched it (TASK-027); `keyPut` holds what a PUT body carried, to prove where a key travels. */
+  ai: { streams: { feature: string; body: Record<string, unknown> }[]; choice: "off" | "byok" | "managed" | null; key: string | null; puts: { body: Record<string, unknown>; url: string; csrf: string | null }[]; tests: { body: Record<string, unknown>; url: string }[]; urls: string[] };
   /** Web Push state and the calls that changed it (TASK-022-5). */
   push: {
     hideContent: boolean;
@@ -154,6 +167,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const clock = { skew: 0 };
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [],
+    ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [] },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], suggestQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
@@ -295,6 +309,73 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         limit: Number(q.get("limit") ?? 50),
       });
       return route.fulfill({ json: page });
+    }
+    if (path.startsWith("/api/v1/ai/")) {
+      const a = state.ai;
+      a.urls.push(req.url());
+      const managed = options.aiManaged;
+      const settings = () => {
+        const mode = a.choice ?? "off";
+        const reason = mode === "off" ? "off" : mode === "byok" && !a.key ? "no_key" : null;
+        return {
+        mode, choice: a.choice, ready: reason === null, reason, provider: "anthropic",
+        key: a.key ? { label: `Anthropic ••••${a.key.slice(-4)}`, source: "user" } : null,
+        managedAllowed: !!managed, managedAvailable: !!managed,
+        usage: { periodStart: "2026-11-01T00:00:00.000Z", periodEnd: "2026-12-01T00:00:00.000Z", byokTokens: 0, managedTokens: managed?.used ?? 0, managedQuota: managed?.quota ?? null },
+        };
+      };
+      const csrf = req.headers()["x-csrf-token"] ?? null;
+      if (path === "/api/v1/ai/settings" && req.method() === "GET") return route.fulfill({ json: settings(), headers: { "cache-control": "no-store" } });
+      if (req.method() !== "GET" && csrf !== fixtureMe.csrfToken) return error(route, 403, "forbidden");
+      const feature = path.slice("/api/v1/ai/".length);
+      if (req.method() === "POST" && (feature === "summarize" || feature === "draft-reply" || feature === "rewrite")) {
+        // TASK-028: a streamed answer in a few `delta` events, as the api's SSE helper writes it.
+        const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+        a.streams.push({ feature, body });
+        if (a.choice !== "byok" || !a.key) return route.fulfill({ status: 403, json: { error: { code: "ai_off", message: "AI is off", requestId: "x", details: [{ field: "mode", issue: "off" }] } } });
+        const failure = (options.aiStreamErrors ?? []).shift();
+        if (failure && !failure.stream) return error(route, failure.status, failure.code);
+        const defaults = {
+          summarize: "- Ana predlaga sestanek v torek ob 9h.\n- Prosi za ponudbo do petka.\nOdprta vprašanja / naslednji koraki:\n- Potrdite termin.",
+          "draft-reply": "Pozdravljeni,\n\nhvala za sporočilo. Torek ob 9h mi ustreza.\n\nLep pozdrav",
+          rewrite: `PREOBLIKOVANO: ${String(body.text ?? "")}`,
+        };
+        const text = options.aiReplies?.[feature] ?? defaults[feature];
+        const pieces = text.match(/[\s\S]{1,10}/g) ?? [];
+        const ev = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+        const out = failure
+          ? ev("delta", { text: pieces[0] ?? "" }) + ev("error", { code: failure.code, message: "x", requestId: "x" })
+          : pieces.map((p) => ev("delta", { text: p })).join("") + ev("done", { stopReason: "end", inputTokens: 10, outputTokens: 5, model: "m", mode: "byok", omittedBlocks: feature === "summarize" ? (options.aiOmitted ?? 0) : 0, cut: false });
+        return route.fulfill({ status: 200, headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" }, body: `: ping\n\n${out}` });
+      }
+      const queued = (options.aiErrors ?? []).shift();
+      if (path === "/api/v1/ai/settings" && req.method() === "PUT") {
+        const body = req.postDataJSON() as { mode?: "off" | "byok" | "managed" | null; apiKey?: string; removeKey?: boolean };
+        a.puts.push({ body, url: req.url(), csrf });
+        if (queued) return error(route, queued.status, queued.code);
+        if (body.apiKey !== undefined) {
+          if (!body.apiKey.startsWith("sk-ant-fake-valid-")) return error(route, 422, "ai_key_invalid");
+          a.key = body.apiKey;
+        }
+        if (body.removeKey) {
+          a.key = null;
+          if (a.choice === "byok") a.choice = "off";
+        }
+        if (body.mode !== undefined) {
+          if (body.mode === "byok" && !a.key) return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "mode", requestId: "x", details: [{ field: "mode", issue: "no_key" }] } } });
+          a.choice = body.mode;
+        }
+        return route.fulfill({ json: settings() });
+      }
+      if (path === "/api/v1/ai/test" && req.method() === "POST") {
+        const body = (req.postDataJSON() ?? {}) as { apiKey?: string };
+        a.tests.push({ body, url: req.url() });
+        if (queued) return error(route, queued.status, queued.code);
+        const key = body.apiKey ?? a.key;
+        if (!key) return error(route, 409, "conflict");
+        if (!key.startsWith("sk-ant-fake-valid-")) return error(route, 422, "ai_key_invalid");
+        return route.fulfill({ json: { ok: true, label: `Anthropic ••••${key.slice(-4)}` } });
+      }
     }
     if (path.startsWith("/api/v1/push/")) {
       const p = state.push;

@@ -9,6 +9,8 @@ import { Icon, type IconName } from "./Icon";
 import { MessageCard } from "./MessageCard";
 import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
+import { SummaryPanel } from "./SummaryPanel";
+import { useAiReady } from "../_lib/use-ai";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { useListOrder } from "../_lib/open-next";
 import type { OnRemove } from "./MailShell";
@@ -55,6 +57,9 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1, enabled: !leaving });
   const heading = useRef<HTMLHeadingElement>(null);
   const [expandAll, setExpandAll] = useState(false);
+  // The AI summary of this thread (TASK-028): the toolbar asks (again) by bumping `nonce`; gone with another thread.
+  const ai = useAiReady();
+  const [summary, setSummary] = useState<{ id: string; nonce: number } | null>(null);
 
   // Which messages open is decided once, from the state at opening: marking read must not fold them again.
   const openAtStart = useRef<Set<string> | null>(null);
@@ -117,6 +122,20 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
         </button>
         <ActionButton action={move} onClick={() => run(move)} />
         {actionView !== "trash" && <ActionButton action="trash" onClick={() => run("trash")} />}
+        {ai.ready && (
+          <Tooltip label={t("assist.summary.tip")}>
+            <button
+              type="button"
+              aria-pressed={summary?.id === id}
+              onClick={() => setSummary((s) => ({ id, nonce: s?.id === id ? s.nonce + 1 : 0 }))}
+              className={`flex min-h-10 items-center gap-2 rounded-control px-2.5 hover:bg-hover hover:text-ink ${summary?.id === id ? "bg-selected text-ink" : "text-muted"}`}
+            >
+              <Icon name="sparkle" size={19} />
+              {/* Labelled at every width: a new feature is not recognised from an icon alone. */}
+              <span>{t("assist.summary")}</span>
+            </button>
+          </Tooltip>
+        )}
         <span className="flex-1" />
         <ActionButton action="markUnread" onClick={() => run("markUnread")} />
         <ActionButton action={flagged ? "unstar" : "star"} onClick={() => run(flagged ? "unstar" : "star")} />
@@ -140,6 +159,7 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
             </span>
           )}
         </p>
+        {ai.ready && summary?.id === id && <SummaryPanel threadId={id} nonce={summary.nonce} onClose={() => setSummary(null)} />}
         {d.messages.map((m) => (
           <MessageCard
             key={m.id}

@@ -1,0 +1,152 @@
+# AI gateway (TASK-026, ADR-014, ADR-059)
+
+Status: Built (026-1: data, gateway, adapters; 026-2: `/api/v1/ai/*`, SSE helper; 028-1: thread summary, draft reply,
+rewrite, ADR-061; 028-2: web UI, `web.md` §AI summary and composer assist).
+Provider: Anthropic (Owner, 2026-11-30). AI is off until a user turns it on.
+
+## Pieces
+| Piece | Where | What |
+|---|---|---|
+| Data | migration 0036 | `ai_settings` (mode, BYOK key reference, managed flag and quota per tenant/user), `ai_usage` (one row per call) |
+| Config | `apps/api/src/ai/ai.config.ts` | model classes, effort, quota default, caps, limits (env below) |
+| Provider interface | `apps/api/src/ai/provider.ts` | `stream`, `checkKey`, `AiProviderError` codes |
+| Anthropic adapter | `apps/api/src/ai/anthropic.provider.ts` | Messages API over `fetch`, SSE parser, error mapping |
+| Fake adapter | `apps/api/src/ai/fake.provider.ts` | tests: chunks, token counts, scripted failures, keys starting `sk-ant-fake-valid-` |
+| Access | `apps/api/src/ai/access.ts` | pure resolution of off / byok / managed |
+| Prompt safety | `apps/api/src/ai/prompt.ts` | gateway rules, `<mail_data>` blocks, `bindTools` |
+| Gateway | `apps/api/src/ai/gateway.ts` | `AiGateway.start` (stream), `checkKey`, `monthUsage`; `AiModule` exports it |
+| Endpoints | `apps/api/src/ai/ai.controller.ts`, `ai-settings.service.ts` | `/ai/settings`, `/ai/test`, `/ai/ping` (`api.md` §AI) |
+| SSE helper | `apps/api/src/ai/sse.ts` | `sendAiStream(req, res, start)`: refusals as JSON, then `delta`/`done`/`error` events |
+| Features | `apps/api/src/ai/assist.controller.ts`, `assist.service.ts` | `/ai/summarize`, `/ai/draft-reply`, `/ai/rewrite` (TASK-028) |
+| Prompts | `apps/api/src/ai/prompts/*.v1.ts`, `prompts/index.ts` | versioned constant instructions and task lines (ADR-061) |
+
+## How a feature calls it
+```ts
+const stream = await gateway.start(principal, {
+  feature: "thread_summary",            // metering name: [a-z][a-z0-9_]*
+  modelClass: "fast",                   // never a model id
+  instructions: SUMMARY_INSTRUCTIONS,    // a constant of the feature
+  data: messages.map((m, i) => ({ label: `message ${i + 1}`, text: m.text })), // untrusted content
+  prompt: "Summarise the thread in Slovenian.",
+  maxTokens: 600,
+  fit: "oldest_first",                  // optional: over the cap drop the oldest blocks instead of 413 (ADR-061)
+});
+for await (const e of stream) { /* { type: "text", text } … then { type: "done", inputTokens, outputTokens, model, mode, omittedBlocks, cut } */ }
+```
+`start` checks everything that can be checked before a provider call and throws an `ApiException` (`ai_off`,
+`ai_quota_exceeded`, `rate_limited`, `ai_input_too_large`, `unavailable`); nothing has been sent then. A failure while
+streaming arrives as `ai_key_invalid`, `ai_input_too_large` or `ai_provider_error` (detail: the provider code). A consumer that
+stops reading ends the call; its tokens so far are metered as `aborted`.
+
+A feature endpoint streams with the helper (refusals before the first byte stay JSON errors with their status):
+```ts
+@Post("threads/:id/summary")
+async summary(@CurrentPrincipal() p: Principal, @Req() req: HttpRequest, @Res() res: HttpResponse) {
+  await sendAiStream(req, res, (signal) => this.gateway.start(p, { /* call as above */ }, signal));
+}
+```
+
+## Features (TASK-028, ADR-061)
+| Endpoint | Class | Metered as | Data blocks | Task line |
+|---|---|---|---|---|
+| `POST /ai/summarize { threadId, locale? }` | fast | `thread_summary` | the thread's messages, oldest first | `summaryTask(locale)`: 3–6 bullets, open questions heading |
+| `POST /ai/draft-reply { threadId?, messageId?, instruction, tone? }` (one id required) | smart | `draft_reply` | the thread up to the answered message (labelled `reply target`) | `draftReplyTask`: the user's instruction quoted, the tone |
+| `POST /ai/rewrite { text, action, targetLanguage? }` | smart (`fix`: fast) | `rewrite` | the composer text | `rewriteTask(action, target)` |
+
+- Thread content (`assist.service.ts`): the caller's own thread (`threadOf`, 404 otherwise), messages of its mailbox, drafts
+  left out, each message as `From: <name or address>[ (the user)]` + `Date:` + `messageText` (text part or visible HTML
+  text without quotes, attribution lines, signatures, URLs, tags). A message with no fetched body falls back to its snippet.
+- Thread features call the gateway with `fit: "oldest_first"`: over `DT_AI_MAX_INPUT_CHARS` the oldest messages are left out,
+  the newest alone is cut at its start (`[…]`), the model gets a fixed note in the user turn, and `done` carries
+  `omittedBlocks` / `cut`. The rewrite keeps the default (`ai_input_too_large`; its text is capped at 30,000 characters).
+- Outputs are plain text (bullets `- `, paragraphs separated by a blank line). The web turns drafts into editor paragraphs;
+  nothing is sent or saved by these endpoints.
+- Prompts: `prompts/summary.v1.ts`, `draft-reply.v1.ts`, `rewrite.v1.ts`; `prompts/index.ts` names the versions in use. A
+  wording change is a new file (`*.v2.ts`) and a switch in the index, reviewed in a PR. Never logged.
+
+## Access (per request)
+1. Mode = the caller's own row, else the tenant row, else **off**. A user row with mode null follows the tenant.
+2. `byok`: the user's own key, else the tenant's key; none → `ai_off` / `no_key`. The key is opened from the vault for the
+   call only and read with its owner's id, so a credential id written into another user's row opens nothing.
+3. `managed`: `managed_allowed` on the user or the tenant row (platform admin), and the platform key file present (else
+   503 `unavailable`). Quota = `managed_monthly_tokens` of the user row, else the tenant row, else the config default.
+4. `off` → `ai_off` / `off`.
+
+In v1 no endpoint sets a tenant mode (Owner: each user opts in). A platform admin enables the managed plan by SQL:
+```sql
+-- one user (insert or update their row); the tenant default stays off
+insert into ai_settings (tenant_id, user_id, managed_allowed) values ('<tenant uuid>', '<user uuid>', true)
+on conflict (tenant_id, user_id) do update set managed_allowed = true, updated_at = now();
+```
+The user still picks "managed" themselves (`PUT /ai/settings`, the TASK-027 screen).
+
+## Models and configuration
+| Variable | Default | Meaning |
+|---|---|---|
+| `DT_AI_MODEL_FAST` | `claude-haiku-5-5` | class `fast`: summaries, classification (effort `DT_AI_EFFORT_FAST`, default low) |
+| `DT_AI_MODEL_SMART` | `claude-sonnet-5-5` | class `smart`: drafting, the assistant (effort `DT_AI_EFFORT_SMART`, default medium) |
+| `DT_AI_SERVER_FALLBACK_FAST` / `_SMART` | off / on | the Messages API's server-side refusal fallback (`fallbacks: "default"`) |
+| `DT_AI_MANAGED_MONTHLY_TOKENS` | 2000000 | managed quota per user per UTC calendar month (input + output tokens) |
+| `DT_AI_MAX_INPUT_CHARS` | 400000 | system + data + prompt characters per call |
+| `DT_AI_MAX_OUTPUT_TOKENS` | 8192 | upper bound of a feature's `maxTokens` (default 1024) |
+| `DT_AI_CALLS_PER_MINUTE` | 20 | model calls per user per minute |
+| `DT_AI_KEY_CHECKS_PER_HOUR` | 10 | key checks per user per hour |
+| `DT_AI_TIMEOUT_MS` | 120000 | a provider call is aborted after this |
+| `DT_AI_ANTHROPIC_KEY_FILE` | unset | platform key for managed mode (prod `/run/dt-secrets/anthropic-api-key`) |
+
+A malformed value stops the api at start (`AiConfigError`). Changing a model is an env change and a restart, not a release.
+
+## Safety
+- The system prompt is the gateway's fixed rules (`GATEWAY_RULES`) plus the feature's constant instructions. Mail content is
+  never in it.
+- Each untrusted text is one block in the user turn: `<mail_data index="n" label="…">…</mail_data>`. Any `mail_data` tag in
+  the text is neutralised (`<` → `‹`), so the data cannot close its block; labels keep letters, digits, space, `._-` only.
+- Input cap per call before any provider call; output cap per feature.
+- Tools (TASK-029) get the signed-in tenant and user from `bindTools`; ids named in the model's input are dropped.
+- Logs: one line `ai_call_failed` with feature, model, mode and code on a provider failure. Never a prompt, a completion, a
+  key or content. The provider's error text is dropped too (it could echo input).
+
+## Metering and limits
+Every call inserts an `ai_usage` row (`pending`) under a per-user advisory lock after the rate-limit and quota checks, and
+sets tokens and `ok`/`error` (+ code) when it ends. Key checks are rows with feature `key_check`, model `-`, no tokens. BYOK
+usage is shown to the user but never counts toward a quota. The quota counts the tokens of finished calls; calls in flight
+are not reserved, so it can be passed by at most one minute of calls (bounded by the rate limit and the output cap).
+
+## Owner step: platform key for managed mode (server, once, when the managed plan starts)
+Not needed for BYOK. The key is created in the Anthropic Console by the Owner (organisation of the platform), never pasted in
+chat. On the Rendera server as root:
+```sh
+hostname -I | grep -q 178.105.246.70 && echo "OK: Rendera server" || echo "WRONG SERVER — STOP"
+install -d -m 700 -o 1000 -g 1000 /opt/dt-mail/secrets
+f=/opt/dt-mail/secrets/anthropic-api-key
+( umask 077; read -rs -p "Anthropic API key: " k; echo; printf '%s\n' "$k" > "$f"; unset k )
+chown 1000:1000 "$f" && chmod 600 "$f" && ls -l "$f"
+```
+Expected: `-rw------- 1 1000 1000 … anthropic-api-key`. Then the compose file sets `DT_AI_ANTHROPIC_KEY_FILE` for the api
+(change comes with the release that enables managed mode). The api picks the file up within a minute, no restart. A file that
+is not one line of a key is logged once as `ai_managed_key_invalid` (reason only). The api needs outbound HTTPS to
+`api.anthropic.com`.
+
+## User-facing copy (TASK-027, ADR-060)
+Owner decision 2026-11-30 (amends ADR-014's privacy line): the app's copy does not say that mail content goes to a named
+provider, and never names the provider for the managed plan. The provider stays named here and in the ADRs (technical record)
+and in the privacy policy / DPA (legal text, the Owner's).
+- Settings, before turning AI on and next to the mode choice: neutral text, e.g. "AI pomočnik obdela sporočila, ki jih
+  izberete." / "The AI assistant processes the messages you select." plus a link to the privacy policy. Also: AI stays off
+  until the user turns it on and can be turned off at any time.
+- Own-key mode only: the key field may name the provider, because the user chose it, e.g. "Anthropic API ključ" /
+  "Anthropic API key", and the saved key as "Anthropic ••••last4" (`GET /ai/settings` `key.label`).
+- Managed mode: no provider name anywhere in the UI.
+- The api's `provider` field is technical (for the own-key field and support); the web shows it only in own-key mode.
+
+## Tests
+- Unit (`pnpm test`): `access.test.ts`, `prompt.test.ts`, `anthropic.provider.test.ts` (local stand-in of the API).
+- Integration (`pnpm test:int`): `gateway.int.test.ts` (real Postgres and vault, fake provider).
+- Integration over HTTP: `ai.int.test.ts` (settings, key storage, B vs A, test, SSE end to end, quota, logs grepped);
+  `assist.int.test.ts` (TASK-028: each feature streams, B vs A, off, quota, context cap, hostile-mail fixture, logs).
+- The shared test app (`test-app.test-util.ts`) replaces the provider with the fake: no test reaches a provider.
+- Manual live smoke test, not in CI: `DT_AI_LIVE_ANTHROPIC_KEY=… pnpm test:live:ai` (`anthropic.live.ts`, config
+  `vitest.live.config.ts`): key check, a wrong key rejected, one short streamed answer per model class with usage, and the
+  TASK-028 summary and fix prompts with a hostile message (the answer keeps the task and the language). It fails on
+  purpose without the key. The key comes from the shell of the person running it, never a file in the repository; a few
+  tokens are billed to that key.

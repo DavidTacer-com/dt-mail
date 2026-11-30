@@ -18,6 +18,7 @@ import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { MailboxDialog } from "./MailboxDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SettingsDialog } from "./SettingsDialog";
+import { AiSection } from "./AiSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { PushSync } from "./PushSync";
 import { IosInstallHint } from "./IosInstallHint";
@@ -360,6 +361,7 @@ export function MailShell({ view }: { view: View }) {
       <ConfirmDialog />
       <SettingsDialog>
         <NotificationsSection />
+        <AiSection />
       </SettingsDialog>
       <PushSync />
       <IosInstallHint />

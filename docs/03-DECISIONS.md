@@ -1408,3 +1408,83 @@ Consequences: Apple/Google/Mozilla see that a notification went to a device and 
 the device). A lock screen shows sender and subject unless the user hides content. A crash between claim and send loses that
 notification (never a duplicate). The worker needs outbound HTTPS to the push services (documented in SERVER.md). Expo/APNs
 later add a sender per `kind`; the queue, the rules and the text stay.
+
+## ADR-059 — AI gateway: Anthropic over plain fetch, model classes from config, opt-in per user, platform key in a file
+Date: 2026-11-30 · Status: Accepted (Owner: provider and opt-in; agent: the rest, within ADR-014) · Refines: ADR-014
+
+Context: TASK-026 builds the gateway ADR-014 asks for before the first AI feature. The Owner chose Anthropic as the provider
+and decided that AI is off until each user turns it on. Managed plan prices are not decided.
+Decision:
+- **Adapter without an SDK.** The Anthropic adapter calls the Messages API with `fetch` (streamed, `anthropic-version:
+  2026-10-21`) and checks a key by listing models (no tokens). The official SDK (`@anthropic-ai/sdk`) would be a new
+  dependency that needs the Owner's approval, and the gateway uses two endpoints and one event stream; own code is ~170
+  lines with full tests against a local stand-in (same reasoning as ADR-058). If TASK-029's tool loop makes the surface grow,
+  adopting the SDK behind the same `AiProvider` interface is the expected change, with the Owner's approval.
+- **OpenAI-compatible adapter: later.** Nobody needs it now, and its stream and usage format differ; the interface allows it.
+- **Model classes are configuration**: `fast` → `DT_AI_MODEL_FAST` (default `claude-haiku-5-5`, effort low), `smart` →
+  `DT_AI_MODEL_SMART` (default `claude-sonnet-5-5`, effort medium, with the API's server-side refusal fallback). Features
+  name a class; model ids appear only in the config defaults.
+- **Access**: user row, then tenant row, then off. No row = off; the Owner's opt-in means a tenant row stays `off` in v1 (no
+  endpoint sets a tenant mode; a platform admin could by SQL). BYOK uses the user's key, then the tenant's; a key is read
+  only with its owner's id (a credential id copied into another user's row opens nothing).
+- **Managed**: the platform key is a file (`DT_AI_ANTHROPIC_KEY_FILE`, prod `/run/dt-secrets/anthropic-api-key`, the vault's
+  directory), never an env value; no file = managed unavailable (503). A platform admin enables a user or tenant by setting
+  `ai_settings.managed_allowed` (SQL in v1). Quota: tokens (input + output) per user per UTC calendar month,
+  `managed_monthly_tokens` on the user, then tenant row, then `DT_AI_MANAGED_MONTHLY_TOKENS` (default 2,000,000). Calls in
+  flight are not reserved, so the quota can be passed by at most one rate-limit window of calls. Pricing and billing: later.
+- **Metering** in `ai_usage` (ids, model, tokens, mode, outcome, error code; never text). It is also the source of the per-user
+  rate limits (model calls per minute, key checks per hour) and the quota.
+- **Safety** in the gateway, not in features: mail content only as `<mail_data>` blocks in the user turn with the tag
+  neutralised inside the data; the system prompt is the gateway's fixed rules plus the feature's constant instructions; an
+  input cap per call; tools receive the signed-in user from the gateway, never from the model's input.
+- **Tests never reach a provider**: the shared test app replaces the provider with the fake; the live smoke test is a manual
+  command outside CI.
+Consequences: The api needs outbound HTTPS to `api.anthropic.com` once a user turns AI on. Mail content of the calls a user
+starts leaves the server to Anthropic (the settings screen says so, TASK-027). A provider change is an adapter plus config;
+features do not change.
+
+## ADR-060 — AI privacy copy is neutral; the provider is named only where a user enters their own key
+Date: 2026-11-30 · Status: Accepted (Owner, relayed by the coordinator) · Amends: ADR-014 (privacy line "the settings screen
+names the provider that will receive mail content"), ADR-059 (consequence "the settings screen says so")
+
+Context: ADR-014 asked the settings screen to name the provider that receives mail content, and TASK-026-1 drafted copy
+saying that the content of selected messages is sent to Anthropic. The Owner decided otherwise for the product's copy.
+Decision:
+- The settings UI does not say that mail content is sent to a named provider and never names the provider for the managed
+  plan. Neutral copy instead, e.g. "AI pomočnik obdela sporočila, ki jih izberete", with a link to the privacy policy.
+- In own-key mode the provider may be named only where the user enters their own key ("Anthropic API ključ") and in the
+  saved key's label ("Anthropic ••••last4"), because the user chose that provider.
+- Unchanged: AI is off by default and each user opts in; prompts and completions are not logged.
+- Technical record: the provider stays named in `docs/technical/ai.md`, ADR-059 and this ADR.
+- Legal: the provider must be listed as a sub-processor in the privacy policy and DPA (GDPR) when DT Mail is offered to
+  clients; that text is outside the app and the Owner handles it.
+Consequences: TASK-027 uses the rules in `docs/technical/ai.md` §User-facing copy. The api keeps its technical `provider`
+field; the web shows it only in own-key mode. Users learn the processor from the privacy policy, not from the settings screen.
+
+## ADR-061 — AI reading aids: prompts as versioned files, the context cap drops oldest first, plain-text drafts, `fix` on the fast class
+Date: 2026-11-30 · Status: Accepted (agent, within ADR-014/059) · Refines: ADR-059 (context cap)
+
+Context: TASK-028 adds the first AI features (thread summary, draft reply, rewrite). The coordinator's brief asks for
+prompts in reviewed, versioned files that are never logged, long threads truncated oldest first with a note, drafts usable
+in TipTap, and a justified model class for "fix".
+Decision:
+- **Prompts** are TypeScript modules `apps/api/src/ai/prompts/<feature>.v<N>.ts` with constant instructions and a task-line
+  builder; `prompts/index.ts` names the versions in use. A new wording is a new file and a one-line switch, so every change is
+  a reviewed diff. They are code constants (not files read at runtime), so the build needs no asset copy; they are never
+  logged (the gateway logs codes only, ADR-059).
+- **Context cap**: the gateway keeps `fit: "refuse"` as default (413) and adds `fit: "oldest_first"` for thread features:
+  data blocks are ordered oldest first; the oldest are left out until the call fits `DT_AI_MAX_INPUT_CHARS`; when the newest
+  alone is too long its start is cut (marked `[…]`). The model gets a fixed note in the user turn (never in the system
+  prompt) and the stream's `done` event carries `omittedBlocks` and `cut` for the client's note.
+- **Thread content**: the caller's own messages only (404 otherwise), drafts left out, quoted history, signatures, URLs and
+  tags stripped by `messageText` (`@dt-mail/mail-html`, the snippet builder's rules without the length cut). Sender name and
+  date are inside the data block, marked "(the user)" for the caller's own addresses; no addresses of others are added.
+- **Drafts are plain text** with blank-line paragraphs: the web turns them into TipTap paragraphs, so no model-made HTML
+  reaches the editor or the sent mail.
+- **Classes**: summary `fast`; draft reply and rewrites `smart`; `fix` (spelling and grammar) on `fast`: a mechanical
+  correction told to change nothing else, where speed and cost matter more than style; the other rewrites change wording or
+  tone and use `smart`.
+- **Language**: the summary is written in the UI language the client sends (`sl`/`en`, default the account's); drafts follow
+  the thread's language unless the instruction names another; translate targets a fixed list of ISO 639-1 codes.
+Consequences: A summary of a very long thread covers its newest part (the UI says so). Rewriting a whole body sends any quoted
+text in it as data (the instructions tell the model to rewrite only the user's part). Prompt wording changes need a PR.

@@ -1,4 +1,4 @@
-import { test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { mockApi } from "./mock-api";
 import { manyMailboxes } from "./many-mailboxes";
 import { BRAND_NEWSLETTER, NEWSLETTER, NOTIFICATION } from "@dt-mail/mail-html/fixtures";
@@ -592,6 +592,77 @@ test.describe("recipient suggestions", () => {
       await page.getByRole("listbox", { name: "Predlogi prejemnikov" }).getByRole("option").first().waitFor();
       await settle();
       await page.screenshot({ path: `${dir}-accent.png` });
+    });
+  }
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`AI settings ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page, { aiManaged: { used: 240_000, quota: 2_000_000 } });
+    await page.goto("/mail/inbox");
+    await page.getByRole("heading", { level: 1 }).waitFor();
+    if (await page.getByRole("button", { name: "Meni" }).isVisible()) await page.getByRole("button", { name: "Meni" }).click();
+    await page.getByRole("button", { name: "Nastavitve" }).click();
+    const dialog = page.getByRole("dialog", { name: "Nastavitve" });
+    const section = dialog.getByRole("region", { name: "AI pomočnik" });
+    await section.scrollIntoViewIfNeeded();
+    const shot = async (name: string) => {
+      await section.scrollIntoViewIfNeeded();
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: `../../docs/tasks/TASK-027/${info.project.name}-${scheme}-${name}.png` });
+    };
+    await shot("off");
+    await section.getByText("Vklopi AI pomočnika", { exact: true }).click();
+    await expect(section.getByText("Porabljeno 12 % mesečne kvote")).toBeVisible();
+    await shot("managed");
+    await section.getByRole("radio", { name: /Lasten ključ/ }).check();
+    await section.getByLabel("Anthropic API ključ").fill("sk-ant-fake-valid-0000000000001234");
+    await shot("key");
+    await section.getByRole("button", { name: "Shrani ključ" }).click();
+    await expect(section.getByTestId("ai-key-label")).toBeVisible();
+    await shot("saved");
+  });
+}
+
+// TASK-028: the thread summary panel, the composer's AI panel (draft preview, after insert) and the off state (2×).
+test.describe("AI assist", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`AI assist ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page, { aiOn: true });
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-028"}/${info.project.name}-${scheme}`;
+      const settle = async () => {
+        await page.mouse.move(5, 5);
+        await page.evaluate(() => Promise.all([document.fonts.ready, ...document.getAnimations().map((x) => x.finished)]));
+        await page.waitForTimeout(300);
+      };
+      await page.goto("/mail/inbox");
+      await page.getByRole("list", { name: "Prejeto" }).getByRole("link").filter({ hasText: "Ponudba za prenovo pisarne" }).first().click();
+      const reader = page.getByRole("region", { name: "Pogovor" });
+      await reader.getByRole("button", { name: "Povzetek" }).click();
+      await reader.getByRole("region", { name: "Povzetek pogovora" }).getByRole("button", { name: "Kopiraj" }).waitFor();
+      await settle();
+      await page.screenshot({ path: `${dir}-summary.png` });
+      await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
+      const composer = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) }).last();
+      await composer.getByRole("button", { name: "AI" }).click();
+      const assist = composer.getByTestId("ai-assist");
+      await settle();
+      await page.screenshot({ path: `${dir}-menu.png` });
+      await assist.getByRole("button", { name: "Osnutek odgovora …" }).click();
+      await assist.getByRole("textbox", { name: "Kaj naj odgovor pove?" }).fill("potrdi termin, predlagaj torek");
+      await settle();
+      await page.screenshot({ path: `${dir}-draft-field.png` });
+      await assist.getByRole("button", { name: "Napiši osnutek" }).click();
+      await assist.getByRole("button", { name: "Vstavi" }).waitFor();
+      await settle();
+      await page.screenshot({ path: `${dir}-draft-preview.png` });
+      await assist.getByRole("button", { name: "Vstavi" }).click();
+      await assist.getByRole("button", { name: "Razveljavi" }).waitFor();
+      await settle();
+      await page.screenshot({ path: `${dir}-inserted.png` });
     });
   }
 });

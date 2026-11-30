@@ -356,6 +356,9 @@ but keep the row (`paused mailbox cache purged`, counts only). A refused passwor
   separator-only lines. Then no tag survives (also one cut off at the end), whitespace collapses, a leading copy of the
   sender's display name goes (when ≥ 20 characters remain), and the result is cut at 200 characters with `…`.
   `messages.snippet_version` records the rules version (`SNIPPET_VERSION`).
+- **Message text for AI** (TASK-028, ADR-061): `messageText({ text, html })` of `@dt-mail/mail-html` uses the same
+  per-line rules (text part first, else the visible HTML text) but keeps one line per source line and has no length cut.
+  Read by the api's thread summary and draft reply, not stored.
 - **Storage**: `message_bodies` (text, sanitised HTML), `attachments` (part id, name, type, encoded size, Content-ID,
   inline flag, `storage_key` null), `messages.snippet` / `snippet_version` / `body_state` / `body_error` — one transaction per message.
 - **Failures**: every fetch is counted in `body_attempts` before it starts. Permanent failures set `failed` at once:

@@ -1,7 +1,7 @@
 import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
-import type { Mailbox, MailApi, PushTarget } from "./types";
+import type { AiAssistRequest, AiSettings, Mailbox, MailApi, PushTarget } from "./types";
 
 export interface FakeOptions {
   /** Artificial latency in ms (default 0). */
@@ -11,6 +11,13 @@ export interface FakeOptions {
   now?: () => number;
   /** Tenant colour overrides returned by me(), to exercise white-label theming. */
   tenantTokens?: Record<string, string>;
+}
+
+/** Synthetic answers of the fake AI (UI work without a backend): fixed text, never a model. */
+function fakeAiReply(feature: AiAssistRequest["feature"], body: AiAssistRequest["body"]): string {
+  if (feature === "summarize") return "- Ana predlaga sestanek v torek ob 9h.\n- Prosi za ponudbo do petka.\nOdprta vprašanja / naslednji koraki:\n- Potrdite termin.";
+  if (feature === "draft-reply") return "Pozdravljeni,\n\nhvala za sporočilo. Torek ob 9h mi ustreza.\n\nLep pozdrav";
+  return "text" in body ? `${body.text.trim()} (AI)` : "";
 }
 
 /** In-memory MailApi for UI work without a backend (NEXT_PUBLIC_DT_API=fake) and unit tests. */
@@ -56,6 +63,22 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     off: new Set<string>(),
     targets: [] as PushTarget[],
     settings: () => ({ publicKey: null, hideContent: push.hideContent, mailboxes: boxes.mailboxes.map((m) => ({ mailboxId: m.id, address: m.address, enabled: !push.off.has(m.id) })) }),
+  };
+  // AI (TASK-027): off until the user turns it on; keys starting `sk-ant-fake-valid-` pass, like the api's fake provider.
+  const ai = { choice: null as AiSettings["choice"], key: null as string | null, managedAllowed: false };
+  const aiSettings = (): AiSettings => {
+    const mode = ai.choice ?? "off";
+    const reason = mode === "off" ? "off" : mode === "byok" && !ai.key ? "no_key" : mode === "managed" && !ai.managedAllowed ? "managed_not_allowed" : null;
+    const start = new Date(Date.UTC(new Date(now()).getUTCFullYear(), new Date(now()).getUTCMonth(), 1));
+    return {
+      mode, choice: ai.choice, ready: reason === null, reason, provider: "anthropic",
+      key: ai.key ? { label: `Anthropic ••••${ai.key.slice(-4)}`, source: "user" } : null,
+      managedAllowed: ai.managedAllowed, managedAvailable: ai.managedAllowed,
+      usage: { periodStart: start.toISOString(), periodEnd: new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)).toISOString(), byokTokens: 0, managedTokens: 0, managedQuota: ai.managedAllowed ? 2_000_000 : null },
+    };
+  };
+  const checkAiKey = (key: string) => {
+    if (!key.startsWith("sk-ant-fake-valid-")) throw new ApiError(422, "ai_key_invalid");
   };
   const me = tenantTokens ? { ...fixtureMe, tenant: { ...fixtureMe.tenant, theme: { logoUrl: null, tokens: tenantTokens } } } : fixtureMe;
   return {
@@ -172,6 +195,43 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     testPush: () =>
       respond(() => {
         if (push.targets.length === 0) throw new ApiError(409, "conflict", [{ field: "devices", issue: "none" }]);
+      }),
+    aiSettings: () => respond(aiSettings),
+    updateAiSettings: (input) =>
+      respond(() => {
+        if (input.apiKey !== undefined) {
+          checkAiKey(input.apiKey);
+          ai.key = input.apiKey;
+        }
+        if (input.removeKey) {
+          ai.key = null;
+          if (ai.choice === "byok") ai.choice = "off";
+        }
+        if (input.mode !== undefined) {
+          if (input.mode === "byok" && !ai.key) throw new ApiError(400, "validation_failed", [{ field: "mode", issue: "no_key" }]);
+          if (input.mode === "managed" && !ai.managedAllowed) throw new ApiError(400, "validation_failed", [{ field: "mode", issue: "managed_not_allowed" }]);
+          ai.choice = input.mode;
+        }
+        return aiSettings();
+      }),
+    async aiStream({ feature, body }, onText, signal) {
+      await respond(() => {
+        if (!aiSettings().ready) throw new ApiError(403, "ai_off", [{ field: "mode", issue: "off" }]);
+      });
+      const reply = fakeAiReply(feature, body);
+      for (const piece of reply.match(/[\s\S]{1,12}/g) ?? []) {
+        if (signal?.aborted) throw signal.reason;
+        await new Promise((r) => setTimeout(r, 15));
+        onText(piece);
+      }
+      return { stopReason: "end", omittedBlocks: 0, cut: false };
+    },
+    testAiKey: (apiKey) =>
+      respond(() => {
+        const key = apiKey ?? ai.key;
+        if (!key) throw new ApiError(409, "conflict");
+        checkAiKey(key);
+        return { ok: true, label: `Anthropic ••••${key.slice(-4)}` };
       }),
   };
 }

@@ -296,3 +296,11 @@ Table `contacts` (one row per mailbox and address: `name`, `name_key`, `name_at`
 `push_events` (`kind` mail|test, `message_id` unique = dedupe, `mailbox_id`, `sent_at`; FKs cascade; partial index on pending),
 `push_requests` (subscribe/test calls for rate limits), `mailboxes.push_new_mail boolean default true`,
 `users.push_hide_content boolean default false`. Expand-only. Status: Built.
+
+## `0036_ai` (TASK-026-1, ADR-059)
+`ai_settings` (one row per tenant (`user_id` null) and per user, unique `(tenant_id, user_id)` nulls not distinct; `mode`
+off|byok|managed, null on a user row = follow the tenant, a tenant row needs one; `provider` anthropic; `credential_id` FK to
+`credentials` (tenant-scoped) together with `key_last4`; `managed_allowed`; `managed_monthly_tokens`; FK to `users` cascade)
+and `ai_usage` (identity PK; `feature`, `provider`, `model`, `mode` byok|managed, `input_tokens`, `output_tokens`, `outcome`
+pending|ok|error, `error_code`, `created_at` clock time; index `tenant_id, user_id, created_at`; FK to `users` cascade). No
+text of prompts or completions. Expand-only. Status: Built. Details: `ai.md`.

@@ -16,6 +16,7 @@ idempotency, auth guard, sync — built, not yet released).
 | `auth/` | `Principal`, `PRINCIPAL_SOURCE` (nobody until TASK-007), global `AuthGuard`, `@Public()`, `@CurrentPrincipal()`, `@ApiAuth()` |
 | `idempotency/` | Global `IdempotencyInterceptor` |
 | `search/` | `GET /api/v1/search`: `query.ts` (operator parser, pure), `search.queries.ts` (the SQL), `search.load.ts` (load test, `pnpm test:load:search`) |
+| `ai/` | AI gateway (`AiGateway`, adapters, access, prompt safety) and `/api/v1/ai/*` (TASK-026, `ai.md`) |
 | `sync/` | `GET /api/v1/sync`, `GET /api/v1/sync/events` (SSE) and `RealtimeHub` (TASK-017) |
 | `openapi.ts`, `openapi-cli.ts` | Document builder, deterministic JSON, CLI used by `pnpm api:generate` |
 | `test-app.test-util.ts` | Test-only: the real app with the database faked (or real with `realDb`); `principal` option, `headerPrincipal` (`X-Test-Principal: <tenantId>/<userId>`) |
@@ -63,6 +64,11 @@ Nested fields are joined with `.` (`inner.n`). Malformed JSON → `validation_fa
 | `rate_limited` | 429 |
 | `internal` | 500 (also every other 5xx) — message always `Internal error` |
 | `unavailable` | 503 — message `Service unavailable` |
+| `ai_off` | 403 — AI off or the mode cannot be used (`details[0]`: `mode`/`off`, `no_key`, `managed_not_allowed`) |
+| `ai_input_too_large` | 413 — over the per-call input cap or too large for the provider |
+| `ai_key_invalid` | 422 — the provider rejected the key |
+| `ai_quota_exceeded` | 429 — the managed plan's monthly tokens are used up (`Retry-After` until the next month) |
+| `ai_provider_error` | 502 — the provider failed (`details[0]`: `provider`/`rate_limited`, `overloaded`, `unavailable`, `timeout`, …) |
 
 The status always equals the code's status. Errors raised by Nest or Express (malformed JSON, unknown route, …) get a
 fixed message per code (`Malformed request`, `Not found`, …): their own text can echo the body, path or query. Clients branch on `code` only; user-facing text comes from
@@ -503,3 +509,22 @@ mutations with CSRF (cookies) and same-origin checks:
 - `POST /push/test` → 202, queued for the worker; 409 without devices; 5 per 10 minutes.
 Label from the User-Agent ("Safari · iPhone"), the User-Agent itself is not stored. Tests: `push.int.test.ts`. Status: Built.
 
+## AI (TASK-026, ADR-014, ADR-059)
+`apps/api/src/ai`, all `Cache-Control: no-store`, the caller's own settings only, writes with CSRF (cookies) and same-origin
+checks. A key is never returned (only `"Anthropic ••••last4"`) and never logged; prompts and completions are never logged.
+- `GET /ai/settings` → `{ mode, choice, ready, reason, provider, key: { label, source } | null, managedAllowed,
+  managedAvailable, usage: { periodStart, periodEnd, byokTokens, managedTokens, managedQuota } }`.
+- `PUT /ai/settings` `{ mode?: off|byok|managed|null, apiKey?, removeKey? }`: a new key is checked with the provider first
+  (422 `ai_key_invalid`, nothing stored), then sealed; `byok` without any key → 400 `mode`/`no_key`; `managed` without the
+  plan → 400 `mode`/`managed_not_allowed`; removing the last key turns own-key mode off. Key checks: 10 per hour (429).
+- `POST /ai/test` `{ apiKey? }` → `{ ok, label }`: checks the given key (not stored) or the stored one (409 without one).
+- `POST /ai/ping` `{ modelClass? }` → `text/event-stream` (`delta`, `done` or `error`, `: ping`): a short answer through the
+  gateway with the caller's mode, metered as `ping`. Refusals before the stream are JSON errors (`ai_off`, `ai_quota_exceeded`,
+  `rate_limited`, `unavailable`). Helper for features: `sendAiStream` in `ai/sse.ts`. `done` carries `omittedBlocks` and
+  `cut` (context cap, ADR-061).
+- TASK-028 (`assist.controller.ts`), same streaming and refusals, plus 404 for a thread or message that is not the caller's:
+  `POST /ai/summarize { threadId, locale?: sl|en }` (fast); `POST /ai/draft-reply { threadId?, messageId? (one required; `messageId` alone finds its thread), instruction (1–1000),
+  tone?: neutral|formal|friendly|brief }` (smart); `POST /ai/rewrite { text (1–30000), action:
+  shorten|expand|formal|friendly|fix|translate, targetLanguage? }` (smart, `fix` fast; `targetLanguage` only and always with
+  `translate`). Details in `ai.md` §Features.
+Tests: `ai.int.test.ts`, `gateway.int.test.ts`, `assist.int.test.ts`. Status: Built.

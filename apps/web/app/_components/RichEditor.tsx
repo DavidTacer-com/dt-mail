@@ -109,7 +109,9 @@ function LinkField({ editor, onDone }: { editor: Editor; onDone: () => void }) {
   );
 }
 
-export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, children, footer, dockClassName = "", editorRef, roomy = false }: {
+export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, children, footer, dockClassName = "", editorRef, roomy = false, assist }: {
+  /** The AI panel (TASK-028): given, an "AI" button in the toolbar opens it above the toolbar. */
+  assist?: ((editor: Editor, close: () => void) => ReactNode) | undefined;
   /** Receives the editor while it is mounted (the composer swaps the signature through it). */
   editorRef?: MutableRefObject<Editor | null>;
   /** The send row, under the toolbar. */
@@ -129,6 +131,7 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
 }) {
   const { t } = useT();
   const [linking, setLinking] = useState(false);
+  const [assisting, setAssisting] = useState(false);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onStartRef = useRef(onStart);
@@ -181,10 +184,11 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <EditorContent editor={editor} className={roomy ? "min-h-20 shrink-0 md:min-h-24" : "min-h-0 flex-1 overflow-y-auto"} />
+      <EditorContent editor={editor} className={roomy ? "min-h-20 shrink-0 md:min-h-24" : `min-h-0 flex-1 overflow-y-auto ${assisting ? "min-h-24" : ""}`} />
       {children}
       <div data-compose-dock className={dockClassName}>
       {linking && <LinkField editor={editor} onDone={() => setLinking(false)} />}
+      {assist && assisting && assist(editor, () => setAssisting(false))}
       {/* Formatting sits with the send row (thumb reach on a phone), not between the fields and the text. */}
       <div role="toolbar" aria-label={t("compose.format")} className="flex flex-wrap items-center gap-0.5 border-t border-line px-3 py-1">
         <ToolButton icon="bold" label={t("compose.bold")} shortcut={["Mod", "B"]} active={state.bold} onClick={() => run((c) => c.toggleBold())} />
@@ -196,6 +200,23 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
         <ToolButton icon="quote" label={t("compose.quote")} active={state.quote} onClick={() => run((c) => c.toggleBlockquote())} />
         <ToolButton icon="link" label={t("compose.link")} active={state.link || linking} expanded={linking} onClick={() => setLinking((v) => !v)} />
         <ToolButton icon="unformat" label={t("compose.clear")} onClick={() => run((c) => c.unsetAllMarks().clearNodes())} />
+        {assist && (
+          <>
+            <span aria-hidden className="mx-1 h-5 w-px bg-line" />
+            <Tooltip label={t("assist.menu")}>
+              <button
+                type="button"
+                aria-expanded={assisting}
+                onMouseDown={(e) => e.preventDefault()} // keep the selection: a rewrite applies to it
+                onClick={() => setAssisting((v) => !v)}
+                className={`flex h-9 items-center gap-1.5 rounded-control px-2 text-sm font-semibold text-muted hover:bg-hover hover:text-ink ${assisting ? "bg-selected text-ink" : ""}`}
+              >
+                <Icon name="sparkle" size={18} />
+                {t("assist.ai")}
+              </button>
+            </Tooltip>
+          </>
+        )}
       </div>
       {footer}
       </div>
