@@ -66,13 +66,24 @@ web app's Playwright tests against the production build (run `pnpm build` first;
 
 ## CI
 
-`.github/workflows/ci.yml`, job `verify` (timeout 10 min): install with frozen lockfile → lint → typecheck →
-test → `test:sh` (shell tests of `infra/`) → build → `api:check` (generated API contract current, `api.md`); then, in parallel, job `integration` (`needs: verify`, timeout 10 min): `env:up` → `env:seed` →
-`test:int` → service logs on failure → `env:down`, job `e2e` (`needs: verify`, timeout 10 min): build web and its
-packages → install Chromium → `test:e2e` → test results as an artifact on failure, and job `images` (`needs: verify`, timeout 15 min): builds the
-three Docker images without pushing (`deployment.md`). Runs only on `pull_request` to `dev`/`main`; a merge or a push
-runs nothing (DEVELOPMENT-RULES §16.2, ADR-019). Docs-only changes (`docs/**`, `**/*.md`) run nothing. Superseded PR runs are cancelled. The pnpm store is
-cached by `actions/setup-node`.
+`.github/workflows/ci.yml` (TASK-040, ADR-056). Runs on `pull_request` to `dev` and `main`; a merge or a push runs nothing
+(DEVELOPMENT-RULES §16.2, ADR-019); a new push to the same PR cancels the run in progress. No secrets, read-only token.
+
+| Job | Runs when | What |
+|---|---|---|
+| `changes` | always | `infra/ci/changes.mjs` reads the PR diff and the workspace graph, writes the plan to the job summary |
+| `verify` | any non-docs change (and `docs/SERVER.md`) | install → lint → typecheck → test → `test:sh` (shell and `infra/ci` tests) → build → `api:check` |
+| `integration (1/2)`, `(2/2)` | api/worker closure, `docker-compose.yml`, `infra/local`, release PR, root/workflow change | `env:up` → `env:seed` → `test:int --shard` → logs on failure → `env:down` |
+| `e2e (1/3)`…`(3/3)` | web closure, release PR, root/workflow change | build web → Playwright browsers (cached) → `infra/ci/e2e-run.sh` |
+| `images` | Dockerfile, any `package.json`, lockfile, `tsconfig*`, `next.config`, `infra/prod/compose.yml`, workflows, release PR | builds the three images, no push; on a release PR also `docker save` → artifact `dt-mail-images-<tree>` |
+| `ci-ok` | always (`if: always()`) | red if any job failed or was cancelled; skipped counts as green. **Require this one check.** |
+
+`verify`, `integration` and `e2e` start together. E2E: release PRs (and root/workflow changes) run desktop + mobile in full;
+other PRs run desktop in full and mobile for `shell threads thread-view compose small-fixes mail-body` plus the specs the PR
+changed (list in `infra/ci/e2e-run.sh`; `E2E_MOBILE_SPECS` narrows the mobile project in `playwright.config.ts`).
+`cache-warm.yml` writes the pnpm and Playwright caches on `dev` (push touching the lockfile, `apps/web/package.json` or
+`.nvmrc`, and Mondays/Thursdays) because a PR's own caches are invisible to other PRs. Every action is pinned to a commit SHA
+(the tag is in a comment); to bump one, look the SHA up and change both.
 
 ## Agent guard rails
 

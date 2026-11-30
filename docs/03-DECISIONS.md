@@ -1228,3 +1228,37 @@ Decision:
 - Autosave writes one change per save (a burst is already debounced to one request); no further collapsing.
 Consequences: Every device refreshes Osnutki within the usual live-sync delay. A save also makes the saving device
 refetch its own lists once. Old clients ignore the unknown entity (they invalidate nothing for it).
+
+## ADR-056 — CI runs what the diff can break; the deploy reuses the images CI built for the identical tree
+Date: 2026-11-30 · Status: Accepted (agent, stream B8; Owner request after the 2,000 included Actions minutes ran out) ·
+Refines: ADR-017, ADR-019 (a push to `dev` starts no build or test), DEVELOPMENT-RULES §16
+
+Context: A PR ran verify, integration, images and e2e in full whatever it changed (~28 billed minutes, 15 min wall,
+e2e alone 13 min), and *Deploy prod* built the three images again (3.4 min) although the release PR had just built them.
+The GitHub layer cache held only the dependency layer (downloading it took as long as `pnpm fetch`) and its export added
+15–30 s.
+Decision:
+- **Which jobs run** is decided by `infra/ci/changes.mjs` (plain Node, tested, no third-party action) from the diff and the
+  workspace dependency graph: docs-only → nothing heavy; web closure → e2e; api/worker closure → integration; Dockerfile,
+  manifests, lockfile, compose → images; lockfile, workflow, root config → everything; release PR (base `main`) → everything.
+  Unknown paths run `verify` only; an empty or failed diff runs everything. Skipped jobs report as skipped (green) and
+  `ci-ok` is the single check to require in branch protection.
+- **Parallel**: integration (2 shards) and e2e (3 shards) start with `verify` instead of after it; superseded runs are cancelled.
+- **E2E matrix**: release PRs run desktop and mobile in full; a feature PR runs desktop in full and mobile for the
+  layout-critical specs plus the specs it changes. A mobile-only regression in another spec is caught on the release PR,
+  before production, not on the feature PR.
+- **No layer cache** in CI or deploy builds. pnpm store and Next/tsc state are cached by `actions/cache`; Playwright
+  browsers by Playwright version, written on `dev` by `cache-warm.yml` (only workflow that runs on a push to `dev`: it
+  builds and deploys nothing) so that PRs can read them.
+- **Deploy reuse**: a release PR keeps its three images as an artifact `dt-mail-images-<tree>`, built from its head commit. On a
+  push to `main` the deploy takes them only if `find-prebuilt.sh` confirms through the API that the artifact's run is this
+  repository's `ci.yml` on `pull_request`, finished with every job green, and its head commit has exactly the merged tree.
+  The images are stamped with the merge SHA by `relabel.Dockerfile` (ENV and label only: the layers, i.e. the code, are the
+  ones CI tested) and pushed. Anything else builds from source as before. Deploy hook, `migrate`-before-`up` (ADR-021) and
+  `smoke.sh` are unchanged; the smoke check still requires the merge SHA from all three services.
+- All actions are pinned to commit SHAs. CI has no secrets and no write permission; the artifact is not trusted for its own
+  claims (tree and provenance come from the API).
+Consequences: Fewer minutes and a shorter wall time; the cost is that `changes.mjs` must stay correct (its tests read the real
+workspace graph, so a new package is covered). A squash or a changed `main` makes the trees differ: the deploy then builds
+as before, a few minutes slower, never wrong. The merge-to-live gain needs the Owner to merge a release PR whose CI was
+green on its final head.
