@@ -25,7 +25,7 @@ export class SyncQueryDto {
 
 export class ChangeDto {
   @ApiProperty({ type: String, description: "Position in the user's change log (decimal bigint)", example: "42" }) seq!: string;
-  @ApiProperty({ type: String, enum: ["thread", "message", "label", "mailbox"] }) entity!: ChangeEntity;
+  @ApiProperty({ type: String, enum: ["thread", "message", "label", "mailbox", "draft"] }) entity!: ChangeEntity;
   @ApiProperty({ type: String, format: "uuid" }) entityId!: string;
   @ApiProperty({ type: String, enum: ["upsert", "delete"] }) op!: ChangeOp;
   @ApiProperty({ type: String, format: "date-time" }) at!: string;

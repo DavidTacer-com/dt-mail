@@ -159,7 +159,8 @@
               "thread",
               "message",
               "label",
-              "mailbox"
+              "mailbox",
+              "draft"
             ],
             "type": "string"
           },

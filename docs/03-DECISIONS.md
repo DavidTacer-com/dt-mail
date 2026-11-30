@@ -1172,3 +1172,20 @@ Decision:
 Consequences: During an outage the window stays busy for up to 150 s before it gives up (the user's text is safe in
 it). The api is unchanged; a shorter lease or releasing keys on shutdown would shorten the wait and can come later.
 
+
+## ADR-053 — Draft saves and deletes are change records (entity `draft`), ids only
+Date: 2026-11-30 · Status: Accepted (agent; Owner feedback 2026-11-30, relayed by the coordinator) · Refines: ADR-042
+(realtime), TASK-018 (drafts)
+
+Context: A draft saved on one device did not appear in Osnutki on another until a manual refresh: drafts live in their
+own table and wrote nothing to `changes`, so LiveSync had nothing to replay (the IMAP copy only shows up after the
+`draft.append` job and a later sync).
+Decision:
+- `changes.entity` gains `draft` (migration 0032, a check-constraint swap). The api records `upsert` on draft create and
+  update, and `delete` on DELETE; the worker records `delete` when a send completes and the draft row is marked deleted.
+  Same transaction as the data change, for the draft's owner only, through `recordChange` (lock, notice).
+- The record holds the draft id and the op, never subject, recipients or text. A client that gets one only invalidates
+  its thread lists, view counts and folder counts (`invalidationKeys`); it fetches nothing about the draft itself.
+- Autosave writes one change per save (a burst is already debounced to one request); no further collapsing.
+Consequences: Every device refreshes Osnutki within the usual live-sync delay. A save also makes the saving device
+refetch its own lists once. Old clients ignore the unknown entity (they invalidate nothing for it).

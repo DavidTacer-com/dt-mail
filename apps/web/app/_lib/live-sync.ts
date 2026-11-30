@@ -11,13 +11,18 @@ export function invalidationKeys(changes: readonly Change[] | "all"): string[][]
   const keys = new Map<string, string[]>();
   const add = (...k: string[]) => keys.set(k.join("\u0000"), k);
   const all = changes === "all";
-  for (const entity of all ? (["thread", "message", "label", "mailbox"] as const) : new Set(changes.map((c) => c.entity))) {
+  for (const entity of all ? (["thread", "message", "label", "mailbox", "draft"] as const) : new Set(changes.map((c) => c.entity))) {
     if (entity === "thread" || entity === "message" || entity === "label") {
       // Lists, counts (views and folders) and the open thread: a message's thread is not in the change record.
       add("threads");
       add("views");
       add("folders");
       add("thread");
+    } else if (entity === "draft") {
+      // Osnutki and its count (TASK-038); the draft's own query is fetched by the composer.
+      add("threads");
+      add("views");
+      add("folders");
     } else if (entity === "mailbox") {
       add("mailboxes");
       add("identities");
