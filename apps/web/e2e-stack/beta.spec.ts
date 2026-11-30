@@ -249,6 +249,52 @@ test("reply: Mailpit receives it, threaded, and the Sent copy appears", async ({
   await expect.poll(() => imapFlags(ALICE, "Sent", subject), { timeout: 60_000 }).toContain("\\Seen");
 });
 
+test("forward with attachments: fetched by the worker over IMAP, one removed, Mailpit gets the other with the forwarded header (TASK-018d)", async ({ page }) => {
+  const subject = `Forward plan ${run}`;
+  // Synthetic original with two real attachments; their bytes must arrive unchanged.
+  const pdf = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.from(Array.from({ length: 2048 }, (_, i) => (i * 37) % 256))]);
+  const csv = Buffer.from("ime;znesek\nčrt;12,50\n", "utf8");
+  const b64 = (b: Buffer) => b.toString("base64").replace(/.{76}/g, "$&\r\n");
+  await appendToInbox(
+    ALICE,
+    [`From: Bor Kos <${BOB}>`, `To: ${ALICE}`, `Subject: ${subject}`, `Message-ID: <fwd-${run}@dt-mail.test>`, `Date: ${new Date().toUTCString()}`, "MIME-Version: 1.0", 'Content-Type: multipart/mixed; boundary="b1"', "",
+      "--b1", "Content-Type: text/plain; charset=utf-8", "", "The plan is attached.", "",
+      "--b1", 'Content-Type: application/pdf; name="plan.pdf"', 'Content-Disposition: attachment; filename="plan.pdf"', "Content-Transfer-Encoding: base64", "", b64(pdf), "",
+      "--b1", 'Content-Type: text/csv; name="sums.csv"', 'Content-Disposition: attachment; filename="sums.csv"', "Content-Transfer-Encoding: base64", "", b64(csv), "",
+      "--b1--", ""].join("\r\n"),
+  );
+  await signIn(page);
+  await waitForThread(page, subject);
+  await list(page).getByRole("link").filter({ hasText: subject }).first().click();
+  const reader = page.getByRole("region", { name: "Pogovor" });
+  await expect(reader.getByText("The plan is attached.")).toBeVisible({ timeout: 30_000 });
+  await reader.getByRole("button", { name: "Posreduj" }).click();
+  const c = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
+  await expect(c.getByRole("textbox", { name: "Zadeva" })).toHaveValue(`Fwd: ${subject}`);
+  await expect(c.getByRole("textbox", { name: "Za", exact: true })).toBeFocused();
+  const chips = c.getByRole("list", { name: "Priponke" }).getByRole("listitem");
+  await expect(chips).toHaveCount(2);
+  // The worker fetches the parts over IMAP; the chips turn ready (size instead of "pripravljam …").
+  await expect(c.getByText("Pripravljam priponke …")).toHaveCount(0, { timeout: 60_000 });
+  await expect(chips.filter({ hasText: "pripravljam" })).toHaveCount(0);
+  await c.getByRole("button", { name: "Odstrani prilogo sums.csv" }).click();
+  await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("button", { name: "Pošlji", exact: true }).click();
+  await expect(toast(page)).toContainText("Sporočilo je poslano.", { timeout: 60_000 });
+
+  await expect.poll(async () => (await mailpit(`Fwd: ${subject}`)).length, { timeout: 30_000 }).toBe(1);
+  const [captured] = await mailpit(`Fwd: ${subject}`);
+  const detail = (await (await fetch(`${mailEnv.mailpitUrl}/api/v1/message/${captured!.ID}`)).json()) as { Text: string; Attachments: { PartID: string; FileName: string; ContentType: string }[] };
+  expect(detail.Attachments.map((a) => [a.FileName, a.ContentType])).toEqual([["plan.pdf", "application/pdf"]]);
+  const part = Buffer.from(await (await fetch(`${mailEnv.mailpitUrl}/api/v1/message/${captured!.ID}/part/${detail.Attachments[0]!.PartID}`)).arrayBuffer());
+  expect(part.equals(pdf)).toBe(true);
+  expect(detail.Text).toContain("---------- Posredovano sporočilo ----------");
+  expect(detail.Text).toContain(`Od: Bor Kos <${BOB}>`);
+  expect(detail.Text).toContain("The plan is attached.");
+  const raw = await (await fetch(`${mailEnv.mailpitUrl}/api/v1/message/${captured!.ID}/raw`)).text();
+  expect(raw).not.toMatch(/^In-Reply-To:/m);
+});
+
 test("a send undone within the window never reaches Mailpit; the reopened draft sent again does", async ({ page }) => {
   await signIn(page);
   await waitForThread(page, "Order list");

@@ -129,6 +129,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     createDraft: (input, key) => send<Draft>("POST", "/api/v1/drafts", input, key),
     updateDraft: (id, input, key) => send<Draft>("PUT", `/api/v1/drafts/${encodeURIComponent(id)}`, input, key),
     deleteDraft: (id) => send<void>("DELETE", `/api/v1/drafts/${encodeURIComponent(id)}`),
+    forwardMessage: (messageId, timeZone, key) => send<Draft>("POST", `/api/v1/messages/${encodeURIComponent(messageId)}/forward`, { timeZone }, key),
     upload(file) {
       const form = new FormData();
       form.append("file", file, file.name);

@@ -325,6 +325,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/messages/{id}/forward": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ForwardController_forward"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/outbox/{id}": {
         parameters: {
             query?: never;
@@ -565,15 +581,37 @@ export interface components {
             address: string;
             name: string | null;
         };
+        DraftAttachmentDto: {
+            /** @description Why a forwarded attachment failed: too_large, unavailable */
+            errorCode: string | null;
+            filename: string;
+            /** Format: uuid */
+            id: string;
+            /** @description An inline image of the forwarded HTML (not shown as a file; removed with the forwarded part only) */
+            inline: boolean;
+            mime: string;
+            size: number;
+            /** @description pending: a forwarded attachment the worker still fetches from the mail server; failed: it could not (errorCode) */
+            state: components["schemas"]["DraftAttachmentState"];
+        };
+        /**
+         * @description pending: a forwarded attachment the worker still fetches from the mail server; failed: it could not (errorCode)
+         * @enum {string}
+         */
+        DraftAttachmentState: "pending" | "ready" | "failed";
         DraftDto: {
             attachmentIds: string[];
-            attachments: components["schemas"]["UploadDto"][];
+            attachments: components["schemas"]["DraftAttachmentDto"][];
             bcc: components["schemas"]["DraftAddrDto"][];
             cc: components["schemas"]["DraftAddrDto"][];
             /** Format: date-time */
             createdAt: string;
             /** Format: uuid */
             forwardOfMessageId: string | null;
+            /** @description Forward drafts: the forwarded header block and original as sanitised HTML (not editable; sent below `html`). Remote images stay blocked in data-dt-src, inline images point at short-lived attachment URLs. Empty otherwise. */
+            forwardedHtml: string;
+            /** @description Forward drafts: the forwarded part as text (sent below `text`). Empty otherwise. */
+            forwardedText: string;
             /** @description Sanitised HTML */
             html: string;
             /** Format: uuid */
@@ -665,6 +703,10 @@ export interface components {
         };
         FolderListDto: {
             items: components["schemas"]["FolderDto"][];
+        };
+        ForwardDto: {
+            /** @description IANA time zone for the date in the forwarded header (default Europe/Ljubljana) */
+            timeZone?: string;
         };
         HealthChecksDto: {
             /** @enum {string} */
@@ -2746,6 +2788,97 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    ForwardController_forward: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForwardDto"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

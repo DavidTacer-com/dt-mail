@@ -6,6 +6,7 @@ import type { ImapFlow } from "imapflow";
 import type { Log } from "../worker.js";
 import { DraftTooLargeError, runDraftJob } from "./drafts.js";
 import { runExpungeWriteback, WRITEBACK_EXPUNGE } from "./expunge.js";
+import { failForwardCopies, FORWARD_FETCH, runForwardJob } from "./forward.js";
 import { MoveUnsupportedError, revertPendingMoves, runMoveWriteback, WRITEBACK_MOVES } from "./moves.js";
 import { revertPendingFlags, runFlagWriteback, WRITEBACK_FLAGS } from "./writeback.js";
 import { ClaimLostError, finishFailedSend, nodemailerSubmit, NotDueError, runSendJob, SendInvalidError, SmtpAuthError, SmtpRejectedError, SmtpUnknownError, type SmtpSubmit } from "./send.js";
@@ -21,7 +22,7 @@ const HEARTBEAT_MS = 60_000;
 
 export const DRAFT_KINDS = ["draft.append", "draft.remove"] as const;
 export const SEND_KIND = "outbox.send";
-export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS, WRITEBACK_MOVES, WRITEBACK_EXPUNGE] as const;
+export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS, WRITEBACK_MOVES, WRITEBACK_EXPUNGE, FORWARD_FETCH] as const;
 
 export interface RunnerDeps {
   db: Kysely<Database>;
@@ -56,6 +57,7 @@ async function failOrRetry(db: Kysely<Database>, job: ClaimedJob, code: string, 
   // A flag write-back given up: the cache goes back to the server's state (ADR-031).
   if (outcome === "failed" && job.kind === WRITEBACK_FLAGS) await revertPendingFlags(db, job.tenantId, job.mailboxId);
   if (outcome === "failed" && job.kind === WRITEBACK_MOVES) await revertPendingMoves(db, job.tenantId, job.mailboxId);
+  if (outcome === "failed" && job.kind === FORWARD_FETCH) await failForwardCopies(db, job.tenantId, job.payload.draftId);
   return outcome;
 }
 
@@ -106,6 +108,7 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
       : job.kind === WRITEBACK_FLAGS ? await runFlagWriteback(db, client, account, job)
       : job.kind === WRITEBACK_MOVES ? await runMoveWriteback(db, client, account, job, log)
       : job.kind === WRITEBACK_EXPUNGE ? await runExpungeWriteback(db, client, account, job)
+      : job.kind === FORWARD_FETCH ? await runForwardJob(db, client, account, job)
       : await runDraftJob(db, client, account, job);
     await completeJob(db, job);
     log({ msg: "mail job done", jobId: job.id, kind: job.kind, result });

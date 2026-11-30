@@ -117,10 +117,20 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         check(r === "sending" ? r : r ? true : "not_found");
       }),
     upload: (file) => respond(() => drafts.upload(file.name, file.type, file.size)),
+    forwardMessage: (messageId) =>
+      respond(() => {
+        const m = store.message(messageId);
+        const d = m ? store.detail(m.threadId) : null;
+        if (!m || !d) throw new ApiError(404, "not_found");
+        return drafts.forward(m, fixtureBody(m, "blocked"), d.subject, d.mailboxId);
+      }),
     sendDraft: (id, undoSeconds) =>
       respond(() => {
         const r = drafts.send(id, undoSeconds);
         if (r === "required") throw new ApiError(400, "validation_failed", [{ field: "to", issue: "required" }]);
+        if (r === "attachments_pending") throw new ApiError(409, "conflict", [{ field: "attachmentIds", issue: "pending" }]);
+        if (r === "attachments_failed") throw new ApiError(400, "validation_failed", [{ field: "attachmentIds", issue: "failed" }]);
+        if (r === "attachments_too_large") throw new ApiError(400, "validation_failed", [{ field: "attachmentIds", issue: "too_large" }]);
         return check(r);
       }),
     outbox: (id) => respond(() => check(drafts.outboxRow(id))),

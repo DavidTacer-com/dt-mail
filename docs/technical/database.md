@@ -224,6 +224,16 @@ name. Rows that had a name at migration time are marked; rows without one get th
 ## `0031_draft_changes` (TASK-038, ADR-053)
 `changes_entity_check` now also allows `'draft'`. No data changes. Expand-only: an older api never writes the new value.
 
+## `0033_forward` (TASK-018d, ADR-054)
+- `drafts.forwarded_html` (≤ 2 000 000) / `forwarded_text` (≤ 1 000 000), default `''`: the forwarded header block and
+  original, built by the api once; never changed by `PUT /drafts/:id`; appended by the worker when it builds the MIME.
+- `uploads.state` `pending | ready | failed` (default `ready`: every earlier upload), `error_code` (`too_large`,
+  `unavailable`), `source_attachment_id` → `attachments(id)` on delete set null (index `uploads_source`, partial: the
+  mailbox purge deletes attachments in batches), `content_id` (an inline image the forwarded HTML refers to). `content`
+  is nullable with `uploads_content_state`: content exactly when `ready`. `uploads_size_check` now limits only `ready`
+  rows to 25 MB (a pending copy carries the original's encoded size until fetched).
+- Down: pending/failed rows are deleted first (they have no content), then the columns go.
+
 ## Tables of `0013_drafts` (TASK-018)
 - `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the
   beta like bodies, ADR-025). Per user at most 250 MB stored (checked under a per-user advisory lock). Orphans (never
