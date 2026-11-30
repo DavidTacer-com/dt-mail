@@ -5,10 +5,10 @@ import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
 import { ApiErrors, ApiException } from "../common/errors.js";
 import type { HttpRequest, HttpResponse } from "../common/http.js";
-import { AddMailboxDto, MailboxDto, MailboxIdParam, UpdateMailboxDto } from "./account.dto.js";
+import { AddMailboxDto, MailboxDto, MailboxIdParam, MakePrimaryDto, UpdateMailboxDto } from "./account.dto.js";
 import { MailboxesService } from "./mailboxes.service.js";
 
-/** Adding, changing and removing further mailboxes (TASK-007b, TASK-023-2). */
+/** Adding, changing and removing further mailboxes (TASK-007b, TASK-023-2); switching the primary (TASK-036). */
 @ApiTags("account")
 @ApiAuth()
 @Controller("mailboxes")
@@ -40,6 +40,27 @@ export class MailboxesController {
   ): Promise<MailboxDto> {
     assertJson(req);
     return withRetryAfter(res, () => this.mailboxes.update(p, params.id, body, clientIp(req)));
+  }
+
+  /**
+   * Makes this further mailbox the account's primary address, confirmed with its current password (IMAP login, the
+   * sign-in limits). The old primary keeps signing in to this account (ADR-052). 409 `conflict`: `already_primary`,
+   * `not_sign_in_server` (manual or no longer its address's known server), `sign_in_taken` (another account signs in
+   * with this address; told only after the password was accepted). 400 `password`/`invalid_credentials`.
+   */
+  @Post(":id/primary")
+  @HttpCode(200)
+  @ApiOkResponse({ type: MailboxDto })
+  @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found", "conflict", "rate_limited", "unavailable")
+  makePrimary(
+    @CurrentPrincipal() p: Principal,
+    @Param() params: MailboxIdParam,
+    @Body() body: MakePrimaryDto,
+    @Req() req: HttpRequest & { ip?: string },
+    @Res({ passthrough: true }) res: HttpResponse,
+  ): Promise<MailboxDto> {
+    assertJson(req);
+    return withRetryAfter(res, () => this.mailboxes.makePrimary(p, params.id, body.password, clientIp(req)));
   }
 
   /**

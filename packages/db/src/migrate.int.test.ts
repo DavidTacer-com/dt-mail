@@ -1,7 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import type { Migration } from "kysely/migration";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { columnsOf, createTestDatabase, type TestDatabase } from "./db.test-util.js";
+import { columnsOf, createTestDatabase, createTestMailbox, type TestDatabase } from "./db.test-util.js";
 import { MigrationError, migrateDown, migrateToLatest, migrationStatus } from "./migrate.js";
 import { migrations } from "./migrations/index.js";
 import { DEFAULT_TENANT_ID, expectedColumns } from "./schema.js";
@@ -46,6 +46,19 @@ describe("migrations on a clean database", () => {
     expect((await migrationStatus(t.db)).map((m) => m.executedAt)).toEqual(ALL.map(() => null));
     await migrateToLatest(t.db);
     expect(await columnsOf(t.db)).toEqual(first);
+  });
+
+  it("0031 makes every current primary a sign-in identity and nothing else (TASK-036 backfill)", async () => {
+    const before = Object.fromEntries(Object.entries(migrations).filter(([name]) => name < "0031"));
+    await migrateToLatest(t.db, before);
+    const primary = await createTestMailbox(t.db);
+    const user = (await t.db.selectFrom("mailboxes").select("user_id").where("id", "=", primary).executeTakeFirstOrThrow()).user_id;
+    const further = await createTestMailbox(t.db, { userId: user });
+    await sql`update mailboxes set is_primary = true where id = ${primary}`.execute(t.db);
+    await sql`update users set primary_mailbox_id = ${primary} where id = ${user}`.execute(t.db);
+    await migrateToLatest(t.db);
+    const rows = await t.db.selectFrom("mailboxes").select(["id", "sign_in"]).where("user_id", "=", user).execute();
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.sign_in]))).toEqual({ [primary]: true, [further]: false });
   });
 
   it("two concurrent runs apply each migration once", async () => {

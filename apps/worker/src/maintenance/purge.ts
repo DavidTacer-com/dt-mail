@@ -38,7 +38,7 @@ export const PAUSED_EVERY_MS = 3_600_000;
 /**
  * Purges the cached mail of further mailboxes paused by a refused password (`auth_failed`) for `afterMs` (7 days): rows
  * of messages, threads, folders, drafts and jobs go; the mailbox row, its credential and server stay, so a new password
- * (`PATCH /mailboxes/:id`) resumes it and the sync fetches the mail again. Never a primary mailbox (sign-in identity,
+ * (`PATCH /mailboxes/:id`) resumes it and the sync fetches the mail again. Never a primary or other sign-in mailbox (ADR-052,
  * ADR-037). Returns how many were purged; logs ids and counts only.
  */
 export async function purgePausedMailboxes(db: Kysely<Database>, log: Log, options: { afterMs?: number; max?: number } = {}): Promise<number> {
@@ -49,6 +49,8 @@ export async function purgePausedMailboxes(db: Kysely<Database>, log: Log, optio
     .select("m.id")
     .where("m.status", "=", "auth_failed")
     .where("m.is_primary", "=", false)
+    // Every sign-in identity (an earlier primary, ADR-052) is kept like the primary.
+    .where("m.sign_in", "=", false)
     .where((eb) => eb.or([eb("u.primary_mailbox_id", "is", null), eb("u.primary_mailbox_id", "<>", eb.ref("m.id"))]))
     .where("m.cache_purged_at", "is", null)
     .where("m.paused_at", "<=", sql<Date>`now() - make_interval(secs => ${after})`)

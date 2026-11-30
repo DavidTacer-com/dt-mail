@@ -137,6 +137,8 @@ test("keyboard: the menu opens with Enter, Escape closes only the menu and retur
   await page.keyboard.press("Enter");
   await expect(nav.getByRole("button", { name: "Ime pošiljatelja" })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(nav.getByRole("button", { name: "Nastavi kot glavni", exact: true })).toBeFocused(); // TASK-036
+  await page.keyboard.press("Tab");
   await expect(nav.getByRole("button", { name: "Odstrani nabiralnik" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(nav.getByRole("button", { name: "Odstrani nabiralnik" })).toHaveCount(0);
@@ -144,6 +146,7 @@ test("keyboard: the menu opens with Enter, Escape closes only the menu and retur
   await expect(menu).toHaveAttribute("aria-expanded", "false");
   // Opening again and pressing Enter on Remove opens the confirm; Escape there closes only it.
   await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(confirm(page)).toHaveAccessibleName("Odstranim nabiralnik prodaja@primer.si?");
@@ -167,13 +170,13 @@ test("the sign-in mailbox explains why it cannot be removed and offers no remove
   await page.goto("/mail/inbox");
   const nav = await switcher(page, isMobile);
   await options(nav, "info@zgled-studio.si").click();
-  await expect(nav.getByText("Prijavnega nabiralnika ni mogoče odstraniti — z njim se prijavljate v DT Mail.")).toBeVisible();
+  await expect(nav.getByText("Glavnega naslova ni mogoče odstraniti. Najprej nastavite drug nabiralnik kot glavni naslov.")).toBeVisible();
   await expect(nav.getByRole("button", { name: "Odstrani nabiralnik" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Odstrani/ })).toHaveCount(0);
   expect(api.mailboxRemovals).toEqual([]);
   // A click outside closes it.
   await page.getByRole("heading", { level: 1 }).click({ force: isMobile });
-  if (!isMobile) await expect(nav.getByText(/^Prijavnega nabiralnika/)).toHaveCount(0);
+  if (!isMobile) await expect(nav.getByText(/^Glavnega naslova ni mogoče/)).toHaveCount(0);
 });
 
 test.describe("failure", () => {

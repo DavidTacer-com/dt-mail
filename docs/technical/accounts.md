@@ -1,21 +1,25 @@
-# Accounts with several mailboxes (TASK-007b/c, ADR-004, ADR-005, ADR-012, ADR-035, ADR-037)
+# Accounts with several mailboxes (TASK-007b/c, TASK-036, ADR-004, ADR-005, ADR-012, ADR-035, ADR-037, ADR-052)
 
 Status: **Built**. Code: `apps/api/src/account/mailboxes.service.ts`, `mailboxes.controller.ts`; server rules in
 `packages/mail-servers` (`address-guard.ts`, `profiles.ts` `pinProfile`, `smtp-login.ts`); worker side
 `apps/worker/src/mailbox/db-directory.ts`, `jobs/send.ts`. Sign-in itself: `api.md` §Sign-in.
 
 ## Model
-- An account (user) signs in with its **primary** mailbox (ADR-012). Further mailboxes are attached with
-  `POST /api/v1/mailboxes`; they are never sign-in identities: sign-in looks only at primary mailboxes
-  (`users.primary_mailbox_id`), and **always works** (ADR-037, Owner 2026-11-28): an address that is only some other
-  account's further mailbox gets its own new account on its first sign-in; the other account keeps its attachment.
+- An account (user) signs in with any of its **sign-in identities** (`mailboxes.sign_in`, ADR-052): its **primary**
+  mailbox (`is_primary`, mirrors `users.primary_mailbox_id`: the address shown as the account, default sender, first
+  domain group) and every earlier primary (TASK-036, Owner 2026-11-29 option B). Further mailboxes are attached with
+  `POST /api/v1/mailboxes`; they are not sign-in identities until made primary. Sign-in **always works** (ADR-037,
+  Owner 2026-11-28): an address that no account uses for sign-in (only some other account's further mailbox) gets its
+  own new account on its first sign-in; the other account keeps its attachment.
 - Server of a further mailbox: the address's **preconfigured** profile (domain list, then MX — exactly like sign-in),
   or, only for an address without one, **manual** settings. Manual settings are a `mail_servers` row of
   `kind = 'manual'` that belongs to that one mailbox; it never matches a domain or MX host and is not listed by
   `dt-servers`.
-- Uniqueness (ADR-037): one row per address per user (`mailboxes_user_address`), and one **primary** per address
-  per tenant (`mailboxes_tenant_primary_address` on `is_primary`, which mirrors `users.primary_mailbox_id`). The same
-  address may therefore be one account's primary and any number of other accounts' further mailboxes — everyone who
+- Uniqueness (ADR-037, ADR-052): one row per address per user (`mailboxes_user_address`), one **sign-in identity**
+  per address per tenant (`mailboxes_tenant_sign_in_address` on `sign_in`; the older `mailboxes_tenant_primary_address`
+  is implied), one primary per user (`mailboxes_user_primary`). A primary is always a sign-in identity (check + trigger
+  `mailboxes_primary_signs_in`); a sign-in identity is never on a manual server (check). The same
+  address may therefore be one account's sign-in address and any number of other accounts' further mailboxes — everyone who
   knows the password may attach it. A hosted address cannot be attached through manual settings (400
   `manual`/`known_server`).
 - Each row is a mailbox of its own: own credential, own lease and IMAP connection in the worker, own folders,
@@ -60,9 +64,23 @@ CR, LF, TAB, NUL, DEL, C1) and U+2028/U+2029 → 400 `validation_failed` `{ fiel
 (`@SingleLine()` in `account.dto.ts`). It is trimmed; empty → null (the bare address). Any `displayName` in a PATCH (also
 null) and a non-empty one on add set `display_name_seeded_at`, so the worker's one-time seed from Sent never changes it.
 
+## Switch the primary (`POST /mailboxes/:id/primary`, TASK-036, ADR-052)
+`{ password }` → 200 `MailboxDto`. In order: another user's or a removed id → 404; already primary → 409
+`id`/`already_primary`; manual server → 409 `id`/`not_sign_in_server` (nothing tested, nothing counted). Then the
+limiter (sign-in's address and IP rows plus the user key), the address must still resolve to the mailbox's own server
+profile (else 409 `not_sign_in_server`; DNS failure 503), and an IMAP login with the stored login name and the typed
+password, like sign-in (refused → 400 `password`/`invalid_credentials`, counted; unreachable → 503). Only then, in one
+transaction under sign-in's advisory lock on the address and `users … for update` (two switches of one account run in
+turn): another account's sign-in row for the address → 409 `id`/`sign_in_taken` (the unique index answers the same);
+the credential is replaced with the confirmed password and a paused mailbox resumes; the old primary loses `is_primary`
+and keeps `sign_in`; the target gets both; `users.primary_mailbox_id` follows; audit `user.primary_mailbox_changed`;
+change records `mailbox`/`upsert` for both. Sessions and devices are untouched. Afterwards both addresses sign in to the
+same account. Another account's further mailbox with the same address is never changed.
+
 ## Remove (`DELETE /mailboxes/:id`, TASK-023-2, ADR-046)
-Further mailboxes only; the primary (sign-in identity, ADR-037) → 409 `id`/`primary_mailbox`, explained in the web
-menu. In one transaction: the row becomes `removing`, its credential row is deleted (`credential_id` null), its
+Further mailboxes only; the primary → 409 `id`/`primary_mailbox`, explained in the web menu. An earlier primary (a
+non-primary sign-in identity, ADR-052) can be removed: the same transaction clears `sign_in`, so its address stops
+signing in at once (its next sign-in creates a new account); the web's confirm says so. In one transaction: the row becomes `removing`, its credential row is deleted (`credential_id` null), its
 `mailbox_leases` row goes, audit `mailbox.removed`, change record `mailbox`/`delete`; 204. From then on the mailbox is
 in no endpoint (`/mailboxes`, `/me`, `/folders`, `/views`, `/threads`, `/identities`, drafts, attachment content:
 every query of the caller's mailboxes skips `removing`); `PATCH` and a second `DELETE` → 404; adding the address
@@ -81,7 +99,8 @@ cached mail: the worker's hourly `purgePausedMailboxes` runs `purgeMailboxData` 
 server stay; `cache_purged_at` set). `GET /mailboxes` → `cachePurged: true`, `syncState: "error"`; the web shows
 "Potrebno je novo geslo" and the new-password dialog says the stored mail was deleted and comes back. A new password
 (`PATCH`) or a sign-in clears `paused_at` and `cache_purged_at` and the sync starts again from scratch. Never a
-primary mailbox; a new password typed during a purge stops it (each batch requires `auth_failed`).
+primary or other sign-in mailbox (`sign_in`, ADR-052; `purgeMailboxData` with `keepMailbox` also skips one, and refuses to
+delete a row with `is_primary` or `sign_in`); a new password typed during a purge stops it (each batch requires `auth_failed`).
 
 ## SSRF guard for manual servers
 - Ports: IMAP 993 (`tls`) / 143 (`starttls`), SMTP 465 / 587 / 25 only (DTO and again in `pinProfile`). TLS is always

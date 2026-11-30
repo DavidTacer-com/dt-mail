@@ -15,9 +15,9 @@ export const fixtureMe: Me = {
 export function fixtureMailboxes(now: number): Mailbox[] {
   const at = (msAgo: number) => new Date(now - msAgo).toISOString();
   return [
-    { id: "00000000-0000-4000-8000-000000000101", address: "info@zgled-studio.si", displayName: "Zgled studio", syncState: "ok", lastSyncedAt: at(60_000), isPrimary: true, cachePurged: false },
-    { id: "00000000-0000-4000-8000-000000000102", address: "eva@zgled-studio.si", displayName: "Eva Zgled", syncState: "ok", lastSyncedAt: at(90_000), isPrimary: false, cachePurged: false },
-    { id: "00000000-0000-4000-8000-000000000103", address: "prodaja@primer.si", displayName: null, syncState: "ok", lastSyncedAt: at(120_000), isPrimary: false, cachePurged: false },
+    { id: "00000000-0000-4000-8000-000000000101", address: "info@zgled-studio.si", displayName: "Zgled studio", syncState: "ok", lastSyncedAt: at(60_000), isPrimary: true, signIn: true, manual: false, cachePurged: false },
+    { id: "00000000-0000-4000-8000-000000000102", address: "eva@zgled-studio.si", displayName: "Eva Zgled", syncState: "ok", lastSyncedAt: at(90_000), isPrimary: false, signIn: false, manual: false, cachePurged: false },
+    { id: "00000000-0000-4000-8000-000000000103", address: "prodaja@primer.si", displayName: null, syncState: "ok", lastSyncedAt: at(120_000), isPrimary: false, signIn: false, manual: false, cachePurged: false },
   ];
 }
 
@@ -357,7 +357,7 @@ export class MailboxStore {
     if ((this.removing.get(email) ?? 0) > Date.now()) return fail(409, "conflict", "email", "removing");
     if (this.mailboxes.some((m) => m.address.toLowerCase() === email)) return fail(409, "conflict", "email", "already_added");
     const id = `00000000-0000-4000-8000-${String(900 + ++this.seq).padStart(12, "0")}`;
-    const mailbox: Mailbox = { id, address: email, displayName: input.displayName ?? null, syncState: "syncing", lastSyncedAt: null, isPrimary: false, cachePurged: false };
+    const mailbox: Mailbox = { id, address: email, displayName: input.displayName ?? null, syncState: "syncing", lastSyncedAt: null, isPrimary: false, signIn: false, manual: !!input.manual, cachePurged: false };
     this.mailboxes.push(mailbox);
     this.pending.set(id, this.syncAfter);
     return { ...mailbox };
@@ -369,10 +369,25 @@ export class MailboxStore {
     const m = this.mailboxes.find((x) => x.id === id);
     if (!m) return fail(404, "not_found", "id", "not_found");
     if (m.isPrimary) return fail(409, "conflict", "id", "primary_mailbox");
+    // An earlier primary can go: its address stops signing in (TASK-036).
     this.mailboxes.splice(this.mailboxes.indexOf(m), 1);
     this.pending.delete(id);
     this.removing.set(m.address.toLowerCase(), Date.now() + purgeMs);
     return true;
+  }
+  /**
+   * `POST /mailboxes/:id/primary` (TASK-036): refusals without a password test first (already primary, manual), then the
+   * password; the old primary stays a sign-in identity. `sign_in_taken` is not modelled (the e2e mock forces it).
+   */
+  makePrimary(id: string, password: string): Mailbox | FixtureError {
+    const m = this.mailboxes.find((x) => x.id === id);
+    if (!m) return fail(404, "not_found", "id", "not_found");
+    if (m.isPrimary) return fail(409, "conflict", "id", "already_primary");
+    if (m.manual) return fail(409, "conflict", "id", "not_sign_in_server");
+    if (password !== FIXTURE_MAILBOX_PASSWORD) return fail(400, "validation_failed", "password", "invalid_credentials");
+    for (const other of this.mailboxes) if (other.isPrimary) other.isPrimary = false;
+    Object.assign(m, { isPrimary: true, signIn: true, syncState: m.syncState === "error" ? "ok" : m.syncState });
+    return { ...m };
   }
   update(id: string, input: { password?: string; displayName?: string | null }): Mailbox | FixtureError {
     const m = this.mailboxes.find((x) => x.id === id);
