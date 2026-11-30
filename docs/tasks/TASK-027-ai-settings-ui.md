@@ -43,3 +43,10 @@ AI features (TASK-028), tenant-level settings, billing, the privacy page itself.
 ## Acceptance
 Off by default; a user can enable the managed plan (when allowed) or an own key, see usage, replace/remove the key, and every
 failure has a clear message in both locales. No migration, no ADR.
+
+## Design review
+One independent review round (separate reviewer on the screenshots): FAIL on dark-mode contrast of the unselected radio and
+the quota track, the quota block not separated from the radios, and a duplicate hint under the key field. Fixed (outlined
+radios, bordered track, divider above the usage block, one hint). Not changed: the reviewer's 41 px touch-target estimate
+(buttons are `min-h-11` = 44 px on phone; the e2e measures every section button) and the gap/tint remarks, which are the
+shared Switch and section styles of Notifications.

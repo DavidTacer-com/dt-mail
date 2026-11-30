@@ -137,7 +137,7 @@ export function AiSection() {
           <legend className="mb-1 font-semibold">{t("settings.ai.mode")}</legend>
           {modes.map((m) => (
             <label key={m} className="flex min-h-11 cursor-pointer items-start gap-3 py-1 md:min-h-9">
-              <input type="radio" name="ai-mode" checked={mode === m} disabled={busy} onChange={() => void choose(m)} className="mt-1 size-4 accent-ink" />
+              <input type="radio" name="ai-mode" checked={mode === m} disabled={busy} onChange={() => void choose(m)} className="mt-0.5 size-5 shrink-0 appearance-none rounded-full border-2 border-muted checked:border-ink checked:bg-ink checked:shadow-[inset_0_0_0_3px_var(--color-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink" />
               <span className="min-w-0">
                 <span className="block">{t(m === "managed" ? "settings.ai.mode.managed" : "settings.ai.mode.byok")}</span>
                 <span className="block text-sm text-muted">{t(m === "managed" ? "settings.ai.mode.managedHint" : "settings.ai.mode.byokHint")}</span>
@@ -148,7 +148,7 @@ export function AiSection() {
       )}
 
       {shown && mode === "managed" && s.managedAllowed && quota !== null && (
-        <div className="flex flex-col gap-1">
+        <div className="mt-2 flex flex-col gap-1 border-t border-line pt-3">
           <Tooltip label={t("settings.ai.usage.tip")}>
             <div
               role="progressbar"
@@ -158,7 +158,7 @@ export function AiSection() {
               aria-valuemax={100}
               aria-valuenow={percent}
               aria-valuetext={t("settings.ai.usage.percent", { percent })}
-              className="h-2 w-full overflow-hidden rounded-full bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="h-2 w-full overflow-hidden rounded-full border border-muted bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               <div data-testid="ai-usage-fill" className={`h-full rounded-full ${percent >= 100 ? "bg-danger" : "bg-ink"}`} style={{ width: `${percent}%` }} />
             </div>
@@ -223,7 +223,7 @@ export function AiSection() {
             aria-describedby={keyHintId}
             className="min-h-11 rounded-control border border-line bg-surface px-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink md:min-h-10"
           />
-          <p id={keyHintId} className="text-sm text-muted">{t("settings.ai.key.hint")}</p>
+          <p id={keyHintId} className="text-sm text-muted empty:hidden">{missing ? "" : t("settings.ai.key.hint")}</p>
           <div className="flex flex-wrap gap-2">
             <button type="submit" disabled={busy || !key.trim()} className={primary}>
               {t("settings.ai.key.save")}
