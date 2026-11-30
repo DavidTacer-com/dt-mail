@@ -3,6 +3,7 @@ import type { Database, Kysely } from "@dt-mail/db";
 import { VAULT, type VaultRef } from "../auth/vault.provider.js";
 import { DB } from "../db/db.module.js";
 import { loadAiConfig, type AiConfig } from "./ai.config.js";
+import { AiController } from "./ai.controller.js";
 import { AnthropicProvider } from "./anthropic.provider.js";
 import { AiGateway } from "./gateway.js";
 import { lazyManagedKey, MANAGED_KEY, type ManagedKeyRef } from "./managed-key.js";
@@ -12,8 +13,9 @@ export const AI_CONFIG = Symbol("AI_CONFIG");
 
 const reportKey = (reason: string) => console.error(JSON.stringify({ level: "error", event: "ai_managed_key_invalid", error: reason }));
 
-/** The AI gateway (TASK-026). Features inject `AiGateway`; nothing else calls a provider. Endpoints: TASK-026-2. */
+/** The AI gateway (TASK-026). Features inject `AiGateway`; nothing else calls a provider. `/ai/*`: TASK-026-2. */
 @Module({
+  controllers: [AiController],
   providers: [
     { provide: AI_CONFIG, useFactory: () => loadAiConfig() },
     { provide: AI_PROVIDER, useFactory: () => new AnthropicProvider() },

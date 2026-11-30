@@ -1,0 +1,73 @@
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { IsBoolean, IsIn, IsOptional, Matches } from "class-validator";
+import type { AiMode } from "@dt-mail/db";
+
+export const AI_MODES = ["off", "byok", "managed"] as const;
+/** An Anthropic API key: one token of letters, digits, `-` and `_` (the value is never echoed in an error). */
+export const API_KEY = /^[A-Za-z0-9_-]{20,300}$/;
+
+export class AiKeyDto {
+  @ApiProperty({ type: String, example: "Anthropic ••••a1B2", description: "Provider and the key's last four characters; the key itself is never returned" })
+  label!: string;
+  @ApiProperty({ type: String, enum: ["user", "tenant"], description: "The caller's own key or the organisation's" })
+  source!: "user" | "tenant";
+}
+
+export class AiUsageDto {
+  @ApiProperty({ type: String, format: "date-time", description: "Start of the quota month (UTC)" }) periodStart!: string;
+  @ApiProperty({ type: String, format: "date-time" }) periodEnd!: string;
+  @ApiProperty({ type: Number, description: "Tokens used this month with a key of the user or tenant (shown only, no quota)" }) byokTokens!: number;
+  @ApiProperty({ type: Number, description: "Tokens used this month on the managed plan" }) managedTokens!: number;
+  @ApiProperty({ type: Number, nullable: true, description: "Monthly managed quota; null when the managed plan is not allowed" }) managedQuota!: number | null;
+}
+
+export class AiSettingsDto {
+  @ApiProperty({ type: String, enum: AI_MODES, description: "The mode that applies now (the caller's choice, else the organisation's, else off)" })
+  mode!: AiMode;
+  @ApiProperty({ type: String, enum: AI_MODES, nullable: true, description: "The caller's own choice; null = follow the organisation" })
+  choice!: AiMode | null;
+  @ApiProperty({ type: Boolean, description: "A call would be accepted now" }) ready!: boolean;
+  @ApiProperty({ type: String, enum: ["off", "no_key", "managed_not_allowed", "managed_unavailable"], nullable: true, description: "Why not, when not ready" })
+  reason!: "off" | "no_key" | "managed_not_allowed" | "managed_unavailable" | null;
+  @ApiProperty({ type: String, enum: ["anthropic"], description: "The provider that receives the content of AI calls" }) provider!: "anthropic";
+  @ApiProperty({ type: AiKeyDto, nullable: true, description: "The key own-key mode would use" }) key!: AiKeyDto | null;
+  @ApiProperty({ type: Boolean, description: "The managed plan is enabled for the caller (by a platform admin)" }) managedAllowed!: boolean;
+  @ApiProperty({ type: Boolean, description: "The server has the platform key" }) managedAvailable!: boolean;
+  @ApiProperty({ type: AiUsageDto }) usage!: AiUsageDto;
+}
+
+export class UpdateAiSettingsDto {
+  @ApiPropertyOptional({ type: String, enum: AI_MODES, nullable: true, description: "null = follow the organisation. `byok` needs a key; `managed` needs the plan" })
+  @IsOptional()
+  @IsIn([...AI_MODES, null])
+  mode?: AiMode | null;
+
+  @ApiPropertyOptional({ type: String, minLength: 20, maxLength: 300, description: "A new own key; checked with the provider before it is stored (sealed). Never returned." })
+  @IsOptional()
+  @Matches(API_KEY)
+  apiKey?: string;
+
+  @ApiPropertyOptional({ type: Boolean, description: "Delete the caller's own key (own-key mode then turns off unless the organisation has a key)" })
+  @IsOptional()
+  @IsBoolean()
+  removeKey?: boolean;
+}
+
+export class AiTestDto {
+  @ApiPropertyOptional({ type: String, minLength: 20, maxLength: 300, description: "Check this key instead of the stored one (it is not stored)" })
+  @IsOptional()
+  @Matches(API_KEY)
+  apiKey?: string;
+}
+
+export class AiTestResultDto {
+  @ApiProperty({ type: Boolean }) ok!: boolean;
+  @ApiProperty({ type: String, example: "Anthropic ••••a1B2" }) label!: string;
+}
+
+export class AiPingDto {
+  @ApiPropertyOptional({ type: String, enum: ["fast", "smart"], default: "fast" })
+  @IsOptional()
+  @IsIn(["fast", "smart"])
+  modelClass?: "fast" | "smart";
+}

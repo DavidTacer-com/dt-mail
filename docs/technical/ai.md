@@ -1,6 +1,6 @@
 # AI gateway (TASK-026, ADR-014, ADR-059)
 
-Status: Built (026-1: data, gateway, adapters). Endpoints `/api/v1/ai/*`: Planned (026-2). No AI feature yet (TASK-027+).
+Status: Built (026-1: data, gateway, adapters; 026-2: `/api/v1/ai/*`, SSE helper). No AI feature yet (TASK-027+).
 Provider: Anthropic (Owner, 2026-11-30). AI is off until a user turns it on.
 
 ## Pieces
@@ -14,6 +14,8 @@ Provider: Anthropic (Owner, 2026-11-30). AI is off until a user turns it on.
 | Access | `apps/api/src/ai/access.ts` | pure resolution of off / byok / managed |
 | Prompt safety | `apps/api/src/ai/prompt.ts` | gateway rules, `<mail_data>` blocks, `bindTools` |
 | Gateway | `apps/api/src/ai/gateway.ts` | `AiGateway.start` (stream), `checkKey`, `monthUsage`; `AiModule` exports it |
+| Endpoints | `apps/api/src/ai/ai.controller.ts`, `ai-settings.service.ts` | `/ai/settings`, `/ai/test`, `/ai/ping` (`api.md` §AI) |
+| SSE helper | `apps/api/src/ai/sse.ts` | `sendAiStream(req, res, start)`: refusals as JSON, then `delta`/`done`/`error` events |
 
 ## How a feature calls it
 ```ts
@@ -32,6 +34,14 @@ for await (const e of stream) { /* { type: "text", text } … then { type: "done
 streaming arrives as `ai_key_invalid`, `ai_input_too_large` or `ai_provider_error` (detail: the provider code). A consumer that
 stops reading ends the call; its tokens so far are metered as `aborted`.
 
+A feature endpoint streams with the helper (refusals before the first byte stay JSON errors with their status):
+```ts
+@Post("threads/:id/summary")
+async summary(@CurrentPrincipal() p: Principal, @Req() req: HttpRequest, @Res() res: HttpResponse) {
+  await sendAiStream(req, res, (signal) => this.gateway.start(p, { /* call as above */ }, signal));
+}
+```
+
 ## Access (per request)
 1. Mode = the caller's own row, else the tenant row, else **off**. A user row with mode null follows the tenant.
 2. `byok`: the user's own key, else the tenant's key; none → `ai_off` / `no_key`. The key is opened from the vault for the
@@ -46,7 +56,7 @@ In v1 no endpoint sets a tenant mode (Owner: each user opts in). A platform admi
 insert into ai_settings (tenant_id, user_id, managed_allowed) values ('<tenant uuid>', '<user uuid>', true)
 on conflict (tenant_id, user_id) do update set managed_allowed = true, updated_at = now();
 ```
-The user still picks "managed" themselves (026-2 settings endpoint, TASK-027 screen).
+The user still picks "managed" themselves (`PUT /ai/settings`, the TASK-027 screen).
 
 ## Models and configuration
 | Variable | Default | Meaning |
@@ -110,4 +120,9 @@ with its key. AI stays off until you turn it on, and you can turn it off at any 
 ## Tests
 - Unit (`pnpm test`): `access.test.ts`, `prompt.test.ts`, `anthropic.provider.test.ts` (local stand-in of the API).
 - Integration (`pnpm test:int`): `gateway.int.test.ts` (real Postgres and vault, fake provider).
+- Integration over HTTP: `ai.int.test.ts` (settings, key storage, B vs A, test, SSE end to end, quota, logs grepped).
 - The shared test app (`test-app.test-util.ts`) replaces the provider with the fake: no test reaches a provider.
+- Manual live smoke test, not in CI: `DT_AI_LIVE_ANTHROPIC_KEY=… pnpm test:live:ai` (`anthropic.live.ts`, config
+  `vitest.live.config.ts`): key check, a wrong key rejected, one short streamed answer per model class with usage. It fails on
+  purpose without the key. The key comes from the shell of the person running it, never a file in the repository; a few
+  tokens are billed to that key.

@@ -17,6 +17,7 @@
     "test:int": "vitest run --config vitest.int.config.ts",
     "test:load:search": "vitest run --config vitest.load.config.ts apps/api/src/search/search.load.ts",
     "test:load:contacts": "vitest run --config vitest.load.config.ts apps/api/src/contacts/contacts.load.ts apps/worker/src/contacts/contacts.load.ts",
+    "test:live:ai": "vitest run --config vitest.live.config.ts",
     "test:e2e": "pnpm --filter @dt-mail/web test:e2e",
     "test:e2e:stack": "sh infra/local/stack-e2e.sh",
     "env:up": "docker compose up -d --wait",
