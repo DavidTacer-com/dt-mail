@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { useT } from "../_lib/i18n";
 import { applyUpdate, isIos, isStandalone, reloadOnControllerChange, usePwa, type InstallPromptEvent } from "../_lib/pwa";
 import { useToast } from "../_lib/toast";
@@ -13,6 +14,7 @@ const UPDATE_CHECK_MS = 30 * 60_000;
  */
 export function ServiceWorkerSetup() {
   const { t } = useT();
+  const router = useRouter();
   const label = useRef({ message: "", reload: "" });
   label.current = { message: t("pwa.update"), reload: t("pwa.update.reload") };
 
@@ -54,6 +56,12 @@ export function ServiceWorkerSetup() {
         });
       });
     };
+    // A click on a notification (TASK-022-5): the worker asks this window to open the thread.
+    const onMessage = (e: MessageEvent) => {
+      const data = e.data as { type?: string; url?: string } | null;
+      if (data?.type === "open" && typeof data.url === "string" && data.url.startsWith("/") && !data.url.startsWith("//")) router.push(data.url);
+    };
+    sw.addEventListener("message", onMessage);
     const onControllerChange = () => {
       if (reloadOnControllerChange) window.location.reload();
     };
@@ -75,9 +83,10 @@ export function ServiceWorkerSetup() {
       stopped = true;
       clearInterval(timer);
       sw.removeEventListener("controllerchange", onControllerChange);
+      sw.removeEventListener("message", onMessage);
       document.removeEventListener("visibilitychange", check);
     };
-  }, []);
+  }, [router]);
 
   return null;
 }

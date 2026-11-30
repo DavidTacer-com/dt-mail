@@ -121,3 +121,33 @@ device labels). `pnpm api:check`: current.
 Kysely does not allow updating `created_at` (insert-only type), which led to the delete + insert for an endpoint changing
 owner instead of re-owning a row.
 
+## Part 5 — web: notification settings, worker push handling, badge (PR 022-5)
+Status: Built; PARTIAL overall until the Owner's key step and the device test (spec, Owner test plan).
+
+### What I implemented
+Settings → Obvestila (`NotificationsSection`): permission asked only on "Vklopi obvestila na tej napravi"; states unsupported,
+iOS outside the Home Screen app, no server key, denied, on/off; per-mailbox switches, "Skrij vsebino v obvestilih", test
+button and the device list (with "ta naprava", "Odstrani") once a device has notifications. `PushSync`: refreshes a
+subscription made with an older key, drops one removed elsewhere, app badge = unread Inbox count. Sign-out removes this
+device first. Service worker: `push` (server text, tag, badge; unreadable payload still shows "DT Mail"),
+`notificationclick` (focus an open window and open the thread, else open one; same-origin paths only),
+`pushsubscriptionchange` (re-register). Web api seam (`MailApi` live + fake) and the e2e mock gained `/push/*`.
+
+### Test results (this session, 2026-11-30)
+| Check | Result |
+|---|---|
+| `pnpm lint`, `pnpm typecheck` | clean |
+| `pnpm test` | 71 files, 897 pass (new: `_lib/push.test.ts` 4, worker push handlers in `sw/script.test.ts` 3) |
+| `pnpm test:e2e` (desktop + mobile, full) | 546 passed, 234 skipped, 0 failed, 8.7 min; `push.spec.ts` 7 × 2 |
+
+### Design review — Notifications (fresh reviewer, light/dark × desktop/mobile)
+Round 1: FAIL, 3 required — off switch contrast, status messages not reliably announced, account switches and a disabled
+test button shown before any device was on. Fixed: off track with a `muted` border and thumb, always-present `status` and
+`alert` regions, account settings, test and devices only once a device has notifications. Suggestions taken: only the saving
+switch is disabled, a divider before the devices, "Odstrani" in the danger colour, the switch aligned to its text.
+
+### NOT RUN
+- Real iPhone / Android delivery: Owner test plan in the spec, after the release and the key step.
+- Real Apple/Google push services in CI: never (a local fake service decrypts the same bytes a browser would, 022-3).
+- `pnpm test:e2e:stack`: push is off there without a key.
+

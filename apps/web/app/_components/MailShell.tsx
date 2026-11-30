@@ -18,6 +18,8 @@ import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { MailboxDialog } from "./MailboxDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SettingsDialog } from "./SettingsDialog";
+import { NotificationsSection } from "./NotificationsSection";
+import { PushSync } from "./PushSync";
 import { IosInstallHint } from "./IosInstallHint";
 import { useMailboxes, useScopeCounts, useScopeMailboxes } from "../_lib/use-mailboxes";
 import { domainOf } from "../_lib/mailboxes";
@@ -356,7 +358,10 @@ export function MailShell({ view }: { view: View }) {
       <Drawer view={view} mailboxId={mailboxId} domain={domain} />
       <MailboxDialog />
       <ConfirmDialog />
-      <SettingsDialog />
+      <SettingsDialog>
+        <NotificationsSection />
+      </SettingsDialog>
+      <PushSync />
       <IosInstallHint />
       <ComposeDock />
       <Toaster />

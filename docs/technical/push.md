@@ -1,6 +1,6 @@
 # Web Push — new mail notifications (TASK-022, ADR-058)
 
-Status: Built for the server (022-2 package and key, 022-3 data and worker, 022-4 api); web follows in 022-5.
+Status: Built (TASK-022-2…022-5). Live only after a release and the Owner's key step below.
 
 ## Pieces
 | Piece | Where | What |
