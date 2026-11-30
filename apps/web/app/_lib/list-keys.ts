@@ -1,9 +1,9 @@
 // The thread list's few keys (TASK-021b; rules in docs/tasks/TASK-021b-list-keys.md): ↑/↓ and Home/End move through
-// the list, Backspace/Delete move the thread to Trash, Escape closes the conversation in a single pane. Pure, so the
+// the list, Backspace/Delete move the thread to Trash, "s" stars or unstars it (TASK-034c), Escape closes the conversation in a single pane. Pure, so the
 // guards are unit tested: a key typed into a field, the composer, a dialog or an IME composition never reaches the list.
 
 /** What a key does in the list, or null when it must be left alone. */
-export type ListKey = "up" | "down" | "first" | "last" | "trash" | "close" | "extendUp" | "extendDown" | "toggle";
+export type ListKey = "up" | "down" | "first" | "last" | "trash" | "close" | "extendUp" | "extendDown" | "toggle" | "star";
 
 /** The parts of a `KeyboardEvent` the decision reads. */
 export interface KeyInput {
@@ -50,6 +50,8 @@ const KEYS: Readonly<Record<string, ListKey>> = {
   Delete: "trash",
   Escape: "close",
   " ": "toggle",
+  s: "star",
+  S: "star", // Caps Lock
 };
 
 /**
@@ -67,7 +69,7 @@ export function listKey(e: KeyInput, where: Where, modal: boolean): ListKey | nu
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
   if (e.shiftKey) return e.key === "ArrowUp" ? "extendUp" : e.key === "ArrowDown" ? "extendDown" : null;
   const key = KEYS[e.key] ?? null;
-  if ((key === "trash" || key === "toggle") && e.repeat) return null;
+  if ((key === "trash" || key === "toggle" || key === "star") && e.repeat) return null;
   return key;
 }
 

@@ -48,13 +48,14 @@ const paths = {
 
 export type IconName = keyof typeof paths;
 
-export function Icon({ name, label, size = 20 }: { name: IconName; label?: string; size?: number }) {
+/** `filled`: the shape is painted with the current colour too (the star of a starred thread). */
+export function Icon({ name, label, size = 20, filled = false }: { name: IconName; label?: string; size?: number; filled?: boolean }) {
   return (
     <svg
       viewBox="0 0 24 24"
       width={size}
       height={size}
-      fill="none"
+      fill={filled ? "currentColor" : "none"}
       stroke="currentColor"
       strokeWidth={1.7}
       strokeLinecap="round"

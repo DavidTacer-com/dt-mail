@@ -8,7 +8,7 @@ import { listDate } from "@dt-mail/core";
 import { ApiError, staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
-import { actionsFor, quickActions, useEmptyTrash, useThreadAction } from "../_lib/thread-actions";
+import { actionsFor, canStar, quickActions, useEmptyTrash, useThreadAction } from "../_lib/thread-actions";
 import { browserTimeZone, listHref, markMatches, matchWords } from "../_lib/search";
 import { reconcile, SETTLE_AFTER_HIDDEN_MS, settleUnread, useKept, withKept } from "../_lib/unread-view";
 import { useMailboxes, useScopeCounts, useScopeMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
@@ -51,6 +51,10 @@ function useDeleteForever() {
       onConfirm: run,
     });
 }
+
+/** The star key's hint in tooltips and for assistive technology (TASK-034c). */
+export const STAR_KEY = ["S"];
+export const STAR_ARIA = "s";
 
 /** Delete forever: ink at rest like its neighbours, the danger colour on hover and keyboard focus. */
 const dangerOnHover = (a: ThreadAction) => (a === "deleteForever" ? "hover:text-danger focus-visible:text-danger" : "");
@@ -108,8 +112,15 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
   const { t, locale } = useT();
   const confirmDelete = useDeleteForever();
   const unread = th.unreadCount > 0;
-  const quick = quickActions(view, unread);
+  const quick = quickActions(view, unread, th.flagged);
+  const starAction: ThreadAction = th.flagged ? "unstar" : "star";
+  const starrable = canStar(view);
   const showBox = selected || selecting;
+  /** Unstar from the mark: like the hover bar's star (the open conversation leaving in Z zvezdico opens the next). */
+  const starRow = (li: HTMLElement | null) => {
+    if (!stays(starAction) && !onRemove([th.id])) focusAfterRemoval(li);
+    act([th.id], starAction, { undoable: true });
+  };
   return (
     <li
       data-selected={selected || undefined}
@@ -163,12 +174,16 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
             {th.messageCount > 1 && <span className="ml-1.5 text-sm font-normal text-muted">{th.messageCount}</span>}
           </span>
           <span className="flex shrink-0 items-center gap-1.5 self-center text-muted">
-            {th.flagged && <Icon name="starred" size={15} label={t("list.starred")} />}
             {th.hasAttachments && <Icon name="clip" size={15} label={t("list.attachment")} />}
           </span>
           <time dateTime={th.lastMessageAt} className={`shrink-0 text-[13px] tabular-nums ${unread ? "font-bold text-ink" : "text-muted"}`}>
             {listDate(th.lastMessageAt, new Date(), locale)}
           </time>
+          {/* The starred mark's slot at the row's right edge, reserved on every row so the dates stay aligned. The mark
+              is drawn here; the button over it (below, outside the link) is its hit area. */}
+          <span className="flex w-5 shrink-0 items-center justify-end self-center text-star">
+            {th.flagged && <Icon name="starred" size={15} label={t("list.starred")} filled />}
+          </span>
         </p>
         <p className={`truncate ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}><Marked text={subjectOf(th, t)} words={words} /></p>
         <p className="flex min-w-0 items-baseline gap-2.5 text-[14.5px] text-muted">
@@ -182,6 +197,19 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
           <span className="min-w-0 flex-1 truncate"><Marked text={th.snippet ?? ""} words={words} /></span>
         </p>
       </Link>
+      {/* The starred mark unstars in one click (TASK-034c). A 36 px square over the mark, outside the link, so a click
+          neither opens the thread nor touches the selection or the range anchor; kept out of the Tab order (the hover
+          bar's star and the "s" key are the keyboard way). Where starring is not offered (Trash, Junk) it is not a button. */}
+      {th.flagged && starrable && (
+        <button
+          type="button"
+          data-row-star
+          tabIndex={-1}
+          aria-label={`${t("action.unstar")}: ${subjectOf(th, t)}`}
+          onClick={(e) => starRow(e.currentTarget.closest("li"))}
+          className="absolute top-px right-2 grid size-9 place-items-center rounded-control md:right-3"
+        />
+      )}
       {/* Quick actions on hover or keyboard focus (desktop), over the snippet's end; the time stays visible. Also while
           one of them has a confirm dialog open, so focus can return to it. Focus on the row's link or a button shows
           it; on the checkbox only keyboard focus (`:focus-visible`): after a mouse action focus moves to the next row's
@@ -194,11 +222,11 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
         <span aria-hidden className="h-8 w-14 bg-gradient-to-r from-transparent to-hover to-70% group-data-selected:to-selected group-data-open:to-selected" />
         <div className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
         {quick.map((a) => (
-          <Tooltip key={a} label={t(`action.${a}`)} shortcut={a === "trash" ? TRASH_KEY : undefined}>
+          <Tooltip key={a} label={t(`action.${a}`)} shortcut={a === "trash" ? TRASH_KEY : a === "star" || a === "unstar" ? STAR_KEY : undefined}>
           <button
             type="button"
             data-action={a}
-            aria-keyshortcuts={a === "trash" ? TRASH_ARIA : undefined}
+            aria-keyshortcuts={a === "trash" ? TRASH_ARIA : a === "star" || a === "unstar" ? STAR_ARIA : undefined}
             aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
             onClick={(e) => {
               const li = e.currentTarget.closest("li");
@@ -210,9 +238,9 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
               if (a === "deleteForever") confirmDelete([th], run);
               else run();
             }}
-            className={`grid size-7 place-items-center rounded-[4px] hover:bg-hover ${dangerOnHover(a)}`}
+            className={`grid size-7 place-items-center rounded-[4px] hover:bg-hover ${dangerOnHover(a)} ${a === "unstar" ? "text-star" : ""}`}
           >
-            <Icon name={ACTION_ICON[a]} size={18} />
+            <Icon name={ACTION_ICON[a]} size={18} filled={a === "unstar"} />
           </button>
           </Tooltip>
         ))}
@@ -262,9 +290,9 @@ function BulkBar({ view, items, selected, setSelected, act, stays, onRemove }: {
             if (a === "deleteForever") confirmDelete(chosen, run);
             else run();
           }}
-          className={`grid size-10 place-items-center rounded-control hover:bg-hover ${dangerOnHover(a)}`}
+          className={`grid size-10 place-items-center rounded-control hover:bg-hover ${dangerOnHover(a)} ${a === "unstar" ? "text-star" : ""}`}
         >
-          <Icon name={ACTION_ICON[a]} size={19} />
+          <Icon name={ACTION_ICON[a]} size={19} filled={a === "unstar"} />
         </button>
         </Tooltip>
       ))}
@@ -476,6 +504,19 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
           if (!k.onRemove([id]) && li) focusAfterRemoval(li);
           k.act([id], "trash", { undoable: true });
         }
+        return;
+      }
+      if (key === "star") {
+        // The focused row, else the open thread; not where starring is not offered (Trash, Junk).
+        if (!canStar(k.actionView)) return;
+        const id = focusedRow ?? k.openId;
+        const th = id ? k.items.find((x) => x.id === id) : undefined;
+        if (!th) return;
+        e.preventDefault();
+        const action: ThreadAction = th.flagged ? "unstar" : "star";
+        const li = rowOf(th.id);
+        if (!k.stays(action) && !k.onRemove([th.id]) && li) focusAfterRemoval(li);
+        k.act([th.id], action, { undoable: true });
         return;
       }
       if (key === "toggle") {

@@ -40,6 +40,10 @@ A build with `NEXT_PUBLIC_DT_API=fake` uses `createFakeApi` (shared synthetic fi
 work without a backend; there `?fake=fail|slow|tenant` exercise error, loading and white-label states.
 
 ## Thread list (TASK-015)
+- Row star (TASK-034c): the hover bar ends with a star toggle (not in Trash and Junk); a starred row shows a filled star (token
+  `star`) by the date that is a 36 px button over a slot reserved on every row and unstars in one click, outside the row's
+  link (no open, selection or anchor change); key `s` toggles the focused or open thread under the `listKey` guards. Unstarring
+  in Z zvezdico removes the row with the undo toast.
 - `ThreadList.tsx`: `useInfiniteQuery` per `["threads", view, mailboxId | "all"]`, pages of 50 with a keyset
   `nextCursor`; an IntersectionObserver sentinel (400 px ahead) and a "Naloži starejše" button load older pages. A failed
   page keeps the loaded rows and shows an inline retry (the sentinel stops until then); only a list that never loaded

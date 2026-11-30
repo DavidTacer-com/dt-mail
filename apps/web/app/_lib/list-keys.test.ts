@@ -53,6 +53,17 @@ describe("listKey", () => {
     }
   });
 
+  it("s stars (TASK-034c): in the scope and on the page, never while typing, with a modifier or held down", () => {
+    for (const where of ["scope", "page"] as const) expect(listKey(key("s"), where, false)).toBe("star");
+    expect(listKey(key("S"), "scope", false)).toBe("star"); // Caps Lock
+    expect(listKey(key("s"), "typing", false)).toBeNull();
+    expect(listKey(key("s"), "elsewhere", false)).toBeNull();
+    expect(listKey(key("s"), "scope", true)).toBeNull();
+    for (const mod of ["ctrlKey", "metaKey", "altKey", "shiftKey"] as const) expect(listKey(key("s", { [mod]: true }), "scope", false)).toBeNull();
+    expect(listKey(key("s", { repeat: true }), "scope", false)).toBeNull();
+    expect(listKey(key("s", { isComposing: true }), "scope", false)).toBeNull();
+  });
+
   it("ignores every other key", () => {
     for (const k of ["Enter", "a", "z", "#", "ArrowLeft", "ArrowRight", "PageDown", "Tab"]) expect(listKey(key(k), "scope", false)).toBeNull();
   });

@@ -44,6 +44,11 @@ describe("tokens", () => {
     for (const bg of [c.paper, c.surface]) expect(contrast(c.field, bg), `${c.field} on ${bg}`).toBeGreaterThanOrEqual(3);
   });
 
+  it.each(["light", "dark"] as const)("%s: the star meets 3:1 on every list surface", (theme) => {
+    const c = tokens.color[theme];
+    for (const bg of [c.paper, c.surface, c.hover, c.selected]) expect(contrast(c.star, bg), `${c.star} on ${bg}`).toBeGreaterThanOrEqual(3);
+  });
+
   it.each(["light", "dark"] as const)("%s: mailbox markers meet 3:1 on every list surface", (theme) => {
     const c = tokens.color[theme];
     expect(tokens.marker[theme]).toHaveLength(tokens.marker.light.length);
