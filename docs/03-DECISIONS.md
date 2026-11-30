@@ -1275,7 +1275,7 @@ Decision:
   manifests, lockfile, compose → images; lockfile, workflow, root config → everything; release PR (base `main`) → everything.
   Unknown paths run `verify` only; an empty or failed diff runs everything. Skipped jobs report as skipped (green) and
   `ci-ok` is the single check to require in branch protection.
-- **Parallel**: integration (2 shards) and e2e (2 shards) start with `verify` instead of after it; superseded runs are cancelled.
+- **Parallel**: integration (2 shards) and e2e (3 shards) start with `verify` instead of after it; superseded runs are cancelled.
 - **E2E matrix**: release PRs run desktop and mobile in full; a feature PR runs desktop in full and mobile for the
   layout-critical specs plus the specs it changes. A mobile-only regression in another spec is caught on the release PR,
   before production, not on the feature PR.

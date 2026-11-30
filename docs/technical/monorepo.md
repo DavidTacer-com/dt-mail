@@ -74,7 +74,7 @@ web app's Playwright tests against the production build (run `pnpm build` first;
 | `changes` | always | `infra/ci/changes.mjs` reads the PR diff and the workspace graph, writes the plan to the job summary |
 | `verify` | any non-docs change (and `docs/SERVER.md`) | install → lint → typecheck → test → `test:sh` (shell and `infra/ci` tests) → build → `api:check` |
 | `integration (1/2)`, `(2/2)` | api/worker closure, `docker-compose.yml`, `infra/local`, release PR, root/workflow change | `env:up` → `env:seed` → `test:int --shard` → logs on failure → `env:down` |
-| `e2e (1/2)`, `(2/2)` | web closure, release PR, root/workflow change | build web → Playwright browsers (cached) → `infra/ci/e2e-run.sh` |
+| `e2e (1/3)`…`(3/3)` | web closure, release PR, root/workflow change | build web → Playwright browsers (cached) → `infra/ci/e2e-run.sh` |
 | `images` | Dockerfile, any `package.json`, lockfile, `tsconfig*`, `next.config`, `infra/prod/compose.yml`, workflows, release PR | builds the three images, no push; on a release PR also `docker save` → artifact `dt-mail-images-<tree>` |
 | `ci-ok` | always (`if: always()`) | red if any job failed or was cancelled; skipped counts as green. **Require this one check.** |
 
