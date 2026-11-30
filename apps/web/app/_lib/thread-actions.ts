@@ -141,6 +141,8 @@ export function useThreadAction(view: View, list?: ActionList) {
         else {
           kept().update([...kept().rows.values()].filter((th) => set.has(th.id)).map((th) => applyAction(th, action)));
           if (action === "markRead") kept().keep(touched.map((th) => applyAction(th, action)));
+          // Unread again: the server lists it, so it is no longer a kept row (the list shows its optimistic row meanwhile).
+          if (action === "markUnread") kept().drop(ids);
         }
       }
       queryClient.setQueriesData<ThreadPages>({ queryKey: key }, (data) =>

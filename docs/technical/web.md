@@ -87,6 +87,13 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   `_lib/unread-view.ts` `useKept` holds those summaries (set by `useThreadAction` for view `unread`; dropped by a move out
   of the Inbox, updated by later actions) and `withKept` puts them back in list order among the server's rows (while
   more pages exist, only up to the last loaded row). `ThreadList` clears it on unmount (another view or scope).
+  TASK-034b: stickiness no longer depends on the local mark-read. `useKept.listed` remembers the unread rows the server
+  listed; when a refetch stops listing one (within the range the loaded pages cover), `reconcile` makes it a kept row
+  at once and checks `GET /threads/{id}` (`verdict`): read and still in every folder it was listed in → stays; deleted,
+  moved out of the Inbox, or still unread (beyond the loaded pages) → removed. Kept rows are re-checked on every
+  server answer (≤ 25, `fetchQuery` staleTime 10 s), but never while a mutation runs. The list is settled (kept rows
+  dropped, unread list refetched) by leaving the view, a reload, the header's "Osveži" (shown only while a row is
+  kept) and a tab that was hidden more than 10 minutes (`SETTLE_AFTER_HIDDEN_MS`). Counts always come from the server.
 - `_lib/toast.ts` + `Toaster.tsx`: one toast, bottom left of the content area (never over the sidebar; on a phone above the safe area, and above the bottom bar of a full-screen composer: the Composer publishes the bar's height as `--dt-toast-bottom`); 8 s with undo,
   5 s without, paused while hovered or focused; `z` runs the undo outside text fields.
 - Dates: `listDate` from `@dt-mail/core` (today → time, yesterday by calendar day, day + month, full date).
