@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSnippet, htmlText, looksLikeHtml, SNIPPET_LENGTH } from "./snippet.js";
+import { buildSnippet, htmlText, looksLikeHtml, SNIPPET_LENGTH, messageText } from "./snippet.js";
 import { sanitizeMailHtml } from "./sanitize.js";
 
 // Synthetic fixtures only (DEVELOPMENT-RULES §17): invented senders, example.test domains, no real mail.
@@ -169,5 +169,23 @@ describe("one hidden rule shared with the sanitiser (TASK-016d, ADR-039)", () =>
   it("a preheader hidden only by width:0 and transparent text still leads", () => {
     const html = '<div style="color:transparent;width:0">Your weekly summary.</div><p>Hello there.</p>';
     expect(buildSnippet({ html })).toBe("Your weekly summary.");
+  });
+});
+
+describe("messageText (TASK-028)", () => {
+  it("keeps the new lines of a plain reply and drops the quote, attribution and signature", () => {
+    const text = ["Hvala, torek ustreza.", "", "Lep pozdrav", "Ana", "", "On Mon, 2 Nov 2026 at 10:00, Bor <bor@example.test> wrote:", "> Ali ustreza torek?", "> Bor", "-- ", "Ana Novak, Primer d.o.o."].join("\n");
+    expect(messageText({ text })).toBe("Hvala, torek ustreza.\nLep pozdrav\nAna");
+  });
+
+  it("reads the HTML when the text part is missing or is HTML, without blockquotes or tags", () => {
+    const html = "<div><p>Novi predlog: <b>sreda</b>.</p><blockquote><p>Stari predlog: torek</p></blockquote></div>";
+    expect(messageText({ html })).toBe("Novi predlog: sreda.");
+    expect(messageText({ text: html })).toBe("Novi predlog: sreda.");
+  });
+
+  it("stops at an Outlook header block and is empty without text", () => {
+    expect(messageText({ text: "Potrjeno.\nFrom: Bor\nSent: Monday\nSubject: Termin\nStaro besedilo" })).toBe("Potrjeno.");
+    expect(messageText({})).toBe("");
   });
 });

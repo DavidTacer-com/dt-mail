@@ -229,3 +229,23 @@ export function buildSnippet({ text, html, fromName }: SnippetInput): string | n
   }
   return null;
 }
+
+export interface MessageTextInput {
+  /** The text/plain body; read as HTML when it looks like HTML. */
+  text?: string | null | undefined;
+  /** The HTML body, raw or sanitised. */
+  html?: string | null | undefined;
+}
+
+/**
+ * The new text of a message for reading aids (AI thread summary and draft reply, TASK-028): the text/plain part (else the
+ * visible text of the HTML), without quoted replies, attribution lines, signatures, URLs, tags and separator lines; one
+ * line per non-empty source line. "" when there is no text.
+ */
+export function messageText({ text, html }: MessageTextInput): string {
+  const source = text && !looksLikeHtml(text) ? text : html ? htmlText(html).text : text ? htmlText(text).text : "";
+  return newTextLines(source)
+    .map((l) => normalize(dropTags(l)))
+    .filter(Boolean)
+    .join("\n");
+}

@@ -55,6 +55,50 @@ export function buildPrompt(parts: PromptParts): BuiltPrompt {
   return { system, content, chars: system.length + content.reduce((n, c) => n + c.text.length, 0) };
 }
 
+export interface FittedPrompt extends BuiltPrompt {
+  /** Data blocks left out (the oldest, i.e. the first ones). */
+  omitted: number;
+  /** The oldest block kept was cut at its start to fit. */
+  cut: boolean;
+}
+
+/** Marks the place where the start of a block was cut. */
+export const CUT_MARK = "[…]";
+
+/** The note the model gets when blocks were left out (a fixed sentence of ours, never data). */
+export function omittedNote(omitted: number, cut: boolean): string {
+  const parts = [];
+  if (omitted) parts.push(`the ${omitted} oldest data block(s) were left out`);
+  if (cut) parts.push(`the start of the oldest remaining block was cut (marked ${CUT_MARK})`);
+  return `Note: the content was too long for one call, so ${parts.join(" and ")}. Work with what is given; you may say that older content was not included.`;
+}
+
+/**
+ * The context cap with "oldest first" (TASK-028): blocks are dropped from the start (data is ordered oldest first) until
+ * the prompt fits `maxChars`; when even the newest block alone does not fit, its start is cut. A note about what was left
+ * out is added to the prompt. Returns the prompt as `buildPrompt` would when everything fits.
+ */
+export function fitPrompt(parts: PromptParts, maxChars: number): FittedPrompt {
+  const full = buildPrompt(parts);
+  const data = parts.data ?? [];
+  if (full.chars <= maxChars || !data.length) return { ...full, omitted: 0, cut: false };
+  const withNote = (kept: readonly AiData[], omitted: number, cut: boolean) =>
+    buildPrompt({ ...parts, data: kept, prompt: `${omittedNote(omitted, cut)}\n\n${parts.prompt}` });
+  // Drop the oldest blocks one by one while the rest does not fit.
+  for (let omitted = 1; omitted < data.length; omitted++) {
+    const p = withNote(data.slice(omitted), omitted, false);
+    if (p.chars <= maxChars) return { ...p, omitted, cut: false };
+  }
+  // Only the newest block is left and it is still too long: keep its end (the newest text of it).
+  const omitted = data.length - 1;
+  const last = data[data.length - 1]!;
+  const over = withNote([{ ...last, text: "" }], omitted, true).chars + CUT_MARK.length + 1;
+  const room = maxChars - over;
+  if (room <= 0) return { ...withNote([last], omitted, true), omitted, cut: true };
+  const p = withNote([{ ...last, text: `${CUT_MARK} ${last.text.slice(-room)}` }], omitted, true);
+  return { ...p, omitted, cut: true };
+}
+
 // Tools (the tools themselves come with TASK-029). A tool never takes the user or tenant from the model: the gateway
 // binds the signed-in principal, and the model's input cannot name another one.
 

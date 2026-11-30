@@ -520,5 +520,11 @@ checks. A key is never returned (only `"Anthropic ••••last4"`) and never
 - `POST /ai/test` `{ apiKey? }` → `{ ok, label }`: checks the given key (not stored) or the stored one (409 without one).
 - `POST /ai/ping` `{ modelClass? }` → `text/event-stream` (`delta`, `done` or `error`, `: ping`): a short answer through the
   gateway with the caller's mode, metered as `ping`. Refusals before the stream are JSON errors (`ai_off`, `ai_quota_exceeded`,
-  `rate_limited`, `unavailable`). Helper for features: `sendAiStream` in `ai/sse.ts`.
-Tests: `ai.int.test.ts`, `gateway.int.test.ts`. Status: Built.
+  `rate_limited`, `unavailable`). Helper for features: `sendAiStream` in `ai/sse.ts`. `done` carries `omittedBlocks` and
+  `cut` (context cap, ADR-061).
+- TASK-028 (`assist.controller.ts`), same streaming and refusals, plus 404 for a thread or message that is not the caller's:
+  `POST /ai/summarize { threadId, locale?: sl|en }` (fast); `POST /ai/draft-reply { threadId, messageId?, instruction (1–1000),
+  tone?: neutral|formal|friendly|brief }` (smart); `POST /ai/rewrite { text (1–30000), action:
+  shorten|expand|formal|friendly|fix|translate, targetLanguage? }` (smart, `fix` fast; `targetLanguage` only and always with
+  `translate`). Details in `ai.md` §Features.
+Tests: `ai.int.test.ts`, `gateway.int.test.ts`, `assist.int.test.ts`. Status: Built.

@@ -13,9 +13,9 @@ import { AiSettingsService } from "./ai-settings.service.js";
 import { AiGateway } from "./gateway.js";
 import { sendAiStream, SSE_DESCRIPTION } from "./sse.js";
 
-const sameSite = (req: HttpRequest) => assertSameOrigin(req, "Cross-site request refused");
+export const sameSite = (req: HttpRequest) => assertSameOrigin(req, "Cross-site request refused");
 
-async function withRetryAfter<T>(res: HttpResponse, fn: () => Promise<T>): Promise<T> {
+export async function withRetryAfter<T>(res: HttpResponse, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (error) {
