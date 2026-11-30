@@ -3,6 +3,7 @@ import { sql, type Database, type Kysely } from "@dt-mail/db";
 import type { ImapFlow } from "imapflow";
 import { resanitizeBodies, RESANITIZE_GAP_MS } from "../bodies/resanitize.js";
 import { rebuildSnippets, SNIPPET_REBUILD_BATCH } from "../bodies/snippets.js";
+import { CONTACTS_BATCH, indexContacts } from "../contacts/index-contacts.js";
 import { indexSearch, SEARCH_INDEX_BATCH } from "../search/index-messages.js";
 import { syncBodies } from "../bodies/sync.js";
 import { syncMailboxIncremental } from "../envelopes/incremental.js";
@@ -75,6 +76,8 @@ const BODY_RUNS = 20;
 const SNIPPET_RUNS = 10;
 /** Search index batches per cycle (ADR-043): 5 000 messages; a large mailbox's backfill continues in later cycles. */
 const SEARCH_RUNS = 20;
+/** Contact batches per sync cycle (500 messages each; a backfill of 50k messages takes some cycles). */
+const CONTACTS_RUNS = 20;
 
 class MailboxLoop {
   private stopped = false;
@@ -215,6 +218,11 @@ class MailboxLoop {
     for (let i = 0; i < SEARCH_RUNS && !this.stopped; i++) {
       const r = await this.step(() => indexSearch(deps, this.mailboxId));
       if (!r || r.indexed < SEARCH_INDEX_BATCH) break;
+    }
+    // Recipient suggestions: new mail, Sent copies and the backfill of existing mail (TASK-039); database only.
+    for (let i = 0; i < CONTACTS_RUNS && !this.stopped; i++) {
+      const r = await this.step(() => indexContacts(deps, this.mailboxId));
+      if (!r || r.scanned < CONTACTS_BATCH) break;
     }
     // An empty sender name filled once from the newest own message in Sent (TASK-037, ADR-050); database only.
     if (!this.stopped && !this.senderNameDone) {

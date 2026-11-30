@@ -45,7 +45,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.keyboard.type("ustreza");
     await page.keyboard.press("ControlOrMeta+b");
     await page.keyboard.type(".");
-    await page.getByRole("textbox", { name: "Za", exact: true }).fill("Tomaž <tomaz@klima-servis>,");
+    await page.getByRole("combobox", { name: "Za", exact: true }).fill("Tomaž <tomaz@klima-servis>,");
     await page.locator('input[type="file"]').setInputFiles({ name: "Naročilnica 2026-118.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(184_000) });
     await page.getByText(/^Shranjeno ob/).first().waitFor();
     await page.evaluate(() => document.fonts.ready);
@@ -53,12 +53,12 @@ for (const scheme of ["light", "dark"] as const) {
     if (info.project.name === "desktop") {
       // The whole reply as written under the conversation (the pane scrolls), then a new message in the dock.
       await page.getByRole("region", { name: "Pogovor" }).getByRole("region", { name: "Odgovor" }).screenshot({ path: `../../docs/tasks/TASK-018/desktop-${scheme}-reply-full.png` });
-      await page.getByRole("textbox", { name: "Za", exact: true }).first().fill("");
+      await page.getByRole("combobox", { name: "Za", exact: true }).first().fill("");
       await page.getByRole("button", { name: "Odstrani tomaz@klima-servis" }).click();
       await page.getByRole("region", { name: "Odgovor" }).getByRole("button", { name: "Shrani in zapri" }).click();
       await page.getByRole("region", { name: "Odgovor" }).waitFor({ state: "detached" });
       await page.getByRole("complementary").getByRole("button", { name: "Novo sporočilo" }).click();
-      await page.getByRole("dialog").getByRole("textbox", { name: "Za", exact: true }).fill("ana@primer.si,");
+      await page.getByRole("dialog").getByRole("combobox", { name: "Za", exact: true }).fill("ana@primer.si,");
       await page.getByRole("dialog").getByRole("textbox", { name: "Zadeva" }).fill("Termin za ogled prostorov");
       await page.getByRole("dialog").getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
       await page.keyboard.type("Pozdravljeni, ali vam ustreza četrtek ob desetih?");
@@ -76,7 +76,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.getByRole("heading", { level: 1 }).waitFor();
     await page.getByRole("button", { name: /^(Novo sporočilo|Novo)$/ }).filter({ visible: true }).first().click();
     const c = page.getByRole("dialog").last();
-    await c.getByRole("textbox", { name: "Za", exact: true }).fill("ana@primer.si,");
+    await c.getByRole("combobox", { name: "Za", exact: true }).fill("ana@primer.si,");
     await c.getByRole("textbox", { name: "Zadeva" }).fill("Termin za ogled prostorov");
     await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
     await page.keyboard.type("Pozdravljeni, ali vam ustreza četrtek ob desetih?");
@@ -541,9 +541,44 @@ for (const scheme of ["light", "dark"] as const) {
     api.drafts.forwardFails.add("Tloris.png");
     await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Posreduj" }).click();
     await dialog.getByText("ni na voljo").waitFor();
-    await dialog.getByRole("textbox", { name: "Za", exact: true }).fill("bor@primer.si,");
+    await dialog.getByRole("combobox", { name: "Za", exact: true }).fill("bor@primer.si,");
     if (info.project.name === "desktop") await dialog.getByRole("button", { name: "Povečaj" }).click();
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: `../../docs/tasks/TASK-018d/${info.project.name}-${scheme}-ready${info.project.name === "desktop" ? "-expanded" : ""}.png` });
   });
 }
+
+// TASK-039: the recipient suggestions under Za (2×; SHOT_DIR overrides): the list with the second row highlighted, and
+// the same on Kp with a recipient already added.
+test.describe("recipient suggestions", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`recipient suggestions ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page);
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-039"}/${info.project.name}-${scheme}`;
+      const settle = async () => {
+        await page.mouse.move(5, 5);
+        await page.evaluate(() => Promise.all(document.getAnimations().map((x) => x.finished)));
+        await page.waitForTimeout(300);
+      };
+      await page.goto("/mail/inbox");
+      await page.getByRole("list", { name: "Prejeto" }).getByRole("listitem").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await page.getByRole("button", { name: /^(Novo sporočilo|Novo)$/ }).filter({ visible: true }).first().click();
+      const to = page.getByRole("combobox", { name: "Za", exact: true });
+      await to.fill("a");
+      await page.getByRole("listbox", { name: "Predlogi prejemnikov" }).getByRole("option").first().waitFor();
+      await to.press("ArrowDown");
+      await to.press("ArrowDown");
+      await settle();
+      await page.screenshot({ path: `${dir}-list.png` });
+      await to.press("ArrowUp");
+      await to.press("Enter");
+      await to.fill("zan");
+      await page.getByRole("listbox", { name: "Predlogi prejemnikov" }).getByRole("option").first().waitFor();
+      await settle();
+      await page.screenshot({ path: `${dir}-accent.png` });
+    });
+  }
+});

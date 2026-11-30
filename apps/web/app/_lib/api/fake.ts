@@ -1,4 +1,4 @@
-import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, ThreadStore } from "./fixtures";
+import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
 import type { Mailbox, MailApi } from "./types";
@@ -81,6 +81,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         knownScope(query);
         return store.search(query);
       }),
+    suggestContacts: (q, limit) => respond(() => matchContacts(fixtureContacts, q, limit)),
     thread: (id) =>
       respond(() => {
         const d = store.detail(id);

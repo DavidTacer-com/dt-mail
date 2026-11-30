@@ -105,6 +105,10 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       if (tz) query.tz = tz;
       return unwrap(client.GET("/api/v1/search", { params: { query } }));
     },
+    async suggestContacts(q, limit = 8) {
+      const body = await unwrap(client.GET("/api/v1/contacts/suggest", { params: { query: { q, limit } } }));
+      return body.items;
+    },
     async thread(id) {
       return unwrap(client.GET("/api/v1/threads/{id}", { params: { path: { id } } }));
     },

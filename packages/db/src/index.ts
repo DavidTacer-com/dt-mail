@@ -11,6 +11,7 @@ export { migrations } from "./migrations/index.js";
 export { CHANGES_CHANNEL, parseChangeNotice, recordChange, recordChanges, type ChangeInput, type ChangeNotice } from "./changes.js";
 export { listenChanges, type ChangeListener, type ChangeListenerOptions } from "./listener.js";
 export { deleteExpiredIdempotencyKeys } from "./idempotency.js";
+export { CONTACTS_VERSION, recordContactEvents, type ContactEvent, type ContactsOwner } from "./contacts.js";
 export { addressText, SEARCH_ADDRESSES_MAX, SEARCH_BODY_MAX, SEARCH_VERSION, writeSearchDocuments, type SearchDocument } from "./search.js";
 export { enqueueMailJob, type MailJobInput } from "./mail-jobs.js";
 export * from "./mail-state.js";

@@ -271,14 +271,14 @@ test("forward with attachments: fetched by the worker over IMAP, one removed, Ma
   await reader.getByRole("button", { name: "Posreduj" }).click();
   const c = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
   await expect(c.getByRole("textbox", { name: "Zadeva" })).toHaveValue(`Fwd: ${subject}`);
-  await expect(c.getByRole("textbox", { name: "Za", exact: true })).toBeFocused();
+  await expect(c.getByRole("combobox", { name: "Za", exact: true })).toBeFocused();
   const chips = c.getByRole("list", { name: "Priponke" }).getByRole("listitem");
   await expect(chips).toHaveCount(2);
   // The worker fetches the parts over IMAP; the chips turn ready (size instead of "pripravljam …").
   await expect(c.getByText("Pripravljam priponke …")).toHaveCount(0, { timeout: 60_000 });
   await expect(chips.filter({ hasText: "pripravljam" })).toHaveCount(0);
   await c.getByRole("button", { name: "Odstrani prilogo sums.csv" }).click();
-  await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill(`${BOB},`);
   await c.getByRole("button", { name: "Pošlji", exact: true }).click();
   await expect(toast(page)).toContainText("Sporočilo je poslano.", { timeout: 60_000 });
 
@@ -301,7 +301,7 @@ test("a send undone within the window never reaches Mailpit; the reopened draft 
   await page.getByRole("button", { name: "Novo sporočilo" }).click();
   const c = page.getByRole("dialog").last();
   const subject = `Undo me ${run}`;
-  await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill(`${BOB},`);
   await c.getByRole("textbox", { name: "Zadeva" }).fill(subject);
   await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
   await page.keyboard.type("This must not go out.");
@@ -336,7 +336,7 @@ test("a 503 on the send (the api scheduled it, the answer was lost) is retried w
   await page.getByRole("button", { name: "Novo sporočilo" }).click();
   const c = page.getByRole("dialog").last();
   const subject = `Retried once ${run}`;
-  await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill(`${BOB},`);
   await c.getByRole("textbox", { name: "Zadeva" }).fill(subject);
   await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
   await page.keyboard.type("Sent once, even after a lost answer.");
@@ -372,7 +372,7 @@ test("sender name from the mailbox menu: the sent message's From is `Name <addre
   const c = page.getByRole("dialog").last();
   await expect(c.getByText(`${name} <${ALICE}>`)).toBeVisible(); // Od with one mailbox: name and address
   const subject = `Sender name ${run}`;
-  await c.getByRole("textbox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill(`${BOB},`);
   await c.getByRole("textbox", { name: "Zadeva" }).fill(subject);
   await c.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
   await page.keyboard.type("From a named sender.");
