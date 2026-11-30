@@ -134,7 +134,7 @@ function Drawer({ view, mailboxId, domain }: { view: View; mailboxId: string | u
  * `scopePending`: a mailbox is asked for but the mailbox list is not loaded yet (it may not be the user's). `search`
  * (not null): the list shows search results with their own header and a way out.
  */
-function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRemove }: { view: View; mailboxId: string | undefined; domain: string | undefined; openId: string | undefined; scopePending: boolean; search: string | null; onRemove: OnRemove }) {
+function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRemove, onClose }: { view: View; mailboxId: string | undefined; domain: string | undefined; openId: string | undefined; scopePending: boolean; search: string | null; onRemove: OnRemove; onClose: () => void }) {
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
@@ -221,7 +221,7 @@ function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRem
       {scopePending ? (
         <p className="border-t border-line px-5 py-6 text-muted">{t("list.loading")}</p>
       ) : (
-        <ThreadList key={`${view}-${mailboxId ?? (domain ? `@${domain}` : "all")}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} domain={domain} barSlot={barSlot} openId={openId} search={search} onRemove={onRemove} />
+        <ThreadList key={`${view}-${mailboxId ?? (domain ? `@${domain}` : "all")}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} domain={domain} barSlot={barSlot} openId={openId} search={search} onRemove={onRemove} onClose={onClose} />
       )}
     </section>
   );
@@ -334,8 +334,9 @@ export function MailShell({ view }: { view: View }) {
         <aside className="hidden min-h-0 md:block">
           <Sidebar current={view} mailboxId={mailboxId} domain={domain} searching={search !== null} />
         </aside>
-        <main id="main" tabIndex={-1} className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
-          <ListPane view={view} mailboxId={mailboxId} domain={domain} openId={openId} scopePending={scopePending} search={search} onRemove={advance} />
+        {/* The list's keys (TASK-021b) work in both panes: `data-list-keys` marks where they apply. */}
+        <main id="main" tabIndex={-1} data-list-keys className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
+          <ListPane view={view} mailboxId={mailboxId} domain={domain} openId={openId} scopePending={scopePending} search={search} onRemove={advance} onClose={closeThread} />
           <ReadingPane view={view} openId={openId} onClose={closeThread} onRemove={advance} searching={search !== null} />
         </main>
       </div>

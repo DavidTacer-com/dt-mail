@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { enqueueMailJob, sql, type Database, type Draft, type Kysely, type MailAddressInput, type Transaction } from "@dt-mail/db";
+import { enqueueMailJob, recordChange, sql, type Database, type Draft, type Kysely, type MailAddressInput, type Transaction } from "@dt-mail/db";
 import { sanitizeMailHtml } from "@dt-mail/mail-html";
 import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
@@ -106,6 +106,11 @@ export class DraftsService {
     await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: row.mailbox_id, kind: DRAFT_APPEND, payload: { draftId: row.id, version: row.version }, dedupeKey: draftJobKey(row.id), runAfter: new Date(Date.now() + APPEND_DELAY_MS) });
   }
 
+  /** A draft changed: the user's other devices refresh Osnutki and its count (TASK-038). The record has ids only, never content. */
+  private async recordDraft(trx: Transaction<Database>, p: Principal, id: string, op: "upsert" | "delete"): Promise<void> {
+    await recordChange(trx, { tenantId: p.tenantId, userId: p.userId, entity: "draft", entityId: id, op });
+  }
+
   async get(p: Principal, id: string): Promise<DraftDto> {
     const row = await this.db.selectFrom("drafts").selectAll().where("id", "=", id).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("deleted_at", "is", null).executeTakeFirst();
     if (!row) throw NOT_FOUND();
@@ -120,6 +125,7 @@ export class DraftsService {
       if (Number(live.n) >= MAX_DRAFTS) throw invalid("drafts", "quota");
       const created = await trx.insertInto("drafts").values({ tenant_id: p.tenantId, user_id: p.userId, ...this.fields(input, ids) }).returningAll().executeTakeFirstOrThrow();
       await this.queueAppend(trx, p, created);
+      await this.recordDraft(trx, p, created.id, "upsert");
       return created;
     });
     return this.toDto(p, row);
@@ -151,6 +157,7 @@ export class DraftsService {
         await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: current.mailbox_id, kind: DRAFT_REMOVE, payload: { draftId: id, mailboxId: current.mailbox_id }, dedupeKey: draftJobKey(id) });
       }
       await this.queueAppend(trx, p, updated);
+      await this.recordDraft(trx, p, updated.id, "upsert");
       return updated;
     });
     return this.toDto(p, row);
@@ -172,6 +179,7 @@ export class DraftsService {
         .executeTakeFirst();
       if (!row) throw NOT_FOUND();
       await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: row.mailbox_id, kind: DRAFT_REMOVE, payload: { draftId: id, mailboxId: row.mailbox_id }, dedupeKey: draftJobKey(id) });
+      await this.recordDraft(trx, p, id, "delete");
     });
   }
 

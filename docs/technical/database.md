@@ -73,7 +73,7 @@ passwords (DEVELOPMENT-RULES §17).
 | Table | Columns | Rules |
 |---|---|---|
 | `idempotency_keys` | `tenant_id`, `principal`, `key`, `method`, `route`, `request_hash`, `state`, `response_status`, `response_body` (json), `created_at`, `expires_at` | PK (`tenant_id`, `principal`, `key`); principal `user:<uuid>` or `anonymous`; key 1–255 printable ASCII; method POST/PUT/PATCH/DELETE; hash exactly 32 bytes; `completed` needs a status 100–499; `expires_at` default `now() + 24 h`; index on `expires_at`; cascade on tenant delete. `json`, not `jsonb`: jsonb reorders keys, so a replay would differ from the first response (found by the replay test). Bodies may hold personal data: 24 h, never logged |
-| `changes` | `seq` (bigint identity), `tenant_id`, `user_id`, `entity`, `entity_id`, `op`, `at` | entity `thread`/`message`/`label`/`mailbox`; op `upsert`/`delete`; FK (`tenant_id`, `user_id`) → users, cascade; index (`user_id`, `seq`) |
+| `changes` | `seq` (bigint identity), `tenant_id`, `user_id`, `entity`, `entity_id`, `op`, `at` | entity `thread`/`message`/`label`/`mailbox`/`draft` (0031); op `upsert`/`delete`; FK (`tenant_id`, `user_id`) → users, cascade; index (`user_id`, `seq`) |
 
 ## Table `credentials` (`0005_credentials`, TASK-005)
 | Columns | Rules |
@@ -93,7 +93,7 @@ match `mx:mail.datavallis.com`, no domain list. Profiles hold no secret.
 ## Tables of `0009_accounts` (TASK-007)
 | Table | Columns | Rules |
 |---|---|---|
-| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at`, `manual`, `is_primary`, `paused_at`, `cache_purged_at`, `display_name_seeded_at`, `sign_in` | unique (`tenant_id`, `user_id`, `lower(address)`) (`0020`), (`tenant_id`, `lower(address)`) where `is_primary` (`0021`, ADR-037) and where `sign_in` (`0031`, ADR-052: one sign-in mailbox per address, any number of further ones), (`user_id`) where `is_primary` (`0031`); `is_primary` mirrors `users.primary_mailbox_id`; checks `not is_primary or sign_in`, `not (sign_in and manual)`; trigger `mailboxes_primary_signs_in` sets `sign_in` on a primary row; status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
+| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at`, `manual`, `is_primary`, `paused_at`, `cache_purged_at`, `display_name_seeded_at`, `sign_in` | unique (`tenant_id`, `user_id`, `lower(address)`) (`0020`), (`tenant_id`, `lower(address)`) where `is_primary` (`0021`, ADR-037) and where `sign_in` (`0032`, ADR-052: one sign-in mailbox per address, any number of further ones), (`user_id`) where `is_primary` (`0032`); `is_primary` mirrors `users.primary_mailbox_id`; checks `not is_primary or sign_in`, `not (sign_in and manual)`; trigger `mailboxes_primary_signs_in` sets `sign_in` on a primary row; status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
 | `devices` | `id`, `tenant_id`, `user_id`, `name`, `platform`, `created_at`, `last_seen_at`, `revoked_at` | platform `web`/`ios`/`android`/`macos`/`windows`/`linux`/`other`; FK to users, cascade |
 | `auth_attempts` | `id`, `tenant_id`, `scope` (`address`/`ip`/`user`), `key_hash`, `at` | failed sign-ins and mailbox adds (`user` from `0020`); `key_hash` = SHA-256, never the address or IP |
 
@@ -220,6 +220,9 @@ cache_purged_at is null and not is_primary`. Rows already paused at migration ti
 ## `0030_display_name_seed` (TASK-037, ADR-050)
 `mailboxes.display_name_seeded_at`: the worker's one-time sender-name seed from Sent ran, or the user set or cleared the
 name. Rows that had a name at migration time are marked; rows without one get the seed once.
+
+## `0031_draft_changes` (TASK-038, ADR-053)
+`changes_entity_check` now also allows `'draft'`. No data changes. Expand-only: an older api never writes the new value.
 
 ## Tables of `0013_drafts` (TASK-018)
 - `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the

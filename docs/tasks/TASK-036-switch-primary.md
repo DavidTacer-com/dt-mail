@@ -11,7 +11,7 @@ the default sender, the first domain group. Afterwards both the new and the old 
 account (Owner decision 2026-11-29, option B): nobody lands in an empty new account.
 
 ## Scope
-### 1. Data model (migration `0031_sign_in_identities`, expand-only; ADR-052)
+### 1. Data model (migration `0032_sign_in_identities`, expand-only; ADR-052)
 - `mailboxes.sign_in boolean not null default false`: the row is a **sign-in identity** of its account. Several per
   account. Backfill: `sign_in = is_primary` (every current primary).
 - `is_primary` stays the single display/default mailbox and mirrors `users.primary_mailbox_id` (ADR-037).

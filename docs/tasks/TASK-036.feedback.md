@@ -9,7 +9,7 @@ Status: DONE
 Recorded in the PR (one PR run: `verify`, `integration`, `images`, `e2e`). No deploy (dev is not deployed, ADR-019).
 
 ## What I implemented
-1. Migration `0031_sign_in_identities` (expand-only): `mailboxes.sign_in` (backfill `= is_primary`), unique
+1. Migration `0032_sign_in_identities` (expand-only): `mailboxes.sign_in` (backfill `= is_primary`), unique
    `mailboxes_tenant_sign_in_address` (tenant, lower(address)) where `sign_in`, unique `mailboxes_user_primary`
    (user_id) where `is_primary`, checks `not is_primary or sign_in` and `not (sign_in and manual)`, trigger
    `mailboxes_primary_signs_in` (a primary row always gets `sign_in`, also when written by code that does not know the
@@ -30,7 +30,7 @@ Recorded in the PR (one PR run: `verify`, `integration`, `images`, `e2e`). No de
    after a dialog closed with focus back on "⋯"; seen in the design review).
 
 ## Files changed (path — why)
-- `packages/db/src/migrations/0031_sign_in_identities.ts`, `migrations/index.ts`, `schema.ts` — the model.
+- `packages/db/src/migrations/0032_sign_in_identities.ts`, `migrations/index.ts`, `schema.ts` — the model.
 - `packages/db/src/mailbox-purge.ts`, `apps/worker/src/maintenance/purge.ts` — guards.
 - `apps/api/src/auth/sign-in.service.ts` — sign-in through any sign-in identity.
 - `apps/api/src/account/mailboxes.service.ts`, `mailboxes.controller.ts`, `account.dto.ts` — the switch, DTO, removal.
@@ -76,6 +76,11 @@ Local, 2026-11-30, on this branch:
 - e2e (`npx playwright test`, desktop + mobile) → `1 failed`, `167 skipped`, `404 passed (6.2m)`. The failure:
   `remove-mailbox.spec.ts` keyboard test tabbed from "Ime pošiljatelja" straight to "Odstrani nabiralnik"; the new
   middle entry is now stepped through and asserted → `18 passed`, `2 skipped`. `switch-primary.spec.ts` → `6 passed`.
+
+After merging `origin/dev` (#116 took migration 0031 and ADR-053, so this migration became `0032`), on the merged
+tree: `pnpm lint`, `pnpm typecheck` clean, `pnpm api:check` current, `pnpm test` → `Tests 755 passed (755)`,
+`pnpm test:int` → `Test Files 54 passed (54)`, `Tests 474 passed (474)`, e2e → `426 passed (6.5m)`, `178 skipped`
+(desktop-only / mobile-only tests), none failed.
 
 ## Deliberate breaks
 1. Sign-in back to `is_primary` only → `× switches the primary; the new and the old address both sign in …`

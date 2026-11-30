@@ -48,8 +48,8 @@ describe("migrations on a clean database", () => {
     expect(await columnsOf(t.db)).toEqual(first);
   });
 
-  it("0031 makes every current primary a sign-in identity and nothing else (TASK-036 backfill)", async () => {
-    const before = Object.fromEntries(Object.entries(migrations).filter(([name]) => name < "0031"));
+  it("0032 makes every current primary a sign-in identity and nothing else (TASK-036 backfill)", async () => {
+    const before = Object.fromEntries(Object.entries(migrations).filter(([name]) => name < "0032"));
     await migrateToLatest(t.db, before);
     const primary = await createTestMailbox(t.db);
     const user = (await t.db.selectFrom("mailboxes").select("user_id").where("id", "=", primary).executeTakeFirstOrThrow()).user_id;

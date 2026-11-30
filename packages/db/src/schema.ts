@@ -89,7 +89,7 @@ export interface IdempotencyKeysTable {
   expires_at: ColumnType<Date, Date | string | undefined, Date | string>;
 }
 
-export type ChangeEntity = "thread" | "message" | "label" | "mailbox";
+export type ChangeEntity = "thread" | "message" | "label" | "mailbox" | "draft";
 export type ChangeOp = "upsert" | "delete";
 
 export interface ChangesTable {

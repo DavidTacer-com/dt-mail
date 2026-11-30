@@ -1187,7 +1187,7 @@ Decision:
   unique index on `user_id`), mirrors `users.primary_mailbox_id` and is the display/default mailbox. A primary is always
   a sign-in identity: a check, and a trigger that sets `sign_in` whenever a row becomes primary, so rows written by code
   that does not know the column (a rollback to the previous image) keep it. Sign-in identities are never on manual
-  servers (check). Migration 0031 is expand-only and backfills `sign_in = is_primary`.
+  servers (check). Migration 0032 is expand-only and backfills `sign_in = is_primary`.
 - Uniqueness per tenant moves from primaries to sign-in identities (`(tenant_id, lower(address)) where sign_in`). A
   further mailbox in another account with the same address stays allowed and is never changed by a switch.
 - Sign-in enters the account of the address's sign-in row (same server profile, active user), whichever of the
@@ -1211,3 +1211,20 @@ to an image before this ADR, after a switch, refuses sign-in with an old primary
 creating an empty account; the new primary signs in as before. `mailboxes_tenant_primary_address` is now redundant and
 can be dropped in a later contract migration. Stopping an address from signing in without removing the mailbox is
 future work.
+
+## ADR-053 — Draft saves and deletes are change records (entity `draft`), ids only
+Date: 2026-11-30 · Status: Accepted (agent; Owner feedback 2026-11-30, relayed by the coordinator) · Refines: ADR-042
+(realtime), TASK-018 (drafts)
+
+Context: A draft saved on one device did not appear in Osnutki on another until a manual refresh: drafts live in their
+own table and wrote nothing to `changes`, so LiveSync had nothing to replay (the IMAP copy only shows up after the
+`draft.append` job and a later sync).
+Decision:
+- `changes.entity` gains `draft` (migration 0031, a check-constraint swap). The api records `upsert` on draft create and
+  update, and `delete` on DELETE; the worker records `delete` when a send completes and the draft row is marked deleted.
+  Same transaction as the data change, for the draft's owner only, through `recordChange` (lock, notice).
+- The record holds the draft id and the op, never subject, recipients or text. A client that gets one only invalidates
+  its thread lists, view counts and folder counts (`invalidationKeys`); it fetches nothing about the draft itself.
+- Autosave writes one change per save (a burst is already debounced to one request); no further collapsing.
+Consequences: Every device refreshes Osnutki within the usual live-sync delay. A save also makes the saving device
+refetch its own lists once. Old clients ignore the unknown entity (they invalidate nothing for it).

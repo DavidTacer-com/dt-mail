@@ -101,7 +101,8 @@ No uppercase micro labels, no monospace outside code.
   Outlook (TASK-016d); both colours are computed against the ground behind the box (text aimed at 5.2:1, at least 4.5:1 — the floor on saturated mid-tones such as red or teal, where no text colour reaches more;
   outline 1.5:1; TASK-016f, ADR-047), and the text keeps 12 px when the layout is scaled. Wide tables scroll by themselves with an edge shadow.
 - Image-blocking notice (TASK-016): notice background, the ink underlined action right after its sentence (TASK-016f).
-- Focus: 2 px ink outline, offset 2 px, everywhere.
+- Focus: 2 px ink outline, offset 2 px, everywhere. Exception: a thread-list row focused by the keyboard (TASK-021b)
+  draws the ring inset (offset −2 px) around the whole row, which runs edge to edge in a scrolling list.
 
 ## Motion
 None beyond hover colour changes and the tooltip's 80 ms fade-in; `prefers-reduced-motion` removes both.

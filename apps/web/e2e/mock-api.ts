@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { DraftStore, MailboxStore, fixtureBody, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
-import type { DraftInput, Mailbox } from "../app/_lib/api/types";
+import type { DraftInput, Identity, Mailbox } from "../app/_lib/api/types";
 import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
 
 export interface MockOptions {
@@ -39,6 +39,8 @@ export interface MockOptions {
   loseNextDraftResponse?: boolean;
   /** POST /drafts/:id/send answers 429 with this Retry-After (seconds) while `state.sendLimited` is set. */
   sendRateLimited?: number;
+  /** Change the identities (e.g. give a second mailbox a signature). */
+  identities?: (ids: Identity[]) => Identity[];
   /** Change the fixture mailboxes (e.g. one in `syncState: "error"`, or only one mailbox). */
   mailboxes?: (boxes: Mailbox[]) => Mailbox[];
   /** POST /mailboxes, PATCH /mailboxes/:id and POST /mailboxes/:id/primary answer this error instead (429 adds `Retry-After`), while set. */
@@ -331,7 +333,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
     if (path === "/api/v1/identities") {
       const own = new Set(mailboxes.map((m) => m.id));
-      return route.fulfill({ json: { items: fixtureIdentities(Date.now(), mailboxes).filter((i) => own.has(i.mailboxId)) } });
+      return route.fulfill({ json: { items: (options.identities ?? ((x) => x))(fixtureIdentities(Date.now(), mailboxes)).filter((i) => own.has(i.mailboxId)) } });
     }
     const draftMatch = path.match(/^\/api\/v1\/drafts(?:\/([0-9a-f-]{36}))?$/);
     if (draftMatch) {
