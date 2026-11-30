@@ -156,6 +156,10 @@ export async function storeEnvelopeBatch(
   folder: { id: string; uidvalidity: string },
   rows: readonly EnvelopeRow[],
   floor: number,
+  hooks: {
+    /** Inside the batch's transaction, last: the ids of the `messages` rows this batch created (TASK-022-2 push). */
+    created?: (trx: Kysely<Database>, messageIds: string[]) => Promise<void>;
+  } = {},
 ): Promise<BatchResult> {
   return db.transaction().execute(async (trx) => {
     await lockMailboxShared(trx, mailbox.mailboxId);
@@ -167,6 +171,7 @@ export async function storeEnvelopeBatch(
     if (!current || current.uidvalidity !== folder.uidvalidity) throw new FolderChangedError("uidvalidity changed");
 
     let created = 0;
+    const createdIds: string[] = [];
     const idByKey = new Map<string, string>();
     // Messages whose location was added or changed, or whose derived flags changed: only those are new to clients.
     const changed = new Set<string>();
@@ -208,7 +213,10 @@ export async function storeEnvelopeBatch(
         .execute();
       for (const r of inserted) {
         idByKey.set(r.identity_key, r.id);
-        if (r.created) created++;
+        if (r.created) {
+          created++;
+          createdIds.push(r.id);
+        }
       }
 
       await trx
@@ -287,6 +295,7 @@ export async function storeEnvelopeBatch(
       .where("id", "=", folder.id)
       .execute();
     await recordMailChanges(trx, mailbox, { messageUpserts: threaded.map((r) => r.id), threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted });
+    if (createdIds.length && hooks.created) await hooks.created(trx, createdIds);
     return { messages: created, locations: rows.length, messageIds: [...idByKey.values()] };
   });
 }

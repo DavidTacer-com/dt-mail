@@ -1,6 +1,6 @@
 # Web Push — new mail notifications (TASK-022, ADR-058)
 
-Status: `@dt-mail/push` and the key configuration Built (022-2); data, worker, api and web follow in 022-3…022-5.
+Status: `@dt-mail/push`, key configuration, migration 0035, queue and worker sender Built (022-2, 022-3); api and web follow in 022-4, 022-5.
 
 ## Pieces
 | Piece | Where | What |
@@ -65,3 +65,9 @@ Unit (`packages/push/src/push.test.ts`): RFC 8291 Appendix A vector byte for byt
 and wrong-secret refusals, record size limit, key validation without echo, VAPID JWT verified with the public key, subject
 and key-type checks, key file loading, endpoint guard, outcomes and backoff, notification text (plurals, hidden content,
 clipping).
+Integration (`apps/worker/src/push/push.int.test.ts`, Dovecot + a local fake push service that decrypts like a browser):
+initial backfill and UIDVALIDITY resync queue nothing; new Inbox mail queued once however often the pass repeats; never Junk,
+\Seen, drafts, own address, old mail, a switched-off mailbox or a user without devices; one message → decrypted payload with
+sender, subject, mailbox, thread, badge and a VAPID header; several → one "3 nova sporočila"; hidden content; a burst waits;
+read meanwhile → nothing; 410 deletes, 500 backs off, 429 honours Retry-After, recovery resets; user isolation; stale key and
+foreign host skipped; no key → dropped; purge.

@@ -289,3 +289,10 @@ Table `contacts` (one row per mailbox and address: `name`, `name_key`, `name_at`
 `last_sent_at`, `last_seen_at`; PK `mailbox_id, address`; FK to `mailboxes` cascade; index `tenant_id, user_id`) and
 `messages.contacts_version smallint default 0` + index (`mailbox_id`, `contacts_version`). Written only by the worker
 (`recordContactEvents` in `@dt-mail/db`); read by `GET /contacts/suggest`. Expand-only. Status: Built.
+
+## `0035_push` (TASK-022-3, ADR-058)
+`push_targets` (channel-neutral: `kind` webpush|apns|fcm|expo; `endpoint` unique, `p256dh`, `auth`, `vapid_key`, `label`,
+`last_success_at`, `failure_count`, `retry_after`, `last_status`; FK to `users` cascade; webpush rows need keys),
+`push_events` (`kind` mail|test, `message_id` unique = dedupe, `mailbox_id`, `sent_at`; FKs cascade; partial index on pending),
+`push_requests` (subscribe/test calls for rate limits), `mailboxes.push_new_mail boolean default true`,
+`users.push_hide_content boolean default false`. Expand-only. Status: Built.
