@@ -25,6 +25,19 @@ export type Folder = Schemas["FolderDto"];
 export type AiSettings = Schemas["AiSettingsDto"];
 export type AiSettingsInput = Schemas["UpdateAiSettingsDto"];
 export type AiTestResult = Schemas["AiTestResultDto"];
+/** The streamed AI features (TASK-028): path under `/api/v1/ai/` and its body. */
+export type AiAssistRequest =
+  | { feature: "summarize"; body: Schemas["SummarizeDto"] }
+  | { feature: "draft-reply"; body: Schemas["DraftReplyDto"] }
+  | { feature: "rewrite"; body: Schemas["RewriteDto"] };
+export type RewriteAction = Schemas["RewriteDto"]["action"];
+export type TranslateLanguage = NonNullable<Schemas["RewriteDto"]["targetLanguage"]>;
+/** The end of a streamed answer: why it stopped, and what the context cap left out (oldest messages first, ADR-061). */
+export interface AiStreamDone {
+  stopReason: string;
+  omittedBlocks: number;
+  cut: boolean;
+}
 export type PushSettings = Schemas["PushSettingsDto"];
 export type PushSettingsInput = Schemas["UpdatePushSettingsDto"];
 export type PushTarget = Schemas["PushTargetDto"];
@@ -185,6 +198,12 @@ export interface MailApi {
   updateAiSettings(input: AiSettingsInput): Promise<AiSettings>;
   /** Check the stored key, or `apiKey` without storing it; 409 without a stored key. */
   testAiKey(apiKey?: string): Promise<AiTestResult>;
+  /**
+   * A streamed AI answer (TASK-028): `onText` gets each piece as it arrives; resolves with the end, rejects with an
+   * `ApiError` (a refusal before the stream: `ai_off` 403, `ai_quota_exceeded` 429, `rate_limited`, `not_found`, …; a
+   * failure during it: `ai_provider_error` …). `signal` stops it (the api meters what was used).
+   */
+  aiStream(request: AiAssistRequest, onText: (text: string) => void, signal?: AbortSignal): Promise<AiStreamDone>;
 }
 
 /** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */

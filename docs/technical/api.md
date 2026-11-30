@@ -523,7 +523,7 @@ checks. A key is never returned (only `"Anthropic ••••last4"`) and never
   `rate_limited`, `unavailable`). Helper for features: `sendAiStream` in `ai/sse.ts`. `done` carries `omittedBlocks` and
   `cut` (context cap, ADR-061).
 - TASK-028 (`assist.controller.ts`), same streaming and refusals, plus 404 for a thread or message that is not the caller's:
-  `POST /ai/summarize { threadId, locale?: sl|en }` (fast); `POST /ai/draft-reply { threadId, messageId?, instruction (1–1000),
+  `POST /ai/summarize { threadId, locale?: sl|en }` (fast); `POST /ai/draft-reply { threadId?, messageId? (one required; `messageId` alone finds its thread), instruction (1–1000),
   tone?: neutral|formal|friendly|brief }` (smart); `POST /ai/rewrite { text (1–30000), action:
   shorten|expand|formal|friendly|fix|translate, targetLanguage? }` (smart, `fix` fast; `targetLanguage` only and always with
   `translate`). Details in `ai.md` §Features.

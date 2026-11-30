@@ -1,7 +1,7 @@
 import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
-import type { AiSettings, Mailbox, MailApi, PushTarget } from "./types";
+import type { AiAssistRequest, AiSettings, Mailbox, MailApi, PushTarget } from "./types";
 
 export interface FakeOptions {
   /** Artificial latency in ms (default 0). */
@@ -11,6 +11,13 @@ export interface FakeOptions {
   now?: () => number;
   /** Tenant colour overrides returned by me(), to exercise white-label theming. */
   tenantTokens?: Record<string, string>;
+}
+
+/** Synthetic answers of the fake AI (UI work without a backend): fixed text, never a model. */
+function fakeAiReply(feature: AiAssistRequest["feature"], body: AiAssistRequest["body"]): string {
+  if (feature === "summarize") return "- Ana predlaga sestanek v torek ob 9h.\n- Prosi za ponudbo do petka.\nOdprta vprašanja / naslednji koraki:\n- Potrdite termin.";
+  if (feature === "draft-reply") return "Pozdravljeni,\n\nhvala za sporočilo. Torek ob 9h mi ustreza.\n\nLep pozdrav";
+  return "text" in body ? `${body.text.trim()} (AI)` : "";
 }
 
 /** In-memory MailApi for UI work without a backend (NEXT_PUBLIC_DT_API=fake) and unit tests. */
@@ -207,6 +214,18 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         }
         return aiSettings();
       }),
+    async aiStream({ feature, body }, onText, signal) {
+      await respond(() => {
+        if (!aiSettings().ready) throw new ApiError(403, "ai_off", [{ field: "mode", issue: "off" }]);
+      });
+      const reply = fakeAiReply(feature, body);
+      for (const piece of reply.match(/[\s\S]{1,12}/g) ?? []) {
+        if (signal?.aborted) throw signal.reason;
+        await new Promise((r) => setTimeout(r, 15));
+        onText(piece);
+      }
+      return { stopReason: "end", omittedBlocks: 0, cut: false };
+    },
     testAiKey: (apiKey) =>
       respond(() => {
         const key = apiKey ?? ai.key;

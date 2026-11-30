@@ -46,6 +46,9 @@ const paths = {
   settings: ["M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14z", "M12 2.5V5", "M12 19v2.5", "M2.5 12H5", "M19 12h2.5", "M5.3 5.3L7 7", "M17 17l1.7 1.7", "M5.3 18.7L7 17", "M17 7l1.7-1.7"],
   install: ["M12 3v11", "M7.5 9.5L12 14l4.5-4.5", "M5 15v4h14v-4"],
   person: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M4.5 20a7.5 7.5 0 0 1 15 0"],
+  // The AI assistant (TASK-028): a four-point spark and a small one.
+  sparkle: ["M10 3.5l1.6 4.9 4.9 1.6-4.9 1.6L10 16.5l-1.6-4.9L3.5 10l4.9-1.6z", "M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"],
+  copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
 } as const;
 
 export type IconName = keyof typeof paths;

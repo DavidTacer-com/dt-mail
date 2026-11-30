@@ -1,7 +1,7 @@
 # AI gateway (TASK-026, ADR-014, ADR-059)
 
 Status: Built (026-1: data, gateway, adapters; 026-2: `/api/v1/ai/*`, SSE helper; 028-1: thread summary, draft reply,
-rewrite, ADR-061).
+rewrite, ADR-061; 028-2: web UI, `web.md` §AI summary and composer assist).
 Provider: Anthropic (Owner, 2026-11-30). AI is off until a user turns it on.
 
 ## Pieces
@@ -50,7 +50,7 @@ async summary(@CurrentPrincipal() p: Principal, @Req() req: HttpRequest, @Res() 
 | Endpoint | Class | Metered as | Data blocks | Task line |
 |---|---|---|---|---|
 | `POST /ai/summarize { threadId, locale? }` | fast | `thread_summary` | the thread's messages, oldest first | `summaryTask(locale)`: 3–6 bullets, open questions heading |
-| `POST /ai/draft-reply { threadId, messageId?, instruction, tone? }` | smart | `draft_reply` | the thread up to the answered message (labelled `reply target`) | `draftReplyTask`: the user's instruction quoted, the tone |
+| `POST /ai/draft-reply { threadId?, messageId?, instruction, tone? }` (one id required) | smart | `draft_reply` | the thread up to the answered message (labelled `reply target`) | `draftReplyTask`: the user's instruction quoted, the tone |
 | `POST /ai/rewrite { text, action, targetLanguage? }` | smart (`fix`: fast) | `rewrite` | the composer text | `rewriteTask(action, target)` |
 
 - Thread content (`assist.service.ts`): the caller's own thread (`threadOf`, 404 otherwise), messages of its mailbox, drafts

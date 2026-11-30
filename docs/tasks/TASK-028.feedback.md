@@ -55,3 +55,59 @@ None.
 ### Docs updated
 `docs/technical/ai.md` (§Features, pieces, tests), `docs/technical/api.md` (§AI), `docs/technical/sync-engine.md`
 (`messageText`), ADR-061, this spec.
+
+## Part 2 — web UI (PR 028-2)
+Status: DONE (Built). No ADR, no migration.
+
+### What I implemented
+- `MailApi.aiStream` (live: fetch + `createSseParser`, CSRF, no Idempotency-Key; fake: synthetic text), `useAiReady`,
+  `useAiStream` (one answer at a time, stop keeps what arrived, refreshes the settings query so usage updates).
+- Thread view: "Povzetek" in the toolbar only when AI is ready (selected state while open); `SummaryPanel` above the
+  messages: streamed bullets and the open-questions heading, stop / copy / regenerate / collapse / close, a note when the
+  context cap left out older messages, a one-line disclaimer, clear error sentences with retry or a link to Settings.
+- Composer: "AI" at the end of the formatting toolbar opens `AiAssist`: "Osnutek odgovora …" (replies; instruction + tone),
+  rewrites of the selection or of the user's own text (before the signature and quote), translate into 15 languages. The
+  answer streams into a labelled preview in the editor's type; the editor is read-only meanwhile; "Vstavi"/"Zamenjaj" inserts
+  plain-text paragraphs in one transaction; one-row "Besedilo AI je vstavljeno · Razveljavi" afterwards (Ctrl+Z works too).
+- AI off: no "Povzetek"; the composer panel says so and "Vklopi AI v nastavitvah" opens Settings at `#settings-ai`
+  (`useSettings.show("ai")`, `SettingsSection anchor`; C23's `AiSection` given the anchor).
+- API: `draft-reply` accepts `messageId` without `threadId` (a reopened reply draft knows only its message); test added.
+
+### Deviations from the task (and why)
+- The AI answer is not written into the editor while it streams: it streams into a preview the user inserts. Writing into
+  the editor live would autosave half-written model text into the draft on the server and make undo ambiguous.
+- With AI off the composer's "AI" button stays enabled and opens a panel with the hint and the Settings link (a disabled
+  button cannot carry a link); "Povzetek" is hidden, as specified.
+- A rewrite of the whole body sends and returns plain text: formatting of the rewritten part (bold, lists) is not kept.
+
+### Design review (anthropic-skills:design-review, independent reviewer agent each round)
+- Round 1 FAIL (8 changes: hierarchy of the panel, unlabelled preview, tall panel after insert, close link row, cramped
+  instruction field, tap targets, summary heading/disclaimer/mobile label). All done.
+- Round 2 FAIL (uppercase preview label, two ink primaries with "Pošlji", inserted state two rows, desktop orphan button,
+  gutters, pressed state of "Povzetek"). All done.
+- Round 3 **PASS** (scores 7–8). Two of its three Medium polish items done after the verdict (preview in the editor's serif
+  and paragraph spacing; padding inside the scroll area). Not done: more editor lines above the open panel in the small
+  docked composer on desktop (the docked window's size predates this task; expanding the composer gives room).
+- Screenshots: `docs/tasks/TASK-028/` (desktop and mobile, light and dark: summary, menu, draft field, draft preview,
+  inserted).
+
+### Test results (this session, 2026-11-30, branch from origin/dev at aff078f)
+- `pnpm lint` clean, `pnpm typecheck` clean, `pnpm api:check` current.
+- `pnpm test` → `Test Files 77 passed (77)`, `Tests 943 passed (943)` (incl. `ai-assist.test.ts` 4).
+- `vitest run --config vitest.int.config.ts apps/api/src/ai` → `Tests 44 passed (44)` (`assist.int.test.ts` 15).
+- Playwright (desktop + mobile): `ai-assist`, `ai-settings`, `compose`, `thread-view`, `forward`, `send`, `sender-name`, `push`,
+  `shell` → `157 passed` (1 skipped, existing). `ai-assist.spec.ts` 6 tests × 2 projects: summary streams above the messages
+  (copy, collapse, regenerate, close), omitted note, quota and mid-stream errors (no provider name), draft inserted above the
+  quote and undone, rewrite on a selection with undo and translate of the own text (editor read-only while pending), AI off
+  state with the Settings link.
+
+### Deliberate breaks
+1. "Povzetek" shown without checking readiness → `× AI off › no Povzetek; …` · `1 failed | 5 passed` → restored →
+   `6 passed`.
+
+### NOT RUN
+- Full e2e suite locally (the touched specs above ran); CI runs all.
+- Live provider (no key in this session).
+
+### Docs updated
+`docs/technical/web.md` (§AI summary and composer assist), `docs/technical/ai.md`, `docs/technical/api.md`, the spec.
