@@ -95,17 +95,17 @@ Expected: `-rw------- 1 1000 1000 … anthropic-api-key`. Then the compose file 
 is not one line of a key is logged once as `ai_managed_key_invalid` (reason only). The api needs outbound HTTPS to
 `api.anthropic.com`.
 
-## Privacy copy for the settings screen (TASK-027)
-Shown before a user turns AI on and next to the mode choice:
-> Ko uporabite funkcijo UI (povzetek, osnutek odgovora, pomočnik), se vsebina izbranih sporočil pošlje ponudniku Anthropic,
-> ki ustvari odgovor. DT Mail besedil, ki jih pošlje ali prejme, ne shranjuje in ne beleži; shrani le, koliko žetonov je bilo
-> porabljenih. Z lastnim ključem velja vaša pogodba z Anthropic; v upravljanem paketu klic opravi DT Mail s svojim ključem.
-> UI je izklopljena, dokler je sami ne vklopite, in jo lahko kadar koli izklopite.
-
-English (for `en`): "When you use an AI feature (summary, reply draft, assistant), the content of the selected messages is
-sent to Anthropic, which generates the answer. DT Mail does not store or log the texts it sends or receives; it stores only
-how many tokens were used. With your own key your agreement with Anthropic applies; on the managed plan DT Mail makes the call
-with its key. AI stays off until you turn it on, and you can turn it off at any time."
+## User-facing copy (TASK-027, ADR-060)
+Owner decision 2026-11-30 (amends ADR-014's privacy line): the app's copy does not say that mail content goes to a named
+provider, and never names the provider for the managed plan. The provider stays named here and in the ADRs (technical record)
+and in the privacy policy / DPA (legal text, the Owner's).
+- Settings, before turning AI on and next to the mode choice: neutral text, e.g. "AI pomočnik obdela sporočila, ki jih
+  izberete." / "The AI assistant processes the messages you select." plus a link to the privacy policy. Also: AI stays off
+  until the user turns it on and can be turned off at any time.
+- Own-key mode only: the key field may name the provider, because the user chose it, e.g. "Anthropic API ključ" /
+  "Anthropic API key", and the saved key as "Anthropic ••••last4" (`GET /ai/settings` `key.label`).
+- Managed mode: no provider name anywhere in the UI.
+- The api's `provider` field is technical (for the own-key field and support); the web shows it only in own-key mode.
 
 ## Tests
 - Unit (`pnpm test`): `access.test.ts`, `prompt.test.ts`, `anthropic.provider.test.ts` (local stand-in of the API).

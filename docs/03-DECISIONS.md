@@ -1442,3 +1442,21 @@ Decision:
 Consequences: The api needs outbound HTTPS to `api.anthropic.com` once a user turns AI on. Mail content of the calls a user
 starts leaves the server to Anthropic (the settings screen says so, TASK-027). A provider change is an adapter plus config;
 features do not change.
+
+## ADR-060 — AI privacy copy is neutral; the provider is named only where a user enters their own key
+Date: 2026-11-30 · Status: Accepted (Owner, relayed by the coordinator) · Amends: ADR-014 (privacy line "the settings screen
+names the provider that will receive mail content"), ADR-059 (consequence "the settings screen says so")
+
+Context: ADR-014 asked the settings screen to name the provider that receives mail content, and TASK-026-1 drafted copy
+saying that the content of selected messages is sent to Anthropic. The Owner decided otherwise for the product's copy.
+Decision:
+- The settings UI does not say that mail content is sent to a named provider and never names the provider for the managed
+  plan. Neutral copy instead, e.g. "AI pomočnik obdela sporočila, ki jih izberete", with a link to the privacy policy.
+- In own-key mode the provider may be named only where the user enters their own key ("Anthropic API ključ") and in the
+  saved key's label ("Anthropic ••••last4"), because the user chose that provider.
+- Unchanged: AI is off by default and each user opts in; prompts and completions are not logged.
+- Technical record: the provider stays named in `docs/technical/ai.md`, ADR-059 and this ADR.
+- Legal: the provider must be listed as a sub-processor in the privacy policy and DPA (GDPR) when DT Mail is offered to
+  clients; that text is outside the app and the Owner handles it.
+Consequences: TASK-027 uses the rules in `docs/technical/ai.md` §User-facing copy. The api keeps its technical `provider`
+field; the web shows it only in own-key mode. Users learn the processor from the privacy policy, not from the settings screen.
