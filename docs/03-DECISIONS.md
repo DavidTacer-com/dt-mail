@@ -1601,6 +1601,33 @@ Consequences: Summaries survive navigation, reload and other devices without new
 more table and leaves with the mail; a backup holds it like the cache. A summary of a thread whose newest message was
 deleted counts later mail from the summary's own time.
 
+## ADR-066 — Orphan uploads are deleted by the worker after 24 h; a draft save key-share-locks the uploads it lists
+Date: 2026-12-01 · Status: Accepted (agent; coordinator's TASK-044 brief) · Refines: ADR-054 (copies count toward the
+quota "until uploads are cleaned up"), TASK-018 (uploads)
+
+Context: Uploads (composer files and forward copies) were never deleted while the user existed. A discarded or sent
+draft, a file taken off a draft, a composer closed before its first save and a discarded forward all left rows that kept
+counting toward the 250 MB per-user quota and kept their bytes in Postgres.
+Decision:
+- The worker's maintenance loop (hourly) deletes an upload when it is **older than 24 h** and **no draft needs it**: no
+  live draft lists it, no draft deleted (discarded or sent) within the last 24 h lists it, and no draft with a
+  `scheduled` or `sending` outbox row lists it (such a draft is never deleted; a second guard). 24 h covers a composer
+  that uploaded and has not saved yet, and a write-back job that still reads a just-deleted draft.
+- **No race with a save**: `checkRefs` (draft create/update) reads the listed uploads `FOR KEY SHARE` in the transaction
+  that writes `attachment_ids`. The cleanup, per user, takes the `uploads:<user>` advisory lock (the quota lock), then
+  the candidate rows `FOR UPDATE SKIP LOCKED`, then reads the references again in a new statement (READ COMMITTED) and
+  deletes. A save holding a row makes the cleanup skip it; a save that reaches a row the cleanup holds waits and finds it
+  gone (400 `attachmentIds: unknown`). The cleanup never waits on a row lock, so it adds no deadlock to the existing order
+  (`drafts:<user>` → `uploads:<user>` → change lock).
+- Migration 0039 adds a GIN index on `drafts.attachment_ids` (deleted drafts stay as rows, so a scan would grow).
+- Logs: one line per user with the user id, the number of uploads and bytes; never a file name.
+- Removing the user still deletes the uploads by the foreign key; removing a mailbox deletes its drafts, so their
+  uploads go with the next pass after 24 h.
+Consequences: Quota and storage come back within about a day of an upload falling out of use. An upload taken off a draft
+and older than 24 h can go in the next hour, so a client that later re-adds it by id gets `attachmentIds: unknown` and
+must upload the file again. A draft save now holds a key-share lock on its uploads for the length of its transaction
+(it blocks nothing but a delete of those rows).
+
 ## ADR-068 — MCP server: a stateless Streamable HTTP endpoint at `/api/mcp`, dt-mail as its own OAuth 2.1 server, read and draft tools only
 Date: 2026-12-01 · Status: Accepted (coordinator, 2026-12-01; agent design for TASK-042, the Owner's request relayed by the coordinator) · Refines:
 ADR-014 (product AI), ADR-062 (tools)
