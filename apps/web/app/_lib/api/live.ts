@@ -204,6 +204,15 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     aiSettings: () => unwrap(client.GET("/api/v1/ai/settings")),
     updateAiSettings: (input) => send<AiSettings>("PUT", "/api/v1/ai/settings", input),
     testAiKey: (apiKey) => send<AiTestResult>("POST", "/api/v1/ai/test", apiKey === undefined ? {} : { apiKey }),
+    async oauthRequest(id) {
+      return unwrap(client.GET("/api/v1/oauth/requests/{id}", { params: { path: { id } } }));
+    },
+    async decideOauthRequest(id, approve, scopes) {
+      const r = await send<{ redirectTo: string }>("POST", `/api/v1/oauth/requests/${encodeURIComponent(id)}/decision`, { approve, ...(scopes ? { scopes } : {}) });
+      return r.redirectTo;
+    },
+    connectedApps: () => unwrap(client.GET("/api/v1/connected-apps")),
+    revokeConnectedApp: (id) => send<void>("DELETE", `/api/v1/connected-apps/${encodeURIComponent(id)}`),
     async aiSummary(threadId) {
       return (await unwrap(client.GET("/api/v1/ai/summary", { params: { query: { threadId } } }))).summary;
     },

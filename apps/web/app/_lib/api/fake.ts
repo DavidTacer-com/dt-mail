@@ -1,7 +1,7 @@
 import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
-import type { AiAssistRequest, AiSettings, Mailbox, MailApi, PushTarget, StoredSummary } from "./types";
+import type { AiAssistRequest, AiSettings, ConnectedApp, Mailbox, MailApi, OauthRequest, PushTarget, StoredSummary } from "./types";
 
 export interface FakeOptions {
   /** Artificial latency in ms (default 0). */
@@ -65,6 +65,12 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     settings: () => ({ publicKey: null, hideContent: push.hideContent, mailboxes: boxes.mailboxes.map((m) => ({ mailboxId: m.id, address: m.address, enabled: !push.off.has(m.id) })) }),
   };
   // AI (TASK-027): off until the user turns it on; keys starting `sk-ant-fake-valid-` pass, like the api's fake provider.
+  const oauth = {
+    requests: new Map<string, OauthRequest>([
+      ["fake-request", { clientName: "Claude", kind: "dcr", clientRegisteredAt: new Date(now()).toISOString(), redirectHost: "claude.ai", loopbackOnly: false, scopes: ["mail.read", "drafts.write"], mailboxCount: 2, expiresAt: new Date(now() + 600_000).toISOString() }],
+    ]),
+    apps: [] as ConnectedApp[],
+  };
   const ai = { choice: null as AiSettings["choice"], key: null as string | null, managedAllowed: false };
   const aiSettings = (): AiSettings => {
     const mode = ai.choice ?? "off";
@@ -176,6 +182,29 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         const r = drafts.cancel(id);
         if (r === "not_found") throw new ApiError(404, "not_found");
         if (r !== true) throw new ApiError(409, "conflict", [{ field: "id", issue: r }]);
+      }),
+    oauthRequest: (id) =>
+      respond(() => {
+        const r = oauth.requests.get(id);
+        if (!r) throw new ApiError(404, "not_found");
+        return r;
+      }),
+    decideOauthRequest: (id, approve, scopes) =>
+      respond(() => {
+        const r = oauth.requests.get(id);
+        if (!r) throw new ApiError(404, "not_found");
+        oauth.requests.delete(id);
+        if (!approve) return `https://${r.redirectHost}/cb?error=access_denied`;
+        const granted: ConnectedApp["scopes"] = ["mail.read", ...(scopes ?? r.scopes).filter((s) => s !== "mail.read")];
+        oauth.apps.unshift({ id: crypto.randomUUID(), clientName: r.clientName, redirectHost: r.redirectHost, scopes: granted, createdAt: new Date(now()).toISOString(), lastUsedAt: null });
+        return `https://${r.redirectHost}/cb?code=fake`;
+      }),
+    connectedApps: () => respond(() => ({ items: oauth.apps, connectorUrl: "https://dtmail.example/api/mcp" })),
+    revokeConnectedApp: (id) =>
+      respond(() => {
+        const i = oauth.apps.findIndex((a) => a.id === id);
+        if (i < 0) throw new ApiError(404, "not_found");
+        oauth.apps.splice(i, 1);
       }),
     pushSettings: () => respond(() => push.settings()),
     updatePushSettings: (input) =>

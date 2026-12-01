@@ -8,4 +8,12 @@ describe("safeNext", () => {
       expect(safeNext(bad)).toBe("/mail/inbox");
     }
   });
+
+  it("keeps the consent page of an authorization request, and nothing that only looks like it", () => {
+    const r = "a".repeat(43);
+    expect(safeNext(`/oauth/consent?r=${r}`)).toBe(`/oauth/consent?r=${r}`);
+    for (const bad of [`/oauth/consent?r=${r}&x=1`, `/oauth/consent?r=${r.slice(1)}`, `//evil.test/oauth/consent?r=${r}`, `/oauth/consent?r=${r}#x`, "/oauth/consent"]) {
+      expect(safeNext(bad)).toBe("/mail/inbox");
+    }
+  });
 });
