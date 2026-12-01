@@ -141,6 +141,8 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
 
   /** The editor's text for content it started with (no edit happened yet). */
   const start = useCallback((next: ComposeFields) => {
+    // The content the window starts with is never an edit, whatever was reported before it (TASK-018g).
+    dirty.current = false;
     fields.current = next;
     startFields.current = next;
   }, []);
