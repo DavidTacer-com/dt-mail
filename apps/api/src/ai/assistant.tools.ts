@@ -139,7 +139,7 @@ export function assistantTools(db: Kysely<Database>, drafts: DraftsService, turn
   const prepareDraft: AiTool<{ replyToMessageId?: unknown; to?: unknown; subject?: unknown; body?: unknown }> = {
     name: "prepare_draft",
     description:
-      "Save a draft for the user to review in the composer. It is never sent: the user opens, edits and sends it. With replyToMessageId it answers that message (recipients and subject follow the message unless given).",
+      "Save a draft for the user to review in the composer. It is never sent: the user opens, edits and sends it. With replyToMessageId it answers that message (recipients and subject follow the message unless given). Do not write a signature: the mailbox's own is added below the body.",
     inputSchema: {
       type: "object",
       properties: {
@@ -157,7 +157,9 @@ export function assistantTools(db: Kysely<Database>, drafts: DraftsService, turn
       const body = str(input.body, "body", MAX_BODY_CHARS, 1);
       const to = addressList(input.to, "to");
       const subject = input.subject === undefined ? undefined : str(input.subject, "subject", MAX_SUBJECT_CHARS);
+      // The mailbox's signature goes below the body as the composer would add it (ADR-067; same rule as MCP drafts).
       const { input: draftIn, newRecipients } = await draftInput(db, p, turn.mailboxIds, turn.scope.self, {
+        signature: true,
         body,
         ...(to ? { to } : {}),
         ...(subject !== undefined ? { subject } : {}),
