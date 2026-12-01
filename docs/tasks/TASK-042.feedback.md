@@ -146,3 +146,28 @@ chains. Now the replay first revokes every token of the grant issued since the f
 the first successor pair and anything issued from it), then issues one new pair. Test extended in `oauth.int.test.ts`
 (the first successor's access token no longer verifies and its refresh token is `invalid_grant`; the new pair works).
 Deliberate break: that revocation disabled → `× rotates refresh tokens …` → restored → 18/18.
+
+## 042-3 — Draft tools
+Model tier: high, no subagent.
+- `apps/api/src/mail-tools/drafts.ts`: the assistant's reply defaults, address rules and `newRecipients` as a shared
+  function (`draftInput`); `prepare_draft` uses it (assistant int tests 10/10 unchanged). `newRecipients` now also checks
+  cc/bcc and never marks the user's own addresses.
+- `DraftsService.create(p, input, { mcpGrantId })` stores the grant on the draft.
+- MCP tools `list_drafts` (mail.read), `create_draft`, `update_draft`, `discard_draft` (drafts.write); tool context
+  (db, drafts service, grant, origin); 30 drafts an hour per grant.
+- Tests: `apps/api/src/mcp` 14/14 (real client: reply draft with IMAP append job and no outbox row, `newRecipients` for a
+  stranger, update, app-made-only update/discard, list flag, discard, foreign message refused, hourly cap, scope 403 with a
+  real mail.read-only grant and the tool not listed). Broad: `mcp, drafts, ai, oauth, mail` 250/250; unit 970/970; lint,
+  typecheck, api:check clean.
+- Deliberate break: ownership filter in `ownDraft` removed → `× drafts: … only the app's own drafts can change or go`,
+  `1 failed | 6 passed` → restored → passed.
+
+## Stack E2E (coordinator's request before the last MCP PR)
+- `apps/web/e2e-stack/mcp.spec.ts`: real client → 401 → `/.well-known` on the web container → DCR → browser sign-in and
+  consent → PKCE code exchange → `list_mailboxes`, `list_threads` → app listed in Settings.
+- `STACK_E2E_RESET=1 sh infra/local/stack-e2e.sh e2e-stack/mcp.spec.ts` → `1 passed (6.2s)`; full stack suite with it
+  → `14 passed`, mcp spec failed once on a leftover grant of my previous run (strict-mode locator found two apps) → the
+  client name is now unique per run → `1 passed (6.1s)` with the leftovers still present.
+- First runs found two spec bugs (not product bugs): the provider used a `state` field, which the client library calls
+  as the optional `state()` method; fixed by renaming.
+- The spec loads `@modelcontextprotocol/client` from `apps/api` via `createRequire`, so `apps/web` gets no new dependency.

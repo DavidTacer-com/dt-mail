@@ -1,8 +1,8 @@
 # MCP server and its authorization server
 
 Status: **Built** (TASK-042-1a: authorization server, consent and connected-apps API; 042-1b: consent page, settings
-section and well-known routes in the web app, its own PR). **Built** (042-2): the MCP endpoint `/api/mcp` with the
-read tools. **Planned**: draft tools (042-3), signature tools (042-4). Decisions: ADR-068 and its amendment. Spec: `docs/tasks/TASK-042-mcp-server.md`.
+section and well-known routes in the web app, its own PR). **Built** (042-2, 042-3): the MCP endpoint `/api/mcp` with
+the read and draft tools. **Planned**: signature tools (042-4, after TASK-041). Decisions: ADR-068 and its amendment. Spec: `docs/tasks/TASK-042-mcp-server.md`.
 
 ## What it is
 A user connects an AI client (Claude custom connector, Claude Code, another MCP client) to their DT Mail. The client
@@ -99,3 +99,17 @@ Limits: 60 calls a minute and 1,000 an hour per grant (counted in `mcp_usage`, r
 ### Test with a real client
 `apps/api/src/mcp/mcp.int.test.ts` uses `@modelcontextprotocol/client` 2.4.0: DCR, PKCE authorization, consent through
 the session API, token exchange and refresh with the library's helpers, then tools in the legacy and the 2026-07-28 era.
+`apps/web/e2e-stack/mcp.spec.ts` (stack E2E, `pnpm test:e2e:stack`) covers the whole path the way an AI app runs it: the
+client starts at `/api/mcp`, follows the 401 to `/.well-known/*` on the web container behind the one-origin proxy,
+registers (DCR), the browser signs in and allows on the consent page (loopback warning shown), the client finishes PKCE
+and calls tools, and the app is listed in Settings. The spec loads `@modelcontextprotocol/client` from `apps/api` (its
+approved dev dependency), so the web app has no new dependency.
+
+### Draft tools (TASK-042-3, scope `drafts.write`)
+`create_draft`, `update_draft`, `discard_draft`; `list_drafts` needs only `mail.read`. Drafts go through `DraftsService`
+(the normal path: Osnutki, IMAP APPEND by the worker) with `drafts.mcp_grant_id` set to the calling grant; nothing ever
+reaches the outbox or SMTP. `update_draft` and `discard_draft` find only drafts with the caller's own `mcp_grant_id`
+(drafts made in DT Mail or by another app are "not found"); a draft being sent answers `conflict`. The body is plain text
+turned into paragraphs (`textToHtml`), so no client HTML reaches a draft. Reply defaults, address rules and
+`newRecipients` (addresses the user never wrote to and that are not in the answered message) are shared with the in-app
+assistant (`apps/api/src/mail-tools/drafts.ts`). At most 30 drafts an hour per grant (`mcp_usage`, tool `create_draft`).

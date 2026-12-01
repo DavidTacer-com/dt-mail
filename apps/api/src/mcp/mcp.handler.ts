@@ -1,6 +1,7 @@
 import { createMcpHandler, Server, type AuthInfo, type McpHttpHandler } from "@modelcontextprotocol/server";
 import type { Database, Kysely } from "@dt-mail/db";
 import { ApiException } from "../common/errors.js";
+import type { DraftsService } from "../drafts/drafts.service.js";
 import type { McpPrincipal } from "../oauth/oauth.service.js";
 import { MCP_TOOLS, SERVER_INSTRUCTIONS, toolsFor } from "./tools.js";
 import { recordUsage, retryAfter } from "./usage.js";
@@ -19,8 +20,9 @@ const callerOf = (auth: AuthInfo | undefined): McpPrincipal => {
   return p;
 };
 
-function buildServer(db: Kysely<Database>, auth: AuthInfo | undefined): Server {
+function buildServer(db: Kysely<Database>, drafts: DraftsService, auth: AuthInfo | undefined): Server {
   const caller = callerOf(auth);
+  const origin = auth?.resource ? auth.resource.origin : "";
   const server = new Server({ name: "DT Mail", version: "1" }, { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS });
 
   server.setRequestHandler("tools/list", () => ({
@@ -45,7 +47,7 @@ function buildServer(db: Kysely<Database>, auth: AuthInfo | undefined): Server {
       return fail(`rate_limited: retry after ${wait} s`);
     }
     try {
-      const { result, count } = await tool.run(db, { tenantId: caller.tenantId, userId: caller.userId }, (request.params.arguments ?? {}) as Record<string, unknown>);
+      const { result, count } = await tool.run({ db, drafts, grantId: caller.grantId, origin }, { tenantId: caller.tenantId, userId: caller.userId }, (request.params.arguments ?? {}) as Record<string, unknown>);
       await recordUsage(db, { ...usage, outcome: "ok", count, ms: Date.now() - started });
       return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
     } catch (error) {
@@ -61,6 +63,6 @@ function buildServer(db: Kysely<Database>, auth: AuthInfo | undefined): Server {
 }
 
 /** One handler for the process; each request gets its own `Server` from the factory. */
-export function createDtMcpHandler(db: Kysely<Database>): McpHttpHandler {
-  return createMcpHandler((ctx) => buildServer(db, ctx.authInfo), { legacy: "stateless", responseMode: "json", maxRequestBodySize: MCP_MAX_BODY });
+export function createDtMcpHandler(db: Kysely<Database>, drafts: DraftsService): McpHttpHandler {
+  return createMcpHandler((ctx) => buildServer(db, drafts, ctx.authInfo), { legacy: "stateless", responseMode: "json", maxRequestBodySize: MCP_MAX_BODY });
 }

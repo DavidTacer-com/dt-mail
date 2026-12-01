@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { Database, Kysely, MailAddress } from "@dt-mail/db";
 import { ApiException } from "../common/errors.js";
 import type { DraftsService } from "../drafts/drafts.service.js";
-import { PLAIN_ADDRESS } from "../drafts/drafts.dto.js";
 import { notFound, summaries, THREAD_COLUMNS, type Scope } from "../mail/mail.queries.js";
 import { parseSearchQuery } from "../search/query.js";
 import { searchThreads } from "../search/search.queries.js";
 import { threadMessages } from "./assist.service.js";
 import type { AiData, AiTool, AiToolEvent, ToolOutput, ToolScope } from "./prompt.js";
 import { capNewestFirst, MESSAGE_CHARS, THREAD_CHARS } from "../mail-tools/read.js";
+import { addressList, draftInput, MAX_BODY_CHARS, MAX_SUBJECT_CHARS } from "../mail-tools/drafts.js";
 
 // The assistant's tools (TASK-029, ADR-014/062). Read-only, plus `prepare_draft` (a draft through the drafts service,
 // never sent) and `propose_action` (an event for the client's "Potrdi" button, never executed here). Every tool reads
@@ -45,19 +45,7 @@ const uuid = (v: unknown, field: string): string => {
 const who = (a: MailAddress | { name: string | null; address: string } | undefined) => (a ? (a.name?.trim() ? `${a.name.trim()} <${a.address}>` : a.address) : "unknown sender");
 const date = (d: Date | string) => new Date(d).toISOString().slice(0, 16).replace("T", " ") + " UTC";
 
-/** Plain text (blank-line paragraphs) → the composer's HTML: escaped, `<p>` per paragraph, `<br>` per line. */
-export function textToHtml(text: string): string {
-  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  return text
-    .replace(/\r\n?/g, "\n")
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`)
-    .join("");
-}
-
-const replySubject = (s: string | null) => (s && /^\s*(re|odg)\s*:/i.test(s) ? s.trim() : `Re: ${s?.trim() ?? ""}`.trim());
+export { textToHtml } from "../mail-tools/drafts.js";
 
 export function assistantTools(db: Kysely<Database>, drafts: DraftsService, turn: TurnScope): AiTool<never, ToolOutput>[] {
   const allowed = new Set(turn.mailboxIds);
@@ -166,60 +154,22 @@ export function assistantTools(db: Kysely<Database>, drafts: DraftsService, turn
     async run(s, input) {
       if (draftsMade >= MAX_DRAFTS_PER_TURN) throw invalid(`at most ${MAX_DRAFTS_PER_TURN} drafts per request`);
       const p = { tenantId: s.tenantId, userId: s.userId };
-      const body = str(input.body, "body", 20_000, 1);
-      let to: string[] | undefined;
-      if (input.to !== undefined) {
-        if (!Array.isArray(input.to) || input.to.length > 20) throw invalid("to must be a list of at most 20 addresses");
-        to = input.to.map((a) => {
-          if (typeof a !== "string" || a.length > 254 || !PLAIN_ADDRESS.test(a.trim())) throw invalid("to must hold plain email addresses");
-          return a.trim();
-        });
-      }
-      let subject = input.subject === undefined ? undefined : str(input.subject, "subject", 300);
-      let mailboxId: string;
-      let replyTo: string | null = null;
-      const known = new Set<string>();
-      if (input.replyToMessageId !== undefined) {
-        const m = await db
-          .selectFrom("messages")
-          .select(["id", "mailbox_id", "subject", "from_addrs", "reply_to_addrs", "to_addrs", "cc_addrs"])
-          .where("id", "=", uuid(input.replyToMessageId, "replyToMessageId"))
-          .where("tenant_id", "=", s.tenantId)
-          .where("mailbox_id", "in", turn.mailboxIds)
-          .executeTakeFirst();
-        if (!m) throw notFound("Message");
-        replyTo = m.id;
-        mailboxId = m.mailbox_id;
-        for (const a of [...m.from_addrs, ...m.reply_to_addrs, ...m.to_addrs, ...m.cc_addrs]) known.add(a.address.toLowerCase());
-        const fromSelf = m.from_addrs[0] && turn.scope.self.has(m.from_addrs[0].address.toLowerCase());
-        to ??= (fromSelf ? m.to_addrs : m.reply_to_addrs.length ? m.reply_to_addrs : m.from_addrs).map((a) => a.address);
-        subject ??= replySubject(m.subject);
-      } else {
-        if (!to?.length) throw invalid("to is required for a new message");
-        const primary = await db.selectFrom("mailboxes").select("id").where("tenant_id", "=", s.tenantId).where("user_id", "=", s.userId).where("is_primary", "=", true).executeTakeFirst();
-        mailboxId = primary && allowed.has(primary.id) ? primary.id : turn.mailboxIds[0]!;
-      }
-      if (!to.length) throw invalid("the draft has no recipient");
-      // Recipients the user never wrote to and who are not in the answered message: shown as new in the app.
-      const lower = [...new Set(to.map((a) => a.toLowerCase()))];
-      const contacts = await db.selectFrom("contacts").select("address").where("tenant_id", "=", s.tenantId).where("user_id", "=", s.userId).where("address", "in", lower).where("sent_count", ">", 0).execute();
-      for (const c of contacts) known.add(c.address);
-      const newRecipients = lower.filter((a) => !known.has(a));
-      const draft = await drafts.create(p, {
-        mailboxId,
-        replyToMessageId: replyTo,
-        forwardOfMessageId: null,
-        to: to.map((address) => ({ name: null, address })),
-        cc: [],
-        bcc: [],
-        subject: subject ?? "",
-        html: textToHtml(body),
-        text: body,
-        attachmentIds: [],
+      const body = str(input.body, "body", MAX_BODY_CHARS, 1);
+      const to = addressList(input.to, "to");
+      const subject = input.subject === undefined ? undefined : str(input.subject, "subject", MAX_SUBJECT_CHARS);
+      const { input: draftIn, newRecipients } = await draftInput(db, p, turn.mailboxIds, turn.scope.self, {
+        body,
+        ...(to ? { to } : {}),
+        ...(subject !== undefined ? { subject } : {}),
+        ...(input.replyToMessageId !== undefined ? { replyToMessageId: uuid(input.replyToMessageId, "replyToMessageId") } : {}),
       });
+      const draft = await drafts.create(p, draftIn);
+      const mailboxId = draftIn.mailboxId;
+      const replyTo = draftIn.replyToMessageId ?? null;
+      const lower = [...new Set(draftIn.to.map((a) => a.address.toLowerCase()))];
       draftsMade += 1;
       const excerpt = body.trim().replace(/\n{3,}/g, "\n\n").slice(0, 300);
-      const event: AiToolEvent = { type: "draft", draftId: draft.id, mailboxId, replyToMessageId: replyTo, to: lower, subject: subject ?? "", excerpt, newRecipients };
+      const event: AiToolEvent = { type: "draft", draftId: draft.id, mailboxId, replyToMessageId: replyTo, to: lower, subject: draftIn.subject, excerpt, newRecipients };
       return { text: `Draft ${draft.id} saved. It is NOT sent: the user reviews it and sends it themselves.`, events: [event] };
     },
   };
