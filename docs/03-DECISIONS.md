@@ -1600,3 +1600,40 @@ Decision:
 Consequences: Summaries survive navigation, reload and other devices without new calls. Mail-derived text is stored in one
 more table and leaves with the mail; a backup holds it like the cache. A summary of a thread whose newest message was
 deleted counts later mail from the summary's own time.
+
+## ADR-067 — Signatures: one per mailbox, cleaned to the composer's schema on the server, inserted by the composer
+Date: 2026-12-01 · Status: Accepted (agent; Owner's request 2026-12-01 "potrebujemo da lahko dodamo podpis, ki se potem
+prikaže pri pošiljanju emaila", coordinator's TASK-041 brief) · Refines: ADR-050 ("signatures remain future work"),
+ADR-054 (a forward "will start with the signature once identities have one"), TASK-018 §Composer, TASK-038 (Od swap)
+
+Context: Identities carried `signatureHtml: null` since TASK-018 and the composer already inserted and swapped a
+signature, but nothing stored or set one. The Owner wants a signature that appears in sent mail. A later MCP stream
+(TASK-042) must be able to set it through the same rules.
+Decision:
+- **Per mailbox (identity)**, not per account: `mailboxes.signature_html` plus `signature_on_new` and
+  `signature_on_reply` (Outlook-like defaults: both on), migration 0040, expand-only. Set from the mailbox row's "⋯" →
+  "Podpis", next to the sender name. API `GET`/`PUT /mailboxes/:id/signature`; `GET /identities` carries the signature
+  and both options. One service (`SignaturesService`) holds the rules: own mailboxes only (404), cleaned HTML, size,
+  blank = none, audit and a `mailbox` change record (other devices refetch identities).
+- **Cleaned on the server to what the composer's editor holds** (`sanitizeSignatureHtml` in @dt-mail/mail-html): first
+  the mail allow-list (`sanitizeMailHtml`, remote images kept), then only paragraphs, line breaks, bold, italic,
+  underline, lists, links `https:`/`mailto:` and images `https:` with alt and a numeric size. No `style`, `class` or
+  other attributes (nothing can break the layout of the message it lands in), no `data:`, `cid:` or `http:` images (no
+  stored blobs, no mixed content). A narrower rule than received mail because the signature is re-parsed by TipTap in
+  every composer: anything beyond its schema would be dropped there anyway, and the preview, the composer and the sent
+  message must look the same. Limit: 10 240 UTF-8 bytes after cleaning (400 `too_large`; a check in the database too).
+- **Images by https address, not uploaded.** The composer's editor gets an own inline `image` node (no new package):
+  `https:` sources only. Remote images in the user's own signature load from their host in the composer and in the
+  recipient's client, as in Outlook and Gmail. Upload and inline (`cid:`) signature images are left for later.
+- **The composer inserts it**, not the worker: below the typing line and above the quote, for new, reply, reply all and
+  a message's own reply (from identities, by option), so the user sees and can edit exactly what is sent. A forward
+  draft is made by the api (ADR-054), so the api puts the signature in it (HTML and its text) when `signature_on_reply`
+  is on; the composer then treats that fresh forward like a new window (`fresh`, version 1) so "Od" can still swap it.
+  A reopened draft is never changed. Swapping on "Od" (TASK-038) follows the option for the kind of message.
+- **Text part**: the composer derives text/plain with TipTap's block rule plus a link's address after its text (when
+  different) and an image's alt text in brackets, so links survive in plain text; the api's `signatureText` follows the
+  same rules for a forward's signature.
+Consequences: Changing a signature does not touch drafts already written. A signature image whose host is down shows as
+broken (its alt text in plain text). Paths other than the web client (TASK-042 MCP, future native apps) must insert the
+signature themselves from `GET /identities` (the worker never adds one), which keeps sent mail equal to what was
+written. Pasting an https image into a message body now keeps it (before, every image was dropped).

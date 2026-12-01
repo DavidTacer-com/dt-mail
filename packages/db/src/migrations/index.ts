@@ -37,6 +37,7 @@ import * as m0035 from "./0035_push.js";
 import * as m0036 from "./0036_ai.js";
 import * as m0037 from "./0037_thread_draft_order.js";
 import * as m0038 from "./0038_ai_summaries.js";
+import * as m0040 from "./0040_signatures.js";
 
 // Static registry (no file-system scanning, ADR-020). Add each new migration here; names sort by prefix.
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -78,4 +79,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   "0036_ai": m0036,
   "0037_thread_draft_order": m0037,
   "0038_ai_summaries": m0038,
+  "0040_signatures": m0040,
 };

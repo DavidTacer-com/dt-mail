@@ -158,7 +158,7 @@ function useMessageActions(meta: MessageMeta, thread: ThreadInfo) {
       queryClient.setQueryData(["draft", draft.id], draft);
       void queryClient.invalidateQueries({ queryKey: ["views"] });
       void queryClient.invalidateQueries({ queryKey: ["folders"] });
-      open({ draftId: draft.id });
+      open({ draftId: draft.id, fresh: true });
     } catch (error) {
       const bodyPending = error instanceof ApiError && error.status === 409 && error.details.some((d) => d.issue === "body_pending");
       if (bodyPending) forwardKey.current = null; // a new request once the body is in

@@ -68,6 +68,9 @@ export type MessageMeta = Schemas["MessageMetaDto"];
 export type MessageBody = Schemas["MessageBodyDto"];
 export type AttachmentMeta = Schemas["AttachmentMetaDto"];
 export type Identity = Schemas["IdentityDto"];
+/** A mailbox's signature and when the composer inserts it (TASK-041). */
+export type Signature = Schemas["SignatureDto"];
+export type SignatureInput = Schemas["PutSignatureDto"];
 export type Draft = Schemas["DraftDto"];
 export type DraftInput = Schemas["DraftInputDto"];
 export type Upload = Schemas["UploadDto"];
@@ -154,6 +157,10 @@ export interface MailApi {
    * `not_sign_in_server`, `sign_in_taken` (another account signs in with it); 404; 429; 503.
    */
   makePrimary(id: string, password: string): Promise<Mailbox>;
+  /** The mailbox's signature (TASK-041); 404 for a mailbox that is not the caller's. */
+  signature(mailboxId: string): Promise<Signature>;
+  /** Sets it: the api cleans the HTML and answers the stored version; 400 `html`/`too_large` over 10 240 bytes. */
+  setSignature(mailboxId: string, input: SignatureInput): Promise<Signature>;
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;

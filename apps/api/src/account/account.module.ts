@@ -3,10 +3,13 @@ import { AuthModule } from "../auth/auth.module.js";
 import { AccountController } from "./account.controller.js";
 import { MailboxesController } from "./mailboxes.controller.js";
 import { defaultServerGuard, MailboxesService, SERVER_GUARD } from "./mailboxes.service.js";
+import { SignaturesService } from "./signatures.service.js";
 
 @Module({
   imports: [AuthModule],
   controllers: [AccountController, MailboxesController],
-  providers: [MailboxesService, { provide: SERVER_GUARD, useFactory: defaultServerGuard }],
+  providers: [MailboxesService, SignaturesService, { provide: SERVER_GUARD, useFactory: defaultServerGuard }],
+  // TASK-042 (MCP) sets signatures through the same service.
+  exports: [SignaturesService],
 })
 export class AccountModule {}

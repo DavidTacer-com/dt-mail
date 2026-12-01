@@ -122,3 +122,14 @@ body {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* Images by https address (a signature's logo, TASK-041): never wider than the text column. */
+.dt-editor img {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: bottom;
+}
+.dt-editor img.ProseMirror-selectednode {
+  outline: 2px solid var(--dt-color-ink);
+  outline-offset: 2px;
+}
