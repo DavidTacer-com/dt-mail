@@ -3,7 +3,7 @@ import type { Database, Kysely, MailAddress } from "@dt-mail/db";
 import { ApiException } from "../common/errors.js";
 import type { DraftsService } from "../drafts/drafts.service.js";
 import { PLAIN_ADDRESS } from "../drafts/drafts.dto.js";
-import { notFound, summaries, type Scope } from "../mail/mail.queries.js";
+import { notFound, summaries, THREAD_COLUMNS, type Scope } from "../mail/mail.queries.js";
 import { parseSearchQuery } from "../search/query.js";
 import { searchThreads } from "../search/search.queries.js";
 import { threadMessages } from "./assist.service.js";
@@ -118,7 +118,8 @@ export function assistantTools(db: Kysely<Database>, drafts: DraftsService, turn
         { label: "subject", text: subject?.subject ?? "(no subject)" },
         ...kept.map((m, i) => ({ label: `message ${i + 1}`, text: `From: ${m.from}${m.self ? " (the user)" : ""}\nDate: ${date(m.date)}\n\n${m.text || "(no text)"}` })),
       ];
-      const events: AiToolEvent[] = [{ type: "source", threadId: th.id, mailboxId: th.mailbox_id, subject: subject?.subject ?? null }];
+      const first = messages[0];
+      const events: AiToolEvent[] = [{ type: "source", threadId: th.id, mailboxId: th.mailbox_id, subject: subject?.subject ?? null, from: first ? first.from : null, date: messages.at(-1)?.date.toISOString() ?? null }];
       const ids = kept.map((m, i) => `message ${i + 1}: id ${m.id}`).join("\n");
       return { text: `Thread ${th.id}, ${messages.length} message(s)${omitted ? `; the ${omitted} oldest are left out` : ""}.\n${ids}`, data, events };
     },
@@ -225,7 +226,8 @@ export function assistantTools(db: Kysely<Database>, drafts: DraftsService, turn
         attachmentIds: [],
       });
       draftsMade += 1;
-      const event: AiToolEvent = { type: "draft", draftId: draft.id, mailboxId, replyToMessageId: replyTo, to: lower, subject: subject ?? "", newRecipients };
+      const excerpt = body.trim().replace(/\n{3,}/g, "\n\n").slice(0, 300);
+      const event: AiToolEvent = { type: "draft", draftId: draft.id, mailboxId, replyToMessageId: replyTo, to: lower, subject: subject ?? "", excerpt, newRecipients };
       return { text: `Draft ${draft.id} saved. It is NOT sent: the user reviews it and sends it themselves.`, events: [event] };
     },
   };
@@ -268,7 +270,14 @@ export function assistantTools(db: Kysely<Database>, drafts: DraftsService, turn
         if (!folder) throw notFound("Folder");
       } else if (input.folderId !== undefined) throw invalid("folderId is only for move");
       proposals += 1;
-      const event: AiToolEvent = { type: "proposal", id: randomUUID(), action, threadIds: ids, folderId: folder?.id ?? null, folderName: folder?.path ?? null };
+      // The user confirms knowing exactly which threads: subject and first sender of each, as the list shows them.
+      const shown = await summaries(db, turn.scope, await db.selectFrom("threads as t").select([...THREAD_COLUMNS]).where("t.tenant_id", "=", s.tenantId).where("t.id", "in", ids).execute());
+      const targets = ids.map((id) => {
+        const th = shown.find((x) => x.id === id);
+        const from = th?.participants[0];
+        return { threadId: id, subject: th?.subject ?? null, from: from ? from.name || from.address : null };
+      });
+      const event: AiToolEvent = { type: "proposal", id: randomUUID(), action, threadIds: ids, threads: targets, folderId: folder?.id ?? null, folderName: folder?.path ?? null };
       return { text: "Proposed to the user. Nothing has been done; the user decides in the app." , events: [event] };
     },
   };

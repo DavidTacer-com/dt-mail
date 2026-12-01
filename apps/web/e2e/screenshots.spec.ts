@@ -666,3 +666,67 @@ test.describe("AI assist", () => {
     });
   }
 });
+
+// TASK-029: the assistant panel: empty, waiting, an answer (steps folded, sources, draft, proposal), steps opened,
+// confirmed and cancelled proposals, and an error (2×).
+test.describe("assistant", () => {
+  test.use({ deviceScaleFactor: 2 });
+  for (const scheme of ["light", "dark"] as const) {
+    test(`assistant ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page, { aiOn: true, aiStreamErrors: [{ status: 200, code: "ai_provider_error", stream: true }] });
+      const dir = `${process.env.SHOT_DIR ?? "../../docs/tasks/TASK-029"}/${info.project.name}-${scheme}`;
+      const settle = async () => {
+        await page.mouse.move(5, 5);
+        await page.evaluate(() => Promise.all([document.fonts.ready, ...document.getAnimations().filter((x) => x.effect?.getTiming().iterations !== Infinity).map((x) => x.finished)]));
+        await page.waitForTimeout(300);
+      };
+      await page.goto("/mail/inbox");
+      await page.getByRole("heading", { level: 1 }).waitFor();
+      await page.getByRole("button", { name: "AI pomočnik" }).filter({ visible: true }).click();
+      const panel = page.getByRole("dialog", { name: "AI pomočnik" });
+      const input = panel.getByRole("textbox", { name: "Vprašanje za pomočnika" });
+      await settle();
+      await page.screenshot({ path: `${dir}-empty.png` });
+      // The first turn fails after one step (the queued stream error).
+      await input.fill("Kaj je novega?");
+      await input.press("Enter");
+      await panel.getByRole("alert").waitFor();
+      await settle();
+      await page.screenshot({ path: `${dir}-error.png` });
+      await panel.getByRole("button", { name: "Nov pogovor" }).click();
+      // Waiting for the first event: the request is held until the screenshot is taken.
+      let release = () => {};
+      const held = new Promise<void>((r) => (release = r));
+      await page.route("**/api/v1/ai/assistant", async (route) => {
+        await held;
+        await route.fallback();
+      });
+      await input.fill("Kaj mi je Tomaž pisal glede termina? Pripravi odgovor.");
+      await input.press("Enter");
+      await panel.getByText("Pomočnik razmišlja …").waitFor();
+      await settle();
+      await page.screenshot({ path: `${dir}-waiting.png` });
+      release();
+      await panel.getByTestId("assistant-proposal").waitFor();
+      await settle();
+      await page.screenshot({ path: `${dir}-answer.png` });
+      await panel.getByText("Koraki: 4").click();
+      await settle();
+      await page.screenshot({ path: `${dir}-steps.png` });
+      await panel.getByTestId("assistant-proposal").getByRole("button", { name: "Potrdi" }).click();
+      await panel.getByTestId("assistant-proposal").getByRole("status").waitFor();
+      await panel.getByTestId("assistant-proposal").scrollIntoViewIfNeeded();
+      await settle();
+      await page.screenshot({ path: `${dir}-confirmed.png` });
+      await page.getByRole("status").getByRole("button", { name: "Zapri", exact: true }).click();
+      await input.fill("Arhiviraj še obračun za oktober.");
+      await input.press("Enter");
+      await expect(panel.getByTestId("assistant-proposal")).toHaveCount(2);
+      await panel.getByTestId("assistant-proposal").last().getByRole("button", { name: "Prekliči" }).click();
+      await panel.getByTestId("assistant-proposal").last().scrollIntoViewIfNeeded();
+      await settle();
+      await page.screenshot({ path: `${dir}-cancelled.png` });
+    });
+  }
+});

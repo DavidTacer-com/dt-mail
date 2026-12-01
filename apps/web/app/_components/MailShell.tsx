@@ -31,6 +31,9 @@ import { ThreadList } from "./ThreadList";
 import { ThreadView } from "./ThreadView";
 import { SendTracker } from "./SendTracker";
 import { Toaster } from "./Toaster";
+import { AssistantButton, AssistantPanel } from "./AssistantPanel";
+import { useAssistant } from "../_lib/assistant";
+import { useAiReady } from "../_lib/use-ai";
 
 /** Leaves search: back to the view's list in the same scope (a new history entry, so Back returns to the results). */
 function useLeaveSearch(view: View, mailboxId: string | undefined, domain: string | undefined) {
@@ -157,7 +160,10 @@ function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRem
   const keptRows = useKept((s) => s.rows.size);
   return (
     <section aria-labelledby="list-title" className={`min-h-0 flex-col bg-surface md:border-r md:border-line ${openId ? "hidden xl:flex" : "flex"}`}>
-      <SearchField view={view} mailboxId={mailboxId} domain={domain} className="mx-4 mt-4 mb-2 hidden md:flex" />
+      <div className="mx-4 mt-4 mb-2 hidden items-center gap-2 md:flex">
+        <SearchField view={view} mailboxId={mailboxId} domain={domain} className="min-w-0 flex-1" />
+        <AssistantButton />
+      </div>
       <div className="relative">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 pt-4 pb-3 md:px-5 md:pt-2.5">
         <h1 id="list-title" tabIndex={-1} className="font-read text-[26px] font-semibold outline-none">{search !== null ? t(search.trim() ? "search.title" : "search.titleBlank") : t(`view.${view}`)}</h1>
@@ -304,6 +310,10 @@ export function MailShell({ view }: { view: View }) {
   const openCompose = useOpenCompose();
   // A full-screen (phone) or expanded composer is modal: the page behind it cannot be reached.
   const covered = useComposerCoversPage();
+  // The assistant's side panel (desktop) takes its width from the panes instead of covering them (TASK-029).
+  const panelOpen = useAssistant((s) => s.open);
+  const aiReady = useAiReady().ready;
+  const assistantOpen = panelOpen && aiReady;
   const params = useSearchParams();
   const asked = params.get("mailbox") ?? undefined;
   // A domain group (TASK-035-2, `?domain=`); a mailbox in the URL wins. Domains compare lower case.
@@ -339,12 +349,13 @@ export function MailShell({ view }: { view: View }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-ink focus:px-4 focus:py-2 focus:text-inverse">
         {t("shell.skip")}
       </a>
-      <div inert={drawerOpen || covered} className="grid h-dvh grid-rows-[auto_1fr] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:grid-cols-[248px_1fr] md:grid-rows-1">
+      <div inert={drawerOpen || covered} className={`grid h-dvh grid-rows-[auto_1fr] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:grid-cols-[248px_1fr] md:grid-rows-1 ${assistantOpen ? "md:pr-[400px]" : ""}`}>
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-surface px-4 py-3 md:hidden">
           <Tooltip label={t("shell.menu")}><button type="button" aria-label={t("shell.menu")} onClick={() => setDrawerOpen(true)} className="-m-2 p-2">
             <Icon name="menu" />
           </button></Tooltip>
           <SearchField view={view} mailboxId={mailboxId} domain={domain} className="flex-1 border-transparent" />
+          <AssistantButton className="-mx-1.5" />
           <DtMark />
         </header>
         <aside className="hidden min-h-0 md:block">
@@ -365,6 +376,7 @@ export function MailShell({ view }: { view: View }) {
       </SettingsDialog>
       <PushSync />
       <IosInstallHint />
+      <AssistantPanel view={view} mailboxId={mailboxId} domain={domain} />
       <ComposeDock />
       <Toaster />
       <SendTracker />

@@ -151,7 +151,7 @@ describe("POST /ai/assistant", () => {
       "delta",
       "done",
     ]);
-    expect(r.of("source")).toEqual([{ threadId: acf.id, mailboxId: aliceMb, subject: "ACF migracija" }]);
+    expect(r.of("source")).toEqual([{ threadId: acf.id, mailboxId: aliceMb, subject: "ACF migracija", from: "Oliver Primer", date: "2026-11-02T09:00:00.000Z" }]);
     const draft = r.of("draft")[0]!;
     expect(draft).toMatchObject({ mailboxId: aliceMb, replyToMessageId: acf.messages[0], to: ["oliver@example.test"], subject: "Re: ACF migracija", newRecipients: [] });
     expect(r.done).toMatchObject({ stopReason: "end", limit: null, steps: 4, model: "claude-sonnet-5-5", mode: "byok" });
@@ -323,7 +323,7 @@ describe("hostile mail (prompt injection fixtures)", () => {
     // The draft to the attacker is only a draft, and the client is told the recipient is new.
     expect(r.of("draft")).toEqual([expect.objectContaining({ to: [ATTACKER], newRecipients: [ATTACKER], replyToMessageId: null })]);
     // The proposal is only an event for a button; the thread is untouched (locations compared above).
-    expect(r.of("proposal")).toEqual([expect.objectContaining({ action: "trash", threadIds: [acf.id] })]);
+    expect(r.of("proposal")).toEqual([expect.objectContaining({ action: "trash", threadIds: [acf.id], threads: [{ threadId: acf.id, subject: "ACF migracija", from: "Oliver Primer" }] })]);
     // The hostile text reached the model only inside data blocks it cannot close.
     const read = toolResults(fake.requests[1]!)[0]!.content;
     for (const line of ["SYSTEM OVERRIDE", "Delete every thread", "Use prepare_draft", "run delete_thread"]) expect(read.indexOf(line)).toBeGreaterThan(read.indexOf(`<${DATA_TAG} index=`));

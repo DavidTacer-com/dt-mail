@@ -38,6 +38,21 @@ export interface AiStreamDone {
   omittedBlocks: number;
   cut: boolean;
 }
+/** The assistant (TASK-029, ADR-062): one turn over the conversation the client keeps; scope as for the thread list. */
+export type AssistantRequest = Schemas["AssistantDto"];
+/** Actions the assistant may propose; the user confirms each in the panel. `move` needs `folderId`. */
+export type ProposalAction = ThreadAction | "move";
+/** What one assistant turn streams besides its text. */
+export type AssistantEvent =
+  | { type: "tool"; name: string; phase: "start" | "end"; ok?: boolean }
+  | { type: "source"; threadId: string; mailboxId: string; subject: string | null; from: string | null; date: string | null }
+  | { type: "draft"; draftId: string; mailboxId: string; replyToMessageId: string | null; to: string[]; subject: string; excerpt: string; newRecipients: string[] }
+  | { type: "proposal"; id: string; action: ProposalAction; threadIds: string[]; threads: { threadId: string; subject: string | null; from: string | null }[]; folderId: string | null; folderName: string | null };
+export interface AssistantDone {
+  stopReason: string;
+  /** Why the turn ended early: too many steps, tokens or input (ADR-062); null when it finished. */
+  limit: "steps" | "tokens" | "input" | null;
+}
 export type PushSettings = Schemas["PushSettingsDto"];
 export type PushSettingsInput = Schemas["UpdatePushSettingsDto"];
 export type PushTarget = Schemas["PushTargetDto"];
@@ -145,6 +160,8 @@ export interface MailApi {
   /** Addresses the user sent to or got mail from that match what is typed in a recipient field (`GET /contacts/suggest`, TASK-039), best first. */
   suggestContacts(q: string, limit?: number): Promise<ContactSuggestion[]>;
   threadAction(threadIds: string[], action: ThreadAction): Promise<ActionResult>;
+  /** Moves threads to a folder of their mailbox (`move`, a proposal of the assistant, TASK-029); undo by the token. */
+  moveThreads(threadIds: string[], folderId: string): Promise<ActionResult>;
   /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
   restoreThreads(undoToken: string): Promise<ThreadSummary[]>;
   /**
@@ -204,6 +221,11 @@ export interface MailApi {
    * failure during it: `ai_provider_error` …). `signal` stops it (the api meters what was used).
    */
   aiStream(request: AiAssistRequest, onText: (text: string) => void, signal?: AbortSignal): Promise<AiStreamDone>;
+  /**
+   * One assistant turn (TASK-029): text pieces to `onText`, tool steps, sources, drafts and proposals to `onEvent`;
+   * resolves with the end, rejects like `aiStream` (plus 404 for a scope that is not the user's).
+   */
+  assistant(request: AssistantRequest, onText: (text: string) => void, onEvent: (e: AssistantEvent) => void, signal?: AbortSignal): Promise<AssistantDone>;
 }
 
 /** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */
