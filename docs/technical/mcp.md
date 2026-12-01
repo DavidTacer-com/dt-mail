@@ -40,8 +40,9 @@ runs from the register and authorize paths at most every 10 minutes per process.
 ## Lifecycle rules
 - PKCE S256 only; `plain` or a missing challenge is refused before any code exists.
 - A code is redeemed once; a second redemption revokes the grant (`code_reuse`).
-- A refresh token rotates on every use. The rotated token still works for 30 s (lost response); after that its use
-  revokes the grant and every token of it (`token_reuse`). Scope may be narrowed on refresh, never widened.
+- A refresh token rotates on every use. The rotated token still works for 30 s (lost response): a replay revokes the
+  pair issued at its first use (and anything issued from that pair) before one new pair is issued, so the grant never
+  has two live chains; after 30 s its use revokes the grant and every token of it (`token_reuse`). Scope may be narrowed on refresh, never widened.
 - `resource` (RFC 8707) must be `<origin>/api/mcp` when sent (case-insensitive scheme and host); tokens carry it, and
   `verifyAccessToken` checks it, the tenant, the grant, the user's status and expiry on every call.
 - Revocation (connected apps, RFC 7009, suspended user) counts from the next request.

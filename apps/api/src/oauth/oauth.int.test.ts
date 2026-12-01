@@ -282,9 +282,13 @@ describe("token endpoint", () => {
     const r1 = await http("POST", "/api/v1/oauth/token", { form: { grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: clientId } });
     expect(r1.status).toBe(200);
     expect(r1.body.refresh_token).not.toBe(tokens.refresh_token);
-    // Lost response: the same token again inside the grace time.
+    // Lost response: the same token again inside the grace time. The first successor pair is revoked, so the grant
+    // keeps one live chain (no fork).
     const r2 = await http("POST", "/api/v1/oauth/token", { form: { grant_type: "refresh_token", refresh_token: tokens.refresh_token, client_id: clientId } });
     expect(r2.status).toBe(200);
+    expect(await verify(String(r1.body.access_token))).toBeNull();
+    expect(await verify(String(r2.body.access_token))).not.toBeNull();
+    expect((await http("POST", "/api/v1/oauth/token", { form: { grant_type: "refresh_token", refresh_token: String(r1.body.refresh_token), client_id: clientId } })).body.error).toBe("invalid_grant");
     // Narrowing works, widening does not.
     const narrow = await http("POST", "/api/v1/oauth/token", { form: { grant_type: "refresh_token", refresh_token: String(r2.body.refresh_token), client_id: clientId, scope: "mail.read" } });
     expect(narrow.body.scope).toBe("mail.read");

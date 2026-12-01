@@ -129,3 +129,10 @@ Model tier: high, no subagent.
   integration test does not run; the client test takes the AS metadata from the api's `/api/v1/oauth/metadata/*` copy
   (identical by construction, unit-tested on both sides). The stack E2E is the place for the full discovery path.
 - A real Claude connector: after release (Owner, guide in `docs/guides/connect-claude.md`).
+
+## Refresh grace without a fork (coordinator's review note on #159)
+Before: a refresh token replayed within the 30 s grace minted a second full pair, so the grant could have two live
+chains. Now the replay first revokes every token of the grant issued since the first use (`created_at >= rotated_at`:
+the first successor pair and anything issued from it), then issues one new pair. Test extended in `oauth.int.test.ts`
+(the first successor's access token no longer verifies and its refresh token is `invalid_grant`; the new pair works).
+Deliberate break: that revocation disabled → `× rotates refresh tokens …` → restored → 18/18.
