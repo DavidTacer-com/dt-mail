@@ -74,7 +74,7 @@ the app's error format, and are outside OpenAPI; the consent API is in OpenAPI):
   redirect; later errors redirect with `error`, `state`, `iss`. Success: store `oauth_requests`, 302 to
   `/oauth/consent?r=<id>`.
 - `GET /api/v1/oauth/requests/:id` (cookie session) — what the consent page shows: client name, `verified: false`,
-  redirect host, kind, scopes; binds the request to the caller (a request opened by another user → 404).
+  redirect host, kind, client first registered at, scopes; binds the request to the caller (a request opened by another user → 404).
 - `POST /api/v1/oauth/requests/:id/decision` (cookie session + CSRF, not bearer) — `{ approve: boolean, scopes: string[] }`
   (subset of requested, must keep `mail.read`). Approve → grant + code; deny → `error=access_denied`. Answers
   `{ redirectTo }`; the page navigates there (a 302 would be swallowed by fetch).
@@ -99,7 +99,9 @@ chars; at authorize time it must equal a registered URI exactly (loopback: equal
   "Ni preverjeno" badge, "Preusmeritev na **{host}**" large, the signed-in address and "vidi vse vaše nabiralnike (N)",
   the scope list with checkboxes (`mail.read` fixed), a note "Pošta, ki jo aplikacija prebere, gre k ponudniku te
   aplikacije. DT Mail z aplikacijo nikoli ne pošilja, ne briše in ne premika pošte." and links to the privacy policy.
-  Buttons "Dovoli" / "Zavrni". Response header `Content-Security-Policy: frame-ancestors 'none'`.
+  "Aplikacija prvič registrirana {date}" (the client row's `created_at`; "danes" for a client registered today, which is
+  every DCR reconnect and worth noticing for a CIMD client seen before). Buttons "Zavrni" (primary style, initial focus,
+  Enter/Escape deny) and "Dovoli" (secondary). Response header `Content-Security-Policy: frame-ancestors 'none'`.
 - Settings dialog, section "Povezane aplikacije" / "Connected apps": list with name, host, scopes, "Povezano …",
   "Nazadnje uporabljeno …", "Prekliči dostop" with a confirm; empty state explains how to connect Claude (link to the
   guide). The section shows the connector URL `https://<host>/api/mcp` with a copy button.
