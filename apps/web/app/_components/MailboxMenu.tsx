@@ -12,7 +12,7 @@ import { Tooltip } from "./Tooltip";
 /**
  * The "⋯" options of one mailbox row in the switcher (TASK-023-2), placed inside the row (`li.group/mailbox`): shown on
  * hover and keyboard focus on desktop, always on phones and touch screens. A disclosure, not an ARIA menu: every mailbox
- * offers "Ime pošiljatelja" (TASK-037); a further one also "Nastavi kot glavni naslov" (TASK-036, not on a manual server)
+ * offers "Ime pošiljatelja" (TASK-037) and "Podpis" (TASK-041); a further one also "Nastavi kot glavni naslov" (TASK-036, not on a manual server)
  * and "Odstrani nabiralnik" (confirm first), the primary one only says why it cannot be removed. Escape, a
  * click outside or focus leaving the row closes it; Escape returns focus to the button.
  */
@@ -59,6 +59,13 @@ export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "i
     // The native modal dialog returns focus to "⋯" when it closes.
     button.current?.focus();
     showDialog({ kind: "name", mailbox });
+  };
+
+  const editSignature = () => {
+    setOpen(false);
+    onNavigate?.();
+    button.current?.focus();
+    showDialog({ kind: "signature", mailbox });
   };
 
   const makePrimary = () => {
@@ -122,6 +129,10 @@ export function MailboxMenu({ mailbox, onNavigate }: { mailbox: Pick<Mailbox, "i
           <button type="button" onClick={editName} className={item}>
             <Icon name="person" size={18} />
             {t("mailbox.name")}
+          </button>
+          <button type="button" onClick={editSignature} className={item}>
+            <Icon name="compose" size={18} />
+            {t("mailbox.signature")}
           </button>
           {canMakePrimary(mailbox) && (
             <button type="button" onClick={makePrimary} className={item}>

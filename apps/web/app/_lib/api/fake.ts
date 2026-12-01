@@ -1,7 +1,7 @@
 import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
-import type { AiAssistRequest, AiSettings, ConnectedApp, Mailbox, MailApi, OauthRequest, PushTarget, StoredSummary } from "./types";
+import type { AiAssistRequest, AiSettings, ConnectedApp, MailApi, OauthRequest, PushTarget, StoredSummary } from "./types";
 
 export interface FakeOptions {
   /** Artificial latency in ms (default 0). */
@@ -46,9 +46,9 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     if (scope.mailboxId && !boxes.mailboxes.some((m) => m.id === scope.mailboxId)) throw new ApiError(404, "not_found");
     if (scope.domain && !boxes.mailboxes.some((m) => domainOf(m.address) === scope.domain!.toLowerCase())) throw new ApiError(404, "not_found");
   };
-  const mailboxResult = (r: Mailbox | FixtureError): Mailbox => {
-    if ("status" in r) throw new ApiError(r.status, r.code, r.details);
-    return r;
+  const mailboxResult = <T extends object>(r: T | FixtureError): T => {
+    if ("status" in r && "code" in r) throw new ApiError(r.status, r.code, r.details);
+    return r as T;
   };
   const drafts = new DraftStore(now, fixtureMe.mailboxes[0]!.id);
   const check = <T>(result: T | "not_found" | "conflict" | "sending" | "sent"): T => {
@@ -105,6 +105,8 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         store.removeMailbox(id);
       }),
     makePrimary: (id, password) => respond(() => mailboxResult(boxes.makePrimary(id, password))),
+    signature: (id) => respond(() => mailboxResult(boxes.signature(id))),
+    setSignature: (id, input) => respond(() => mailboxResult(boxes.setSignature(id, input))),
     viewCounts: () => respond(() => store.viewCounts()),
     folders: (mailboxId) => respond(() => fixtureFolders(mailboxId, store)),
     signIn: () => respond(() => ({ userId: me.userId, mailboxId: me.mailboxes[0]!.id, created: false, csrfToken: me.csrfToken ?? "" })),
@@ -150,7 +152,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         knownScope(scope);
         return store.emptyTrash(scope);
       }),
-    identities: () => respond(() => fixtureIdentities(now(), boxes.mailboxes)),
+    identities: () => respond(() => fixtureIdentities(now(), boxes.mailboxes, boxes.signatures)),
     draft: (id) => respond(() => check(drafts.get(id))),
     createDraft: (input) => respond(() => drafts.create(input)),
     updateDraft: (id, input) => respond(() => check(drafts.update(id, input))),
@@ -165,7 +167,8 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         const m = store.message(messageId);
         const d = m ? store.detail(m.threadId) : null;
         if (!m || !d) throw new ApiError(404, "not_found");
-        return drafts.forward(m, fixtureBody(m, "blocked"), d.subject, d.mailboxId);
+        const identity = fixtureIdentities(now(), boxes.mailboxes, boxes.signatures).find((i) => i.mailboxId === d.mailboxId);
+        return drafts.forward(m, fixtureBody(m, "blocked"), d.subject, d.mailboxId, identity?.signatureOnReply ? identity.signatureHtml : null);
       }),
     sendDraft: (id, undoSeconds) =>
       respond(() => {

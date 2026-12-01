@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { IsIn, IsInt, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateBy, ValidateIf, ValidateNested, type ValidationOptions } from "class-validator";
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateBy, ValidateIf, ValidateNested, type ValidationOptions } from "class-validator";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -179,7 +179,9 @@ export class IdentityDto {
   @ApiProperty({ type: String, format: "uuid" }) mailboxId!: string;
   @ApiProperty({ type: String }) address!: string;
   @ApiProperty({ type: String, nullable: true }) displayName!: string | null;
-  @ApiProperty({ type: String, nullable: true, description: "Sanitised HTML; null until signatures exist (TASK-018)" }) signatureHtml!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "The mailbox's cleaned signature HTML (TASK-041); null = none" }) signatureHtml!: string | null;
+  @ApiProperty({ type: Boolean, description: "Insert the signature in new messages" }) signatureOnNew!: boolean;
+  @ApiProperty({ type: Boolean, description: "Insert the signature in replies and forwards" }) signatureOnReply!: boolean;
   @ApiProperty({ type: Boolean, description: "The primary mailbox" }) isDefault!: boolean;
 }
 
@@ -187,3 +189,35 @@ export class IdentityListDto {
   @ApiProperty({ type: () => [IdentityDto] }) items!: IdentityDto[];
 }
 
+
+/** A mailbox's signature (TASK-041, ADR-067). */
+export class SignatureDto {
+  @ApiProperty({ type: String, nullable: true, description: "Cleaned HTML as stored (paragraphs, line breaks, bold, italic, underline, lists, https/mailto links, https images); null = no signature" })
+  html!: string | null;
+  @ApiProperty({ type: Boolean, description: "The composer inserts it in new messages (default true)" }) onNew!: boolean;
+  @ApiProperty({ type: Boolean, description: "The composer inserts it in replies and forwards, and a forward draft starts with it (default true)" }) onReply!: boolean;
+}
+
+/** Signature input of `PUT /mailboxes/:id/signature`: the HTML is cleaned on the server; options left out stay as they are. */
+export class PutSignatureDto {
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    maxLength: 50_000,
+    description: "HTML; cleaned before it is stored (scripts, styles and data:/http: images go). Empty or blank = no signature. At most 10 240 UTF-8 bytes after cleaning (400 `too_large`)",
+  })
+  @ValidateIf((_, v) => v !== null)
+  @IsString()
+  @MaxLength(50_000)
+  html!: string | null;
+
+  @ApiPropertyOptional({ type: Boolean })
+  @IsOptional()
+  @IsBoolean()
+  onNew?: boolean;
+
+  @ApiPropertyOptional({ type: Boolean })
+  @IsOptional()
+  @IsBoolean()
+  onReply?: boolean;
+}

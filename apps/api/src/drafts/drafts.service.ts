@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { rewriteMailImages } from "@dt-mail/core";
 import { enqueueMailJob, recordChange, sql, type Database, type Draft, type Kysely, type MailAddressInput, type Transaction } from "@dt-mail/db";
-import { sanitizeMailHtml } from "@dt-mail/mail-html";
+import { sanitizeMailHtml, signatureText } from "@dt-mail/mail-html";
 import type { Principal } from "../auth/principal.js";
 import { CapabilityUrls } from "../capability/capability-urls.js";
 import { ApiException } from "../common/errors.js";
@@ -21,6 +21,8 @@ export const DRAFT_REMOVE = "draft.remove";
 /** TASK-018d: fills a forward draft's pending attachment copies from IMAP (run on the original's mailbox). */
 export const FORWARD_FETCH = "forward.fetch";
 export const forwardJobKey = (draftId: string) => `forward:${draftId}`;
+/** A forward draft's own part: an empty line to write on, then the signature (already cleaned when it was stored). */
+export const forwardBody = (signatureHtml: string | null) => `<p></p>${signatureHtml ?? ""}`;
 export const draftJobKey = (id: string) => `draft:${id}`;
 
 const NOT_FOUND = () => new ApiException("not_found", "Draft not found");
@@ -207,7 +209,7 @@ export class DraftsService {
       .innerJoin("mailboxes as mb", "mb.id", "m.mailbox_id")
       .innerJoin("users as u", "u.id", "mb.user_id")
       .leftJoin("message_bodies as b", "b.message_id", "m.id")
-      .select(["m.id", "m.mailbox_id", "m.subject", "m.from_addrs", "m.to_addrs", "m.cc_addrs", "m.sent_at", "m.received_at", "m.body_state", "b.html_body", "b.text_body", "u.locale"])
+      .select(["m.id", "m.mailbox_id", "m.subject", "m.from_addrs", "m.to_addrs", "m.cc_addrs", "m.sent_at", "m.received_at", "m.body_state", "b.html_body", "b.text_body", "u.locale", "mb.signature_html", "mb.signature_on_reply"])
       .where("m.id", "=", messageId)
       .where("m.tenant_id", "=", p.tenantId)
       .where("mb.user_id", "=", p.userId)
@@ -237,6 +239,7 @@ export class DraftsService {
       timeZoneOr(timeZone),
     );
     if (forwarded.html.length > MAX_HTML_STORED) throw invalid("html", "max_length");
+    const signature = msg.signature_on_reply ? msg.signature_html : null;
     const row = await this.db.transaction().execute(async (trx) => {
       await sql`select pg_advisory_xact_lock(hashtextextended(${`drafts:${p.userId}`}, 0))`.execute(trx);
       const live = await trx.selectFrom("drafts").select(sql<string>`count(*)`.as("n")).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("deleted_at", "is", null).executeTakeFirstOrThrow();
@@ -275,9 +278,10 @@ export class DraftsService {
           mailbox_id: msg.mailbox_id,
           forward_of_message_id: msg.id,
           subject: headerSafe(forwardSubject(msg.subject)).slice(0, 998),
-          // Room to write above the forwarded part (signatures do not exist yet: identities have signatureHtml null).
-          html: "<p></p>",
-          text: "",
+          // Room to write above the forwarded part, then the mailbox's signature when it goes on forwards (TASK-041), in
+          // both parts: a forward sent without an edit is sent as stored.
+          html: forwardBody(signature),
+          text: signature ? signatureText(signature) : "",
           forwarded_html: forwarded.html,
           forwarded_text: forwarded.text.slice(0, 1_000_000),
           attachment_ids: ids,
