@@ -8,6 +8,7 @@ import { parseSearchQuery } from "../search/query.js";
 import { searchThreads } from "../search/search.queries.js";
 import { threadMessages } from "./assist.service.js";
 import type { AiData, AiTool, AiToolEvent, ToolOutput, ToolScope } from "./prompt.js";
+import { capNewestFirst, MESSAGE_CHARS, THREAD_CHARS } from "../mail-tools/read.js";
 
 // The assistant's tools (TASK-029, ADR-014/062). Read-only, plus `prepare_draft` (a draft through the drafts service,
 // never sent) and `propose_action` (an event for the client's "Potrdi" button, never executed here). Every tool reads
@@ -17,9 +18,8 @@ import type { AiData, AiTool, AiToolEvent, ToolOutput, ToolScope } from "./promp
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const SEARCH_LIMIT = 10;
 export const MAX_SEARCH_LIMIT = 20;
-/** Characters of one message and of a whole thread given to the model. */
-export const MESSAGE_CHARS = 6_000;
-export const THREAD_CHARS = 30_000;
+/** Characters of one message and of a whole thread given to the model (the shared caps, `mail-tools/read.ts`). */
+export { MESSAGE_CHARS, THREAD_CHARS };
 export const MAX_DRAFTS_PER_TURN = 3;
 export const MAX_PROPOSALS_PER_TURN = 5;
 export const PROPOSAL_ACTIONS = ["archive", "moveToInbox", "trash", "spam", "star", "unstar", "markRead", "markUnread", "move"] as const;
@@ -104,16 +104,8 @@ export function assistantTools(db: Kysely<Database>, drafts: DraftsService, turn
       const th = await ownThread(s, uuid(input.threadId, "threadId"));
       const { messages } = await threadMessages(db, { tenantId: s.tenantId, userId: s.userId }, th.id);
       const subject = await db.selectFrom("messages").select("subject").where("thread_id", "=", th.id).where("mailbox_id", "=", th.mailbox_id).orderBy("received_at").orderBy("id").executeTakeFirst();
-      // Newest first within the cap: the newest messages matter most.
-      let room = THREAD_CHARS;
-      const kept: typeof messages = [];
-      for (const m of [...messages].reverse()) {
-        if (room <= 0) break;
-        const text = m.text.length > MESSAGE_CHARS ? `${m.text.slice(0, MESSAGE_CHARS)} […]` : m.text;
-        room -= text.length;
-        kept.unshift({ ...m, text });
-      }
-      const omitted = messages.length - kept.length;
+      // Newest first within the cap: the newest messages matter most (shared with the MCP tools, TASK-042).
+      const { kept, omitted } = capNewestFirst(messages, MESSAGE_CHARS, THREAD_CHARS);
       const data: AiData[] = [
         { label: "subject", text: subject?.subject ?? "(no subject)" },
         ...kept.map((m, i) => ({ label: `message ${i + 1}`, text: `From: ${m.from}${m.self ? " (the user)" : ""}\nDate: ${date(m.date)}\n\n${m.text || "(no text)"}` })),

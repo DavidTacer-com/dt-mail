@@ -1,19 +1,17 @@
 import { Body, Controller, Get, Header, HttpCode, Inject, Param, Post, Query } from "@nestjs/common";
 import { ApiOkResponse, ApiTags } from "@nestjs/swagger";
-import { sql, type Database, type Kysely } from "@dt-mail/db";
+import type { Database, Kysely } from "@dt-mail/db";
 import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
-import { cursorField, decodeCursor } from "../common/cursor.js";
-import { ApiErrors, ApiException } from "../common/errors.js";
-import { ApiPage, toPage, type Page } from "../common/page.js";
+import { ApiErrors } from "../common/errors.js";
+import { ApiPage, type Page } from "../common/page.js";
 import { CapabilityUrls } from "../capability/capability-urls.js";
 import { DB } from "../db/db.module.js";
 import { IdParam, ThreadDetailDto, ThreadListQueryDto, ThreadSummaryDto } from "./mail.dto.js";
 import { ThreadActionsBodyDto, ThreadActionsResponseDto } from "./actions.dto.js";
 import { MailActions } from "./actions.service.js";
-import { messageMetas, notFound, scopeMailboxes, scopeOf, summaries, summariesByIds, THREAD_COLUMNS, threadExtras, threadOf, viewCondition } from "./mail.queries.js";
+import { listThreads, messageMetas, scopeOf, summariesByIds, threadExtras, threadOf } from "./mail.queries.js";
 
-const THREAD_CURSOR = { lastMessageAt: cursorField.timestamp, id: cursorField.uuid } as const;
 
 /** Thread list and thread view (TASK-031), over the sync engine's cache (ADR-002). */
 @ApiTags("threads")
@@ -58,67 +56,7 @@ export class ThreadsController {
   @ApiPage(ThreadSummaryDto)
   @ApiErrors("validation_failed", "unauthenticated", "not_found")
   async list(@CurrentPrincipal() p: Principal, @Query() q: ThreadListQueryDto): Promise<Page<ThreadSummaryDto>> {
-    if (q.view === "folder" && !q.folderId) throw new ApiException("validation_failed", "folderId is required for view=folder", [{ field: "folderId", issue: "required" }]);
-    if (q.view !== "folder" && q.folderId) throw new ApiException("validation_failed", "folderId is only allowed with view=folder", [{ field: "folderId", issue: "not_allowed" }]);
-    const after = q.cursor === undefined ? null : decodeCursor(q.cursor, THREAD_CURSOR);
-    const scope = await scopeOf(this.db, p);
-    let mailboxIds = scopeMailboxes(scope, q);
-    if (q.folderId) {
-      const folder = mailboxIds.length
-        ? await this.db
-            .selectFrom("folders")
-            .select("mailbox_id")
-            .where("id", "=", q.folderId)
-            .where("tenant_id", "=", p.tenantId)
-            .where("mailbox_id", "in", mailboxIds)
-            .where("missing_since", "is", null)
-            .executeTakeFirst()
-        : undefined;
-      if (!folder) throw notFound("Folder");
-      mailboxIds = [folder.mailbox_id];
-    }
-    if (!mailboxIds.length) return { items: [], nextCursor: null };
-    const inView = await viewCondition(this.db, p.tenantId, mailboxIds, q.view, q.folderId);
-    if (!inView) return { items: [], nextCursor: null };
-
-    // Sort time (ADR-063): the newest non-draft message (`last_message_at`); in Drafts the newest draft, so a draft saved
-    // just now is on top there while the folder views keep the thread where its mail is.
-    const at = q.view === "drafts" ? sql<Date>`coalesce(t.last_draft_at, t.last_message_at)` : sql<Date>`t.last_message_at`;
-    // One keyset query per mailbox (each walks threads_mailbox_list in order), merged here: `mailbox_id in (…)` would
-    // sort every thread of the user on each page (review round 1). Users have a handful of mailboxes.
-    const perMailbox = await Promise.all(
-      mailboxIds.map((mailboxId) => {
-        let query = this.db
-          .selectFrom("threads as t")
-          .select([...THREAD_COLUMNS.filter((c) => c !== "t.last_message_at"), at.as("last_message_at")])
-          .where("t.tenant_id", "=", p.tenantId)
-          .where("t.mailbox_id", "=", mailboxId)
-          .where("t.last_message_at", "is not", null)
-          .where(
-            sql<boolean>`exists (select 1 from messages m join message_locations l on l.message_id = m.id
-              where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and ${inView})`,
-          );
-        if (q.unread === true) query = query.where("t.unread_count", ">", 0);
-        if (q.unread === false) query = query.where("t.unread_count", "=", 0);
-        if (after) query = query.where(sql<boolean>`(${at}, t.id) < (${String(after.lastMessageAt)}::timestamptz, ${String(after.id)}::uuid)`);
-        return query
-          .orderBy(at, "desc")
-          .orderBy("t.id", "desc")
-          .limit(q.limit + 1)
-          .execute();
-      }),
-    );
-    const rows = perMailbox
-      .flat()
-      .sort((a, b) => b.last_message_at!.getTime() - a.last_message_at!.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
-      .slice(0, q.limit + 1);
-    const page = toPage(
-      rows,
-      q.limit,
-      (r) => ({ lastMessageAt: r.last_message_at!.toISOString(), id: r.id }),
-      (r) => r,
-    );
-    return { items: await summaries(this.db, scope, page.items), nextCursor: page.nextCursor };
+    return listThreads(this.db, p, q);
   }
 
   /** One thread with its messages, oldest first. Bodies come from `GET /messages/:id/body`. */

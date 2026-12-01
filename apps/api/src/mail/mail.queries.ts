@@ -3,7 +3,9 @@ import type { Principal } from "../auth/principal.js";
 import type { CapabilityUrls } from "../capability/capability-urls.js";
 import { INLINE_SAFE, safeMime } from "../media/attachments.controller.js";
 import { ApiException } from "../common/errors.js";
-import type { AddrDto, AttachmentMetaDto, MessageMetaDto, ParticipantDto, ThreadSummaryDto, ThreadView } from "./mail.dto.js";
+import type { AddrDto, AttachmentMetaDto, MessageMetaDto, ParticipantDto, ThreadListQueryDto, ThreadSummaryDto, ThreadView } from "./mail.dto.js";
+import { cursorField, decodeCursor } from "../common/cursor.js";
+import { toPage, type Page } from "../common/page.js";
 
 // Read queries of the thread and message endpoints (TASK-031). Every query is scoped by the caller's tenant and the
 // mailboxes of the caller (`mailboxes.user_id`); an id of anyone else is "not found", never "forbidden".
@@ -287,4 +289,74 @@ export async function summariesByIds(db: Kysely<Database>, p: Principal, scope: 
     .orderBy("t.id", "desc")
     .execute();
   return summaries(db, scope, rows);
+}
+
+const THREAD_CURSOR = { lastMessageAt: cursorField.timestamp, id: cursorField.uuid } as const;
+
+/**
+ * One page of the caller's threads in a view (`GET /threads`, and the MCP tool `list_threads`, TASK-042). Scoped to the
+ * caller's mailboxes; a foreign mailbox or folder is 404.
+ */
+export async function listThreads(db: Kysely<Database>, p: Principal, q: ThreadListQueryDto): Promise<Page<ThreadSummaryDto>> {
+    if (q.view === "folder" && !q.folderId) throw new ApiException("validation_failed", "folderId is required for view=folder", [{ field: "folderId", issue: "required" }]);
+    if (q.view !== "folder" && q.folderId) throw new ApiException("validation_failed", "folderId is only allowed with view=folder", [{ field: "folderId", issue: "not_allowed" }]);
+    const after = q.cursor === undefined ? null : decodeCursor(q.cursor, THREAD_CURSOR);
+    const scope = await scopeOf(db, p);
+    let mailboxIds = scopeMailboxes(scope, q);
+    if (q.folderId) {
+      const folder = mailboxIds.length
+        ? await db
+            .selectFrom("folders")
+            .select("mailbox_id")
+            .where("id", "=", q.folderId)
+            .where("tenant_id", "=", p.tenantId)
+            .where("mailbox_id", "in", mailboxIds)
+            .where("missing_since", "is", null)
+            .executeTakeFirst()
+        : undefined;
+      if (!folder) throw notFound("Folder");
+      mailboxIds = [folder.mailbox_id];
+    }
+    if (!mailboxIds.length) return { items: [], nextCursor: null };
+    const inView = await viewCondition(db, p.tenantId, mailboxIds, q.view, q.folderId);
+    if (!inView) return { items: [], nextCursor: null };
+
+    // Sort time (ADR-063): the newest non-draft message (`last_message_at`); in Drafts the newest draft, so a draft saved
+    // just now is on top there while the folder views keep the thread where its mail is.
+    const at = q.view === "drafts" ? sql<Date>`coalesce(t.last_draft_at, t.last_message_at)` : sql<Date>`t.last_message_at`;
+    // One keyset query per mailbox (each walks threads_mailbox_list in order), merged here: `mailbox_id in (…)` would
+    // sort every thread of the user on each page (review round 1). Users have a handful of mailboxes.
+    const perMailbox = await Promise.all(
+      mailboxIds.map((mailboxId) => {
+        let query = db
+          .selectFrom("threads as t")
+          .select([...THREAD_COLUMNS.filter((c) => c !== "t.last_message_at"), at.as("last_message_at")])
+          .where("t.tenant_id", "=", p.tenantId)
+          .where("t.mailbox_id", "=", mailboxId)
+          .where("t.last_message_at", "is not", null)
+          .where(
+            sql<boolean>`exists (select 1 from messages m join message_locations l on l.message_id = m.id
+              where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and ${inView})`,
+          );
+        if (q.unread === true) query = query.where("t.unread_count", ">", 0);
+        if (q.unread === false) query = query.where("t.unread_count", "=", 0);
+        if (after) query = query.where(sql<boolean>`(${at}, t.id) < (${String(after.lastMessageAt)}::timestamptz, ${String(after.id)}::uuid)`);
+        return query
+          .orderBy(at, "desc")
+          .orderBy("t.id", "desc")
+          .limit(q.limit + 1)
+          .execute();
+      }),
+    );
+    const rows = perMailbox
+      .flat()
+      .sort((a, b) => b.last_message_at!.getTime() - a.last_message_at!.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
+      .slice(0, q.limit + 1);
+    const page = toPage(
+      rows,
+      q.limit,
+      (r) => ({ lastMessageAt: r.last_message_at!.toISOString(), id: r.id }),
+      (r) => r,
+    );
+    return { items: await summaries(db, scope, page.items), nextCursor: page.nextCursor };
 }
