@@ -132,6 +132,10 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
           throw new ApiError(404, "not_found");
         }
       }),
+    // The fake has no folders to move into (UI work only).
+    moveThreads: () => respond<never>(() => {
+      throw new ApiError(404, "not_found");
+    }),
     restoreThreads: (token) => respond(() => check(store.restore(token))),
     emptyTrash: (scope = {}) =>
       respond(() => {
@@ -225,6 +229,30 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         onText(piece);
       }
       return { stopReason: "end", omittedBlocks: 0, cut: false };
+    },
+    async assistant(body, onText, onEvent, signal) {
+      // A synthetic turn (UI work without a backend): one search, the newest inbox thread read, a fixed answer.
+      const top = await respond(() => {
+        if (!aiSettings().ready) throw new ApiError(403, "ai_off", [{ field: "mode", issue: "off" }]);
+        return store.list({ view: "inbox", limit: 1, ...(body.mailboxId ? { mailboxId: body.mailboxId } : {}) }).items[0];
+      });
+      const step = async (name: string) => {
+        if (signal?.aborted) throw signal.reason;
+        onEvent({ type: "tool", name, phase: "start" });
+        await new Promise((r) => setTimeout(r, 300));
+        onEvent({ type: "tool", name, phase: "end", ok: true });
+      };
+      await step("search_mail");
+      if (top) {
+        await step("get_thread");
+        onEvent({ type: "source", threadId: top.id, mailboxId: top.mailboxId, subject: top.subject, from: top.participants[0]?.name ?? top.participants[0]?.address ?? null, date: top.lastMessageAt });
+      }
+      for (const piece of "To je odgovor demo pomočnika (brez modela).".match(/[\s\S]{1,12}/g) ?? []) {
+        if (signal?.aborted) throw signal.reason;
+        await new Promise((r) => setTimeout(r, 15));
+        onText(piece);
+      }
+      return { stopReason: "end", limit: null };
     },
     testAiKey: (apiKey) =>
       respond(() => {

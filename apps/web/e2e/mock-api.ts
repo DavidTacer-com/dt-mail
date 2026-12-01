@@ -73,6 +73,8 @@ export interface MockOptions {
   /** TASK-028: the answers' text per feature (default: fixed synthetic text); `omittedBlocks` for the summary. */
   aiReplies?: Partial<Record<"summarize" | "draft-reply" | "rewrite", string>>;
   aiOmitted?: number;
+  /** TASK-029: the assistant's turn as SSE events (default: search, read the fixture thread, a draft, a proposal, an answer). */
+  aiAssistant?: (body: Record<string, unknown>, state: MockState) => [string, unknown][];
 }
 
 /** A syntactically valid VAPID public key (65 bytes, base64url); never used to sign anything. */
@@ -161,6 +163,46 @@ const error = (route: Route, status: number, code: string) =>
 /** 409 on a frozen draft or an outbox row that can no longer be undone (api.md §Send). */
 const conflict = (route: Route, issue: string) =>
   route.fulfill({ status: 409, json: { error: { code: "conflict", message: "conflict", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "id", issue }] } } });
+
+/** The assistant's default turn (TASK-029): the newest inbox thread read and cited, a reply draft to a new address, an archive proposal. */
+export function defaultAssistantTurn(body: Record<string, unknown>, state: MockState): [string, unknown][] {
+  const inbox = state.threads.list({ view: "inbox", limit: 50 }).items;
+  const question = String((body.messages as { text: string }[] | undefined)?.at(-1)?.text ?? "");
+  if (/^arhiviraj/i.test(question)) {
+    // A follow-up that only asks for an action: a short line and one proposal for another thread.
+    const other = inbox.find((th) => th.subject?.includes("Obračun")) ?? inbox[1]!;
+    const who = other.participants[0]?.name || other.participants[0]?.address || null;
+    return [
+      ["tool", { name: "propose_action", phase: "start" }],
+      ["proposal", { id: "00000000-0000-4000-8000-0000000000a2", action: "archive", threadIds: [other.id], threads: [{ threadId: other.id, subject: other.subject, from: who }], folderId: null, folderName: null }],
+      ["tool", { name: "propose_action", phase: "end", ok: true }],
+      ["delta", { text: "Predlagam arhiviranje tega pogovora." }],
+      ["done", { stopReason: "end", limit: null, steps: 2, inputTokens: 50, outputTokens: 10, model: "m", mode: "byok" }],
+    ];
+  }
+  const thread = inbox.find((th) => th.subject?.includes("Termin")) ?? inbox[0]!;
+  const from = thread.participants[0]?.name || thread.participants[0]?.address || null;
+  const draft = state.drafts.create({
+    mailboxId: thread.mailboxId, replyToMessageId: null, forwardOfMessageId: null, to: [{ name: null, address: "novi.naslov@zunanji.test" }], cc: [], bcc: [],
+    subject: `Re: ${thread.subject ?? ""}`.replace(/^Re: Re: /, "Re: "), html: "<p>Pozdravljeni,</p><p>četrtek ob desetih mi ustreza.</p>", text: "Pozdravljeni,\n\nčetrtek ob desetih mi ustreza.", attachmentIds: [],
+  });
+  return [
+    ["tool", { name: "search_mail", phase: "start" }],
+    ["tool", { name: "search_mail", phase: "end", ok: true }],
+    ["tool", { name: "get_thread", phase: "start" }],
+    ["source", { threadId: thread.id, mailboxId: thread.mailboxId, subject: thread.subject, from, date: thread.lastMessageAt }],
+    ["tool", { name: "get_thread", phase: "end", ok: true }],
+    ["tool", { name: "prepare_draft", phase: "start" }],
+    ["draft", { draftId: draft.id, mailboxId: draft.mailboxId, replyToMessageId: null, to: ["novi.naslov@zunanji.test"], subject: draft.subject, excerpt: "Pozdravljeni,\n\nčetrtek ob desetih mi ustreza.", newRecipients: ["novi.naslov@zunanji.test"] }],
+    ["tool", { name: "prepare_draft", phase: "end", ok: true }],
+    ["tool", { name: "propose_action", phase: "start" }],
+    ["proposal", { id: "00000000-0000-4000-8000-0000000000a1", action: "archive", threadIds: [thread.id], threads: [{ threadId: thread.id, subject: thread.subject, from }], folderId: null, folderName: null }],
+    ["tool", { name: "propose_action", phase: "end", ok: true }],
+    ["delta", { text: `${from ?? "Pošiljatelj"} predlaga termin v četrtek ob desetih. ` }],
+    ["delta", { text: "Osnutek odgovora je pripravljen." }],
+    ["done", { stopReason: "end", limit: null, steps: 5, inputTokens: 100, outputTokens: 20, model: "m", mode: "byok" }],
+  ];
+}
 
 /** Answers /api/v1 in the browser with the shared fixtures, so e2e runs the real (live) client without a backend. */
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
@@ -328,6 +370,18 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (path === "/api/v1/ai/settings" && req.method() === "GET") return route.fulfill({ json: settings(), headers: { "cache-control": "no-store" } });
       if (req.method() !== "GET" && csrf !== fixtureMe.csrfToken) return error(route, 403, "forbidden");
       const feature = path.slice("/api/v1/ai/".length);
+      if (req.method() === "POST" && feature === "assistant") {
+        // TASK-029: one assistant turn with tool steps, as the api streams it (synthetic fixture text only).
+        const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+        a.streams.push({ feature, body });
+        if (a.choice !== "byok" || !a.key) return route.fulfill({ status: 403, json: { error: { code: "ai_off", message: "AI is off", requestId: "x", details: [{ field: "mode", issue: "off" }] } } });
+        const failure = (options.aiStreamErrors ?? []).shift();
+        if (failure && !failure.stream) return error(route, failure.status, failure.code);
+        const events = (options.aiAssistant ?? defaultAssistantTurn)(body, state);
+        const ev = ([event, data]: [string, unknown]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+        const out = failure ? ev(["tool", { name: "search_mail", phase: "start" }]) + ev(["error", { code: failure.code, message: "x", requestId: "x" }]) : events.map(ev).join("");
+        return route.fulfill({ status: 200, headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" }, body: `: ping\n\n${out}` });
+      }
       if (req.method() === "POST" && (feature === "summarize" || feature === "draft-reply" || feature === "rewrite")) {
         // TASK-028: a streamed answer in a few `delta` events, as the api's SSE helper writes it.
         const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;

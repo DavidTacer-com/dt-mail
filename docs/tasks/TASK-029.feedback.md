@@ -75,3 +75,62 @@ None.
 
 ## Suggested commit message
 `feat(api): assistant with tools — capped tool loop in the gateway, scoped tools, drafts and proposals (TASK-029-1)`
+
+---
+
+# 029-2 — web panel and confirmation UI
+
+## Models used (part — tier — subagent yes/no)
+- 029-2 panel, store, e2e, docs — high — no
+- Design review rounds 1–3 — high — yes (a fresh independent reviewer agent each round, screenshots and brief only)
+
+## What I implemented
+- `MailApi.assistant` (live: one shared SSE reader `stream()` for `aiStream` and the assistant; fake: a synthetic turn),
+  `MailApi.moveThreads` (`move` proposals).
+- `_lib/assistant.ts`: Zustand store (tab memory only), `applyEvent` (stream events → answer state), `conversation()`
+  (answers + questions → request, ≤ 30, starts with a question), `stepKey` (running / done labels).
+- `_components/AssistantPanel.tsx`: header button (only when AI is ready; pressed state), side panel on desktop (the mail
+  panes make room, `md:pr-[400px]`) and full-screen sheet on phones; streaming answer, live step lines folded into
+  "Koraki: N" when the turn ends (failed steps marked), sources with sender and date, draft card (subject, recipients with an
+  inline "nov naslov" tag, warning row, Literata excerpt, "Odpri osnutek"), proposal card (action, target threads,
+  "Nič se ne zgodi, dokler ne potrdite.", Potrdi / Prekliči; resolved states in the label row), errors with Settings link or
+  retry, stop, new conversation, Escape to close.
+- API additions from the design review (029-1 events): `source.from/date`, `proposal.threads [{threadId, subject, from}]`,
+  `draft.excerpt` (first 300 characters of the model's draft text).
+- i18n sl/en (`assistant.*`), no provider name.
+
+## Deviations from the task (and why)
+- The citation and draft links close the phone sheet (the thread or the composer needs the screen); on desktop the panel stays.
+- The "waiting" screenshot shows the state before the first event: Playwright route mocks fulfil a stream at once, so live
+  step lines are proven by the e2e suite and the unit tests, not by a still.
+- Not done from review round 3 (Medium, non-blocking): offsetting the app's global undo toast above the sheet's composer on
+  phones (the toast is shared app-wide; a follow-up).
+
+## Test results (real outputs, this session)
+- `pnpm lint` clean · `pnpm typecheck` done · `pnpm test` → `Test Files 78 passed (78)`, `Tests 950 passed (950)` (incl.
+  `assistant.test.ts` 5) · `pnpm api:check` current.
+- `pnpm vitest run --config vitest.int.config.ts apps/api/src/ai` → `Test Files 4 passed (4)`, `Tests 54 passed (54)`.
+- `playwright test e2e/assistant.spec.ts` (desktop + mobile) → `12 passed`: ask with steps, answer, citation, follow-up
+  conversation, new conversation, close; draft card with new recipient and excerpt opens in the composer, nothing sent;
+  Prekliči runs nothing, Potrdi posts the action and offers undo (restore posted); AI off → no button; quota → message;
+  phone sheet fills the screen, controls ≥ 44 × 44 px, gives way to the cited thread.
+- Full local e2e before the review fixes (both projects): `597 passed`, 1 failed (this spec's desktop-only assertion on the
+  mobile project, fixed), 248 skipped (existing screenshot/opt-in specs).
+
+## Deliberate breaks
+1. A proposal runs as soon as it is shown (auto-confirm) → `✘ a proposed action runs only after Potrdi; Prekliči leaves the
+   mail alone` (and the phone test) · `2 failed | 4 passed` → restored → `12 passed`.
+
+## Design review (anthropic-skills:design-review, independent reviewer agent each round)
+- Round 1 FAIL (8 changes: proposal targets, missing states, steps looked unfinished, nested warning box, sources order,
+  one card pattern, suggestion chips, hit areas). All done.
+- Round 2 FAIL (staging of the cancelled capture, toast over outcome, duplicate second turn, error-turn ✓, dark card edges,
+  resolved-state labels, draft excerpt). All done.
+- Round 3 **PASS** (scores 7–8). Of its three Medium items, the fixture consistency fixes are done; the toast offset over
+  the phone sheet is a follow-up.
+- Screenshots: `docs/tasks/TASK-029/` (desktop and mobile, light and dark: empty, waiting, error, answer, steps, confirmed,
+  cancelled).
+
+## NOT RUN
+- Live smoke test with a real key (Owner's key; never CI).
+- Full local e2e after the review fixes (assistant and screenshot specs ran; CI runs all).
