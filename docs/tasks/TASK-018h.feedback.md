@@ -15,7 +15,7 @@ See the PR's `ci-ok` run. No deploy (dev is not deployed; prod with the next rel
 - Web: `deleteAction(view)`; in Drafts hover/bulk/toolbar/Backspace-Delete discard after a confirm dialog; no Archive,
   Spam or Move there; every action sends its view.
 - ADR-064 (confirm dialog instead of undo, the guard, the old-client limit).
-- Coordinator addition: an integration matrix of thread actions × views (`action-matrix.int.test.ts`, 60 cells). It
+- Coordinator addition: an integration matrix of thread actions × views (`action-matrix.int.test.ts`, 70 cells). It
   found one more wrong combination, fixed here: `move` to a folder took a message already in Trash (or Junk) out of it
   with the conversation, in every view. A move now leaves Trash and Junk copies, like Sent and Drafts.
 - Renamed from TASK-018g to TASK-018h (018g was taken by stream B9, #152).
@@ -67,11 +67,15 @@ All from this session, 2026-12-01:
   test: the reply was made on bob's "Weekly notes" (All inboxes lists it first once bob's mailbox is added by an
   earlier test), so the test now checks the mailbox that holds the draft.
 
-- Matrix (`action-matrix.int.test.ts`): actions trash, archive, spam, move, untrash, discardDrafts × views inbox,
+- Matrix (`action-matrix.int.test.ts`): actions trash, archive, spam, move, untrash, notSpam, discardDrafts × views inbox,
   drafts, sent, trash, junk, starred, unread, a domain group, All inboxes and the assistant (no view); fixture threads
-  Inbox + Sent + Drafts and Inbox + Trash in one request. Before the move fix: `Tests 7 failed | 53 passed (60)` (every
+  Inbox + Sent + Drafts, Inbox + Trash and Junk + Sent in one request. Before the move fix (60 cells, without notSpam and
+  Junk + Sent): `Tests 7 failed | 53 passed (60)` (every
   `move` cell; `B: ["Work*", "Work*"]` instead of `["Work*", "Trash"]`). After: with the other mail and drafts suites
-  `Test Files 9 passed (9) / Tests 144 passed (144)`.
+  `Test Files 9 passed (9) / Tests 144 passed (144)`. With notSpam and the Junk + Sent thread added and B9's #150 merged
+  (migration 0037 applied locally): matrix `Tests 70 passed (70)`; mail + drafts suites `Test Files 10 passed (10) /
+  Tests 156 passed (156)`; unit `Tests 955 passed (955)`; e2e (drafts-discard, message-actions, delete-forever, compose,
+  threads) `60 passed, 3 skipped`.
 
 ## Found on the way
 `ConfirmDialog` dropped a dialog asked for right after Cancel: the native `close` event arrives a task later and closed

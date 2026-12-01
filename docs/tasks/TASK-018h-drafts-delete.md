@@ -28,8 +28,9 @@ in Drafts.
 - OpenAPI and the generated client regenerated.
 
 ### 1b. Actions × views matrix (coordinator, 2026-12-01)
-- `action-matrix.int.test.ts`: trash, archive, spam, move, untrash, discardDrafts × inbox, drafts, sent, trash, junk,
-  starred, unread, a domain group, All inboxes, the assistant (no view); threads Inbox + Sent + Drafts and Inbox + Trash.
+- `action-matrix.int.test.ts`: trash, archive, spam, move, untrash, notSpam, discardDrafts × inbox, drafts, sent, trash,
+  junk, starred, unread, a domain group, All inboxes, the assistant (no view); threads Inbox + Sent + Drafts, Inbox +
+  Trash and Junk + Sent.
   Each cell asserts where every message is afterwards.
 - Found and fixed: `move` to a folder took a message already in Trash or Junk out of it. Trash and Junk copies now
   stay, like Sent and Drafts.

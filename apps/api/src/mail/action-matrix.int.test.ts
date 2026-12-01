@@ -37,12 +37,13 @@ async function mailbox(address: string, userId?: string): Promise<string> {
 }
 
 /**
- * The two fixture shapes. A: received in Inbox, the user's reply in Sent, a reply draft in Drafts. B: received in Inbox,
- * an earlier received message already in Trash.
+ * The fixture shapes. A: received in Inbox, the user's reply in Sent, a reply draft in Drafts. B: received in Inbox, an
+ * earlier received message already in Trash. C: received mail in Junk, the user's reply in Sent.
  */
 const SHAPES = {
   A: [{ in: "INBOX" }, { in: "Sent", self: true }, { in: "Drafts", self: true, draft: true }],
   B: [{ in: "INBOX" }, { in: "Trash" }],
+  C: [{ in: "Junk" }, { in: "Sent", self: true }],
 } as const;
 type Shape = keyof typeof SHAPES;
 
@@ -69,21 +70,22 @@ const where = async (messageId: string) =>
     .sort()
     .join("+");
 
-type Action = "trash" | "archive" | "spam" | "move" | "untrash" | "discardDrafts";
-const ACTIONS: Action[] = ["trash", "archive", "spam", "move", "untrash", "discardDrafts"];
+type Action = "trash" | "archive" | "spam" | "move" | "untrash" | "notSpam" | "discardDrafts";
+const ACTIONS: Action[] = ["trash", "archive", "spam", "move", "untrash", "notSpam", "discardDrafts"];
 
 /** Where the messages of each shape end up (one string per message, "" = gone). The intent of each action. */
 const EXPECTED: Record<Action, Record<Shape, string[]>> = {
   // Gmail: deleting a conversation takes the user's replies too; drafts belong to the composer; Trash stays Trash.
-  trash: { A: ["Trash*", "Trash*", "Drafts"], B: ["Trash*", "Trash"] },
-  archive: { A: ["Archive*", "Sent", "Drafts"], B: ["Archive*", "Trash"] },
-  spam: { A: ["Junk*", "Sent", "Drafts"], B: ["Junk*", "Trash"] },
+  trash: { A: ["Trash*", "Trash*", "Drafts"], B: ["Trash*", "Trash"], C: ["Trash*", "Trash*"] },
+  archive: { A: ["Archive*", "Sent", "Drafts"], B: ["Archive*", "Trash"], C: ["Junk", "Sent"] },
+  spam: { A: ["Junk*", "Sent", "Drafts"], B: ["Junk*", "Trash"], C: ["Junk", "Sent"] },
   // To a folder: what is in Sent, Drafts, Trash and Junk stays (deleted mail is not taken out of Trash by a move).
-  move: { A: ["Work*", "Sent", "Drafts"], B: ["Work*", "Trash"] },
-  untrash: { A: ["INBOX", "Sent", "Drafts"], B: ["INBOX", "INBOX*"] },
-  discardDrafts: { A: ["INBOX", "Sent", ""], B: ["INBOX", "Trash"] },
+  move: { A: ["Work*", "Sent", "Drafts"], B: ["Work*", "Trash"], C: ["Junk", "Sent"] },
+  untrash: { A: ["INBOX", "Sent", "Drafts"], B: ["INBOX", "INBOX*"], C: ["Junk", "Sent"] },
+  notSpam: { A: ["INBOX", "Sent", "Drafts"], B: ["INBOX", "Trash"], C: ["INBOX*", "Sent"] },
+  discardDrafts: { A: ["INBOX", "Sent", ""], B: ["INBOX", "Trash"], C: ["Junk", "Sent"] },
 };
-const UNCHANGED: Record<Shape, string[]> = { A: ["INBOX", "Sent", "Drafts"], B: ["INBOX", "Trash"] };
+const UNCHANGED: Record<Shape, string[]> = { A: ["INBOX", "Sent", "Drafts"], B: ["INBOX", "Trash"], C: ["Junk", "Sent"] };
 
 /**
  * The views of the web and what reaches the api: the list's view as `view` (Unread is the Inbox's; a domain group and
@@ -103,7 +105,7 @@ const VIEWS = [
   { name: "assistant (no view)", view: undefined, mailboxes: 1 },
 ] as const;
 
-const MOVES = new Set<Action>(["trash", "archive", "spam", "move", "untrash"]);
+const MOVES = new Set<Action>(["trash", "archive", "spam", "move", "untrash", "notSpam"]);
 
 let single = "";
 let pair: Record<"same" | "other", [string, string]>;
@@ -127,10 +129,11 @@ describe("thread actions × views (TASK-018h)", () => {
     for (const action of ACTIONS)
       it(`${action} from ${v.name}`, async () => {
         const boxes = v.mailboxes === 1 ? [single] : v.sameDomain ? pair.same : pair.other;
-        // Both shapes in one request; with two mailboxes shape A lives in the first, B in the second.
+        // All shapes in one request; with two mailboxes A and C live in the first, B in the second.
         const a = await thread(boxes[0]!, "A");
         const b = await thread(boxes.at(-1)!, "B");
-        const body = { threadIds: [a.id, b.id], action, ...(v.view ? { view: v.view } : {}), ...(action === "move" ? { folderId: folders.get(boxes[0]!)!.Work } : {}) };
+        const c = await thread(boxes[0]!, "C");
+        const body = { threadIds: [a.id, b.id, c.id], action, ...(v.view ? { view: v.view } : {}), ...(action === "move" ? { folderId: folders.get(boxes[0]!)!.Work } : {}) };
         const res = await fetch(`${t.url}/api/v1/threads/actions`, { method: "POST", headers: { "Content-Type": "application/json", ...asPrincipal(me) }, body: JSON.stringify(body) });
         const json = (await res.json()) as { error?: { details?: { field: string; issue: string }[] } };
 
@@ -149,6 +152,6 @@ describe("thread actions × views (TASK-018h)", () => {
           expect(res.status).toBe(200);
           want = EXPECTED[action];
         }
-        expect({ A: await Promise.all(a.messages.map(where)), B: await Promise.all(b.messages.map(where)) }).toEqual(want);
+        expect({ A: await Promise.all(a.messages.map(where)), B: await Promise.all(b.messages.map(where)), C: await Promise.all(c.messages.map(where)) }).toEqual(want);
       });
 });
