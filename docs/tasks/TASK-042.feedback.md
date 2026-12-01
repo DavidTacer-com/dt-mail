@@ -154,3 +154,20 @@ Model tier: high, no subagent.
 - First runs found two spec bugs (not product bugs): the provider used a `state` field, which the client library calls
   as the optional `state()` method; fixed by renaming.
 - The spec loads `@modelcontextprotocol/client` from `apps/api` via `createRequire`, so `apps/web` gets no new dependency.
+
+## 042-4 — Signature tools (after TASK-041, #160)
+Model tier: high, no subagent.
+- `get_signature`, `set_signature` (scope `settings.signature`) over `SignaturesService`; 10 saves an hour per grant;
+  `cleaned` flag when the stored HTML differs from the input; plain `text` accepted.
+- MCP drafts get the mailbox's signature by its new/reply option (`bodyWithSignature` in `mail-tools/drafts.ts`), as
+  ADR-067 asks of paths other than the composer; `update_draft` with a new body adds it again. The assistant's
+  `prepare_draft` is unchanged (follow-up: same rule for in-app assistant drafts).
+- Before it: plain-merged the updated `feat/TASK-042-oauth` (with dev, 0040) into the stacked drafts branch; one conflict
+  (an import line in `apps/web/app/_lib/api/fake.ts`), resolved.
+- Tests: `apps/api/src/mcp` 16/16 (real client: cleaning of script/style/http image, get = stored, REST row equal, new
+  message with and reply without signature per options, text form, foreign mailbox refused, removal, 403 without the
+  scope, 10/hour cap). Broad: `mcp, oauth, account, drafts, ai, mail` 310/310; unit 992/992; lint, typecheck, api:check.
+- First run: three expectations of mine were wrong (the link address in the text form, the drafts path's `target`/`rel`
+  on links, `<br />` serialisation); the product behaved as ADR-067 says; tests corrected.
+- Deliberate break: signature step skipped in `draftInput` → `× signatures: … MCP drafts carry it …` → restored → passed.
+- Docker in this container stopped twice during the session (daemon gone); restarted, IMAP container recreated (stale PID).
