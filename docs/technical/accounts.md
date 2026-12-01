@@ -64,6 +64,16 @@ CR, LF, TAB, NUL, DEL, C1) and U+2028/U+2029 → 400 `validation_failed` `{ fiel
 (`@SingleLine()` in `account.dto.ts`). It is trimmed; empty → null (the bare address). Any `displayName` in a PATCH (also
 null) and a non-empty one on add set `display_name_seeded_at`, so the worker's one-time seed from Sent never changes it.
 
+### Signature (TASK-041, ADR-067)
+`GET`/`PUT /mailboxes/:id/signature` (`signatures.service.ts`, the one place that reads and writes signatures; TASK-042
+reuses it). Only the caller's own mailboxes that are not `removing` (404 otherwise, a foreign id is not told apart from a
+missing one). `PUT` cleans the HTML with `sanitizeSignatureHtml` (@dt-mail/mail-html: the mail allow-list first, then
+only what the composer's editor holds — paragraphs, line breaks, bold, italic, underline, lists, links `https:`/`mailto:`,
+images `https:` with alt and a numeric size; no `style`, `class`, scripts, `data:`/`http:`/`cid:` images), measures the
+cleaned HTML (≤ 10 240 UTF-8 bytes, else 400 `html`/`too_large`), stores blank as null, and keeps options that were left
+out. Columns `signature_html`, `signature_on_new`, `signature_on_reply` (migration 0040). Audit
+`mailbox.signature_updated`; change record `mailbox`/`upsert`. Signature content is never logged.
+
 ## Switch the primary (`POST /mailboxes/:id/primary`, TASK-036, ADR-052)
 `{ password }` → 200 `MailboxDto`. In order: another user's or a removed id → 404; already primary → 409
 `id`/`already_primary`; manual server → 409 `id`/`not_sign_in_server` (nothing tested, nothing counted). Then the

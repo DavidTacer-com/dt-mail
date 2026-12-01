@@ -5,7 +5,7 @@ import type { Editor } from "@tiptap/react";
 import type { Draft, Identity, Upload } from "../_lib/api";
 import { MailFrame } from "./MailFrame";
 import { useApi } from "../_lib/api-context";
-import { attachmentProblem, fieldsFromDraft, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, mergeAttachmentStates, readyAttachment, type ComposeFields, type ComposeInit } from "../_lib/compose";
+import { attachmentProblem, fieldsFromDraft, settled, signatureFor, signatureHead, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, mergeAttachmentStates, readyAttachment, type ComposeFields, type ComposeInit } from "../_lib/compose";
 import { useCompose, type ComposeWindow } from "../_lib/compose-store";
 import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
@@ -32,11 +32,12 @@ interface Pending {
 /** What the editor serialises for the empty first line a new message starts with (above the signature). */
 const EMPTY_LINE = "<p></p>";
 
+
 function initialFields(init: ComposeInit | undefined, identities: Identity[]): ComposeFields {
   const identity = identities.find((i) => i.mailboxId === init?.mailboxId) ?? identities.find((i) => i.isDefault) ?? identities[0];
   // A new message starts with the sender's signature; a reply starts with an empty line, the signature, then the quote
-  // (TASK-018e).
-  const signature = identity?.signatureHtml ?? "";
+  // (TASK-018e) — each only when the identity uses its signature there (TASK-041).
+  const signature = signatureFor(identity, init?.html ? "reply" : "new");
   const html = init?.html
     ? init.html.startsWith(EMPTY_LINE) ? EMPTY_LINE + signature + init.html.slice(EMPTY_LINE.length) : init.html
     : signature ? `${EMPTY_LINE}${signature}` : "";
@@ -138,8 +139,12 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
    * follows it (empty for a new message, the quote of a reply). Null when the body came from a stored draft or a forward.
    */
   const signature = useRef<{ mailboxId: string; html: string; tail: string } | null>(null);
-  const signatureAtStart = useRef(!draft && (!win.init?.html || win.init.html.startsWith(EMPTY_LINE)));
+  // A stored draft keeps what it has; a forward the api has just made (`fresh`) starts like a new window: an empty line
+  // and its mailbox's signature, which "Od" may still swap (TASK-041).
+  const signatureAtStart = useRef((!draft || (!!win.fresh && draft.version === 1)) && (!win.init?.html || win.init.html.startsWith(EMPTY_LINE)));
   const quoted = !!win.init?.html;
+  /** Replies, reply all and forwards use the "replies and forwards" signature option; a new message the other. */
+  const signatureKind = quoted || !!draft?.forwardOfMessageId ? "reply" : "new";
 
   // The store keeps a window with unsaved changes open when more windows are opened (B4 in review round 1).
   useEffect(() => setUnsaved(win.key, save.unsaved), [save.unsaved, setUnsaved, win.key]);
@@ -185,7 +190,8 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   /** The signature and quote this window inserted, while they are still the untouched end of the body (the AI's "own text" stops there). */
   const aiTail = () => {
     const s = signature.current;
-    return s && ref.current.html.endsWith(s.html + s.tail) ? s.html + s.tail : null;
+    const head = s ? signatureHead(ref.current.html, s) : null;
+    return s && head !== null ? ref.current.html.slice(head.length) : null;
   };
 
   /** The editor's own HTML and text for the content it started with: stored without counting as an edit. */
@@ -214,17 +220,17 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
     const next = identities.find((i) => i.mailboxId === mailboxId);
     update({ mailboxId });
     if (!old || !editor || !next || old.mailboxId === mailboxId) return;
-    const html = ref.current.html;
-    if (!html.endsWith(old.html + old.tail)) {
+    const head = signatureHead(ref.current.html, old);
+    if (head === null) {
       signature.current = null; // edited: the block is the user's now
       return;
     }
-    const head = html.slice(0, html.length - old.html.length - old.tail.length);
-    editor.commands.setContent(head + (next.signatureHtml ?? "") + old.tail, { emitUpdate: true });
-    const now = editor.getHTML();
+    editor.commands.setContent(head + signatureFor(next, signatureKind) + old.tail, { emitUpdate: true });
     // The editor's own serialisation of the new block (it may differ from the raw signature HTML).
-    const cut = now.length - old.tail.length;
-    signature.current = now.startsWith(head) && now.endsWith(old.tail) && cut >= head.length ? { mailboxId, html: now.slice(head.length, cut), tail: old.tail } : null;
+    const now = settled(editor.getHTML(), old.tail);
+    const tail = settled(old.tail, old.tail);
+    const cut = now.length - tail.length;
+    signature.current = now.startsWith(head) && now.endsWith(tail) && cut >= head.length ? { mailboxId, html: now.slice(head.length, cut), tail } : null;
   };
 
   const update = (patch: Partial<ComposeFields>) => {
@@ -707,7 +713,7 @@ export function useOpenCompose() {
   const { t } = useT();
   const open = useCompose((s) => s.open);
   const toast = useToast((s) => s.show);
-  return (w: { draftId?: string; init?: ComposeInit }) => {
+  return (w: { draftId?: string; init?: ComposeInit; fresh?: boolean }) => {
     const opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     if (!open({ ...w, opener })) toast({ message: t("compose.tooManyWindows"), error: true });
   };

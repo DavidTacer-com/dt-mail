@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Upload } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Signature, type Upload } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
 
@@ -103,6 +103,10 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     updateMailbox: (id, input) => send<Mailbox>("PATCH", `/api/v1/mailboxes/${encodeURIComponent(id)}`, input),
     removeMailbox: (id) => send<void>("DELETE", `/api/v1/mailboxes/${encodeURIComponent(id)}`),
     makePrimary: (id, password) => send<Mailbox>("POST", `/api/v1/mailboxes/${encodeURIComponent(id)}/primary`, { password }),
+    async signature(id) {
+      return unwrap(client.GET("/api/v1/mailboxes/{id}/signature", { params: { path: { id } } }));
+    },
+    setSignature: (id, input) => send<Signature>("PUT", `/api/v1/mailboxes/${encodeURIComponent(id)}/signature`, input),
     async signIn(email, password) {
       const result = await unwrap(client.POST("/api/v1/auth/sign-in", { body: { email, password } }));
       csrfToken = result.csrfToken;

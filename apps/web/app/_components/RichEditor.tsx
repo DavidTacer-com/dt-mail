@@ -1,36 +1,24 @@
 "use client";
 import { useEffect, useId, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import { Extension } from "@tiptap/core";
 import { safeLink } from "../_lib/compose";
+import { mailExtensions } from "../_lib/editor-schema";
+import { plainText } from "../_lib/plain-text";
 import { useT } from "../_lib/i18n";
 import { Tooltip } from "./Tooltip";
 import { Icon, type IconName } from "./Icon";
 
-/**
- * The message body (TipTap, Owner-approved 2026-11-27). Mail formatting only: bold, italic, underline, lists, quote,
- * links; no headings, code or rules. The api sanitises the HTML again before it is stored (ADR-025).
- */
-const extensions = [
-  StarterKit.configure({
-    heading: false,
-    code: false,
-    codeBlock: false,
-    horizontalRule: false,
-    strike: false,
-    link: { openOnClick: false, autolink: true, defaultProtocol: "https", protocols: ["mailto"], isAllowedUri: (url) => safeLink(url) !== null },
-  }),
-  // Ctrl/Cmd+Enter sends (the composer handles it); the line break stays on Shift+Enter only.
-  Extension.create({ name: "sendShortcut", priority: 1000, addKeyboardShortcuts: () => ({ "Mod-Enter": () => true }) }),
-];
+export { mailExtensions };
+
+/** The editor's HTML and its readable text/plain version (links keep their address, images their alt text; TASK-041). */
+export const editorContent = (e: Editor): EditorChange => ({ html: e.getHTML(), text: plainText(e.state.doc, "\n\n") });
 
 export interface EditorChange {
   html: string;
   text: string;
 }
 
-function ToolButton({ icon, label, shortcut, active, expanded, onClick }: { icon: IconName; label: string; shortcut?: string[]; active?: boolean; expanded?: boolean; onClick: () => void }) {
+export function ToolButton({ icon, label, shortcut, active, expanded, onClick }: { icon: IconName; label: string; shortcut?: string[]; active?: boolean; expanded?: boolean; onClick: () => void }) {
   return (
     <Tooltip label={label} {...(shortcut ? { shortcut } : {})}>
     <button
@@ -48,7 +36,8 @@ function ToolButton({ icon, label, shortcut, active, expanded, onClick }: { icon
   );
 }
 
-function LinkField({ editor, onDone }: { editor: Editor; onDone: () => void }) {
+/** The link's address under the toolbar; `check` decides which addresses are allowed (a signature: https and mailto). */
+export function LinkField({ editor, onDone, check = safeLink, invalidKey = "compose.linkInvalid" }: { editor: Editor; onDone: () => void; check?: (v: string) => string | null; invalidKey?: "compose.linkInvalid" | "signature.linkInvalid" }) {
   const { t } = useT();
   const id = useId();
   const [value, setValue] = useState<string>(() => (editor.getAttributes("link").href as string | undefined) ?? "");
@@ -61,7 +50,7 @@ function LinkField({ editor, onDone }: { editor: Editor; onDone: () => void }) {
       editor.view.focus();
       return onDone();
     }
-    const href = safeLink(value);
+    const href = check(value);
     if (!href) return setInvalid(true);
     const chain = editor.chain().extendMarkRange("link");
     if (editor.state.selection.empty && !editor.isActive("link")) chain.insertContent({ type: "text", text: value.trim(), marks: [{ type: "link", attrs: { href } }] }).run();
@@ -102,7 +91,7 @@ function LinkField({ editor, onDone }: { editor: Editor; onDone: () => void }) {
       </button>
       {invalid && (
         <p id={`${id}-err`} role="alert" className="basis-full text-sm text-danger">
-          {t("compose.linkInvalid")}
+          {t(invalidKey)}
         </p>
       )}
     </div>
@@ -141,7 +130,7 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
   // is not the user's edit: before `onCreate` updates are ignored; `onCreate` reports the normalised content (TASK-018g).
   const created = useRef(false);
   const editor = useEditor({
-    extensions,
+    extensions: mailExtensions,
     content: initialHtml,
     immediatelyRender: false, // static prerender: the editor mounts in the browser only
     shouldRerenderOnTransaction: true, // the toolbar shows the formatting at the cursor
@@ -155,10 +144,10 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
     },
     onCreate: ({ editor: e }) => {
       created.current = true;
-      onStartRef.current({ html: e.getHTML(), text: e.getText({ blockSeparator: "\n\n" }) });
+      onStartRef.current(editorContent(e));
     },
     onUpdate: ({ editor: e }) => {
-      if (created.current) onChangeRef.current({ html: e.getHTML(), text: e.getText({ blockSeparator: "\n\n" }) });
+      if (created.current) onChangeRef.current(editorContent(e));
     },
   });
   useEffect(() => {

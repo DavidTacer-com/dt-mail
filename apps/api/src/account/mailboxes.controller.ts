@@ -1,19 +1,23 @@
-import { Body, Controller, Delete, HttpCode, Inject, Param, Patch, Post, Req, Res } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Req, Res } from "@nestjs/common";
 import { ApiCreatedResponse, ApiNoContentResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { assertJson } from "../auth/auth.controller.js";
 import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
 import { ApiErrors, ApiException } from "../common/errors.js";
 import type { HttpRequest, HttpResponse } from "../common/http.js";
-import { AddMailboxDto, MailboxDto, MailboxIdParam, MakePrimaryDto, UpdateMailboxDto } from "./account.dto.js";
+import { AddMailboxDto, MailboxDto, MailboxIdParam, MakePrimaryDto, PutSignatureDto, SignatureDto, UpdateMailboxDto } from "./account.dto.js";
 import { MailboxesService } from "./mailboxes.service.js";
+import { SignaturesService } from "./signatures.service.js";
 
 /** Adding, changing and removing further mailboxes (TASK-007b, TASK-023-2); switching the primary (TASK-036). */
 @ApiTags("account")
 @ApiAuth()
 @Controller("mailboxes")
 export class MailboxesController {
-  constructor(@Inject(MailboxesService) private readonly mailboxes: MailboxesService) {}
+  constructor(
+    @Inject(MailboxesService) private readonly mailboxes: MailboxesService,
+    @Inject(SignaturesService) private readonly signatures: SignaturesService,
+  ) {}
 
   /**
    * Adds a mailbox: the address's preconfigured server, or `manual` settings for an address without one. The password
@@ -61,6 +65,29 @@ export class MailboxesController {
   ): Promise<MailboxDto> {
     assertJson(req);
     return withRetryAfter(res, () => this.mailboxes.makePrimary(p, params.id, body.password, clientIp(req)));
+  }
+
+  /** The mailbox's signature and when the composer inserts it (TASK-041). Another user's or a removed mailbox: 404. */
+  @Get(":id/signature")
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ type: SignatureDto })
+  @ApiErrors("validation_failed", "unauthenticated", "not_found")
+  signature(@CurrentPrincipal() p: Principal, @Param() params: MailboxIdParam): Promise<SignatureDto> {
+    return this.signatures.get(p, params.id);
+  }
+
+  /**
+   * Sets the signature (TASK-041, ADR-067): the HTML is cleaned on the server and the cleaned version is returned (it can
+   * differ from what was sent); blank or null = no signature; options left out stay. More than 10 240 UTF-8 bytes after
+   * cleaning: 400 `html`/`too_large`, nothing changes.
+   */
+  @Put(":id/signature")
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ type: SignatureDto })
+  @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found")
+  setSignature(@CurrentPrincipal() p: Principal, @Param() params: MailboxIdParam, @Body() body: PutSignatureDto, @Req() req: HttpRequest): Promise<SignatureDto> {
+    assertJson(req);
+    return this.signatures.set(p, params.id, body);
   }
 
   /**

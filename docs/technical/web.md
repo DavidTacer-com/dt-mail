@@ -303,6 +303,25 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - Composer "Od": `senderLabel` = `Name <address>` or the address alone, for the single-identity line and every option.
   The Zadeva row has the same divider as Od and Za.
 
+## Signature (TASK-041, ADR-067)
+- "⋯" (`MailboxMenu`) has "Podpis" after "Ime pošiljatelja" for every mailbox. It opens `MailboxDialog` kind `signature`
+  (`SignatureForm`): `GET /mailboxes/:id/signature` (query `["signature", id]`, never cached), then `SignatureEditor` —
+  TipTap with the composer's own schema (`_lib/editor-schema.ts` `mailExtensions`), a toolbar with Krepko, Ležeče,
+  Podčrtano, Povezava (`signatureLink`: https and mailto only), Slika (`ImageField`: an `https:` address, `imageSource`,
+  and a description used as alt text) and Počisti; Enter = paragraph, Shift+Enter = line break. Escape in the link or
+  image field closes that field only. Two switches: "Dodaj v nova sporočila", "Dodaj v odgovore in posredovana
+  sporočila" (both on by default). "Predogled" shows the editor's HTML under a placeholder line ("Pozdravljeni, …"), or
+  "Brez podpisa.". Save = `PUT /mailboxes/:id/signature`; more than 10 240 UTF-8 bytes is refused before the request
+  (`_lib/signature.ts`, same limit as the api) and a 400 `too_large` shows the same message; identities are refetched;
+  toast "Podpis za {address} je shranjen." / "… je odstranjen." (empty editor = no signature).
+- The editor (composer and signature) takes images by `https:` address only (`MailImage` node: inline, alt, numeric
+  width/height); `data:`, `http:` and a quoted mail's blocked `data-dt-src` are not images it keeps. Images show at most
+  the column's width (`.dt-editor img`).
+- Text part: `RichEditor` reports `text` from `_lib/plain-text.ts` `plainText(doc)` — TipTap's `getText` rule (the
+  separator before every block but the first, a line break as a new line) plus a link's address after its text when the
+  text is not the address (`splet <https://…>`, `mailto:` without the scheme) and an image's alt text as `[alt]`. The api
+  builds a forward's signature text with the same rules (`signatureText`).
+
 ## Composer (TASK-018)
 - `_lib/compose-store.ts` (Zustand): open windows, at most 3 (`MAX_WINDOWS`; the oldest gives way, its draft is
   saved), each a new message (`init`) or a draft (`draftId`). Opened from the sidebar's "Novo sporočilo", the phone's
@@ -326,9 +345,14 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - `_lib/compose.ts`: the api's address rule (copy of `PLAIN_ADDRESS`), recipient parsing, reply / reply all
   (`replyInit`: Reply-To else From, own addresses left out of reply all, `Re:` once, quoted body under "Dne {date} je
   {name} napisal:", never attachments), `draftInput`, `safeLink` (http, https, mailto only), `attachmentProblem` and
-  `mergeAttachmentStates` (forward). A new message starts with the identity's `signatureHtml` when there is one. Changing "Od" swaps that block for the new
-  identity's (TASK-038): only while it is still the tail of the body exactly as the editor serialised it at insert; once
-  edited, deleted or moved it is left alone. Windows from a stored draft, reply or forward never swap.
+  `mergeAttachmentStates` (forward). Signatures (TASK-041): `signatureFor(identity, kind)` — a new message uses
+  `signatureOnNew`, reply / reply all / a message's own reply and forward use `signatureOnReply`. A new message starts
+  with an empty line and the signature; a reply with an empty line, the signature, then the quote; a forward the api made
+  (`open({ draftId, fresh: true })`, version 1) starts with the api's empty line and signature. Changing "Od" swaps that
+  block for the new identity's (TASK-038; for the kind of message): only while it is still the tail of the body as the
+  editor serialised it at insert (`signatureHead`; empty paragraphs after a quote do not count — TipTap's trailing-node
+  plugin adds one after the start was recorded, which made the swap in a reply depend on timing); once edited, deleted
+  or moved it is left alone. A reopened draft keeps what it had and never swaps.
 - Forward (TASK-018d, ADR-054): "Posreduj" calls `POST /messages/:id/forward` (`api.forwardMessage`, the browser's time
   zone, one Idempotency-Key until it succeeds), seeds `["draft", id]` and opens the draft like "Novo sporočilo" (docked
   or expanded, a dialog; full screen on a phone), focus in Za. 409 `body_pending` → toast "Sporočilo se še nalaga …";
