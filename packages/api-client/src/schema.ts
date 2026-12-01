@@ -5,6 +5,22 @@
  */
 
 export interface paths {
+    "/api/v1/ai/assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AssistantController_assistant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/draft-reply": {
         parameters: {
             query?: never;
@@ -781,6 +797,25 @@ export interface components {
         ApiErrorDto: {
             error: components["schemas"]["ApiErrorBodyDto"];
         };
+        AssistantDto: {
+            /** @description Scope: a domain group (ADR-049); not with mailboxId */
+            domain?: string;
+            /**
+             * Format: uuid
+             * @description Scope: one of the caller's mailboxes; omitted = all of them (All inboxes)
+             */
+            mailboxId?: string;
+            /** @description The conversation, oldest first; the first and the last are the user's */
+            messages: components["schemas"]["AssistantMessageDto"][];
+            /** @description IANA time zone of before:/after: dates in searches; default UTC */
+            tz?: string;
+        };
+        AssistantMessageDto: {
+            /** @enum {string} */
+            role: "user" | "assistant";
+            /** @description The user's question, or an earlier answer of the assistant (text only) */
+            text: string;
+        };
         AttachmentMetaDto: {
             contentId: string | null;
             /** @description Signed download URL (1 h); null only when the signing key is not loaded */
@@ -1450,6 +1485,123 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    AssistantController_assistant: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantDto"];
+            };
+        };
+        responses: {
+            /** @description `text/event-stream`: `event: delta` `{text}` (repeated), then `event: done` `{stopReason, inputTokens, outputTokens, model, mode, omittedBlocks, cut}` or `event: error` `{code, message, requestId, details?}`; `: ping` every 15 s. Refusals before the stream starts are JSON errors. The assistant adds: `event: tool` `{name, phase: start|end, ok?}`; `event: source` `{threadId, mailboxId, subject}` (a thread it read); `event: draft` `{draftId, mailboxId, replyToMessageId, to, subject, newRecipients}` (a saved, unsent draft); `event: proposal` `{id, action, threadIds, folderId, folderName}` (an action for the user to confirm with POST /threads/actions). Its `done` is `{stopReason (end|max_tokens|refusal|limit|other), limit (steps|tokens|input|null), steps, inputTokens, outputTokens, model, mode}`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden, ai_off */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description ai_input_too_large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description rate_limited, ai_quota_exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
     AssistController_draftReply: {
         parameters: {
             query?: never;

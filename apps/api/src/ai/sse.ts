@@ -1,13 +1,15 @@
 import { toErrorBody } from "../common/error.filter.js";
 import type { HttpRequest, HttpResponse } from "../common/http.js";
 import { requestIdOf } from "../common/request-id.js";
-import type { AiStream } from "./gateway.js";
+import type { AiEvent, AiLoopEvent } from "./gateway.js";
 
 // The one SSE helper of AI features (TASK-026-2, ADR-014: `/api/v1/ai` streams). `start` runs before any byte is
 // written, so a refusal (off, quota, rate limit, size) is the normal JSON error with its status. Then:
 //   event: delta  data: {"text"}                                         (repeated)
 //   event: done   data: {"stopReason","inputTokens","outputTokens","model","mode","omittedBlocks","cut"}
 //   event: error  data: {"code","message","requestId","details"?}       (instead of done; the stream ends)
+// The assistant's tool loop (TASK-029) adds `tool`, `source`, `draft` and `proposal` events between them, and its `done`
+// carries `steps` and `limit` instead of `omittedBlocks` and `cut`.
 // and a `: ping` comment every 15 s. A client that disconnects aborts the provider call (metered as aborted).
 
 export const SSE_DESCRIPTION =
@@ -16,11 +18,11 @@ export const SSE_DESCRIPTION =
 
 const HEARTBEAT_MS = 15_000;
 
-export async function sendAiStream(req: HttpRequest, res: HttpResponse, start: (signal: AbortSignal) => Promise<AiStream>): Promise<void> {
+export async function sendAiStream(req: HttpRequest, res: HttpResponse, start: (signal: AbortSignal) => Promise<AsyncIterable<AiEvent | AiLoopEvent>>): Promise<void> {
   const abort = new AbortController();
   const onClose = () => abort.abort(new Error("client closed"));
   res.on("close", onClose);
-  let stream: AiStream;
+  let stream: AsyncIterable<AiEvent | AiLoopEvent>;
   try {
     stream = await start(abort.signal);
   } catch (err) {
@@ -37,8 +39,8 @@ export async function sendAiStream(req: HttpRequest, res: HttpResponse, start: (
   try {
     for await (const e of stream) {
       if (abort.signal.aborted) break;
-      if (e.type === "text") write("delta", { text: e.text });
-      else write("done", { stopReason: e.stopReason, inputTokens: e.inputTokens, outputTokens: e.outputTokens, model: e.model, mode: e.mode, omittedBlocks: e.omittedBlocks, cut: e.cut });
+      const { type, ...data } = e;
+      write(type === "text" ? "delta" : type, data);
     }
   } catch (err) {
     const requestId = requestIdOf(req);

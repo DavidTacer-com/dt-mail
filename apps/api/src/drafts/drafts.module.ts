@@ -5,5 +5,5 @@ import { OutboxController } from "./outbox.controller.js";
 import { OutboxService } from "./outbox.service.js";
 import { UploadsController } from "./uploads.controller.js";
 
-@Module({ controllers: [DraftsController, ForwardController, UploadsController, OutboxController], providers: [DraftsService, OutboxService] })
+@Module({ controllers: [DraftsController, ForwardController, UploadsController, OutboxController], providers: [DraftsService, OutboxService], exports: [DraftsService] })
 export class DraftsModule {}
