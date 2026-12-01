@@ -1,0 +1,88 @@
+# TASK-042 feedback
+
+## Models used (part — tier — subagent yes/no)
+- Design (ADR-068, spec) — high — one web-fetch subagent for Claude's connector docs.
+- 042-1 OAuth server, consent, connected apps — high — no subagent.
+
+## Pipeline (CI duration, deploy duration, runs triggered)
+- Design PR #156: docs only, `ci-ok` green (path-filtered, nothing else ran).
+- 042-1: see the PR's CI run.
+
+## 042-1 — What I implemented
+Split into two PRs to stay near the size rule: **042-1a** (api, migration, core, docs) and **042-1b** (web: well-known
+routes, consent page, settings section, e2e). The outputs below were taken on the combined tree before the split.
+- Spec re-check against the MCP specification repository (2026-07-28 and 2025-11-25), recorded as the ADR-068 amendment:
+  offline_access only in AS metadata, a localhost-only warning on consent, DCR `application_type`, two transport eras on one
+  endpoint (for 042-2).
+- Migration `0041_oauth`: `oauth_clients`, `oauth_requests`, `oauth_grants`, `oauth_codes`, `oauth_tokens`.
+- `@dt-mail/core` `oauth.ts`: scopes, origin from Host, the RFC 9728 and RFC 8414 documents, the MCP 401 challenge.
+- `apps/api/src/oauth`: DCR, CIMD (through the image proxy's SSRF guard), authorize, consent API, token endpoint (PKCE
+  S256, rotation with 30 s grace and theft revocation, code reuse revocation, resource binding), RFC 7009 revocation,
+  `verifyAccessToken` for the MCP endpoint, connected apps list and revoke, opportunistic cleanup.
+- `safe-fetch.ts`: optional request headers and the upstream `Cache-Control` (used by CIMD; image proxy unchanged).
+- Web: `.well-known` route handlers, consent page (`/oauth/consent`, "Zavrni" primary and focused, Enter/Escape deny,
+  loopback warning, registration date, scope checkboxes, `frame-ancestors 'none'`), Settings → Povezane aplikacije with the
+  connector URL and confirmed revoke, `safeNext` accepts the consent URL, sl/en strings.
+
+## Files changed (path — why)
+- `packages/db/src/migrations/0041_oauth.ts`, `migrations/index.ts`, `schema.ts` — tables and types.
+- `packages/core/src/oauth.ts` (+ test), `index.ts` — shared documents and helpers.
+- `apps/api/src/oauth/*` — authorization server (service, controllers, DTOs, CIMD, redirect rules, tokens, limiter) + tests.
+- `apps/api/src/app.module.ts` — module registration.
+- `apps/api/src/media/safe-fetch.ts` — headers/cache-control options.
+- `apps/web/app/.well-known/**`, `app/_lib/oauth/well-known.ts` (+ test) — discovery documents on the web host.
+- `apps/web/app/oauth/consent/page.tsx`, `app/_components/Consent.tsx` — consent page.
+- `apps/web/app/_components/ConnectedAppsSection.tsx`, `MailShell.tsx` — settings section.
+- `apps/web/app/_lib/api/{types,live,fake}.ts`, `app/_lib/auth.ts` (+ test), `next.config.ts` — client, next target, headers.
+- `apps/web/e2e/oauth-consent.spec.ts` — e2e.
+- `packages/i18n/src/{sl,en}.json` — strings.
+- `packages/api-client/*` — regenerated.
+- Docs: ADR-068 amendment, task spec, `docs/technical/mcp.md`, `docs/technical/README.md`, this file.
+
+## Deviations from the task (and why)
+- OAuth endpoints under `/api/v1/oauth/` instead of `/api/oauth/` (keeps the api's global prefix; recorded in the ADR
+  amendment).
+- The well-known documents are web route handlers, not a rewrite to the api (a proxy may replace `Host`; decided in the
+  design PR, built here).
+- Cleanup of expired rows runs opportunistically from register/authorize (no scheduled job exists yet; TASK-024 owns
+  scheduling).
+- A DCR client without `application_type` and with loopback redirects counts as `native` (ADR-068 amendment).
+
+## New dependencies
+None.
+
+## How to verify
+- `pnpm vitest run --config vitest.int.config.ts apps/api/src/oauth` — 18 integration tests.
+- `pnpm vitest run apps/api/src/oauth packages/core/src/oauth.test.ts apps/web/app/_lib/oauth apps/web/app/_lib/auth.test.ts`.
+- `cd apps/web && npx playwright test e2e/oauth-consent.spec.ts --trace off` (after `pnpm build`).
+
+## Test results (real outputs, counts)
+- `pnpm lint` — exit 0; `pnpm typecheck` — exit 0; `pnpm api:check` — "openapi.json and src/schema.ts are current".
+- `pnpm test` — `Test Files 82 passed (82)`, `Tests 970 passed (970)`.
+- Integration `packages/db/src apps/api/src/oauth apps/api/src/auth apps/api/src/media` — `Test Files 16 passed (16)`,
+  `Tests 133 passed (133)`; `oauth.int.test.ts` alone `Tests 18 passed (18)`.
+- `cimd.test.ts` — `Tests 7 passed (7)`.
+- Playwright `e2e/oauth-consent.spec.ts` desktop + mobile — `14 passed (12.0s)`.
+- Built standalone web server with `Host: dtmail.example.com`: `/.well-known/oauth-protected-resource/api/mcp` 200
+  (`"resource":"https://dtmail.example.com/api/mcp"`), `/.well-known/oauth-protected-resource` 200,
+  `/.well-known/oauth-authorization-server` 200, `/.well-known/openid-configuration` 200,
+  `/.well-known/oauth-protected-resource/api/v1` 404.
+
+## Deliberate breaks
+1. PKCE check removed in `redeemCode` → `× refuses a wrong verifier, redirect URI, client or resource, and an expired code`,
+   `Tests 1 failed | 17 passed (18)` → restored → 18 passed.
+2. Refresh-token reuse revocation removed → `× rotates refresh tokens; the old one works within 30 s, after that its use
+   revokes the grant`, `Tests 1 failed | 17 passed (18)` → restored → 18 passed.
+3. First e2e run: after sign-in the consent page showed "expired" (it read `window.location` during a client-side
+   navigation) → switched to `useSearchParams` → 14 passed.
+
+## NOT RUN
+- Full integration suite and stack E2E — only the affected packages locally; CI runs the rest.
+- A real MCP client and a real Claude connector — the MCP endpoint is 042-2; the SDK dev dependency waits for the Owner.
+
+## Docs updated
+ADR-068 amendment, `docs/tasks/TASK-042-mcp-server.md`, `docs/technical/mcp.md`, `docs/technical/README.md`.
+
+## Open questions / risks
+- Migration 0041 lands after 0039 (B11) and 0040 (C26); this branch will plain-merge dev when they are in.
+- The connector URL (`/api/mcp`) is shown in settings before the endpoint exists (042-2); release 042-1 together with 042-2.

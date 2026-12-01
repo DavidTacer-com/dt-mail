@@ -1,0 +1,73 @@
+// OAuth / MCP discovery documents (TASK-042, ADR-068). Shared by the api (`/api/v1/oauth/metadata/*`) and the web app
+// (`/.well-known/*`, where Caddy sends those paths), so both serve byte-identical documents for the same host. Only the
+// origin and constants go in: nothing here reads the database.
+
+/** Scopes a client can be granted. `mail.read` is part of every grant. */
+export const OAUTH_SCOPES = ["mail.read", "drafts.write", "settings.signature"] as const;
+export type OauthScope = (typeof OAUTH_SCOPES)[number];
+/** Asked for in the MCP 401 challenge (what a newly connected client gets by default). */
+export const OAUTH_DEFAULT_SCOPES: readonly OauthScope[] = ["mail.read", "drafts.write"];
+
+export const MCP_PATH = "/api/mcp";
+export const OAUTH_PATH = "/api/v1/oauth";
+export const PROTECTED_RESOURCE_PATH = `/.well-known/oauth-protected-resource${MCP_PATH}`;
+
+export function isOauthScope(value: string): value is OauthScope {
+  return (OAUTH_SCOPES as readonly string[]).includes(value);
+}
+
+/** Loopback host names (RFC 8252 native clients; local development). */
+export function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "::1" || /^127(\.\d{1,3}){3}$/.test(h);
+}
+
+/**
+ * The public origin of a request from its Host header (never X-Forwarded-Host). https, except a loopback host, which is
+ * local development. Null for a missing or malformed host.
+ */
+export function originFromHost(host: string | undefined): string | null {
+  if (!host) return null;
+  const h = host.trim().toLowerCase().replace(/\.$/, "");
+  if (!/^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d{1,5})?$/.test(h)) return null;
+  const name = h.startsWith("[") ? h.slice(0, h.indexOf("]") + 1) : h.split(":")[0]!;
+  return `${isLoopbackHost(name) ? "http" : "https"}://${h}`;
+}
+
+/** RFC 9728 protected resource metadata of the MCP endpoint. `offline_access` is not listed (MCP 2026-07-28). */
+export function protectedResourceMetadata(origin: string) {
+  return {
+    resource: `${origin}${MCP_PATH}`,
+    authorization_servers: [origin],
+    scopes_supported: [...OAUTH_SCOPES],
+    bearer_methods_supported: ["header"],
+    resource_name: "DT Mail",
+  };
+}
+
+/** RFC 8414 authorization server metadata; issuer = the origin. Public clients, PKCE S256 only. */
+export function authorizationServerMetadata(origin: string) {
+  return {
+    issuer: origin,
+    authorization_endpoint: `${origin}${OAUTH_PATH}/authorize`,
+    token_endpoint: `${origin}${OAUTH_PATH}/token`,
+    registration_endpoint: `${origin}${OAUTH_PATH}/register`,
+    revocation_endpoint: `${origin}${OAUTH_PATH}/revoke`,
+    scopes_supported: [...OAUTH_SCOPES, "offline_access"],
+    response_types_supported: ["code"],
+    response_modes_supported: ["query"],
+    grant_types_supported: ["authorization_code", "refresh_token"],
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["none"],
+    revocation_endpoint_auth_methods_supported: ["none"],
+    client_id_metadata_document_supported: true,
+    authorization_response_iss_parameter_supported: true,
+  };
+}
+
+/** The value of `WWW-Authenticate` on a 401 from the MCP endpoint. */
+export function mcpChallenge(origin: string, error?: "invalid_token"): string {
+  const parts = [`resource_metadata="${origin}${PROTECTED_RESOURCE_PATH}"`, `scope="${OAUTH_DEFAULT_SCOPES.join(" ")}"`];
+  if (error) parts.unshift(`error="${error}"`);
+  return `Bearer ${parts.join(", ")}`;
+}

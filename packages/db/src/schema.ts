@@ -587,6 +587,83 @@ export interface AiSummariesTable {
   created_at: Generated<Date>;
 }
 
+/** OAuth clients of the MCP endpoint (TASK-042, ADR-068): DCR registrations and Client ID Metadata Documents. */
+export interface OauthClientsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  /** Random for DCR; the document's https URL for CIMD. */
+  client_id: string;
+  kind: "dcr" | "cimd";
+  /** Self-declared by the client; shown as not verified. Null when it gave none. */
+  client_name: string | null;
+  application_type: Generated<"web" | "native">;
+  redirect_uris: string[];
+  /** SHA-256 of the registering IP (DCR rate limit); never the IP itself. */
+  registered_ip_hash: Buffer | null;
+  /** CIMD: until when the fetched document may be used without fetching it again. */
+  metadata_expires_at: Date | null;
+  created_at: Generated<Date>;
+  last_used_at: Date | null;
+}
+
+/** An authorisation waiting for consent (10 minutes). */
+export interface OauthRequestsTable {
+  id: Generated<string>;
+  id_hash: Buffer;
+  tenant_id: string;
+  client_id: string;
+  redirect_uri: string;
+  scopes: string[];
+  state: string | null;
+  code_challenge: string;
+  resource: string;
+  /** The first signed-in user who opened the consent page. */
+  user_id: string | null;
+  expires_at: Date;
+  created_at: Generated<Date>;
+}
+
+/** A connected app: a user's approval of a client with its scopes. */
+export interface OauthGrantsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  client_id: string;
+  client_name: string | null;
+  redirect_host: string;
+  scopes: string[];
+  created_at: Generated<Date>;
+  last_used_at: Date | null;
+  revoked_at: Date | null;
+  revoked_reason: "user" | "token_reuse" | "code_reuse" | "user_disabled" | "expired" | null;
+}
+
+/** Authorization codes (60 s, single use). */
+export interface OauthCodesTable {
+  code_hash: Buffer;
+  tenant_id: string;
+  grant_id: string;
+  redirect_uri: string;
+  code_challenge: string;
+  resource: string;
+  expires_at: Date;
+  used_at: Date | null;
+}
+
+/** Access and refresh tokens of a grant, stored hashed. */
+export interface OauthTokensTable {
+  token_hash: Buffer;
+  tenant_id: string;
+  grant_id: string;
+  kind: "access" | "refresh";
+  scopes: string[];
+  resource: string;
+  expires_at: Date;
+  created_at: Generated<Date>;
+  rotated_at: Date | null;
+  revoked_at: Date | null;
+}
+
 /** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
 export interface ContactsTable {
   tenant_id: string;
@@ -752,6 +829,11 @@ export interface Database {
   ai_settings: AiSettingsTable;
   ai_usage: AiUsageTable;
   ai_summaries: AiSummariesTable;
+  oauth_clients: OauthClientsTable;
+  oauth_requests: OauthRequestsTable;
+  oauth_grants: OauthGrantsTable;
+  oauth_codes: OauthCodesTable;
+  oauth_tokens: OauthTokensTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -883,6 +965,11 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   ai_settings: ["id", "tenant_id", "user_id", "mode", "provider", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens", "created_at", "updated_at"],
   ai_usage: ["id", "tenant_id", "user_id", "feature", "provider", "model", "mode", "input_tokens", "output_tokens", "outcome", "error_code", "created_at"],
   ai_summaries: ["id", "tenant_id", "user_id", "mailbox_id", "thread_id", "based_on_message_id", "language", "text", "omitted_blocks", "model", "created_at"],
+  oauth_clients: ["id", "tenant_id", "client_id", "kind", "client_name", "application_type", "redirect_uris", "registered_ip_hash", "metadata_expires_at", "created_at", "last_used_at"],
+  oauth_requests: ["id", "id_hash", "tenant_id", "client_id", "redirect_uri", "scopes", "state", "code_challenge", "resource", "user_id", "expires_at", "created_at"],
+  oauth_grants: ["id", "tenant_id", "user_id", "client_id", "client_name", "redirect_host", "scopes", "created_at", "last_used_at", "revoked_at", "revoked_reason"],
+  oauth_codes: ["code_hash", "tenant_id", "grant_id", "redirect_uri", "code_challenge", "resource", "expires_at", "used_at"],
+  oauth_tokens: ["token_hash", "tenant_id", "grant_id", "kind", "scopes", "resource", "expires_at", "created_at", "rotated_at", "revoked_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
   threads: [
     "id",

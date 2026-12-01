@@ -424,6 +424,70 @@
         ],
         "type": "object"
       },
+      "ConnectedAppDto": {
+        "properties": {
+          "clientName": {
+            "description": "Self-declared name, not verified",
+            "nullable": true,
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "redirectHost": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "enum": [
+                "mail.read",
+                "drafts.write",
+                "settings.signature"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "clientName",
+          "redirectHost",
+          "scopes",
+          "createdAt",
+          "lastUsedAt"
+        ],
+        "type": "object"
+      },
+      "ConnectedAppListDto": {
+        "properties": {
+          "connectorUrl": {
+            "description": "The MCP connector URL to paste into an AI client",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectedAppDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "connectorUrl"
+        ],
+        "type": "object"
+      },
       "ContactSuggestionDto": {
         "properties": {
           "address": {
@@ -1678,6 +1742,102 @@
           "mailboxId",
           "deviceId",
           "created"
+        ],
+        "type": "object"
+      },
+      "OauthDecisionDto": {
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          },
+          "scopes": {
+            "description": "Approved subset of the requested scopes (default all); mail.read is always kept",
+            "items": {
+              "enum": [
+                "mail.read",
+                "drafts.write",
+                "settings.signature"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "approve"
+        ],
+        "type": "object"
+      },
+      "OauthDecisionResponseDto": {
+        "properties": {
+          "redirectTo": {
+            "description": "Where the page sends the browser next (the client's redirect URI with code or error)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirectTo"
+        ],
+        "type": "object"
+      },
+      "OauthRequestDto": {
+        "properties": {
+          "clientName": {
+            "description": "Self-declared by the client, never verified by DT Mail; null when it gave none",
+            "nullable": true,
+            "type": "string"
+          },
+          "clientRegisteredAt": {
+            "description": "When DT Mail first saw this client",
+            "format": "date-time",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "description": "dcr: registered by the client itself; cimd: described by a document at its own URL",
+            "enum": [
+              "dcr",
+              "cimd"
+            ],
+            "type": "string"
+          },
+          "loopbackOnly": {
+            "description": "Every redirect URI of the client is a loopback address (a program on this computer)",
+            "type": "boolean"
+          },
+          "mailboxCount": {
+            "description": "The caller's mailboxes the app would see",
+            "type": "number"
+          },
+          "redirectHost": {
+            "description": "Host the browser returns to after the decision; show it prominently",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "Requested scopes; mail.read is always among them",
+            "items": {
+              "enum": [
+                "mail.read",
+                "drafts.write",
+                "settings.signature"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "clientName",
+          "kind",
+          "clientRegisteredAt",
+          "redirectHost",
+          "loopbackOnly",
+          "scopes",
+          "mailboxCount",
+          "expiresAt"
         ],
         "type": "object"
       },
@@ -4204,6 +4364,168 @@
         ]
       }
     },
+    "/api/v1/connected-apps": {
+      "get": {
+        "operationId": "ConnectedAppsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectedAppListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "connected-apps"
+        ]
+      }
+    },
+    "/api/v1/connected-apps/{id}": {
+      "delete": {
+        "operationId": "ConnectedAppsController_revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "connected-apps"
+        ]
+      }
+    },
     "/api/v1/contacts/suggest": {
       "get": {
         "operationId": "ContactsController_suggest",
@@ -6445,6 +6767,225 @@
         ],
         "tags": [
           "drafts"
+        ]
+      }
+    },
+    "/api/v1/oauth/requests/{id}": {
+      "get": {
+        "operationId": "ConnectedAppsController_request",
+        "parameters": [
+          {
+            "description": "Opaque id from the consent URL (`/oauth/consent?r=`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OauthRequestDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "connected-apps"
+        ]
+      }
+    },
+    "/api/v1/oauth/requests/{id}/decision": {
+      "post": {
+        "operationId": "ConnectedAppsController_decide",
+        "parameters": [
+          {
+            "description": "Opaque id from the consent URL (`/oauth/consent?r=`)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OauthDecisionDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OauthDecisionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "connected-apps"
         ]
       }
     },

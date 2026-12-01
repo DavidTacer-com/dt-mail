@@ -1741,3 +1741,33 @@ That mail then leaves dt-mail to that client by the user's own decision; dt-mail
 so it is not our sub-processor, but the privacy policy must say the feature exists and what a connected app receives (the
 Owner's text, as for ADR-060). Migrations 0041 (OAuth tables) and 0042 (`mcp_usage`, `drafts.mcp_grant_id`). Signature tools
 wait for TASK-041. A new tool, scope or the send flow needs a new ADR.
+
+**ADR-068 amendment — spec re-check (2026-12-01, TASK-042-1).** Read against the normative text of the MCP specification
+repository (`docs/specification/2026-07-28`, its changelog and `2025-11-25`), which the design session could not reach.
+Authorization matches the decision (PRM required; AS metadata at `/.well-known/oauth-authorization-server`, then
+`/.well-known/openid-configuration` for an issuer without a path; PKCE metadata required; exact redirect URIs; RFC 8707
+audience; rotation of public clients' refresh tokens; `iss` per RFC 9207 is a SHOULD, advertised with
+`authorization_response_iss_parameter_supported`; CIMD SHOULD, DCR deprecated but kept). Changes and additions:
+- **`offline_access`** is listed only in the AS metadata `scopes_supported`, never in the PRM or in a `WWW-Authenticate`
+  `scope` (the spec's SHOULD NOT: refresh tokens are not a resource requirement).
+- **Consent** shows an extra warning when every redirect URI of the client is a loopback address (the spec's SHOULD for
+  localhost-only clients: anything on the user's computer can claim that redirect).
+- **DCR** accepts the client's `application_type` (`native` | `web`, default `web`; a `web` client with loopback redirects
+  is refused, an OIDC conflict the 2026-07-28 revision warns about).
+- **Transport, two eras on one endpoint.** 2026-07-28 removes `initialize`, `notifications/initialized`, `ping` and
+  sessions, adds the required `server/discover`, carries the protocol version per request in
+  `_meta["io.modelcontextprotocol/protocolVersion"]` (must equal the `MCP-Protocol-Version` header, else 400
+  `HeaderMismatch` −32020), requires the `Mcp-Method` / `Mcp-Name` headers (checked against the body, 400 on mismatch),
+  answers an unknown method with HTTP 404 and −32601, an unsupported version with 400 −32022 listing the supported ones,
+  and every result carries `resultType: "complete"`; `tools/list` and `server/discover` results carry `ttlMs` and
+  `cacheScope: "private"`, and tools are listed in a fixed order. Claude's connectors still speak the 2025 revisions, so
+  042-2 serves both: a request whose version (header, or `initialize` params) is 2025-06-18 or 2025-11-25 gets the legacy
+  shape (`initialize`, `ping`, no session id — optional in those revisions), a 2026-07-28 request gets the modern shape.
+  No `x-mcp-header` parameters, no subscriptions, no MRTR, no tasks in v1. The ADR's "Protocol versions … are negotiated
+  in `initialize`" is replaced by this paragraph.
+- **Built in 042-1** (agent): the OAuth endpoints are under `/api/v1/oauth/` (`authorize`, `token`, `register`, `revoke`,
+  `metadata/*`) instead of `/api/oauth/`: the api's global prefix stays whole, the paths are only advertised through the
+  metadata, and they stay outside the OpenAPI document. The well-known documents are route handlers in `apps/web`
+  (`app/.well-known/**`), like `/sw.js` (ADR-057) beside ADR-017's `/healthz`: constant documents from `@dt-mail/core`,
+  no feature logic. A DCR client that omits `application_type` is `native` when a redirect URI is loopback (most 2025
+  clients do not send the field); only an explicit `web` with loopback redirects is refused.
