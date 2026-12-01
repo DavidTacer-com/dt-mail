@@ -86,3 +86,46 @@ ADR-068 amendment, `docs/tasks/TASK-042-mcp-server.md`, `docs/technical/mcp.md`,
 ## Open questions / risks
 - Migration 0041 lands after 0039 (B11) and 0040 (C26); this branch will plain-merge dev when they are in.
 - The connector URL (`/api/mcp`) is shown in settings before the endpoint exists (042-2); release 042-1 together with 042-2.
+
+## 042-2 — MCP endpoint and read tools
+Model tier: high, no subagent.
+
+### What I implemented
+- Migration `0042_mcp_usage`: `mcp_usage` (ids, tool, outcome, count, duration) and `drafts.mcp_grant_id`.
+- `apps/api/src/mail-tools/read.ts`: shared read core (search, thread list, thread read with the caps, mailboxes, folders,
+  input checks). `GET /threads` now calls `listThreads` (moved from the controller unchanged); the assistant uses the shared
+  caps.
+- `apps/api/src/mcp`: tool definitions (`tools.ts`), usage and per-grant limits (`usage.ts`), the SDK handler
+  (`mcp.handler.ts`, `createMcpHandler`, legacy stateless + 2026-07-28, JSON responses), the HTTP front
+  (`mcp.controller.ts`: tenant, Origin, bearer, scope challenge), module; `/api/mcp` excluded from the `/api/v1` prefix,
+  256 KB JSON parser in `setup.ts`.
+- Docs: ADR-068 amendment (SDK at runtime; both eras from the SDK), `docs/technical/mcp.md`, `docs/guides/connect-claude.md`.
+
+### New dependencies
+- `@modelcontextprotocol/server@2.4.0` (runtime, Apache-2.0; deps `@modelcontextprotocol/core`, `zod`) and
+  `@modelcontextprotocol/client@2.4.0` (dev). Owner approved via the coordinator; the coordinator committed them
+  (76454b6); the user of this session approved merging and installing them ("Odobravam … Lahko jih mergaš in poženeš pnpm
+  install."). The session's permission check had refused the install twice before that approval; nothing was worked around.
+
+### Deviations
+- My earlier note that SDK 2.4.0 does not serve 2026-07-28 was wrong (I had read only the legacy version list); its
+  `createMcpHandler` serves both eras, recorded in the ADR amendment.
+- An oversized body answers 400 `validation_failed`, not 413: the app's error filter maps every 413 so (ADR-022).
+
+### Test results
+- `pnpm lint` exit 0; `pnpm typecheck` exit 0; `pnpm test` — `Test Files 82 passed (82)`, `Tests 970 passed (970)`;
+  `pnpm api:check` current.
+- Integration `apps/api/src/{mcp,oauth,mail,ai,search,drafts}` + db migrate/constraints — `Test Files 22 passed (22)`,
+  `Tests 282 passed (282)`; `apps/api/src/mcp` alone `Tests 12 passed (12)` (5 real-client, 7 tools/usage).
+
+### Deliberate breaks
+1. Origin check disabled → `× answers 401 … and refuses foreign origins and other credentials`, `1 failed | 4 passed` →
+   restored → passed.
+2. Scope pre-check disabled → `× a tool outside the token's scopes is a 403 insufficient_scope challenge`,
+   `1 failed | 4 passed` → restored → passed.
+
+### NOT RUN
+- Discovery through `/.well-known` from the client library: those documents are served by the web app, which the api
+  integration test does not run; the client test takes the AS metadata from the api's `/api/v1/oauth/metadata/*` copy
+  (identical by construction, unit-tested on both sides). The stack E2E is the place for the full discovery path.
+- A real Claude connector: after release (Owner, guide in `docs/guides/connect-claude.md`).
