@@ -57,9 +57,28 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1, enabled: !leaving });
   const heading = useRef<HTMLHeadingElement>(null);
   const [expandAll, setExpandAll] = useState(false);
-  // The AI summary of this thread (TASK-028): the toolbar asks (again) by bumping `nonce`; gone with another thread.
+  // The AI summary of this thread (TASK-028): the toolbar asks by bumping `nonce`; gone with another thread. A stored
+  // summary (TASK-028b) shows when the thread opens, without asking the model; "Zapri" hides it until the thread is
+  // opened again or "Povzetek" is pressed.
   const ai = useAiReady();
-  const [summary, setSummary] = useState<{ id: string; nonce: number } | null>(null);
+  const [summary, setSummary] = useState<{ id: string; nonce: number | null } | null>(null);
+  const [hidden, setHidden] = useState<string | null>(null);
+  const stored = useQuery({ queryKey: ["ai", "summary", id], queryFn: () => api.aiSummary(id), enabled: ai.known && !leaving, retry: false });
+  const storedSummary = stored.data ?? null;
+  // Another thread: what was asked or hidden belonged to the previous one (coming back never asks the model again).
+  if (summary && summary.id !== id) setSummary(null);
+  if (hidden !== null && hidden !== id) setHidden(null);
+  const asked = summary?.id === id && ai.ready;
+  const summaryShown = asked || (storedSummary !== null && hidden !== id);
+  // "Povzetek": shows the stored summary, or asks for one; pressed again it hides the panel. A new summary over a stored
+  // one is asked from the panel ("Ponovno ustvari", "Osveži povzetek").
+  const toggleSummary = () => {
+    if (summaryShown) {
+      setSummary(null);
+      setHidden(id);
+    } else if (storedSummary) setHidden(null);
+    else setSummary({ id, nonce: 0 });
+  };
 
   // Which messages open is decided once, from the state at opening: marking read must not fold them again.
   const openAtStart = useRef<Set<string> | null>(null);
@@ -126,9 +145,9 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
           <Tooltip label={t("assist.summary.tip")}>
             <button
               type="button"
-              aria-pressed={summary?.id === id}
-              onClick={() => setSummary((s) => ({ id, nonce: s?.id === id ? s.nonce + 1 : 0 }))}
-              className={`flex min-h-10 items-center gap-2 rounded-control px-2.5 hover:bg-hover hover:text-ink ${summary?.id === id ? "bg-selected text-ink" : "text-muted"}`}
+              aria-pressed={summaryShown}
+              onClick={toggleSummary}
+              className={`flex min-h-10 items-center gap-2 rounded-control px-2.5 hover:bg-hover hover:text-ink ${summaryShown ? "bg-selected text-ink" : "text-muted"}`}
             >
               <Icon name="sparkle" size={19} />
               {/* Labelled at every width: a new feature is not recognised from an icon alone. */}
@@ -159,7 +178,18 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
             </span>
           )}
         </p>
-        {ai.ready && summary?.id === id && <SummaryPanel threadId={id} nonce={summary.nonce} onClose={() => setSummary(null)} />}
+        {summaryShown && (
+          <SummaryPanel
+            key={id}
+            threadId={id}
+            nonce={asked ? summary.nonce : null}
+            stored={storedSummary}
+            onClose={() => {
+              setSummary(null);
+              setHidden(id);
+            }}
+          />
+        )}
         {d.messages.map((m) => (
           <MessageCard
             key={m.id}

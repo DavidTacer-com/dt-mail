@@ -526,7 +526,9 @@ checks. A key is never returned (only `"Anthropic ••••last4"`) and never
   `POST /ai/summarize { threadId, locale?: sl|en }` (fast); `POST /ai/draft-reply { threadId?, messageId? (one required; `messageId` alone finds its thread), instruction (1–1000),
   tone?: neutral|formal|friendly|brief }` (smart); `POST /ai/rewrite { text (1–30000), action:
   shorten|expand|formal|friendly|fix|translate, targetLanguage? }` (smart, `fix` fast; `targetLanguage` only and always with
-  `translate`). Details in `ai.md` §Features.
+  `translate`). Details in `ai.md` §Features. A summary that ends with `done` is stored (TASK-028b): `GET /ai/summary?threadId`
+  → `{ summary: { text, createdAt, language, basedOnMessageId, omittedBlocks, newMessages } | null }` (the caller's own; 404
+  for a foreign thread; `Cache-Control: no-store`; no tokens).
 - TASK-029 (`assistant.controller.ts`): `POST /ai/assistant { messages: [{ role: user|assistant, text (1–8000) }] (1–30,
   first and last the user's), mailboxId? | domain?, tz? }` (smart, metered `assistant` per model call). Scope as in `GET
   /threads` (404 for another user's mailbox or a domain without the caller's mailboxes). Besides `delta` the stream carries

@@ -1548,3 +1548,30 @@ Decision:
 Consequences: Saving or syncing a draft no longer changes the order of any folder view. `participants`, `message_count` and
 `has_attachments` still include drafts (the thread view shows them). The snippet builder still keeps DT Mail's own
 attribution line "Dne … je … napisal:" when a sent reply has no text of its own; rare, left for a snippet rules change.
+## ADR-065 — Thread summaries are stored per user as derived mail content; deleted with the thread, the mailbox and AI off
+Date: 2026-12-01 · Status: Accepted (agent, Owner's report 2026-12-01; coordinator's TASK-028b brief) · Amends: ADR-014
+(privacy line "Prompts and completions are not logged"), ADR-059 (metering never stores text)
+
+Context: The Owner generated "Povzetek" for an 11-message thread, opened another mail, came back, and the summary was gone
+(it lived in the thread view's component state). He expects it to stay. Regenerating costs tokens each time.
+Decision:
+- **Stored**: `ai_summaries` keeps the latest finished summary per user and thread (tenant, user, mailbox, thread,
+  `based_on_message_id` = the newest message the call included, language, text, omitted blocks, model, created_at). It is
+  written by `POST /ai/summarize` when the stream ends with `done` (before `done` is sent), replacing the earlier one; a
+  stopped, failed, refused or empty answer stores nothing and keeps the earlier summary.
+- **Not a log.** The row is derived mail content like the mail cache (`message_bodies`, snippets): it exists to show the
+  user their own summary again, is never written to logs, holds no prompt, and is one row per thread, not a history. ADR-014's
+  "prompts and completions are not logged" stands: no prompt is stored anywhere and no other completion (draft reply,
+  rewrite, assistant) is stored; `ai_usage` stays ids and token counts.
+- **Read**: `GET /ai/summary?threadId` returns the caller's own row only (a foreign thread is 404) with `newMessages`, the
+  count of non-draft messages newer than `based_on_message_id`. The web shows the stored summary when the thread opens
+  ("Povzetek z dne …"), and "Na voljo so nova sporočila — Osveži povzetek" when `newMessages > 0`; it never regenerates by
+  itself. Model and provider are not returned (ADR-060).
+- **Deleted**: with the thread (FK cascade: an emptied or merged thread), with the mailbox (removal and the paused purge
+  delete them explicitly before the threads, TASK-023), with the user, and when the user's effective AI mode becomes off
+  (`PUT /ai/settings`: turned off, or the last own key removed). Turning AI off means the user no longer wants AI output kept;
+  turning it on again starts empty.
+- **Collapsed or expanded** is the user's last choice per device (browser storage, a per-viewer convenience).
+Consequences: Summaries survive navigation, reload and other devices without new calls. Mail-derived text is stored in one
+more table and leaves with the mail; a backup holds it like the cache. A summary of a thread whose newest message was
+deleted counts later mail from the summary's own time.

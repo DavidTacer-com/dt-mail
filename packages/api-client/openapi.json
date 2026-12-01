@@ -2022,6 +2022,47 @@
         ],
         "type": "object"
       },
+      "StoredSummaryDto": {
+        "properties": {
+          "basedOnMessageId": {
+            "description": "The newest message the summary covered",
+            "format": "uuid",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "language": {
+            "enum": [
+              "sl",
+              "en"
+            ],
+            "type": "string"
+          },
+          "newMessages": {
+            "description": "Messages (not drafts) newer than `basedOnMessageId`: > 0 = the summary is stale",
+            "type": "number"
+          },
+          "omittedBlocks": {
+            "description": "Older messages the context cap left out when it was made",
+            "type": "number"
+          },
+          "text": {
+            "description": "Plain text as streamed: bullets `- `, an optional open-questions heading",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "createdAt",
+          "language",
+          "basedOnMessageId",
+          "omittedBlocks",
+          "newMessages"
+        ],
+        "type": "object"
+      },
       "SubscribeDto": {
         "properties": {
           "endpoint": {
@@ -2056,6 +2097,24 @@
         },
         "required": [
           "threadId"
+        ],
+        "type": "object"
+      },
+      "SummaryResponseDto": {
+        "properties": {
+          "summary": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StoredSummaryDto"
+              }
+            ],
+            "description": "null: no summary stored for this thread",
+            "nullable": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "summary"
         ],
         "type": "object"
       },
@@ -3381,6 +3440,85 @@
               }
             },
             "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/summary": {
+      "get": {
+        "operationId": "AssistController_summary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
           }
         },
         "security": [

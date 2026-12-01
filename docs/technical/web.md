@@ -525,6 +525,13 @@ unmount aborts, the settings query is refreshed at the end so usage updates).
   the summary in the UI language; bullets and the open-questions heading come from `summaryLines`. Header: stop while
   streaming, then copy and regenerate, collapse, close. A note when the context cap left out older messages
   (`done.omittedBlocks`). Errors are one sentence each (`assistErrorKey`); off or a bad key link to Settings.
+- **Stored summary** (TASK-028b): the thread view reads `api.aiSummary(id)` (`["ai","summary",id]`, `GET /ai/summary`) once AI
+  settings are known; a stored summary shows when the thread opens, without a model call, with "Povzetek z dne {date}"
+  and, when `newMessages > 0`, "Na voljo so nova sporočila — Osveži povzetek" (asks again only when pressed). A finished
+  answer refetches the query (the api stored it before `done`). "Povzetek" toggles the panel: it shows the stored summary or
+  asks for one; a new summary over a stored one comes from "Ponovno ustvari" or "Osveži povzetek". "Zapri" hides it until the
+  thread is opened again. Collapsed/expanded is remembered per device (`localStorage` `dt.summary.open`, try/catch). Another
+  thread never re-asks the model (the asked state is reset with the thread id).
 - **Composer**: "AI" at the end of the formatting toolbar opens `AiAssist` above it (like the link field). Replies get
   "Osnutek odgovora …" (instruction + tone, `messageId` = the reply's message, so a reopened reply draft works too);
   every message gets Skrajšaj, Razširi, Bolj formalno, Bolj prijazno, Popravi slovnico, Prevedi v … (15 languages, names from

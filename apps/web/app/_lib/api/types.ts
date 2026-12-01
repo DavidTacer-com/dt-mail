@@ -25,6 +25,8 @@ export type Folder = Schemas["FolderDto"];
 export type AiSettings = Schemas["AiSettingsDto"];
 export type AiSettingsInput = Schemas["UpdateAiSettingsDto"];
 export type AiTestResult = Schemas["AiTestResultDto"];
+/** A thread's stored AI summary (TASK-028b); `newMessages` > 0 = newer mail than it covered. */
+export type StoredSummary = Schemas["StoredSummaryDto"];
 /** The streamed AI features (TASK-028): path under `/api/v1/ai/` and its body. */
 export type AiAssistRequest =
   | { feature: "summarize"; body: Schemas["SummarizeDto"] }
@@ -226,6 +228,8 @@ export interface MailApi {
    * resolves with the end, rejects like `aiStream` (plus 404 for a scope that is not the user's).
    */
   assistant(request: AssistantRequest, onText: (text: string) => void, onEvent: (e: AssistantEvent) => void, signal?: AbortSignal): Promise<AssistantDone>;
+  /** The caller's stored summary of a thread (TASK-028b), null when there is none; reading costs no tokens. 404 foreign. */
+  aiSummary(threadId: string): Promise<StoredSummary | null>;
 }
 
 /** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */
