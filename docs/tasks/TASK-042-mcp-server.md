@@ -155,10 +155,13 @@ through TASK-041's own service and sanitiser (same rules as the editor: no scrip
 allows), returns the sanitised result and what was removed. 10 saves/h per grant. The tool description states that the
 signature is appended to mail the user sends. Exact shapes follow TASK-041's API; no migration expected.
 
-**Well-known rewrite** (042-1): `apps/web/next.config.ts` rewrites, in every phase, `/.well-known/oauth-protected-resource/:path*`,
-`/.well-known/oauth-authorization-server` and `/.well-known/openid-configuration` to the api's metadata routes at
-`DT_API_INTERNAL_ORIGIN` (build-time default `http://api:3001`, the compose service; `next dev` uses `DT_API_ORIGIN`).
-The api resolves the tenant from the original `Host`, which the rewrite keeps.
+**Well-known documents on the web host** (042-1): Caddy sends `/.well-known/*` to the web container. Both documents hold
+only the origin and constants, so the web app serves them itself with route handlers
+(`app/.well-known/oauth-protected-resource/[[...path]]/route.ts`, `app/.well-known/oauth-authorization-server/route.ts`,
+`app/.well-known/openid-configuration/route.ts`) built from one shared module (`packages/contracts` or a new tiny
+`@dt-mail/oauth-meta`) that the api's `/api/oauth/metadata/*` routes use too, with the origin from the request `Host`
+(never `X-Forwarded-Host`). A proxying rewrite was rejected: Next's proxy may replace `Host`, and the api would then
+resolve the wrong tenant. A test asserts both servers return identical documents for the same host.
 
 ### 5. Docs (with each PR)
 `docs/technical/mcp.md` (flows, tables, limits, how to test with the SDK client), `docs/guides/connect-claude.md` (sl,

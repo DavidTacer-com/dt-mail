@@ -1628,10 +1628,10 @@ Decision:
   second sign-in that does not exist (users sign in with their mailbox, TASK-007) and would still need our consent and grant
   tables. Endpoints under `/api/oauth/` (`authorize`, `token`, `register`, `revoke`); consent is a web page
   (`/oauth/consent`) behind the normal cookie session. The two well-known documents
-  (`/.well-known/oauth-protected-resource/api/mcp` and `/.well-known/oauth-authorization-server`) are served by the api and
-  reached through a fixed rewrite in the web app to the api's compose address (Caddy sends `/.well-known/*` to the web
-  container); the 401 from `/api/mcp` also points at the resource metadata in `WWW-Authenticate`, so clients that follow
-  the pointer never need the rewrite.
+  (`/.well-known/oauth-protected-resource/api/mcp` and `/.well-known/oauth-authorization-server`) hold only the origin and
+  constants; Caddy sends `/.well-known/*` to the web container, so the web app serves them from a module shared with the
+  api's copies under `/api/oauth/metadata/` (origin from `Host`, never `X-Forwarded-Host`). The 401 from `/api/mcp` also
+  points at the resource metadata in `WWW-Authenticate`.
 - **Clients**: CIMD (`client_id` is an https URL; fetched through the SSRF guard of the image proxy, ≤ 5 KB, 5 s, cached
   ≤ 24 h, its `client_id` must equal the URL) and DCR (`/api/oauth/register`, anonymous, public clients only,
   `token_endpoint_auth_method: none`, rate-limited per IP, a client that never gets a grant is deleted after 24 h). No
