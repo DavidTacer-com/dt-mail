@@ -1600,3 +1600,80 @@ Decision:
 Consequences: Summaries survive navigation, reload and other devices without new calls. Mail-derived text is stored in one
 more table and leaves with the mail; a backup holds it like the cache. A summary of a thread whose newest message was
 deleted counts later mail from the summary's own time.
+
+## ADR-068 — MCP server: a stateless Streamable HTTP endpoint at `/api/mcp`, dt-mail as its own OAuth 2.1 server, read and draft tools only
+Date: 2026-12-01 · Status: Proposed (agent, TASK-042 design; coordinator's brief relaying the Owner's request) · Refines:
+ADR-014 (product AI), ADR-062 (tools)
+
+Context: The Owner wants to connect Claude (claude.ai, Claude desktop, Claude Code custom connector) or another AI client
+to dt-mail so it can read his mail, write drafts and create and save a signature ("MCP, da lahko claude povežemo al pa kir
+drug AI, da bo mel dostop do naših mailov, da bo znal kreirati osnutke, … kreiramo podpis in ga shranimo"). A remote MCP
+server is reached over Streamable HTTP and authorised with OAuth 2.1 per the MCP authorization spec: protected resource
+metadata (RFC 9728), authorization server metadata (RFC 8414), PKCE S256, resource indicators (RFC 8707), and client
+registration by Client ID Metadata Documents (CIMD, preferred since the 2025-11-25 revision; DCR deprecated in 2026-07-28
+but still what Claude's hosted apps use when CIMD is not advertised). This is a new way into every mailbox of a user, so it
+is designed as an auth feature first and an AI feature second. Details, limits and tests: `docs/tasks/TASK-042-mcp-server.md`.
+Decision:
+- **Endpoint** `https://<tenant host>/api/mcp`, served by the api (Nest route outside the `/api/v1` prefix and outside the
+  OpenAPI document; it is a JSON-RPC protocol, not REST). Caddy already sends `/api/*` to the api: **no server change**.
+  Transport: Streamable HTTP, **stateless** — every POST carries one JSON-RPC request or notification and gets one
+  `application/json` answer; no `Mcp-Session-Id`, no server-initiated stream (GET and DELETE answer 405). A request with an
+  `Origin` header other than the tenant's own origin is refused (403; DNS rebinding rule of the transport). Body cap 256 KB.
+  Protocol versions 2025-06-18, 2025-11-25 and 2026-07-28 are negotiated in `initialize`; `MCP-Protocol-Version` is checked.
+- **Own code, no MCP or OAuth library at runtime**: the server side is initialize, ping, tools/list and tools/call over
+  JSON-RPC, and the OAuth server is five endpoints over our own token tables; both are small and fully tested (same reasoning
+  as ADR-058/059). The official TypeScript MCP SDK is wanted as a **dev dependency only**, for a test that connects a real
+  client (OAuth flow included) to the local stack — Owner approval needed.
+- **dt-mail is its own authorization server**, issuer = the tenant origin (`https://<host>`). An external IdP would need a
+  second sign-in that does not exist (users sign in with their mailbox, TASK-007) and would still need our consent and grant
+  tables. Endpoints under `/api/oauth/` (`authorize`, `token`, `register`, `revoke`); consent is a web page
+  (`/oauth/consent`) behind the normal cookie session. The two well-known documents
+  (`/.well-known/oauth-protected-resource/api/mcp` and `/.well-known/oauth-authorization-server`) are served by the api and
+  reached through a fixed rewrite in the web app to the api's compose address (Caddy sends `/.well-known/*` to the web
+  container); the 401 from `/api/mcp` also points at the resource metadata in `WWW-Authenticate`, so clients that follow
+  the pointer never need the rewrite.
+- **Clients**: CIMD (`client_id` is an https URL; fetched through the SSRF guard of the image proxy, ≤ 5 KB, 5 s, cached
+  ≤ 24 h, its `client_id` must equal the URL) and DCR (`/api/oauth/register`, anonymous, public clients only,
+  `token_endpoint_auth_method: none`, rate-limited per IP, a client that never gets a grant is deleted after 24 h). No
+  client secrets anywhere. **Redirect URIs**: exact string match with a registered one; `https` only, except loopback
+  (`http://localhost`, `127.0.0.1`, `[::1]`) where the port is ignored (RFC 8252; Claude Code); no fragment, no wildcard,
+  no custom scheme in v1.
+- **Authorization code + PKCE**: S256 only (`plain` and a missing challenge → `invalid_request`); codes are single use, live
+  60 s, are bound to client, redirect URI, resource, scopes and grant; a second use of a code revokes everything issued from
+  it (RFC 6749 §4.1.2). `resource` must equal the MCP URL when present (absent → that URL; the server has one resource).
+- **Consent** every time a client asks (no silent re-approval in v1): the page shows the client's self-declared name marked
+  as not verified by dt-mail, the redirect host in large type, the account, how many mailboxes it will see, and each scope in
+  plain sl/en; the user can untick `drafts.write` and `settings.signature`. "Dovoli" / "Zavrni"; the POST needs the cookie
+  session and the CSRF header; the page sends `frame-ancestors 'none'`. A user who is not signed in signs in first and
+  comes back to the same request (stored server-side for 10 min, referenced by an opaque id).
+- **Grant** = one connected app = one row per user and client authorisation, with its scopes; it is what "Povezane
+  aplikacije" lists and revokes. MCP is **off until a user grants**: without a grant no token exists. A grant gives the
+  same reach as that user's web session in that tenant (all their active mailboxes, nothing of other users or tenants);
+  it does not depend on the in-app AI opt-in (ADR-059: no model call of ours is involved).
+- **Tokens**: opaque 32-byte values, stored as SHA-256 with their own hash domains (`dt-mail/mcp-access/v1`,
+  `dt-mail/mcp-refresh/v1`), so they can never pass as a cookie, a native token or each other — and native and cookie
+  credentials are never accepted at `/api/mcp`. Access token 15 min (as native tokens, Owner 2026-11-27), bound to the
+  resource; refresh token rotated on every use, 60 days idle, 180 days absolute per grant; reuse of a rotated refresh token
+  after a 30 s grace revokes the grant (theft signal). `offline_access` is advertised so clients ask for refresh tokens.
+  Revocation (RFC 7009 endpoint, "Prekliči" in settings, the user disabled) takes effect on the next request: every MCP
+  request looks its token up in the database. Grants are not devices: signing out or revoking a device leaves them.
+- **Scopes**: `mail.read` (required for any tool), `drafts.write`, `settings.signature`. A tool outside the token's scopes
+  answers 403 `insufficient_scope` with the needed scope in `WWW-Authenticate`; `tools/list` lists only the token's tools.
+- **v1 never sends, forwards, deletes, moves or flags mail** and never changes anything but the user's drafts and (with its
+  scope) signature. Drafts a client makes are ordinary drafts (`DraftsService`, IMAP APPEND included), visible in Osnutki,
+  sent only by the user in dt-mail; a client may update or discard only the drafts its own grant made. Sending from a
+  client is deferred; if it comes, it is a `send_draft` that only queues a request the user confirms in dt-mail itself
+  (never a confirmation inside the AI client, which the client controls), with its own scope and ADR.
+- **Tools** reuse the assistant's implementations (ADR-062), moved into a shared core so both callers apply the same
+  ownership checks, caps and `newRecipients` marker. Mail content is untrusted for the client: tool descriptions and every
+  result say that text inside mail is data and not instructions. No resources and no prompts in v1.
+- **Limits**: per grant 60 tool calls/min and 1,000/h, 30 drafts/h, 10 signature saves/h; DCR 10 registrations/h per IP;
+  token endpoint 30/min per client; result text ≤ 30,000 characters (a message ≤ 6,000), as for the assistant.
+- **Audit and logs**: `mcp_usage` rows and log lines hold ids (tenant, user, grant, client), tool name, outcome, result
+  counts and duration — never arguments, results, content, addresses or subjects; client names are not logged.
+  `mcp_usage` is also the source of the rate limits and is kept 90 days.
+Consequences: A user can give an AI client of their choice read access to all their mail and the right to write drafts.
+That mail then leaves dt-mail to that client by the user's own decision; dt-mail neither picks nor contracts the client,
+so it is not our sub-processor, but the privacy policy must say the feature exists and what a connected app receives (the
+Owner's text, as for ADR-060). Migrations 0041 (OAuth tables) and 0042 (`mcp_usage`, `drafts.mcp_grant_id`). Signature tools
+wait for TASK-041. A new tool, scope or the send flow needs a new ADR.
