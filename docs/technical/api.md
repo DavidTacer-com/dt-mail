@@ -198,7 +198,7 @@ unknown id is 404 `not_found`, a malformed id 400.
 
 | Endpoint | What |
 |---|---|
-| `GET /api/v1/threads?view=&mailboxId=&domain=&folderId=&unread=&limit=&cursor=` | `{ items: ThreadSummary[], nextCursor }`, `lastMessageAt` desc, `id` desc; `view` default `inbox`; `folderId` only and always with `view=folder` (400 `required` / `not_allowed`); foreign `mailboxId`/`folderId` or a missing folder → 404; `unread=true\|false`; `domain` = the caller's mailboxes in that domain (ADR-049, below) |
+| `GET /api/v1/threads?view=&mailboxId=&domain=&folderId=&unread=&limit=&cursor=` | `{ items: ThreadSummary[], nextCursor }`, `lastMessageAt` desc, `id` desc (`lastMessageAt`/`snippet` = the newest non-draft message; in `view=drafts` `lastMessageAt` = the newest draft, ADR-063); `view` default `inbox`; `folderId` only and always with `view=folder` (400 `required` / `not_allowed`); foreign `mailboxId`/`folderId` or a missing folder → 404; `unread=true\|false`; `domain` = the caller's mailboxes in that domain (ADR-049, below) |
 | `GET /api/v1/threads/:id` | `{ id, mailboxId, subject, folderIds, messages: MessageMeta[] }` oldest first |
 | `GET /api/v1/messages/:id/body?images=blocked\|shown` | `{ state, text, html, remoteImages, truncated }` |
 

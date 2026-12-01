@@ -228,7 +228,12 @@ export interface ThreadsTable {
   /** Subject without Re:/Fwd:/[list] prefixes, lower case; '' when empty (no subject fallback then). */
   subject_norm: Generated<string>;
   first_message_at: Date | null;
+  /** Newest non-draft message (the list's sort time); a thread with only drafts: its newest draft (ADR-063). */
   last_message_at: Date | null;
+  /** Newest draft of the thread, null when it has none: the Drafts view's sort time (ADR-063). */
+  last_draft_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Rules version of the list columns (`THREAD_AGGREGATE_VERSION`); lower = recomputed by the worker (ADR-063). */
+  aggregate_version: Generated<number>;
   message_count: Generated<number>;
   unread_count: Generated<number>;
   has_attachments: Generated<boolean>;
@@ -866,6 +871,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "snippet",
     "created_at",
     "updated_at",
+    "last_draft_at",
+    "aggregate_version",
   ],
   thread_refs: ["mailbox_id", "ref_id", "tenant_id", "thread_id"],
   message_locations: [

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, conflictIssue, type Draft, type DraftInput } from "./api";
 import { useApi } from "./api-context";
-import { draftInput, isEmpty, type ComposeFields } from "./compose";
+import { draftInput, isEmpty, unchanged, type ComposeFields } from "./compose";
 
 /** `locked`: the draft is being sent (or was sent) elsewhere: the api refuses edits, nothing more is saved. */
 export type SaveStatus = "idle" | "saving" | "saved" | "error" | "invalid" | "conflict" | "locked";
@@ -29,7 +29,8 @@ interface Pending {
  * - 409: saved elsewhere meanwhile (`conflict`); nothing is saved until the user chose whose version to keep.
  *   409 with issue `sending`/`sent`: a send froze the draft (`locked`); nothing more is saved.
  * - 404 on update: deleted elsewhere; the text is kept by creating the draft again.
- * - 400: `invalid` until the next change. An untouched new message (or one typed and cleared again) is never stored.
+ * - 400: `invalid` until the next change. An untouched new window (or one typed and cleared again) is never stored, a
+ *   reply with only its prefilled To, subject and quote neither (TASK-018f).
  */
 export function useDraftSave(initialId: string | null, initialVersion: number, onCreated: (id: string) => void) {
   const api = useApi();
@@ -39,8 +40,10 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
   const id = useRef(initialId);
   const version = useRef(initialVersion);
   const fields = useRef<ComposeFields | null>(null);
-  /** Text the window started with (signature, quote): a new message with only that is still empty. */
-  const baseline = useRef("");
+  /** Fields the window started with (signature, quote, a reply's To and subject): a new window still equal to them is empty. */
+  const startFields = useRef<ComposeFields | null>(null);
+  /** The window was opened fresh (not from a stored draft): only such a window is discarded when left untouched. */
+  const fresh = initialId === null;
   const dirty = useRef(false);
   const pending = useRef<Pending | null>(null);
   const inflight = useRef<Promise<void> | null>(null);
@@ -66,7 +69,7 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
       const f = fields.current;
       if (!dirty.current || !f) return;
       dirty.current = false;
-      if (!id.current && isEmpty(f, baseline.current)) {
+      if (!id.current && (isEmpty(f, startFields.current?.text ?? "") || (startFields.current !== null && unchanged(f, startFields.current)))) {
         setStatus("idle");
         return;
       }
@@ -141,7 +144,7 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
     // The content the window starts with is never an edit, whatever was reported before it (TASK-018g).
     dirty.current = false;
     fields.current = next;
-    baseline.current = next.text;
+    startFields.current = next;
   }, []);
 
   /** The 409 case: keep my version (on top of the stored one) or take the stored one. */
@@ -237,6 +240,8 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
     discard,
     resolveConflict,
     draftId: () => id.current,
+    /** Opened fresh and nothing the user wrote is in it (TASK-018f): closing discards instead of saving. */
+    untouched: () => fresh && (!fields.current || !startFields.current || unchanged(fields.current, startFields.current)),
     hasChanges: () => dirty.current || pending.current !== null,
     /** A write failed on the way and goes again with the same key (network, 5xx): worth waiting for before a send. */
     retrying: () => pending.current !== null,

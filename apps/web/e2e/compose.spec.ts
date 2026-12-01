@@ -116,6 +116,37 @@ test("a draft deleted elsewhere is created again with the text; discarding one a
   await expect(page.getByRole("status")).toContainText("Osnutek je zavržen.");
 });
 
+test("an untouched reply is not saved: closing leaves no quote-only draft (TASK-018f)", async ({ page, api }) => {
+  await openThread(page, "Ponudba za prenovo pisarne – popravljena različica");
+  await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Odgovori", exact: true }).click();
+  await expect(body(page)).toContainText("Sejna miza je zdaj krajša"); // the quote is in the body
+  await page.waitForTimeout(2000); // past the autosave pause
+  await composer(page).getByRole("button", { name: "Shrani in zapri" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(api.draftWrites).toEqual([]);
+  await expect(page.getByRole("status")).not.toContainText("Osnutek je shranjen.");
+});
+
+test("a reply typed and undone again is discarded on close: the saved draft is deleted (TASK-018f)", async ({ page, api }) => {
+  await openThread(page, "Ponudba za prenovo pisarne – popravljena različica");
+  await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Odgovori", exact: true }).click();
+  await expect(body(page)).toBeFocused();
+  await page.keyboard.type("x");
+  await expect.poll(() => api.draftWrites.map((w) => w.method)).toEqual(["POST"]);
+  const id = [...api.drafts.drafts.keys()].at(-1)!;
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => api.draftWrites.map((w) => w.method)).toEqual(["POST", "PUT"]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect.poll(() => api.draftWrites.map((w) => [w.method, w.id])).toEqual([
+    ["POST", null],
+    ["PUT", id],
+    ["DELETE", id],
+  ]);
+  expect(api.drafts.drafts.has(id)).toBe(false);
+});
+
 test("an untouched reply changed only in the subject still stores the quoted text part (review round 1)", async ({ page, api }) => {
   await openThread(page, "Ponudba za prenovo pisarne – popravljena različica");
   await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Odgovori", exact: true }).click();
