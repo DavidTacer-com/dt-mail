@@ -121,4 +121,5 @@ assistant (`apps/api/src/mail-tools/drafts.ts`). At most 30 drafts an hour per g
 was sent. At most 10 saves an hour per grant.
 **Drafts carry the signature** (ADR-067: paths other than the composer insert it themselves): `create_draft` adds the
 mailbox's signature below the body when the mailbox's option for that kind (new / reply) is on, HTML and text alike;
-`update_draft` with a new body adds it again. The in-app assistant's `prepare_draft` does not yet (follow-up).
+`update_draft` with a new body adds it again. The in-app assistant's `prepare_draft` follows the same rule (shared
+`draftInput`, coordinator's request in 042-4).

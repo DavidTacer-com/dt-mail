@@ -65,7 +65,7 @@ export interface DraftRequest {
   bcc?: string[];
   subject?: string;
   body: string;
-  /** Add the mailbox's signature as the composer would (MCP drafts, TASK-042-4). The assistant's drafts do not yet. */
+  /** Add the mailbox's signature as the composer would (MCP and assistant drafts, TASK-042-4, ADR-067). */
   signature?: boolean;
 }
 
