@@ -136,6 +136,10 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
   onChangeRef.current = onChange;
   const onStartRef = useRef(onStart);
   onStartRef.current = onStart;
+  // TipTap normalises the initial content in a transaction of its own while the editor is being created (a reply whose
+  // quote ends the body gets an empty paragraph after the blockquote) and reports it as an update BEFORE `onCreate`. That
+  // is not the user's edit: before `onCreate` updates are ignored; `onCreate` reports the normalised content (TASK-018g).
+  const created = useRef(false);
   const editor = useEditor({
     extensions,
     content: initialHtml,
@@ -149,8 +153,13 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
         class: "dt-editor min-h-40 px-4 py-3 font-read text-[16.5px] leading-[1.6] outline-none",
       },
     },
-    onCreate: ({ editor: e }) => onStartRef.current({ html: e.getHTML(), text: e.getText({ blockSeparator: "\n\n" }) }),
-    onUpdate: ({ editor: e }) => onChangeRef.current({ html: e.getHTML(), text: e.getText({ blockSeparator: "\n\n" }) }),
+    onCreate: ({ editor: e }) => {
+      created.current = true;
+      onStartRef.current({ html: e.getHTML(), text: e.getText({ blockSeparator: "\n\n" }) });
+    },
+    onUpdate: ({ editor: e }) => {
+      if (created.current) onChangeRef.current({ html: e.getHTML(), text: e.getText({ blockSeparator: "\n\n" }) });
+    },
   });
   useEffect(() => {
     if (!editorRef) return;
