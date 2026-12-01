@@ -1,4 +1,43 @@
-# Handoff — state as of 2026-11-30 14:00 CET
+# Handoff — state as of 2026-12-01
+
+## Current state (2026-12-01)
+- **Prod:** `main` at `530ea7a` (release PR #154), deployed 2026-12-01 at `https://dtmail.davidtacer.com`.
+  Migrations up to **0038**, ADRs up to **ADR-065**. `dev` has nothing that is not in `main`.
+- **How a release works:** the agent opens the PR `dev → main` (release checks + rollback in the body); the Owner merges
+  it; *Deploy prod* then reuses the images CI built for the identical tree (ADR-056, `find-prebuilt.sh` /
+  `reuse-images.sh`; it builds only when no validated build exists). The single required PR check is `ci-ok`.
+  Docs-only PRs run no CI.
+- **Releases since #124:** #130 (9691e7c→f2288fa: TASK-040 CI rework, range select TASK-015c, row star TASK-034c, tooltips
+  TASK-034d, docked reply TASK-018e) · #137 (e25bcfa: PWA + Web Push TASK-022-1…5, reply/reply all/forward from any message
+  TASK-016g; migration 0035, ADR-057/058) · #139 (5414c96: TASK-022b notification click) · #146 (c4f2445: AI gateway TASK-026-1/2,
+  AI privacy copy ADR-060, AI settings + usage UI TASK-027; migration 0036, ADR-059) · #154 (530ea7a: AI summary and composer
+  assist TASK-028-1/2 ADR-061, settings layout TASK-027b, assistant with tools TASK-029-1/2 ADR-062, drafts never move a
+  thread TASK-018f / no draft on open TASK-018g / Delete in Drafts discards only TASK-018h (0037, ADR-063/064), stored
+  summaries TASK-028b (0038, ADR-065)).
+- Earlier since #125 (already in HANDOFF below or in the task index): TASK-036 switch primary (#118), TASK-037 sender name,
+  TASK-038 small fixes, TASK-039 recipient suggestions.
+
+### Owner steps still open
+1. **Managed AI plan:** price and monthly quota (placeholder 2,000,000 tokens/user/month, `DT_AI_MANAGED_MONTHLY_TOKENS`), the
+   platform key file `/opt/dt-mail/secrets/anthropic-api-key` (block in `docs/technical/ai.md` §Owner step), then the release
+   that sets `DT_AI_ANTHROPIC_KEY_FILE`; a platform admin enables a user by SQL (same file). Not needed for BYOK.
+2. **Privacy page:** a `/privacy` page or set `NEXT_PUBLIC_DT_PRIVACY_URL` (AI copy links to it, ADR-060).
+3. **Legal text (Owner's, outside the app):** name Anthropic as a sub-processor in the privacy policy / DPA.
+4. **Live AI check:** run `pnpm test:live:ai` once with a real key in the shell (never CI, never in the repo).
+5. Public-repo settings from TASK-040 feedback: fork-PR approval, read-only workflow token, SHA-pinned actions required,
+   secrets only in environment `prod`, branch protection with `ci-ok`, run "Cache warm" once.
+6. Done: VAPID key is installed on the server (`docs/technical/push.md`); Web Push works on the Owner's iPhone.
+
+### Open follow-ups
+- TASK-041 Signatures, TASK-042 MCP server, TASK-043 Small fixes batch 2 (undo toast overlaps the phone assistant sheet;
+  composer too small with the AI panel open), TASK-044 Orphan upload cleanup: planned, see the task index.
+- TASK-024 (restore and rollback drills, alerts) stays last by the Owner's priority.
+- The signature does not follow a changed From (TASK-037 feedback; folded into TASK-041).
+- Idempotency in-progress lease shorter / released on shutdown (TASK-018c); contacts cannot be removed by the user; drop
+  redundant index `mailboxes_tenant_primary_address` in a later contract migration; OpenAI-compatible AI adapter not built
+  (ADR-059); snippet builder keeps the attribution line of a sent reply with no own text (TASK-018f feedback); old tabs
+  loaded before #154 still send `trash` from Drafts until reloaded (TASK-018h).
+- Next free: migration **0039**, ADR-066.
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
@@ -151,7 +190,7 @@ the agent only writes copy-paste blocks, the Owner runs them after "ok". Never `
 1. Create the mailbox `dtmail-test@davidtacer.com` (Owner confirmed he will; password stays with him,
    the agent names the variable it goes into).
 2. Confirm product name ("DT Mail"). Production domain: `dtmail.davidtacer.com` (Owner, 2026-11-25).
-3. Decide price and monthly quota of the managed AI plan (needed by TASK-027, not earlier).
+3. Decide price and monthly quota of the managed AI plan (see "Owner steps still open" at the top).
 4. Done 2026-11-27: new deploy hook installed (B.4.2, checksums equal, Compose v5.1.4); release PR #23 merged.
 5. Done 2026-11-27: server install (B.4.1–B.4.7), GitHub environment `prod`, branch `main`, first deploy.
 
@@ -223,8 +262,7 @@ Then: rollback and restore drills (TASK-003 open items); 70k-purge integration t
 search, TASK-022 PWA, AI (TASK-026+).
 Next time the deploy hook changes for another reason: start postgres with `up -d --wait --no-recreate postgres` before
 `run --no-deps migrate` (TASK-004b feedback).
-Latest TASK number: 033 (spec files TASK-001…019, 030, 030a, 030c, 031, 032, 033, plus 007b/007c, 012c, 016b/016c).
-Latest ADR: ADR-056. Latest migration: 0034.
+Latest TASK number: 044 (planned: 041–044). Latest ADR: ADR-065. Latest migration: 0038. See "Current state" at the top.
 Model tiers in use: high / standard / light = the strongest / mid / smallest model Claude Code offers
 in the session. Concrete model names are not written into the repo (cloud session rule); the
 feedback file records the tier per part.
