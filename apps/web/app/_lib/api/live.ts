@@ -204,6 +204,9 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     aiSettings: () => unwrap(client.GET("/api/v1/ai/settings")),
     updateAiSettings: (input) => send<AiSettings>("PUT", "/api/v1/ai/settings", input),
     testAiKey: (apiKey) => send<AiTestResult>("POST", "/api/v1/ai/test", apiKey === undefined ? {} : { apiKey }),
+    async aiSummary(threadId) {
+      return (await unwrap(client.GET("/api/v1/ai/summary", { params: { query: { threadId } } }))).summary;
+    },
     async aiStream({ feature, body }, onText, signal) {
       const data = await stream(`/api/v1/ai/${feature}`, body, onText, () => undefined, signal);
       return { stopReason: String(data.stopReason), omittedBlocks: Number(data.omittedBlocks ?? 0), cut: data.cut === true };

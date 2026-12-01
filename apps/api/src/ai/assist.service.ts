@@ -18,7 +18,7 @@ export interface ThreadMessage {
 
 const display = (a: MailAddress | undefined) => (a ? a.name?.trim() || a.address : "unknown sender");
 
-export async function threadMessages(db: Kysely<Database>, p: Principal, threadId: string): Promise<{ messages: ThreadMessage[]; locale: "sl" | "en" }> {
+export async function threadMessages(db: Kysely<Database>, p: Principal, threadId: string): Promise<{ messages: ThreadMessage[]; locale: "sl" | "en"; threadId: string; mailboxId: string }> {
   const scope = await scopeOf(db, p);
   const thread = await threadOf(db, p, scope, threadId);
   const [rows, user] = await Promise.all([
@@ -45,7 +45,7 @@ export async function threadMessages(db: Kysely<Database>, p: Principal, threadI
       text: messageText({ text: m.text_body, html: m.html_body }) || m.snippet || "",
     };
   });
-  return { messages, locale: user?.locale === "en" ? "en" : "sl" };
+  return { messages, locale: user?.locale === "en" ? "en" : "sl", threadId: thread.id, mailboxId: thread.mailbox_id };
 }
 
 /** The thread of one of the caller's messages (a reply draft knows only its message), or 404. */

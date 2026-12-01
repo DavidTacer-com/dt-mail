@@ -599,5 +599,8 @@
   "assistant.proposal.safe": "Nothing happens until you confirm.",
   "assistant.proposal.labelDoneState": "Suggestion · done",
   "assistant.proposal.labelCancelled": "Suggestion · cancelled",
-  "assistant.proposal.labelFailed": "Suggestion · failed"
+  "assistant.proposal.labelFailed": "Suggestion · failed",
+  "assist.summary.storedAt": "Summary from {date}",
+  "assist.summary.stale": "There are newer messages",
+  "assist.summary.refresh": "Refresh summary"
 }
