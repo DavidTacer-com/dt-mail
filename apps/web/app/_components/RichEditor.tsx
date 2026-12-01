@@ -193,7 +193,7 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <EditorContent editor={editor} className={roomy ? "min-h-20 shrink-0 md:min-h-24" : `min-h-0 flex-1 overflow-y-auto ${assisting ? "min-h-24" : ""}`} />
+      <EditorContent editor={editor} className={roomy ? "min-h-20 shrink-0 md:min-h-24" : `min-h-0 flex-1 overflow-y-auto ${assisting ? "min-h-44 shrink-0 md:min-h-36" : ""}`} />
       {children}
       <div data-compose-dock className={dockClassName}>
       {linking && <LinkField editor={editor} onDone={() => setLinking(false)} />}
