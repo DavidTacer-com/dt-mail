@@ -23,7 +23,7 @@ const button = "min-h-11 rounded-control font-semibold focus-visible:outline-2 f
 export function SettingsSection({ title, anchor, children }: { title: string; anchor?: string; children: ReactNode }) {
   const id = useId();
   return (
-    <section id={anchor ? settingsSectionId(anchor) : undefined} aria-labelledby={id} className="flex scroll-mt-4 flex-col gap-3 border-t border-line pt-4 first:border-t-0 first:pt-0">
+    <section id={anchor ? settingsSectionId(anchor) : undefined} aria-labelledby={id} className="flex scroll-mt-20 flex-col gap-3 border-t border-line pt-4 first:border-t-0 first:pt-0">
       <h3 id={id} tabIndex={-1} className="text-xs font-bold tracking-[0.08em] text-muted uppercase outline-none">
         {title}
       </h3>
@@ -74,7 +74,8 @@ function AppSection() {
 }
 
 /**
- * Settings (TASK-022): a native modal `<dialog>`, full screen below 768 px. Opened from the sidebar footer; Escape and
+ * Settings (TASK-022): a native modal `<dialog>`, full screen below 768 px. The dialog itself is the scroller (plain block
+ * layout, sticky header): its height is its content up to the max, with no flex or percentage chain to resolve (TASK-027b). Opened from the sidebar footer; Escape and
  * the close button close it, and the browser returns focus to the opener.
  */
 export function SettingsDialog({ children }: { children?: ReactNode }) {
@@ -106,11 +107,11 @@ export function SettingsDialog({ children }: { children?: ReactNode }) {
       ref={ref}
       aria-labelledby={titleId}
       onClose={() => useSettings.getState().open && close()}
-      className="m-auto max-h-[min(760px,calc(100dvh-3rem))] w-[min(520px,calc(100vw-2rem))] flex-col overflow-hidden rounded-control border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-[rgb(30_28_23/0.45)] open:flex max-md:h-dvh max-md:max-h-none max-md:w-screen max-md:max-w-none max-md:rounded-none max-md:border-0 max-md:pt-[env(safe-area-inset-top)] dark:backdrop:bg-black/60"
+      className="m-auto max-h-[min(760px,calc(100dvh-3rem))] w-[min(520px,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-control border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-[rgb(30_28_23/0.45)] max-md:h-dvh max-md:max-h-none max-md:w-screen max-md:max-w-none max-md:rounded-none max-md:border-0 dark:backdrop:bg-black/60"
     >
       {open && (
         <>
-          <header className="flex items-center gap-2 border-b border-line px-3 py-2 md:border-0 md:px-6 md:pt-5 md:pb-1">
+          <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-surface px-3 py-2 max-md:pt-[calc(env(safe-area-inset-top)+0.5rem)] md:border-0 md:px-6 md:pt-5 md:pb-1">
             <Tooltip label={t("settings.close")} shortcut={["Esc"]}>
               <button
                 type="button"
@@ -125,7 +126,7 @@ export function SettingsDialog({ children }: { children?: ReactNode }) {
               {t("settings.title")}
             </h2>
           </header>
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-6">
+          <div className="flex flex-col gap-4 px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-6">
             {children}
             <AppSection />
           </div>
