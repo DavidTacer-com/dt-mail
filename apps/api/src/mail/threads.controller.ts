@@ -45,7 +45,9 @@ export class ThreadsController {
   }
 
   /**
-   * Threads of a view, newest first (`lastMessageAt` desc, `id` desc). A thread is in a view when one of its messages
+   * Threads of a view, newest first (`lastMessageAt` desc, `id` desc). `lastMessageAt` and `snippet` come from the
+   * thread's newest message that is not a draft (a saved draft never moves a thread; a sent reply does); in Drafts
+   * `lastMessageAt` is the newest draft's time (ADR-063). A thread is in a view when one of its messages
    * is in the view's folder (inbox, sent, archive, trash, junk, or `folderId`); starred = a flagged message outside
    * Trash and Junk; drafts = in Drafts, or a draft-flagged message outside Trash and Junk. Without `mailboxId` the
    * list is unified over all the caller's mailboxes; `domain` limits it to the caller's mailboxes in that domain (a domain
@@ -79,13 +81,16 @@ export class ThreadsController {
     const inView = await viewCondition(this.db, p.tenantId, mailboxIds, q.view, q.folderId);
     if (!inView) return { items: [], nextCursor: null };
 
+    // Sort time (ADR-063): the newest non-draft message (`last_message_at`); in Drafts the newest draft, so a draft saved
+    // just now is on top there while the folder views keep the thread where its mail is.
+    const at = q.view === "drafts" ? sql<Date>`coalesce(t.last_draft_at, t.last_message_at)` : sql<Date>`t.last_message_at`;
     // One keyset query per mailbox (each walks threads_mailbox_list in order), merged here: `mailbox_id in (…)` would
     // sort every thread of the user on each page (review round 1). Users have a handful of mailboxes.
     const perMailbox = await Promise.all(
       mailboxIds.map((mailboxId) => {
         let query = this.db
           .selectFrom("threads as t")
-          .select([...THREAD_COLUMNS])
+          .select([...THREAD_COLUMNS.filter((c) => c !== "t.last_message_at"), at.as("last_message_at")])
           .where("t.tenant_id", "=", p.tenantId)
           .where("t.mailbox_id", "=", mailboxId)
           .where("t.last_message_at", "is not", null)
@@ -95,9 +100,9 @@ export class ThreadsController {
           );
         if (q.unread === true) query = query.where("t.unread_count", ">", 0);
         if (q.unread === false) query = query.where("t.unread_count", "=", 0);
-        if (after) query = query.where(sql<boolean>`(t.last_message_at, t.id) < (${String(after.lastMessageAt)}::timestamptz, ${String(after.id)}::uuid)`);
+        if (after) query = query.where(sql<boolean>`(${at}, t.id) < (${String(after.lastMessageAt)}::timestamptz, ${String(after.id)}::uuid)`);
         return query
-          .orderBy("t.last_message_at", "desc")
+          .orderBy(at, "desc")
           .orderBy("t.id", "desc")
           .limit(q.limit + 1)
           .execute();

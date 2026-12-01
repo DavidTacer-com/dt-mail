@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MessageMeta } from "./api";
-import { addRecipients, attachmentProblem, draftInput, isAddress, mergeAttachmentStates, isEmpty, parseRecipients, replyInit, replySubject, safeLink, textToHtml, type ComposeFields } from "./compose";
+import { addRecipients, attachmentProblem, draftInput, isAddress, mergeAttachmentStates, isEmpty, parseRecipients, replyInit, replySubject, safeLink, textToHtml, unchanged, type ComposeFields } from "./compose";
 
 describe("addresses", () => {
   it("accepts what the api accepts", () => {
@@ -128,5 +128,32 @@ describe("safeLink", () => {
     expect(safeLink(" ")).toBeNull();
     expect(safeLink("/pot")).toBeNull();
     expect(safeLink("mailto:napaka")).toBeNull();
+  });
+});
+
+describe("unchanged (TASK-018f)", () => {
+  const start: ComposeFields = {
+    mailboxId: "mb",
+    to: [{ name: "Bor", address: "bor@primer.si", valid: true }],
+    cc: [],
+    bcc: [],
+    subject: "Re: Termin",
+    html: "<p></p><blockquote><p>Predlagam torek.</p></blockquote>",
+    text: "\n\nDne 1. dec. 2026 je Bor napisal:\n\nPredlagam torek.",
+    attachments: [],
+    replyToMessageId: "m1",
+    forwardOfMessageId: null,
+  };
+  it("a reply with only its prefilled fields is unchanged, whitespace and address case aside", () => {
+    expect(unchanged(start, start)).toBe(true);
+    expect(unchanged({ ...start, text: `${start.text}  \n`, to: [{ name: null, address: "BOR@primer.si", valid: true }] }, start)).toBe(true);
+    expect(unchanged({ ...start, mailboxId: "other" }, start)).toBe(true); // Od alone writes nothing
+  });
+  it("anything the user wrote or added counts", () => {
+    expect(unchanged({ ...start, text: `x${start.text}` }, start)).toBe(false);
+    expect(unchanged({ ...start, subject: "Re: Termin – potrditev" }, start)).toBe(false);
+    expect(unchanged({ ...start, to: [] }, start)).toBe(false);
+    expect(unchanged({ ...start, cc: [{ name: null, address: "eva@primer.si", valid: true }] }, start)).toBe(false);
+    expect(unchanged({ ...start, attachments: [{ id: "u1" } as ComposeFields["attachments"][number]] }, start)).toBe(false);
   });
 });

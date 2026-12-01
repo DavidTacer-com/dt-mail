@@ -272,6 +272,19 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
     closingRef.current = true;
     setClosing(true);
     await Promise.allSettled([...uploads.current]); // a file still uploading belongs to the draft being closed
+    if (save.untouched()) {
+      // Opened and closed without writing (TASK-018f): no draft, and one saved meanwhile (typed, then undone) is deleted.
+      try {
+        await save.discard();
+      } catch {
+        closingRef.current = false;
+        setClosing(false);
+        toast({ message: t("compose.discardFailed"), error: true });
+        return;
+      }
+      close(win.key);
+      return;
+    }
     await save.flush();
     closingRef.current = false;
     setClosing(false);

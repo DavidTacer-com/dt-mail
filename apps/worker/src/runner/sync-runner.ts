@@ -13,6 +13,7 @@ import { connectMailbox, isRefusedPassword } from "../imap/connect.js";
 import { MailboxNotFoundError, type MailboxAccount, type MailboxDirectory } from "../mailbox/account.js";
 import { seedSenderName } from "../mailbox/sender-name.js";
 import type { Log } from "../worker.js";
+import { AGGREGATE_REBUILD_BATCH, rebuildThreadAggregates } from "../threads/aggregates.js";
 import { acquireLeases, LEASE_TTL_MS, releaseLeases, renewLeases } from "./lease.js";
 import { syncOwnWritesSafely } from "./own-writes.js";
 
@@ -74,6 +75,8 @@ const REQUEST_RETRY_MS = 5 * 60_000;
 const BODY_RUNS = 20;
 /** Snippet rebuild batches per cycle (ADR-038); the rest continues in the next cycle. */
 const SNIPPET_RUNS = 10;
+/** Thread list columns recomputed with the current rules (TASK-018f, ADR-063): batches per cycle. */
+const AGGREGATE_RUNS = 5;
 /** Search index batches per cycle (ADR-043): 5 000 messages; a large mailbox's backfill continues in later cycles. */
 const SEARCH_RUNS = 20;
 /** Contact batches per sync cycle (500 messages each; a backfill of 50k messages takes some cycles). */
@@ -213,6 +216,11 @@ class MailboxLoop {
     for (let i = 0; i < SNIPPET_RUNS && !this.stopped; i++) {
       const r = await this.step(() => rebuildSnippets(deps, this.mailboxId));
       if (!r || r.scanned < SNIPPET_REBUILD_BATCH) break;
+    }
+    // Thread sort times and snippets computed with older rules (drafts counted, TASK-018f); database only.
+    for (let i = 0; i < AGGREGATE_RUNS && !this.stopped; i++) {
+      const r = await this.step(() => rebuildThreadAggregates(deps, this.mailboxId));
+      if (!r || r.scanned < AGGREGATE_REBUILD_BATCH) break;
     }
     // Search documents of new mail, of bodies stored this cycle and the backfill (TASK-020); database only.
     for (let i = 0; i < SEARCH_RUNS && !this.stopped; i++) {

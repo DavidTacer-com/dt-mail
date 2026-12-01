@@ -297,6 +297,12 @@ Table `contacts` (one row per mailbox and address: `name`, `name_key`, `name_at`
 `push_requests` (subscribe/test calls for rate limits), `mailboxes.push_new_mail boolean default true`,
 `users.push_hide_content boolean default false`. Expand-only. Status: Built.
 
+## `0037_thread_draft_order` (TASK-018f, ADR-063)
+`threads.last_draft_at` (timestamptz, null = no draft; the Drafts view's sort time), `threads.aggregate_version` (smallint,
+default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index `threads_aggregate_rebuild (mailbox_id,
+aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
+Expand-only. Status: Built.
+
 ## `0036_ai` (TASK-026-1, ADR-059)
 `ai_settings` (one row per tenant (`user_id` null) and per user, unique `(tenant_id, user_id)` nulls not distinct; `mode`
 off|byok|managed, null on a user row = follow the tenant, a tenant row needs one; `provider` anthropic; `credential_id` FK to

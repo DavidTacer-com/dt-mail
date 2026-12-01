@@ -1522,6 +1522,33 @@ Decision:
 Consequences: A turn costs up to 6 model calls; follow-up questions re-read mail rather than carry it. Prompt caching across
 the steps of a turn is a later cost improvement. The tools are the only path from the model to mail; adding a tool needs an ADR.
 
+## ADR-063 — Drafts never move a thread: the list's time and snippet follow the newest non-draft message
+Date: 2026-12-01 · Status: Accepted (agent, Owner's report 2026-12-01; coordinator's TASK-018f brief) · Refines: TASK-011
+aggregates, ADR-038 (snippets)
+
+Context: On prod a week-old thread jumped to the top of Prejeto with today's time and the preview "Dne … je … napisal:
+Pozdra…". Reproduced (`apps/worker/src/threads/draft-order.int.test.ts`): a reply draft holding only the quote was saved
+(the docked composer stores a reply as soon as anything was typed, even if it was deleted again), the worker appended it to
+Drafts, the sync stored that `\Draft` copy in the thread (In-Reply-To) with its INTERNALDATE (now), and `refreshThreads`
+took `max(received_at)` and the newest snippet over all messages, drafts included. The summary panel wrote nothing.
+Decision:
+- **Sort time and snippet** of a thread (`threads.last_message_at`, `snippet`) come from its newest message that is not a
+  draft. A thread of drafts only uses its newest draft (it is listed in Drafts only). The thread view still shows drafts.
+- **One time per thread, not per view.** A sent reply (the Sent copy, no `\Draft`) bumps the thread in every view that lists
+  it: Poslano, and Prejeto when the thread is in Inbox, as Gmail does. A per-view time would need a sort key per folder and
+  would leave the answered thread below newer mail in Prejeto, which is not what Gmail users expect.
+- **Drafts view** sorts by `last_draft_at` (the newest draft; else `last_message_at`) and shows that time, so a draft saved
+  just now is on top there. The preview stays the conversation's (drafts are marked by `draftCount`). No index for that order:
+  the Drafts view is small and its `exists` filter already decides the cost.
+- **Existing rows** are recomputed by the worker (`threads.aggregate_version` < `THREAD_AGGREGATE_VERSION`), batched and
+  resumable like `snippet_version`; only threads holding a draft are recomputed and only changed ones get change records.
+- **Composer**: a window opened fresh (not from a stored draft) is not stored while it holds only what it started with (a
+  reply's To, `Re:` subject, signature and quote), and closing it then discards it, deleting a draft saved meanwhile (typed,
+  then undone). A window opened from a stored draft is never discarded by closing.
+Consequences: Saving or syncing a draft no longer changes the order of any folder view. `participants`, `message_count` and
+`has_attachments` still include drafts (the thread view shows them). The snippet builder still keeps DT Mail's own
+attribution line "Dne … je … napisal:" when a sent reply has no text of its own; rare, left for a snippet rules change.
+
 ## ADR-064 — Delete in Drafts discards the drafts only; moves taken in Drafts are refused
 Date: 2026-12-01 · Status: Accepted (agent, hotfix TASK-018h; prod bug reported by the Owner 2026-12-01) · Refines:
 ADR-033 (moves), ADR-045 (delete forever), ADR-053 (draft change records)
