@@ -4,6 +4,7 @@ import {
   applyLocalMoves,
   enqueueMailJob,
   ensureRoleFolder,
+  recordChange,
   expungeLocally,
   isLocalUid,
   lockThreads,
@@ -26,7 +27,9 @@ import {
 import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
+import { DRAFT_REMOVE, draftJobKey } from "../drafts/drafts.service.js";
 import type { MessageAction, ThreadAction } from "./actions.dto.js";
+import type { ThreadView } from "./mail.dto.js";
 import { notFound, scopeMailboxes, scopeOf } from "./mail.queries.js";
 
 // Thread and message actions (TASK-013-1, ADR-031): the change is local at once (the response already shows it), the
@@ -40,7 +43,7 @@ export { WRITEBACK_EXPUNGE };
 /** Trash locations removed per transaction when a whole Trash is emptied (each commit is visible at once). */
 export const EMPTY_TRASH_BATCH = 2000;
 
-type MoveAction = Exclude<ThreadAction, FlagAction | "restore" | "deleteForever">;
+type MoveAction = Exclude<ThreadAction, FlagAction | "restore" | "deleteForever" | "discardDrafts">;
 type Role = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive";
 /**
  * Which locations of a thread a move takes (by the role of their folder; null = an ordinary folder) and where to. Sent
@@ -85,12 +88,16 @@ export interface ActionOutcome {
 export class MailActions {
   constructor(@Inject(DB) private readonly db: Kysely<Database>) {}
 
-  async onThreads(p: Principal, action: ThreadAction, threadIds: string[] | undefined, undoToken: string | undefined, folderId?: string): Promise<ActionOutcome> {
+  async onThreads(p: Principal, action: ThreadAction, threadIds: string[] | undefined, undoToken: string | undefined, folderId?: string, view?: ThreadView): Promise<ActionOutcome> {
     if (action === "restore") return this.restore(p, undoToken!);
     if (!threadIds?.length) throw new ApiException("validation_failed", "threadIds is required", [{ field: "threadIds", issue: "required" }]);
+    // TASK-018h: a thread move taken in Drafts would move the conversation's received mail and leave the draft (a
+    // trash there emptied the user's Inbox). Deleting in Drafts is `discardDrafts`; nothing else moves from there.
+    if (view === "drafts" && isMoveAction(action)) throw new ApiException("validation_failed", "Moves are not offered in Drafts; discard the drafts instead", [{ field: "action", issue: "not_in_drafts" }]);
     if (action === "move" && !folderId) throw new ApiException("validation_failed", "folderId is required for move", [{ field: "folderId", issue: "required" }]);
     const targets = await this.messagesOf(p, { threadIds });
     if (action === "deleteForever") return this.deleteForever(p, targets);
+    if (action === "discardDrafts") return this.discardDrafts(p, targets);
     if (isMoveAction(action)) return this.applyMove(p, action, targets, folderId);
     if (!isFlagAction(action)) throw new ApiException("validation_failed", "Unknown action", [{ field: "action", issue: "not_supported" }]);
     // Gmail's rules: "unread" and "star" act on the latest message of the conversation, read/unstar on all of them.
@@ -207,7 +214,8 @@ export class MailActions {
       for (const l of locations) {
         const role = roleOf.get(l.folder_id) ?? null;
         let to: string | undefined;
-        if (explicit) to = role === "sent" || role === "drafts" ? undefined : explicit.id;
+        // To a folder: Sent and Drafts stay, and so do Trash and Junk (TASK-018h: a move took deleted mail back out of Trash).
+        if (explicit) to = role === "sent" || role === "drafts" || role === "trash" || role === "junk" ? undefined : explicit.id;
         else {
           const rule = MOVES[action as Exclude<MoveAction, "move">];
           if (!rule.takes(role)) continue;
@@ -267,6 +275,60 @@ export class MailActions {
   }
 
   /**
+   * Discard drafts (TASK-018h): only the threads' drafts go, for good: their locations in a Drafts folder, or flagged
+   * `\Draft` outside Trash and Junk (what the Drafts view lists). Locally at once with the IMAP expunge queued
+   * (`writeback.expunge`, as delete forever); the caller's own draft rows behind them are deleted as DELETE /drafts/:id
+   * does it (`draft.remove` clears copies the sync has not seen yet, a change record per draft). Received and sent mail
+   * of the threads is never touched. A draft being sent answers 409 and nothing changes. No undo.
+   */
+  private async discardDrafts(p: Principal, targets: Target[]): Promise<ActionOutcome> {
+    const threadIds = [...new Set(targets.map((t) => t.threadId))];
+    const mailboxIds = [...new Set(targets.map((t) => t.mailboxId))].sort();
+    return this.db.transaction().execute(async (trx) => {
+      const locations = await trx
+        .selectFrom("message_locations as l")
+        .innerJoin("folders as f", "f.id", "l.folder_id")
+        .innerJoin("messages as m", "m.id", "l.message_id")
+        .select(["l.folder_id", "l.uid", "f.mailbox_id", "m.draft_id"])
+        .where("l.tenant_id", "=", p.tenantId)
+        .where("f.mailbox_id", "in", mailboxIds)
+        .where("f.missing_since", "is", null)
+        .where("l.message_id", "in", targets.map((t) => t.messageId))
+        .where((eb) =>
+          eb.or([
+            eb("f.special_use", "=", "drafts"),
+            eb.and([eb("l.draft", "=", true), eb.or([eb("f.special_use", "is", null), eb("f.special_use", "not in", ["trash", "junk"])])]),
+          ]),
+        )
+        .execute();
+      const draftIds = [...new Set(locations.map((l) => l.draft_id).filter((id): id is string => !!id))].sort();
+      const messageIds = await this.expunge(trx, p, mailboxIds, locations, async () => {
+        // After the mailbox and thread locks, before the change lock (the order of DELETE /drafts/:id and the worker).
+        if (!draftIds.length) return;
+        const own = await trx
+          .selectFrom("drafts")
+          .select(["id", "mailbox_id"])
+          .where("id", "in", draftIds)
+          .where("tenant_id", "=", p.tenantId)
+          .where("user_id", "=", p.userId)
+          .where("deleted_at", "is", null)
+          .orderBy("id")
+          .forUpdate()
+          .execute();
+        if (!own.length) return;
+        const sending = await trx.selectFrom("outbox").select("id").where("draft_id", "in", own.map((d) => d.id)).where("state", "in", ["scheduled", "sending"]).executeTakeFirst();
+        if (sending) throw new ApiException("conflict", "Draft is being sent", [{ field: "threadIds", issue: "sending" }]);
+        await trx.updateTable("drafts").set({ deleted_at: sql`now()`, updated_at: sql`now()` }).where("id", "in", own.map((d) => d.id)).where("tenant_id", "=", p.tenantId).execute();
+        for (const d of own) await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: d.mailbox_id, kind: DRAFT_REMOVE, payload: { draftId: d.id, mailboxId: d.mailbox_id }, dedupeKey: draftJobKey(d.id) });
+        return async () => {
+          for (const d of own) await recordChange(trx, { tenantId: p.tenantId, userId: p.userId, entity: "draft", entityId: d.id, op: "delete" });
+        };
+      });
+      return { threadIds, messageIds, undo: null };
+    });
+  }
+
+  /**
    * Empties Trash of one of the caller's mailboxes or of all of them (TASK-023-1): every location that is in Trash now
    * goes as with delete forever, in transactions of `EMPTY_TRASH_BATCH` locations (a big Trash never holds the locks for
    * long). Mail that arrives in Trash after the request is left. Returns the number of locations removed.
@@ -303,8 +365,18 @@ export class MailActions {
     return removed;
   }
 
-  /** Local delete forever of these locations, per mailbox in id order; change records last, then the jobs. */
-  private async expunge(trx: Kysely<Database>, p: Principal, mailboxIds: string[], locations: { folder_id: string; uid: string; mailbox_id: string }[]): Promise<string[]> {
+  /**
+   * Local delete forever of these locations, per mailbox in id order; change records last, then the jobs. `rows` runs
+   * after the locations went and before any change record (rows of other tables under the same locks); what it returns
+   * runs with the change records.
+   */
+  private async expunge(
+    trx: Kysely<Database>,
+    p: Principal,
+    mailboxIds: string[],
+    locations: { folder_id: string; uid: string; mailbox_id: string }[],
+    rows?: () => Promise<(() => Promise<void>) | void>,
+  ): Promise<string[]> {
     const records: [MailboxRef, MailChanges][] = [];
     const messageIds: string[] = [];
     for (const m of mailboxIds) {
@@ -316,8 +388,10 @@ export class MailActions {
       messageIds.push(...res.messageIds);
       if (res.queued) await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: m, kind: WRITEBACK_EXPUNGE, payload: {}, dedupeKey: `expunge:${m}` });
     }
+    const recordMore = await rows?.();
     // Last: the per-user change lock comes after every row this transaction touches.
     for (const [ref, changes] of records) await recordMailChanges(trx, ref, changes);
+    if (recordMore) await recordMore();
     return messageIds;
   }
 

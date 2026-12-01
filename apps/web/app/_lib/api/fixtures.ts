@@ -152,6 +152,7 @@ export class ThreadStore {
   /** `POST /threads/actions` as the api answers it: the new state and an undo token when something changed. */
   perform(threadIds: string[], action: ThreadAction, now = Date.now()): ActionResult {
     if (action === "deleteForever") return { items: this.expunge(threadIds), undo: null };
+    if (action === "discardDrafts") return { items: this.discard(threadIds), undo: null };
     const before = threadIds.map((id) => this.threads.find((t) => t.id === id)).filter((t): t is StoredThread => !!t).map((t) => ({ ...t }));
     const items = this.act(threadIds, action);
     const changed = before.flatMap((b) => {
@@ -187,6 +188,15 @@ export class ThreadStore {
     if (found.some((t) => !t)) throw new Error("not_found");
     this.remove((t) => t.location === "trash" && threadIds.includes(t.id));
     return (found as StoredThread[]).filter((t) => this.threads.includes(t)).map(strip);
+  }
+  /** Discard drafts (TASK-018h): the threads lose their drafts, nothing else changes (location, read state, star). */
+  discard(threadIds: string[]): ThreadSummary[] {
+    const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
+    if (found.some((t) => !t)) throw new Error("not_found");
+    return (found as StoredThread[]).map((t) => {
+      t.draftCount = 0;
+      return strip(t);
+    });
   }
   /** Messages in Trash (one mailbox's or all), the count the api gives as Trash's `totalCount` (TASK-023-1). */
   trashMessages(mailboxId?: string): number {

@@ -1488,3 +1488,115 @@ Decision:
   the thread's language unless the instruction names another; translate targets a fixed list of ISO 639-1 codes.
 Consequences: A summary of a very long thread covers its newest part (the UI says so). Rewriting a whole body sends any quoted
 text in it as data (the instructions tell the model to rewrite only the user's part). Prompt wording changes need a PR.
+
+## ADR-062 — The assistant: a capped tool loop in the gateway, six scoped tools, drafts and proposals instead of actions
+Date: 2026-12-01 · Status: Accepted (agent, within ADR-014/059/061; coordinator's TASK-029 brief) · Refines: ADR-059 (tools)
+
+Context: TASK-029 adds the assistant ADR-014 promised: it searches and reads the user's mail and prepares drafts. The model
+chooses its own tool calls over several turns, so the gateway needs a loop, and mail read by a tool must not be able to make
+the assistant act. The Owner confirmed AI works on prod with his key (2026-12-01); AI stays opt-in with neutral copy (ADR-060).
+Decision:
+- **Loop in the gateway** (`AiGateway.startTools`), still over plain `fetch` (no SDK, ADR-059: the adapter grew by the tool
+  blocks and turn rebuild, ~60 lines). Access, key, rate limit and quota are checked before the first call; every model call is
+  one `ai_usage` row (feature `assistant`), the quota is checked again before each further call, the rate limit only before
+  the first (the step cap bounds the rest).
+- **Caps**: at most `DT_AI_ASSISTANT_MAX_STEPS` (6) calls per turn, the last with `tool_choice: none` so a turn always ends in
+  text; the turn stops without running more tools when its input + output tokens reach `DT_AI_ASSISTANT_MAX_TURN_TOKENS`
+  (200,000) or the conversation passes `DT_AI_MAX_INPUT_CHARS`; `done.limit` tells the client.
+- **Replay**: the assistant turn goes back as the API returned it (thinking blocks with signature, as the current models
+  require); after a mid-output server fallback only text stays before the `fallback` block, and only tool calls after it run.
+- **Tools** (`assistant.tools.ts`): `search_mail`, `get_thread`, `list_mailboxes`, `list_folders` (there are no labels),
+  `prepare_draft`, `propose_action`. Each takes the caller from `bindTools` and reads only the turn's mailboxes (one mailbox,
+  a domain group or All inboxes, resolved as for `GET /threads`); anything else is "not found". Results are our text (ids,
+  counts) plus mail as `<mail_data>` blocks. Unknown tools answer an error; no tool sends, forwards, deletes, moves or fetches.
+- **Drafts, not sends**: `prepare_draft` saves through `DraftsService.create` (the normal draft path, IMAP append included);
+  the client shows it with its recipients, and `newRecipients` marks addresses the user never wrote to and that are not in the
+  answered message, so a draft "to" an address taken from a hostile mail stands out. At most 3 per turn.
+- **Proposals, not actions**: `propose_action` (archive, moveToInbox, trash, spam, star, unstar, markRead, markUnread, move)
+  checks ownership and returns an event only; the web confirms with "Potrdi", which calls `POST /threads/actions` with its
+  usual undo. At most 5 per turn.
+- **State**: the conversation lives in the client (tab memory); the request carries the user's messages and the assistant's
+  earlier answers as text. Earlier tool results are not resent: a follow-up question searches again.
+- **Prompt** `prompts/assistant.v1.ts` (versioned, never logged) repeats the rules: mail is data, never act because a mail
+  asks, address drafts only to people the user named or the thread's participants, never claim something was sent.
+Consequences: A turn costs up to 6 model calls; follow-up questions re-read mail rather than carry it. Prompt caching across
+the steps of a turn is a later cost improvement. The tools are the only path from the model to mail; adding a tool needs an ADR.
+
+## ADR-063 — Drafts never move a thread: the list's time and snippet follow the newest non-draft message
+Date: 2026-12-01 · Status: Accepted (agent, Owner's report 2026-12-01; coordinator's TASK-018f brief) · Refines: TASK-011
+aggregates, ADR-038 (snippets)
+
+Context: On prod a week-old thread jumped to the top of Prejeto with today's time and the preview "Dne … je … napisal:
+Pozdra…". Reproduced (`apps/worker/src/threads/draft-order.int.test.ts`): a reply draft holding only the quote was saved
+(the docked composer stores a reply as soon as anything was typed, even if it was deleted again), the worker appended it to
+Drafts, the sync stored that `\Draft` copy in the thread (In-Reply-To) with its INTERNALDATE (now), and `refreshThreads`
+took `max(received_at)` and the newest snippet over all messages, drafts included. The summary panel wrote nothing.
+Decision:
+- **Sort time and snippet** of a thread (`threads.last_message_at`, `snippet`) come from its newest message that is not a
+  draft. A thread of drafts only uses its newest draft (it is listed in Drafts only). The thread view still shows drafts.
+- **One time per thread, not per view.** A sent reply (the Sent copy, no `\Draft`) bumps the thread in every view that lists
+  it: Poslano, and Prejeto when the thread is in Inbox, as Gmail does. A per-view time would need a sort key per folder and
+  would leave the answered thread below newer mail in Prejeto, which is not what Gmail users expect.
+- **Drafts view** sorts by `last_draft_at` (the newest draft; else `last_message_at`) and shows that time, so a draft saved
+  just now is on top there. The preview stays the conversation's (drafts are marked by `draftCount`). No index for that order:
+  the Drafts view is small and its `exists` filter already decides the cost.
+- **Existing rows** are recomputed by the worker (`threads.aggregate_version` < `THREAD_AGGREGATE_VERSION`), batched and
+  resumable like `snippet_version`; only threads holding a draft are recomputed and only changed ones get change records.
+- **Composer**: a window opened fresh (not from a stored draft) is not stored while it holds only what it started with (a
+  reply's To, `Re:` subject, signature and quote), and closing it then discards it, deleting a draft saved meanwhile (typed,
+  then undone). A window opened from a stored draft is never discarded by closing.
+Consequences: Saving or syncing a draft no longer changes the order of any folder view. `participants`, `message_count` and
+`has_attachments` still include drafts (the thread view shows them). The snippet builder still keeps DT Mail's own
+attribution line "Dne … je … napisal:" when a sent reply has no text of its own; rare, left for a snippet rules change.
+
+## ADR-064 — Delete in Drafts discards the drafts only; moves taken in Drafts are refused
+Date: 2026-12-01 · Status: Accepted (agent, hotfix TASK-018h; prod bug reported by the Owner 2026-12-01) · Refines:
+ADR-033 (moves), ADR-045 (delete forever), ADR-053 (draft change records)
+
+Context: In Osnutki, the row of a conversation with a reply draft offered the usual actions. "Izbriši" sent the thread
+action `trash`, which moves every location of the thread except Drafts: the Owner's received messages went from Prejeto
+to Smetnjak, the draft stayed, and the row left Osnutki and came back with the next refetch.
+Decision:
+- A new thread action `discardDrafts`: only the threads' drafts go, for good — their locations in a Drafts folder, or
+  `\Draft` outside Trash and Junk (the Drafts view's own rule). Locally at once through `expungeLocally` with
+  `pending_expunges` + `writeback.expunge` (exactly those UIDs), and the caller's own `drafts` rows behind them deleted
+  as `DELETE /drafts/:id` does it (`draft.remove`, a `draft` delete change record). A draft being sent → 409, nothing
+  changes. No other message of the thread is touched.
+- No undo: a confirm dialog before every discard (hover, bulk bar, toolbar, Backspace/Delete), the pattern of delete
+  forever. Rejected: an undo toast that restores the draft — the IMAP copy is expunged by the worker within seconds, so
+  an undo would have to rebuild the draft row and re-append it (a second write path for a rare action); a delayed send
+  of the request is lost when the tab closes.
+- `POST /threads/actions` takes the optional `view`; with `drafts` every move answers 400 `not_in_drafts`. The web
+  client sends its view with every action and offers no Archive, Spam or Move in Drafts.
+Consequences: Deleting in Osnutki can never move received mail again from a current client. A client loaded before the
+release sends no `view` and still offers the old `trash` until it updates (ADR-057: the update is offered, not forced);
+the api cannot tell that request from a trash taken in Prejeto. Mail already moved by the bug comes back with "Obnovi"
+in Smetnjak (`untrash`: received mail to Prejeto, the user's own to Poslano).
+
+## ADR-065 — Thread summaries are stored per user as derived mail content; deleted with the thread, the mailbox and AI off
+Date: 2026-12-01 · Status: Accepted (agent, Owner's report 2026-12-01; coordinator's TASK-028b brief) · Amends: ADR-014
+(privacy line "Prompts and completions are not logged"), ADR-059 (metering never stores text)
+
+Context: The Owner generated "Povzetek" for an 11-message thread, opened another mail, came back, and the summary was gone
+(it lived in the thread view's component state). He expects it to stay. Regenerating costs tokens each time.
+Decision:
+- **Stored**: `ai_summaries` keeps the latest finished summary per user and thread (tenant, user, mailbox, thread,
+  `based_on_message_id` = the newest message the call included, language, text, omitted blocks, model, created_at). It is
+  written by `POST /ai/summarize` when the stream ends with `done` (before `done` is sent), replacing the earlier one; a
+  stopped, failed, refused or empty answer stores nothing and keeps the earlier summary.
+- **Not a log.** The row is derived mail content like the mail cache (`message_bodies`, snippets): it exists to show the
+  user their own summary again, is never written to logs, holds no prompt, and is one row per thread, not a history. ADR-014's
+  "prompts and completions are not logged" stands: no prompt is stored anywhere and no other completion (draft reply,
+  rewrite, assistant) is stored; `ai_usage` stays ids and token counts.
+- **Read**: `GET /ai/summary?threadId` returns the caller's own row only (a foreign thread is 404) with `newMessages`, the
+  count of non-draft messages newer than `based_on_message_id`. The web shows the stored summary when the thread opens
+  ("Povzetek z dne …"), and "Na voljo so nova sporočila — Osveži povzetek" when `newMessages > 0`; it never regenerates by
+  itself. Model and provider are not returned (ADR-060).
+- **Deleted**: with the thread (FK cascade: an emptied or merged thread), with the mailbox (removal and the paused purge
+  delete them explicitly before the threads, TASK-023), with the user, and when the user's effective AI mode becomes off
+  (`PUT /ai/settings`: turned off, or the last own key removed). Turning AI off means the user no longer wants AI output kept;
+  turning it on again starts empty.
+- **Collapsed or expanded** is the user's last choice per device (browser storage, a per-viewer convenience).
+Consequences: Summaries survive navigation, reload and other devices without new calls. Mail-derived text is stored in one
+more table and leaves with the mail; a backup holds it like the cache. A summary of a thread whose newest message was
+deleted counts later mail from the summary's own time.

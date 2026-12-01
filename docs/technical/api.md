@@ -198,7 +198,7 @@ unknown id is 404 `not_found`, a malformed id 400.
 
 | Endpoint | What |
 |---|---|
-| `GET /api/v1/threads?view=&mailboxId=&domain=&folderId=&unread=&limit=&cursor=` | `{ items: ThreadSummary[], nextCursor }`, `lastMessageAt` desc, `id` desc; `view` default `inbox`; `folderId` only and always with `view=folder` (400 `required` / `not_allowed`); foreign `mailboxId`/`folderId` or a missing folder → 404; `unread=true\|false`; `domain` = the caller's mailboxes in that domain (ADR-049, below) |
+| `GET /api/v1/threads?view=&mailboxId=&domain=&folderId=&unread=&limit=&cursor=` | `{ items: ThreadSummary[], nextCursor }`, `lastMessageAt` desc, `id` desc (`lastMessageAt`/`snippet` = the newest non-draft message; in `view=drafts` `lastMessageAt` = the newest draft, ADR-063); `view` default `inbox`; `folderId` only and always with `view=folder` (400 `required` / `not_allowed`); foreign `mailboxId`/`folderId` or a missing folder → 404; `unread=true\|false`; `domain` = the caller's mailboxes in that domain (ADR-049, below) |
 | `GET /api/v1/threads/:id` | `{ id, mailboxId, subject, folderIds, messages: MessageMeta[] }` oldest first |
 | `GET /api/v1/messages/:id/body?images=blocked\|shown` | `{ state, text, html, remoteImages, truncated }` |
 
@@ -276,7 +276,7 @@ the same summaries, order (`lastMessageAt` desc, `id` desc) and cursor as `GET /
   | `untrash` | Trash | Inbox; a message from one of the user's addresses → Sent (Inbox if none) |
   | `spam` | Inbox, Archive, ordinary folders | Junk |
   | `notSpam` | Junk | Inbox |
-  | `move` + `folderId` | everything but Sent and Drafts | `folderId` (selectable, of the threads' mailbox) |
+  | `move` + `folderId` | everything but Sent, Drafts, Trash and Junk (TASK-018h) | `folderId` (selectable, of the threads' mailbox) |
   The target folder of a role is the mailbox's folder with that role. A mailbox without a Trash, Archive or Junk gets
   one on first use (ADR-044): the row is created at once (`folders.server_create = 'pending'`, listed by
   `GET /folders`, a `label` change record), the move proceeds locally, the worker creates the folder on the server
@@ -301,6 +301,17 @@ folder once the worker gave it its real UID); before the write-back this cancels
   good — locally at once (a message left without a location goes with its body and attachment rows), on the server by
   the worker (`writeback.expunge`); copies in other folders stay; `undo` is always null. Threads that keep other
   messages come back in `items`.
+- Discard drafts (TASK-018h, ADR-064): `discardDrafts` (threads only)
+  deletes the threads' **drafts** for good: their locations in a Drafts folder, or flagged `\Draft` in any folder but
+  Trash and Junk (what the Drafts view lists). Locally at once with the IMAP copies queued (`pending_expunges`,
+  `writeback.expunge`, as delete forever); the caller's own `drafts` rows behind them (`messages.draft_id`) are deleted
+  as `DELETE /drafts/:id` does it (`deleted_at`, a `draft.remove` job that also clears copies the sync has not seen yet,
+  a `draft` delete change record). Received and sent mail of the threads is never touched; `undo` is always null. A
+  draft with a scheduled or running send → 409 `threadIds` / `sending` and nothing changes.
+- Optional `view` (TASK-018h): the view the action was taken in. With `view: "drafts"` every move (`archive`, `trash`,
+  `spam`, `moveToInbox`, `untrash`, `notSpam`, `move`) answers 400 `action` / `not_in_drafts` and nothing changes: a
+  thread move taken in Drafts moved the conversation's received mail and left the draft (prod bug 2026-12-01). The web
+  client sends its view with every action; without `view` the api cannot tell (older clients until they update).
 - `POST /api/v1/views/trash/empty` `{ mailboxId?, domain? }` → 200 `{ removed }`: every message in Trash when the request
   started, of that mailbox or of all the caller's mailboxes, in transactions of 2000 locations; no undo. A foreign or
   unknown `mailboxId` → 404.
@@ -526,5 +537,14 @@ checks. A key is never returned (only `"Anthropic ••••last4"`) and never
   `POST /ai/summarize { threadId, locale?: sl|en }` (fast); `POST /ai/draft-reply { threadId?, messageId? (one required; `messageId` alone finds its thread), instruction (1–1000),
   tone?: neutral|formal|friendly|brief }` (smart); `POST /ai/rewrite { text (1–30000), action:
   shorten|expand|formal|friendly|fix|translate, targetLanguage? }` (smart, `fix` fast; `targetLanguage` only and always with
-  `translate`). Details in `ai.md` §Features.
-Tests: `ai.int.test.ts`, `gateway.int.test.ts`, `assist.int.test.ts`. Status: Built.
+  `translate`). Details in `ai.md` §Features. A summary that ends with `done` is stored (TASK-028b): `GET /ai/summary?threadId`
+  → `{ summary: { text, createdAt, language, basedOnMessageId, omittedBlocks, newMessages } | null }` (the caller's own; 404
+  for a foreign thread; `Cache-Control: no-store`; no tokens).
+- TASK-029 (`assistant.controller.ts`): `POST /ai/assistant { messages: [{ role: user|assistant, text (1–8000) }] (1–30,
+  first and last the user's), mailboxId? | domain?, tz? }` (smart, metered `assistant` per model call). Scope as in `GET
+  /threads` (404 for another user's mailbox or a domain without the caller's mailboxes). Besides `delta` the stream carries
+  `tool` `{name, phase, ok?}`, `source` `{threadId, mailboxId, subject, from, date}`, `draft` `{draftId, mailboxId, replyToMessageId, to,
+  subject, excerpt, newRecipients}` and `proposal` `{id, action, threadIds, threads, folderId, folderName}`; `done` is `{stopReason, limit,
+  steps, inputTokens, outputTokens, model, mode}`. Nothing is sent, moved or deleted: a proposal is confirmed by the client
+  with `POST /threads/actions`. Details in `ai.md` §Assistant.
+Tests: `ai.int.test.ts`, `gateway.int.test.ts`, `assist.int.test.ts`, `assistant.int.test.ts`. Status: Built.

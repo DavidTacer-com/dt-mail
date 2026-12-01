@@ -228,7 +228,12 @@ export interface ThreadsTable {
   /** Subject without Re:/Fwd:/[list] prefixes, lower case; '' when empty (no subject fallback then). */
   subject_norm: Generated<string>;
   first_message_at: Date | null;
+  /** Newest non-draft message (the list's sort time); a thread with only drafts: its newest draft (ADR-063). */
   last_message_at: Date | null;
+  /** Newest draft of the thread, null when it has none: the Drafts view's sort time (ADR-063). */
+  last_draft_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Rules version of the list columns (`THREAD_AGGREGATE_VERSION`); lower = recomputed by the worker (ADR-063). */
+  aggregate_version: Generated<number>;
   message_count: Generated<number>;
   unread_count: Generated<number>;
   has_attachments: Generated<boolean>;
@@ -556,6 +561,26 @@ export interface AiUsageTable {
   created_at: Generated<Date>;
 }
 
+/**
+ * The latest AI summary of a thread per user (TASK-028b, ADR-065): derived mail content like the mail cache, not a log; one
+ * row per (user, thread), replaced by the next summary. Deleted with the thread, the mailbox, the user and when AI is off.
+ */
+export interface AiSummariesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  mailbox_id: string;
+  thread_id: string;
+  /** The newest message the summary covered; newer non-draft messages make it stale. */
+  based_on_message_id: string;
+  language: "sl" | "en";
+  text: string;
+  /** Older messages the context cap left out (ADR-061). */
+  omitted_blocks: Generated<number>;
+  model: string;
+  created_at: Generated<Date>;
+}
+
 /** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
 export interface ContactsTable {
   tenant_id: string;
@@ -720,6 +745,7 @@ export interface Database {
   push_requests: PushRequestsTable;
   ai_settings: AiSettingsTable;
   ai_usage: AiUsageTable;
+  ai_summaries: AiSummariesTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -850,6 +876,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   push_requests: ["tenant_id", "user_id", "action", "at"],
   ai_settings: ["id", "tenant_id", "user_id", "mode", "provider", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens", "created_at", "updated_at"],
   ai_usage: ["id", "tenant_id", "user_id", "feature", "provider", "model", "mode", "input_tokens", "output_tokens", "outcome", "error_code", "created_at"],
+  ai_summaries: ["id", "tenant_id", "user_id", "mailbox_id", "thread_id", "based_on_message_id", "language", "text", "omitted_blocks", "model", "created_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
   threads: [
     "id",
@@ -866,6 +893,8 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "snippet",
     "created_at",
     "updated_at",
+    "last_draft_at",
+    "aggregate_version",
   ],
   thread_refs: ["mailbox_id", "ref_id", "tenant_id", "thread_id"],
   message_locations: [

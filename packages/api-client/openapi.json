@@ -279,6 +279,61 @@
         ],
         "type": "object"
       },
+      "AssistantDto": {
+        "properties": {
+          "domain": {
+            "description": "Scope: a domain group (ADR-049); not with mailboxId",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "mailboxId": {
+            "description": "Scope: one of the caller's mailboxes; omitted = all of them (All inboxes)",
+            "format": "uuid",
+            "type": "string"
+          },
+          "messages": {
+            "description": "The conversation, oldest first; the first and the last are the user's",
+            "items": {
+              "$ref": "#/components/schemas/AssistantMessageDto"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "type": "array"
+          },
+          "tz": {
+            "description": "IANA time zone of before:/after: dates in searches; default UTC",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "type": "object"
+      },
+      "AssistantMessageDto": {
+        "properties": {
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "description": "The user's question, or an earlier answer of the assistant (text only)",
+            "maxLength": 8000,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "text"
+        ],
+        "type": "object"
+      },
       "AttachmentMetaDto": {
         "properties": {
           "contentId": {
@@ -1967,6 +2022,47 @@
         ],
         "type": "object"
       },
+      "StoredSummaryDto": {
+        "properties": {
+          "basedOnMessageId": {
+            "description": "The newest message the summary covered",
+            "format": "uuid",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "language": {
+            "enum": [
+              "sl",
+              "en"
+            ],
+            "type": "string"
+          },
+          "newMessages": {
+            "description": "Messages (not drafts) newer than `basedOnMessageId`: > 0 = the summary is stale",
+            "type": "number"
+          },
+          "omittedBlocks": {
+            "description": "Older messages the context cap left out when it was made",
+            "type": "number"
+          },
+          "text": {
+            "description": "Plain text as streamed: bullets `- `, an optional open-questions heading",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "createdAt",
+          "language",
+          "basedOnMessageId",
+          "omittedBlocks",
+          "newMessages"
+        ],
+        "type": "object"
+      },
       "SubscribeDto": {
         "properties": {
           "endpoint": {
@@ -2001,6 +2097,24 @@
         },
         "required": [
           "threadId"
+        ],
+        "type": "object"
+      },
+      "SummaryResponseDto": {
+        "properties": {
+          "summary": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StoredSummaryDto"
+              }
+            ],
+            "description": "null: no summary stored for this thread",
+            "nullable": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "summary"
         ],
         "type": "object"
       },
@@ -2052,7 +2166,7 @@
       "ThreadActionsBodyDto": {
         "properties": {
           "action": {
-            "description": "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). restore: undo.",
+            "description": "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent, Drafts, Trash and Junk → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018h): the threads' drafts (Drafts folder, or `\\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). restore: undo.",
             "enum": [
               "markRead",
               "markUnread",
@@ -2066,6 +2180,7 @@
               "notSpam",
               "move",
               "deleteForever",
+              "discardDrafts",
               "restore"
             ],
             "type": "string"
@@ -2087,6 +2202,20 @@
           "undoToken": {
             "description": "`restore`: the `undo.token` of an earlier action",
             "maxLength": 100,
+            "type": "string"
+          },
+          "view": {
+            "description": "The view the action was taken in (TASK-018h). With `drafts`, moves (archive, trash, spam, move, …) answer 400 `not_in_drafts`: deleting there is `discardDrafts`",
+            "enum": [
+              "inbox",
+              "starred",
+              "drafts",
+              "sent",
+              "archive",
+              "trash",
+              "junk",
+              "folder"
+            ],
             "type": "string"
           }
         },
@@ -2418,6 +2547,157 @@
   },
   "openapi": "3.0.0",
   "paths": {
+    "/api/v1/ai/assistant": {
+      "post": {
+        "operationId": "AssistantController_assistant",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "`text/event-stream`: `event: delta` `{text}` (repeated), then `event: done` `{stopReason, inputTokens, outputTokens, model, mode, omittedBlocks, cut}` or `event: error` `{code, message, requestId, details?}`; `: ping` every 15 s. Refusals before the stream starts are JSON errors. The assistant adds: `event: tool` `{name, phase: start|end, ok?}`; `event: source` `{threadId, mailboxId, subject}` (a thread it read); `event: draft` `{draftId, mailboxId, replyToMessageId, to, subject, excerpt, newRecipients}` (a saved, unsent draft); `event: proposal` `{id, action, threadIds, threads: [{threadId, subject, from}], folderId, folderName}` (an action for the user to confirm with POST /threads/actions). Its `done` is `{stopReason (end|max_tokens|refusal|limit|other), limit (steps|tokens|input|null), steps, inputTokens, outputTokens, model, mode}`."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden, ai_off"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "ai_input_too_large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited, ai_quota_exceeded"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ai"
+        ]
+      }
+    },
     "/api/v1/ai/draft-reply": {
       "post": {
         "operationId": "AssistController_draftReply",
@@ -3175,6 +3455,85 @@
               }
             },
             "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/summary": {
+      "get": {
+        "operationId": "AssistController_summary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "threadId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SummaryResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
           }
         },
         "security": [

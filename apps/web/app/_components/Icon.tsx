@@ -48,6 +48,7 @@ const paths = {
   person: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M4.5 20a7.5 7.5 0 0 1 15 0"],
   // The AI assistant (TASK-028): a four-point spark and a small one.
   sparkle: ["M10 3.5l1.6 4.9 4.9 1.6-4.9 1.6L10 16.5l-1.6-4.9L3.5 10l4.9-1.6z", "M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"],
+  check: ["M5 12.5l4.5 4.5L19 7.5"],
   copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
 } as const;
 

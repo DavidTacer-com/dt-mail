@@ -118,7 +118,8 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   focus on the row (`useListOrder.advanced`). Below 1280 px only focus moves; Enter on the link opens; with a
   conversation open the list is hidden and the arrows do nothing.
 - Backspace/Delete: `trash` on the selection (bulk bar behaviour), else the focused row (hover action behaviour), else
-  the open thread, through `onRemove` (TASK-035-1 advance) and the undo toast. Nothing in Trash.
+  the open thread, through `onRemove` (TASK-035-1 advance) and the undo toast. Nothing in Trash. In Drafts the keys
+  discard the drafts after the confirm dialog (TASK-018h, below).
 - Escape below 1280 px closes the open conversation; focus returns to its row.
 - The focused row: inset 2px ink ring on the `<li>` (`:has(>a:focus-visible)`) and the hover background; the link's own
   outline is off. "Izbriši" tooltips show "⌫" (`TRASH_KEY`), buttons carry `aria-keyshortcuts="Backspace Delete"`.
@@ -160,6 +161,21 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   `{ mailboxId }` in a mailbox scope and `{}` in All inboxes, empties the Trash lists optimistically (`emptiedTrash`), toast "Smetnjak izpraznjen.", focus to the
   list title; views, folders, threads and thread are refetched after either. Fake api and e2e mock: `ThreadStore.expunge`,
   `emptyTrash`, `trashMessages` (Trash's total follows the store); the mock records `trashEmpties`.
+
+## Delete in Drafts discards the drafts (TASK-018h, ADR-064)
+- What Delete does per view is `deleteAction(view)`: `trash` everywhere, `deleteForever` in Trash, `discardDrafts` in
+  Drafts. In Osnutki the row's hover actions are "Zavrzi osnutek" (`discardDrafts`, icon `trash`, `danger` on hover),
+  read state, star; the bulk bar the same; the reading pane's toolbar has no move button there and its Delete is
+  "Zavrzi osnutek". Archive, Spam and Move are never offered in Drafts.
+- Hover, bulk bar, toolbar and Backspace/Delete all ask first with the confirm dialog (`useConfirmFinal`, shared with
+  delete forever): "Zavržem osnutek?" + "Osnutek v »…« bo izbrisan tudi s strežnika. Ostala sporočila pogovora ostanejo,
+  kjer so. Tega ni mogoče razveljaviti."; two or more: "Zavržem osnutke v {count} pogovorih?". Toast "Osnutek zavržen."
+  without undo. A draft being sent → "Osnutek se pošilja. Prekličite pošiljanje, nato ga zavrzite."
+- `ConfirmDialog` ignores a native `close` event that arrives after it was asked for again (the event comes a task
+  later; Backspace right after Cancel used to have its new dialog shut by the old event).
+- Optimistically the row leaves Drafts only (`staysInView` is false only there); the refetch that follows keeps it out
+  (the api removed the draft locations at once). Every thread action sends the list's view (`view`, `countView`;
+  search results send none), so the api refuses a move taken in Drafts.
 
 ## Multiple mailboxes (TASK-033)
 - `_lib/use-mailboxes.ts`: `useMailboxes()` (`["mailboxes"]` plus each mailbox's marker colour and short label),
@@ -298,8 +314,13 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   (`RecipientField`: chips on `,` `;` Enter Tab or blur, pasted lists split, invalid entries kept as marked chips and never
   sent), Zadeva, body (`RichEditor`, TipTap, ADR-030), attachments (`POST /uploads`, 25 MB in total checked before
   upload). Escape or "Shrani in zapri" saves at once and closes (a window whose save failed stays open).
+- `RichEditor` reports the initial content with `onStart` (TipTap `onCreate`) and only later updates with `onChange`: TipTap's
+  own normalisation while the editor is created (an empty paragraph after a quote that ends the body) arrives before
+  `onCreate` and is not an edit (TASK-018g: it autosaved quote-only reply drafts nobody wrote).
 - `_lib/use-draft.ts` `useDraftSave`: autosave 1.5 s after the last change, one request at a time, `POST /drafts` once
-  something is typed (an untouched message is never stored) then `PUT /drafts/:id` with `version`; 409 → "Osnutek je
+  something is typed (an untouched window is never stored: a new message, or a reply with only its prefilled To, `Re:`
+  subject, signature and quote, `compose.ts` `unchanged`) then `PUT /drafts/:id` with `version`; a window opened fresh
+  and closed with nothing of the user's in it is discarded, deleting a draft saved meanwhile (typed, then undone; TASK-018f); 409 → "Osnutek je
   bil medtem spremenjen …" with "Naloži novejšo" / "Obdrži mojo" (no save until chosen); 5xx/network → retry after
   5 s; 400 → "Preverite prejemnike in priloge". Unsaved changes ask before leaving the page. Discard deletes the draft.
 - `_lib/compose.ts`: the api's address rule (copy of `PLAIN_ADDRESS`), recipient parsing, reply / reply all
@@ -520,6 +541,13 @@ unmount aborts, the settings query is refreshed at the end so usage updates).
   the summary in the UI language; bullets and the open-questions heading come from `summaryLines`. Header: stop while
   streaming, then copy and regenerate, collapse, close. A note when the context cap left out older messages
   (`done.omittedBlocks`). Errors are one sentence each (`assistErrorKey`); off or a bad key link to Settings.
+- **Stored summary** (TASK-028b): the thread view reads `api.aiSummary(id)` (`["ai","summary",id]`, `GET /ai/summary`) once AI
+  settings are known; a stored summary shows when the thread opens, without a model call, with "Povzetek z dne {date}"
+  and, when `newMessages > 0`, "Na voljo so nova sporočila — Osveži povzetek" (asks again only when pressed). A finished
+  answer refetches the query (the api stored it before `done`). "Povzetek" toggles the panel: it shows the stored summary or
+  asks for one; a new summary over a stored one comes from "Ponovno ustvari" or "Osveži povzetek". "Zapri" hides it until the
+  thread is opened again. Collapsed/expanded is remembered per device (`localStorage` `dt.summary.open`, try/catch). Another
+  thread never re-asks the model (the asked state is reset with the thread id).
 - **Composer**: "AI" at the end of the formatting toolbar opens `AiAssist` above it (like the link field). Replies get
   "Osnutek odgovora …" (instruction + tone, `messageId` = the reply's message, so a reopened reply draft works too);
   every message gets Skrajšaj, Razširi, Bolj formalno, Bolj prijazno, Popravi slovnico, Prevedi v … (15 languages, names from
@@ -531,3 +559,25 @@ unmount aborts, the settings query is refreshed at the end so usage updates).
 - **AI off**: no "Povzetek"; the composer's AI panel says AI is off and "Vklopi AI v nastavitvah" opens Settings at the AI
   section (`useSettings.show("ai")`, anchor `#settings-ai`, its title focused).
 - No provider name anywhere (ADR-060). Tests: `ai-assist.test.ts` (unit), `e2e/ai-assist.spec.ts` (mocked stream).
+
+## AI assistant (TASK-029, ADR-062)
+Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.assistant` (`POST /ai/assistant`).
+- **Entry**: a sparkle button "AI pomočnik" next to the search field (desktop) and in the phone header, shown only when AI is
+  ready (`useAiReady`). It toggles the panel.
+- **Panel**: a 400 px side panel on the right on desktop (non-modal, under the composer dock); a full-screen sheet on phones
+  (modal). Escape or × closes it; closing keeps the conversation, "Nov pogovor" clears it.
+- **Turn**: the question and the conversation so far (`conversation()`: the user's questions and the finished answers as text,
+  at most 30, starting with a question) go to the api with the list's scope (`mailboxId` or `domain`) and the browser's time
+  zone. The answer streams in; tool steps show as status lines ("Iščem po pošti …", "Berem pogovor …", a refused unknown tool
+  in the danger colour); "Ustavi" aborts. A running turn survives closing the panel (module-level `AbortController`).
+- **Sources**: the threads the assistant read (`source` events) link to the thread in the current view and scope; on a phone
+  the sheet closes so the thread shows.
+- **Drafts**: a card says the draft is ready and not sent, with subject and recipients; addresses the user never wrote to
+  (`newRecipients`) are named in a warning; "Odpri osnutek" opens it in the docked composer (`useOpenCompose({ draftId })`).
+- **Proposals**: "Potrdi" runs the action with `POST /threads/actions` (`move` with its `folderId`), then the usual toast with
+  undo by the server's token; "Prekliči" marks it cancelled. Nothing runs without the click.
+- **State**: `useAssistant` (Zustand), tab memory only; nothing is stored by the api besides metering. No provider name
+  anywhere (ADR-060). Errors reuse the composer assist's messages (`assistErrorKey`), with the Settings link for `ai_off`.
+- Tests: `_lib/assistant.test.ts` (events → state, state → request), `e2e/assistant.spec.ts` (mocked stream: ask, steps,
+  answer, citation, follow-up, draft opens in the composer, confirm and cancel with undo, off, quota, phone sheet).
+  Screenshots: `docs/tasks/TASK-029/` (`SCREENSHOTS=1`).

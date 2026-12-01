@@ -1,7 +1,7 @@
 import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
-import type { AiAssistRequest, AiSettings, Mailbox, MailApi, PushTarget } from "./types";
+import type { AiAssistRequest, AiSettings, Mailbox, MailApi, PushTarget, StoredSummary } from "./types";
 
 export interface FakeOptions {
   /** Artificial latency in ms (default 0). */
@@ -77,6 +77,8 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
       usage: { periodStart: start.toISOString(), periodEnd: new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)).toISOString(), byokTokens: 0, managedTokens: 0, managedQuota: ai.managedAllowed ? 2_000_000 : null },
     };
   };
+  // Stored summaries (TASK-028b): per thread, kept while AI stays on.
+  const summaries = new Map<string, StoredSummary>();
   const checkAiKey = (key: string) => {
     if (!key.startsWith("sk-ant-fake-valid-")) throw new ApiError(422, "ai_key_invalid");
   };
@@ -132,6 +134,10 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
           throw new ApiError(404, "not_found");
         }
       }),
+    // The fake has no folders to move into (UI work only).
+    moveThreads: () => respond<never>(() => {
+      throw new ApiError(404, "not_found");
+    }),
     restoreThreads: (token) => respond(() => check(store.restore(token))),
     emptyTrash: (scope = {}) =>
       respond(() => {
@@ -212,6 +218,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
           if (input.mode === "managed" && !ai.managedAllowed) throw new ApiError(400, "validation_failed", [{ field: "mode", issue: "managed_not_allowed" }]);
           ai.choice = input.mode;
         }
+        if (aiSettings().mode === "off") summaries.clear();
         return aiSettings();
       }),
     async aiStream({ feature, body }, onText, signal) {
@@ -224,8 +231,42 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         await new Promise((r) => setTimeout(r, 15));
         onText(piece);
       }
+      if (feature === "summarize") {
+        const { threadId, locale } = body as { threadId: string; locale?: "sl" | "en" };
+        const last = store.detail(threadId)?.messages.filter((m) => !m.draft).at(-1);
+        if (last) summaries.set(threadId, { text: reply.trim(), createdAt: new Date(now()).toISOString(), language: locale ?? "sl", basedOnMessageId: last.id, omittedBlocks: 0, newMessages: 0 });
+      }
       return { stopReason: "end", omittedBlocks: 0, cut: false };
     },
+    async assistant(body, onText, onEvent, signal) {
+      // A synthetic turn (UI work without a backend): one search, the newest inbox thread read, a fixed answer.
+      const top = await respond(() => {
+        if (!aiSettings().ready) throw new ApiError(403, "ai_off", [{ field: "mode", issue: "off" }]);
+        return store.list({ view: "inbox", limit: 1, ...(body.mailboxId ? { mailboxId: body.mailboxId } : {}) }).items[0];
+      });
+      const step = async (name: string) => {
+        if (signal?.aborted) throw signal.reason;
+        onEvent({ type: "tool", name, phase: "start" });
+        await new Promise((r) => setTimeout(r, 300));
+        onEvent({ type: "tool", name, phase: "end", ok: true });
+      };
+      await step("search_mail");
+      if (top) {
+        await step("get_thread");
+        onEvent({ type: "source", threadId: top.id, mailboxId: top.mailboxId, subject: top.subject, from: top.participants[0]?.name ?? top.participants[0]?.address ?? null, date: top.lastMessageAt });
+      }
+      for (const piece of "To je odgovor demo pomočnika (brez modela).".match(/[\s\S]{1,12}/g) ?? []) {
+        if (signal?.aborted) throw signal.reason;
+        await new Promise((r) => setTimeout(r, 15));
+        onText(piece);
+      }
+      return { stopReason: "end", limit: null };
+    },
+    aiSummary: (threadId) =>
+      respond(() => {
+        if (!store.detail(threadId)) throw new ApiError(404, "not_found");
+        return summaries.get(threadId) ?? null;
+      }),
     testAiKey: (apiKey) =>
       respond(() => {
         const key = apiKey ?? ai.key;

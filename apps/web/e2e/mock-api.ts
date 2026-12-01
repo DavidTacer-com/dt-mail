@@ -73,6 +73,8 @@ export interface MockOptions {
   /** TASK-028: the answers' text per feature (default: fixed synthetic text); `omittedBlocks` for the summary. */
   aiReplies?: Partial<Record<"summarize" | "draft-reply" | "rewrite", string>>;
   aiOmitted?: number;
+  /** TASK-029: the assistant's turn as SSE events (default: search, read the fixture thread, a draft, a proposal, an answer). */
+  aiAssistant?: (body: Record<string, unknown>, state: MockState) => [string, unknown][];
 }
 
 /** A syntactically valid VAPID public key (65 bytes, base64url); never used to sign anything. */
@@ -81,7 +83,16 @@ export const MOCK_VAPID_KEY = `B${"A".repeat(86)}`;
 export interface MockState {
   signedIn: boolean;
   /** AI settings state and every call that touched it (TASK-027); `keyPut` holds what a PUT body carried, to prove where a key travels. */
-  ai: { streams: { feature: string; body: Record<string, unknown> }[]; choice: "off" | "byok" | "managed" | null; key: string | null; puts: { body: Record<string, unknown>; url: string; csrf: string | null }[]; tests: { body: Record<string, unknown>; url: string }[]; urls: string[] };
+  ai: {
+    streams: { feature: string; body: Record<string, unknown> }[];
+    choice: "off" | "byok" | "managed" | null;
+    key: string | null;
+    puts: { body: Record<string, unknown>; url: string; csrf: string | null }[];
+    tests: { body: Record<string, unknown>; url: string }[];
+    urls: string[];
+    /** Stored summaries by thread id (TASK-028b): written by a finished summarize, read by GET /ai/summary; tests may set them. */
+    summaries: Map<string, { text: string; createdAt: string; language: "sl" | "en"; basedOnMessageId: string; omittedBlocks: number; newMessages: number }>;
+  };
   /** Web Push state and the calls that changed it (TASK-022-5). */
   push: {
     hideContent: boolean;
@@ -118,7 +129,7 @@ export interface MockState {
   /** Paths of GET /img/<token> (proxied images actually loaded). */
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
-  actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; csrf: string | null }[];
+  actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string; csrf: string | null }[];
   /** Bodies of POST /views/trash/empty, with their CSRF header. */
   trashEmpties: { body: { mailboxId?: string; domain?: string }; csrf: string | null }[];
   drafts: DraftStore;
@@ -162,12 +173,52 @@ const error = (route: Route, status: number, code: string) =>
 const conflict = (route: Route, issue: string) =>
   route.fulfill({ status: 409, json: { error: { code: "conflict", message: "conflict", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "id", issue }] } } });
 
+/** The assistant's default turn (TASK-029): the newest inbox thread read and cited, a reply draft to a new address, an archive proposal. */
+export function defaultAssistantTurn(body: Record<string, unknown>, state: MockState): [string, unknown][] {
+  const inbox = state.threads.list({ view: "inbox", limit: 50 }).items;
+  const question = String((body.messages as { text: string }[] | undefined)?.at(-1)?.text ?? "");
+  if (/^arhiviraj/i.test(question)) {
+    // A follow-up that only asks for an action: a short line and one proposal for another thread.
+    const other = inbox.find((th) => th.subject?.includes("Obračun")) ?? inbox[1]!;
+    const who = other.participants[0]?.name || other.participants[0]?.address || null;
+    return [
+      ["tool", { name: "propose_action", phase: "start" }],
+      ["proposal", { id: "00000000-0000-4000-8000-0000000000a2", action: "archive", threadIds: [other.id], threads: [{ threadId: other.id, subject: other.subject, from: who }], folderId: null, folderName: null }],
+      ["tool", { name: "propose_action", phase: "end", ok: true }],
+      ["delta", { text: "Predlagam arhiviranje tega pogovora." }],
+      ["done", { stopReason: "end", limit: null, steps: 2, inputTokens: 50, outputTokens: 10, model: "m", mode: "byok" }],
+    ];
+  }
+  const thread = inbox.find((th) => th.subject?.includes("Termin")) ?? inbox[0]!;
+  const from = thread.participants[0]?.name || thread.participants[0]?.address || null;
+  const draft = state.drafts.create({
+    mailboxId: thread.mailboxId, replyToMessageId: null, forwardOfMessageId: null, to: [{ name: null, address: "novi.naslov@zunanji.test" }], cc: [], bcc: [],
+    subject: `Re: ${thread.subject ?? ""}`.replace(/^Re: Re: /, "Re: "), html: "<p>Pozdravljeni,</p><p>četrtek ob desetih mi ustreza.</p>", text: "Pozdravljeni,\n\nčetrtek ob desetih mi ustreza.", attachmentIds: [],
+  });
+  return [
+    ["tool", { name: "search_mail", phase: "start" }],
+    ["tool", { name: "search_mail", phase: "end", ok: true }],
+    ["tool", { name: "get_thread", phase: "start" }],
+    ["source", { threadId: thread.id, mailboxId: thread.mailboxId, subject: thread.subject, from, date: thread.lastMessageAt }],
+    ["tool", { name: "get_thread", phase: "end", ok: true }],
+    ["tool", { name: "prepare_draft", phase: "start" }],
+    ["draft", { draftId: draft.id, mailboxId: draft.mailboxId, replyToMessageId: null, to: ["novi.naslov@zunanji.test"], subject: draft.subject, excerpt: "Pozdravljeni,\n\nčetrtek ob desetih mi ustreza.", newRecipients: ["novi.naslov@zunanji.test"] }],
+    ["tool", { name: "prepare_draft", phase: "end", ok: true }],
+    ["tool", { name: "propose_action", phase: "start" }],
+    ["proposal", { id: "00000000-0000-4000-8000-0000000000a1", action: "archive", threadIds: [thread.id], threads: [{ threadId: thread.id, subject: thread.subject, from }], folderId: null, folderName: null }],
+    ["tool", { name: "propose_action", phase: "end", ok: true }],
+    ["delta", { text: `${from ?? "Pošiljatelj"} predlaga termin v četrtek ob desetih. ` }],
+    ["delta", { text: "Osnutek odgovora je pripravljen." }],
+    ["done", { stopReason: "end", limit: null, steps: 5, inputTokens: 100, outputTokens: 20, model: "m", mode: "byok" }],
+  ];
+}
+
 /** Answers /api/v1 in the browser with the shared fixtures, so e2e runs the real (live) client without a backend. */
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
   const clock = { skew: 0 };
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [],
-    ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [] },
+    ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [], summaries: new Map() },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], suggestQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
@@ -326,8 +377,24 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       };
       const csrf = req.headers()["x-csrf-token"] ?? null;
       if (path === "/api/v1/ai/settings" && req.method() === "GET") return route.fulfill({ json: settings(), headers: { "cache-control": "no-store" } });
+      if (path === "/api/v1/ai/summary" && req.method() === "GET") {
+        const threadId = new URL(req.url()).searchParams.get("threadId") ?? "";
+        return route.fulfill({ json: { summary: a.summaries.get(threadId) ?? null }, headers: { "cache-control": "no-store" } });
+      }
       if (req.method() !== "GET" && csrf !== fixtureMe.csrfToken) return error(route, 403, "forbidden");
       const feature = path.slice("/api/v1/ai/".length);
+      if (req.method() === "POST" && feature === "assistant") {
+        // TASK-029: one assistant turn with tool steps, as the api streams it (synthetic fixture text only).
+        const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+        a.streams.push({ feature, body });
+        if (a.choice !== "byok" || !a.key) return route.fulfill({ status: 403, json: { error: { code: "ai_off", message: "AI is off", requestId: "x", details: [{ field: "mode", issue: "off" }] } } });
+        const failure = (options.aiStreamErrors ?? []).shift();
+        if (failure && !failure.stream) return error(route, failure.status, failure.code);
+        const events = (options.aiAssistant ?? defaultAssistantTurn)(body, state);
+        const ev = ([event, data]: [string, unknown]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+        const out = failure ? ev(["tool", { name: "search_mail", phase: "start" }]) + ev(["error", { code: failure.code, message: "x", requestId: "x" }]) : events.map(ev).join("");
+        return route.fulfill({ status: 200, headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" }, body: `: ping\n\n${out}` });
+      }
       if (req.method() === "POST" && (feature === "summarize" || feature === "draft-reply" || feature === "rewrite")) {
         // TASK-028: a streamed answer in a few `delta` events, as the api's SSE helper writes it.
         const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;
@@ -343,6 +410,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         const text = options.aiReplies?.[feature] ?? defaults[feature];
         const pieces = text.match(/[\s\S]{1,10}/g) ?? [];
         const ev = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+        if (feature === "summarize" && !failure) {
+          // Stored as the api does before `done` (TASK-028b); the covered message is the fixture's newest.
+          a.summaries.set(String(body.threadId), { text: text.trim(), createdAt: new Date().toISOString(), language: (body.locale as "sl" | "en" | undefined) ?? "sl", basedOnMessageId: "newest", omittedBlocks: options.aiOmitted ?? 0, newMessages: 0 });
+        }
         const out = failure
           ? ev("delta", { text: pieces[0] ?? "" }) + ev("error", { code: failure.code, message: "x", requestId: "x" })
           : pieces.map((p) => ev("delta", { text: p })).join("") + ev("done", { stopReason: "end", inputTokens: 10, outputTokens: 5, model: "m", mode: "byok", omittedBlocks: feature === "summarize" ? (options.aiOmitted ?? 0) : 0, cut: false });
@@ -365,6 +436,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
           if (body.mode === "byok" && !a.key) return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "mode", requestId: "x", details: [{ field: "mode", issue: "no_key" }] } } });
           a.choice = body.mode;
         }
+        if ((a.choice ?? "off") === "off") a.summaries.clear(); // AI off deletes stored summaries (TASK-028b)
         return route.fulfill({ json: settings() });
       }
       if (path === "/api/v1/ai/test" && req.method() === "POST") {
@@ -461,13 +533,16 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return route.fulfill({ json: body });
     }
     if (path === "/api/v1/threads/actions" && req.method() === "POST") {
-      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string };
+      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string };
       state.actions.push({ ...body, csrf: req.headers()["x-csrf-token"] ?? null });
       if (options.actionsFail) return error(route, 500, "internal");
       if (body.action === "restore") {
         const items = state.threads.restore(body.undoToken ?? "");
         return items === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: { items, undo: null } });
       }
+      // TASK-018h: as the api, a move taken in Drafts is refused (deleting there is `discardDrafts`).
+      if (body.view === "drafts" && MOVES[body.action])
+        return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "not_in_drafts" }] } } });
       if (options.trashRefused && body.action === "trash")
         return route.fulfill({ status: 409, json: { error: { code: "conflict", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "trash_folder_not_created" }] } } });
       if (options.movesNotSupported && MOVES[body.action])

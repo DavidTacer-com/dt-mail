@@ -6,8 +6,8 @@ import { ApiException } from "../common/errors.js";
 import { quotaPeriod, resolveAccess, type Access, type ScopeSettings } from "./access.js";
 import type { AiConfig, ModelClass } from "./ai.config.js";
 import type { ManagedKeyRef } from "./managed-key.js";
-import { buildPrompt, fitPrompt, type AiData } from "./prompt.js";
-import { AiProviderError, type AiProvider, type ProviderErrorCode, type StopReason } from "./provider.js";
+import { bindTools, buildPrompt, dataBlock, fitPrompt, GATEWAY_RULES, type AiData, type AiTool, type AiToolEvent, type ToolOutput } from "./prompt.js";
+import { AiProviderError, type AiProvider, type ProviderBlock, type ProviderErrorCode, type ProviderMessage, type ProviderRequest, type StopReason } from "./provider.js";
 
 // The AI gateway (TASK-026, ADR-014/059): every model call of the product goes through `start`. It resolves access
 // (user, then tenant; off by default), checks the per-user rate limit and the managed quota, opens the BYOK key from the
@@ -33,6 +33,37 @@ export interface AiCall {
 export type AiEvent =
   | { type: "text"; text: string }
   | { type: "done"; stopReason: StopReason; inputTokens: number; outputTokens: number; model: string; mode: "byok" | "managed"; omittedBlocks: number; cut: boolean };
+
+/** Events of the tool loop (TASK-029). */
+export type AiLoopEvent =
+  | { type: "text"; text: string }
+  /** A tool starts or ends (no input or output: those may hold mail). */
+  | { type: "tool"; name: string; phase: "start" | "end"; ok?: boolean }
+  | AiToolEvent
+  | { type: "done"; stopReason: StopReason | "limit"; limit: "steps" | "tokens" | "input" | null; steps: number; inputTokens: number; outputTokens: number; model: string; mode: "byok" | "managed" };
+
+/** A tool-using conversation (TASK-029, ADR-062): the user's own messages, the assistant's earlier answers, tools. */
+export interface AiToolCall {
+  feature: string;
+  modelClass: ModelClass;
+  instructions: string;
+  /** Oldest first, the last one the user's. Text only: earlier tool results are not kept. */
+  conversation: readonly { role: "user" | "assistant"; text: string }[];
+  /** Bound to the caller by the gateway; the model's input cannot name another user. */
+  tools: readonly AiTool<never, ToolOutput>[];
+  /** Output tokens per model call. */
+  maxTokens?: number;
+}
+
+/** Text of a tool result for the model: our own text, then the untrusted content as data blocks. */
+export function toolResultText(out: ToolOutput): string {
+  return [out.text, ...(out.data ?? []).map((d, i) => dataBlock(i + 1, d))].join("\n");
+}
+
+export interface AiToolStream extends AsyncIterable<AiLoopEvent> {
+  readonly mode: "byok" | "managed";
+  readonly model: string;
+}
 
 export interface AiStream extends AsyncIterable<AiEvent> {
   readonly mode: "byok" | "managed";
@@ -150,6 +181,36 @@ export class AiGateway {
     }
   }
 
+  /** Access and key of a call; refusals are `ApiException`s (nothing sent). */
+  private async prepare(p: Principal, modelClass: ModelClass) {
+    const access = await this.access(p);
+    if (access.kind === "refused") {
+      if (access.reason === "managed_unavailable") throw new ApiException("unavailable", "Managed AI is not set up on this server");
+      throw new ApiException("ai_off", access.reason === "off" ? "AI is off" : "AI is not available", [{ field: "mode", issue: access.reason }]);
+    }
+    const apiKey = await this.keyFor(p, access);
+    return { access, apiKey, choice: this.config.classes[modelClass], mode: access.kind };
+  }
+
+  /**
+   * One `ai_usage` row for a model call, under the per-user lock after the checks: the rate limit (`rateLimit`; later
+   * steps of one assistant turn skip it, they are bounded by the step cap) and the managed quota.
+   */
+  private async meter(p: Principal, feature: string, model: string, access: Extract<Access, { kind: "byok" | "managed" }>, rateLimit: boolean): Promise<string> {
+    const mode = access.kind;
+    return this.db.transaction().execute(async (trx) => {
+      await lockUser(trx, p);
+      if (rateLimit && (await this.recentCalls(trx, p, 60_000, false)) >= this.config.callsPerMinute) throw Object.assign(new ApiException("rate_limited", "Too many AI requests"), { retryAfter: 60 });
+      // Quota: what was used this month. Calls in flight are not reserved, so it can be passed by at most the calls of
+      // one rate-limit window (documented in docs/technical/ai.md).
+      if (access.kind === "managed" && (await this.monthUsage(trx, p, "managed")) >= access.monthlyTokens) {
+        throw Object.assign(new ApiException("ai_quota_exceeded", "The monthly AI quota is used up"), { retryAfter: Math.ceil((quotaPeriod(new Date()).end.getTime() - Date.now()) / 1000) });
+      }
+      const row = await trx.insertInto("ai_usage").values({ tenant_id: p.tenantId, user_id: p.userId, feature, provider: this.provider.name, model, mode }).returning("id").executeTakeFirstOrThrow();
+      return row.id;
+    });
+  }
+
   /**
    * Checks everything that can be checked before a provider call (an `ApiException` here means nothing was sent), then
    * returns the stream. A failure during the stream also arrives as an `ApiException`.
@@ -160,30 +221,8 @@ export class AiGateway {
     const prompt = call.fit === "oldest_first" ? fitPrompt(call, this.config.maxInputChars) : { ...buildPrompt(call), omitted: 0, cut: false };
     if (prompt.chars > this.config.maxInputChars) throw new ApiException("ai_input_too_large", "Too much content for one AI call", [{ field: "input", issue: "max_chars" }]);
 
-    const access = await this.access(p);
-    if (access.kind === "refused") {
-      if (access.reason === "managed_unavailable") throw new ApiException("unavailable", "Managed AI is not set up on this server");
-      throw new ApiException("ai_off", access.reason === "off" ? "AI is off" : "AI is not available", [{ field: "mode", issue: access.reason }]);
-    }
-    const apiKey = await this.keyFor(p, access);
-    const choice = this.config.classes[call.modelClass];
-    const mode = access.kind;
-
-    const usageId = await this.db.transaction().execute(async (trx) => {
-      await lockUser(trx, p);
-      if ((await this.recentCalls(trx, p, 60_000, false)) >= this.config.callsPerMinute) throw Object.assign(new ApiException("rate_limited", "Too many AI requests"), { retryAfter: 60 });
-      // Quota: what was used this month. Calls in flight are not reserved, so it can be passed by at most the calls of
-      // one rate-limit window (documented in docs/technical/ai.md).
-      if (access.kind === "managed" && (await this.monthUsage(trx, p, "managed")) >= access.monthlyTokens) {
-        throw Object.assign(new ApiException("ai_quota_exceeded", "The monthly AI quota is used up"), { retryAfter: Math.ceil((quotaPeriod(new Date()).end.getTime() - Date.now()) / 1000) });
-      }
-      const row = await trx
-        .insertInto("ai_usage")
-        .values({ tenant_id: p.tenantId, user_id: p.userId, feature: call.feature, provider: this.provider.name, model: choice.model, mode })
-        .returning("id")
-        .executeTakeFirstOrThrow();
-      return row.id;
-    });
+    const { access, apiKey, choice, mode } = await this.prepare(p, call.modelClass);
+    const usageId = await this.meter(p, call.feature, choice.model, access, true);
 
     const timeout = AbortSignal.timeout(this.config.timeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -201,7 +240,7 @@ export class AiGateway {
           else if (ev.type === "usage") {
             if (ev.usage.inputTokens !== undefined) usage.input = ev.usage.inputTokens;
             if (ev.usage.outputTokens !== undefined) usage.output = ev.usage.outputTokens;
-          } else stop = ev.reason;
+          } else if (ev.type === "stop") stop = ev.reason;
         }
         settled = true;
         await finish(usageId, "ok", usage);
@@ -220,6 +259,124 @@ export class AiGateway {
     }
     const events = run();
     return { mode, model: choice.model, omittedBlocks: prompt.omitted, cut: prompt.cut, [Symbol.asyncIterator]: () => events };
+  }
+
+  /** One model call of a tool loop: yields its text, returns the turn to send back and the tool calls. Metered in `usageId`. */
+  private async *step(usageId: string, request: ProviderRequest, signal: AbortSignal, feature: string, mode: string) {
+    const usage = { input: 0, output: 0 };
+    let stop: StopReason = "other";
+    let turn: ProviderBlock[] = [];
+    const toolUses: { id: string; name: string; input: unknown }[] = [];
+    let settled = false;
+    try {
+      for await (const ev of this.provider.stream(request, signal)) {
+        if (ev.type === "text") yield ev;
+        else if (ev.type === "usage") {
+          if (ev.usage.inputTokens !== undefined) usage.input = ev.usage.inputTokens;
+          if (ev.usage.outputTokens !== undefined) usage.output = ev.usage.outputTokens;
+        } else if (ev.type === "tool_use") toolUses.push(ev);
+        else if (ev.type === "turn") turn = ev.content;
+        else stop = ev.reason;
+      }
+      settled = true;
+      await this.finish(usageId, "ok", usage);
+      return { stop, turn, toolUses, usage };
+    } catch (err) {
+      settled = true;
+      const code = err instanceof AiProviderError ? err.code : signal.aborted ? "aborted" : "internal";
+      await this.finish(usageId, "error", usage, code);
+      if (code !== "aborted") logFailure({ feature, model: request.model, mode, code });
+      if (err instanceof AiProviderError) throw apiError(err.code);
+      throw err;
+    } finally {
+      if (!settled) await this.finish(usageId, "error", usage, "aborted");
+    }
+  }
+
+  /**
+   * The assistant's tool loop (TASK-029, ADR-062). Refusals before the first call are `ApiException`s, as in `start`.
+   * Then: up to `assistantMaxSteps` model calls (the last one without tools), each metered as its own `ai_usage` row
+   * (the quota is checked before each; the rate limit only before the first); the loop stops when the turn's tokens
+   * reach `assistantMaxTurnTokens` or the conversation outgrows the input cap. Tools run bound to the caller; their
+   * results go back to the model with any mail content as data blocks. Nothing a tool returns is logged.
+   */
+  async startTools(p: Principal, call: AiToolCall, signal?: AbortSignal): Promise<AiToolStream> {
+    if (!FEATURE.test(call.feature) || call.feature === KEY_CHECK_FEATURE) throw new Error(`invalid AI feature name: ${call.feature}`);
+    const cfg = this.config;
+    const maxTokens = Math.min(call.maxTokens ?? 2048, cfg.maxOutputTokens);
+    const system = `${GATEWAY_RULES}\n\n${call.instructions}`;
+    const messages: ProviderMessage[] = call.conversation.map((m) => ({ role: m.role, content: [{ type: "text", text: m.text }] }));
+    const providerTools = call.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }));
+    const toolChars = JSON.stringify(providerTools).length;
+    const size = () => system.length + toolChars + JSON.stringify(messages).length;
+    if (size() > cfg.maxInputChars) throw new ApiException("ai_input_too_large", "Too much content for one AI call", [{ field: "input", issue: "max_chars" }]);
+
+    const { access, apiKey, choice, mode } = await this.prepare(p, call.modelClass);
+    const first = await this.meter(p, call.feature, choice.model, access, true);
+    const timeout = AbortSignal.timeout(cfg.timeoutMs * cfg.assistantMaxSteps);
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const tools = new Map(bindTools({ tenantId: p.tenantId, userId: p.userId }, call.tools).map((t) => [t.name, t]));
+    const meter = this.meter.bind(this);
+    const step = this.step.bind(this);
+
+    async function runTool(name: string, input: unknown): Promise<ToolOutput> {
+      const tool = tools.get(name);
+      if (!tool) return { text: "Unknown tool. Only the tools you were given exist.", isError: true };
+      if (input === null || typeof input !== "object" || Array.isArray(input)) return { text: "Invalid input: an object is expected.", isError: true };
+      try {
+        return await tool.run(input);
+      } catch (err) {
+        // Our own messages only (validation, not found); anything else is a bug and ends the turn.
+        if (err instanceof ApiException) return { text: `Error: ${err.message}.`, isError: true };
+        throw err;
+      }
+    }
+
+    async function* run(): AsyncGenerator<AiLoopEvent> {
+      const total = { input: 0, output: 0 };
+      let usageId: string | null = first;
+      let steps = 0;
+      let stop: StopReason;
+      let limit: "steps" | "tokens" | "input" | null = null;
+      for (;;) {
+        const last = steps === cfg.assistantMaxSteps - 1;
+        usageId ??= await meter(p, call.feature, choice.model, access, false);
+        const request: ProviderRequest = { apiKey, model: choice.model, system, content: [], messages, tools: providerTools, toolChoice: last ? "none" : "auto", maxTokens, effort: choice.effort, serverFallback: choice.serverFallback };
+        const r = yield* step(usageId, request, combined, call.feature, mode);
+        usageId = null;
+        steps += 1;
+        total.input += r.usage.input;
+        total.output += r.usage.output;
+        stop = r.stop;
+        if (r.stop !== "tool_use" || !r.toolUses.length) break;
+        if (last) {
+          limit = "steps";
+          break;
+        }
+        if (total.input + total.output >= cfg.assistantMaxTurnTokens) {
+          limit = "tokens";
+          break;
+        }
+        messages.push({ role: "assistant", content: r.turn });
+        const results: ProviderBlock[] = [];
+        for (const use of r.toolUses) {
+          const name = tools.has(use.name) ? use.name : "unknown";
+          yield { type: "tool", name, phase: "start" };
+          const out = await runTool(use.name, use.input);
+          for (const e of out.events ?? []) yield e;
+          yield { type: "tool", name, phase: "end", ok: !out.isError };
+          results.push({ type: "tool_result", tool_use_id: use.id, content: toolResultText(out), ...(out.isError ? { is_error: true } : {}) });
+        }
+        messages.push({ role: "user", content: results });
+        if (size() > cfg.maxInputChars) {
+          limit = "input";
+          break;
+        }
+      }
+      yield { type: "done", stopReason: limit ? "limit" : stop, limit, steps, inputTokens: total.input, outputTokens: total.output, model: choice.model, mode };
+    }
+    const events = run();
+    return { mode, model: choice.model, [Symbol.asyncIterator]: () => events };
   }
 
   /**

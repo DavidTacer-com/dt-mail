@@ -5,6 +5,22 @@
  */
 
 export interface paths {
+    "/api/v1/ai/assistant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AssistantController_assistant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/draft-reply": {
         parameters: {
             query?: never;
@@ -79,6 +95,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["AssistController_summarize"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AssistController_summary"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -781,6 +813,25 @@ export interface components {
         ApiErrorDto: {
             error: components["schemas"]["ApiErrorBodyDto"];
         };
+        AssistantDto: {
+            /** @description Scope: a domain group (ADR-049); not with mailboxId */
+            domain?: string;
+            /**
+             * Format: uuid
+             * @description Scope: one of the caller's mailboxes; omitted = all of them (All inboxes)
+             */
+            mailboxId?: string;
+            /** @description The conversation, oldest first; the first and the last are the user's */
+            messages: components["schemas"]["AssistantMessageDto"][];
+            /** @description IANA time zone of before:/after: dates in searches; default UTC */
+            tz?: string;
+        };
+        AssistantMessageDto: {
+            /** @enum {string} */
+            role: "user" | "assistant";
+            /** @description The user's question, or an earlier answer of the assistant (text only) */
+            text: string;
+        };
         AttachmentMetaDto: {
             contentId: string | null;
             /** @description Signed download URL (1 h); null only when the signing key is not loaded */
@@ -1306,6 +1357,23 @@ export interface components {
             /** Format: uuid */
             userId: string;
         };
+        StoredSummaryDto: {
+            /**
+             * Format: uuid
+             * @description The newest message the summary covered
+             */
+            basedOnMessageId: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            language: "sl" | "en";
+            /** @description Messages (not drafts) newer than `basedOnMessageId`: > 0 = the summary is stale */
+            newMessages: number;
+            /** @description Older messages the context cap left out when it was made */
+            omittedBlocks: number;
+            /** @description Plain text as streamed: bullets `- `, an optional open-questions heading */
+            text: string;
+        };
         SubscribeDto: {
             /** @description Push service endpoint; only the browsers' push services are accepted */
             endpoint: string;
@@ -1319,6 +1387,10 @@ export interface components {
             locale?: "sl" | "en";
             /** Format: uuid */
             threadId: string;
+        };
+        SummaryResponseDto: {
+            /** @description null: no summary stored for this thread */
+            summary: components["schemas"]["StoredSummaryDto"] | null;
         };
         SyncResponseDto: {
             changes: components["schemas"]["ChangeDto"][];
@@ -1337,10 +1409,10 @@ export interface components {
         };
         ThreadActionsBodyDto: {
             /**
-             * @description Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). restore: undo.
+             * @description Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent, Drafts, Trash and Junk → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018h): the threads' drafts (Drafts folder, or `\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). restore: undo.
              * @enum {string}
              */
-            action: "markRead" | "markUnread" | "star" | "unstar" | "archive" | "moveToInbox" | "trash" | "untrash" | "spam" | "notSpam" | "move" | "deleteForever" | "restore";
+            action: "markRead" | "markUnread" | "star" | "unstar" | "archive" | "moveToInbox" | "trash" | "untrash" | "spam" | "notSpam" | "move" | "deleteForever" | "discardDrafts" | "restore";
             /**
              * Format: uuid
              * @description Target folder of `move` (required for it; the threads' mailbox)
@@ -1350,6 +1422,11 @@ export interface components {
             threadIds?: string[];
             /** @description `restore`: the `undo.token` of an earlier action */
             undoToken?: string;
+            /**
+             * @description The view the action was taken in (TASK-018h). With `drafts`, moves (archive, trash, spam, move, …) answer 400 `not_in_drafts`: deleting there is `discardDrafts`
+             * @enum {string}
+             */
+            view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "folder";
         };
         ThreadActionsResponseDto: {
             /** @description The affected threads after the change (local; IMAP follows) */
@@ -1450,6 +1527,123 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    AssistantController_assistant: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantDto"];
+            };
+        };
+        responses: {
+            /** @description `text/event-stream`: `event: delta` `{text}` (repeated), then `event: done` `{stopReason, inputTokens, outputTokens, model, mode, omittedBlocks, cut}` or `event: error` `{code, message, requestId, details?}`; `: ping` every 15 s. Refusals before the stream starts are JSON errors. The assistant adds: `event: tool` `{name, phase: start|end, ok?}`; `event: source` `{threadId, mailboxId, subject}` (a thread it read); `event: draft` `{draftId, mailboxId, replyToMessageId, to, subject, excerpt, newRecipients}` (a saved, unsent draft); `event: proposal` `{id, action, threadIds, threads: [{threadId, subject, from}], folderId, folderName}` (an action for the user to confirm with POST /threads/actions). Its `done` is `{stopReason (end|max_tokens|refusal|limit|other), limit (steps|tokens|input|null), steps, inputTokens, outputTokens, model, mode}`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden, ai_off */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description ai_input_too_large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description rate_limited, ai_quota_exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
     AssistController_draftReply: {
         parameters: {
             query?: never;
@@ -2035,6 +2229,63 @@ export interface operations {
             };
             /** @description unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    AssistController_summary: {
+        parameters: {
+            query: {
+                threadId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryResponseDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

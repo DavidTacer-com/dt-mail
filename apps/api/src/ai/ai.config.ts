@@ -25,6 +25,9 @@ export interface AiConfig {
   keyChecksPerHour: number;
   /** A provider call that has not finished by then is aborted. */
   timeoutMs: number;
+  /** The assistant's tool loop (TASK-029): model calls per turn (the last one may not call tools) and tokens per turn. */
+  assistantMaxSteps: number;
+  assistantMaxTurnTokens: number;
 }
 
 export const DEFAULT_MODELS: Record<ModelClass, string> = { fast: "claude-haiku-5-5", smart: "claude-sonnet-5-5" };
@@ -69,5 +72,7 @@ export function loadAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig {
     callsPerMinute: int(env, "DT_AI_CALLS_PER_MINUTE", 20, 1, 10_000),
     keyChecksPerHour: int(env, "DT_AI_KEY_CHECKS_PER_HOUR", 10, 1, 10_000),
     timeoutMs: int(env, "DT_AI_TIMEOUT_MS", 120_000, 1_000, 900_000),
+    assistantMaxSteps: int(env, "DT_AI_ASSISTANT_MAX_STEPS", 6, 2, 20),
+    assistantMaxTurnTokens: int(env, "DT_AI_ASSISTANT_MAX_TURN_TOKENS", 200_000, 1_000, 2_000_000),
   };
 }

@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type View } from "../_lib/api";
+import { isFinal, isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
-import { quickMove, useThreadAction } from "../_lib/thread-actions";
+import { deleteAction, quickMove, useThreadAction } from "../_lib/thread-actions";
 import { Icon, type IconName } from "./Icon";
 import { MessageCard } from "./MessageCard";
 import { MailboxMarker } from "./MailboxMarker";
@@ -14,15 +14,16 @@ import { useAiReady } from "../_lib/use-ai";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { useListOrder } from "../_lib/open-next";
 import type { OnRemove } from "./MailShell";
-import { SEARCH_LIST, TRASH_ARIA, TRASH_KEY } from "./ThreadList";
+import { SEARCH_LIST, TRASH_ARIA, TRASH_KEY, useConfirmFinal } from "./ThreadList";
 
 const ICON: Partial<Record<ThreadAction, IconName>> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", notSpam: "inbox", markUnread: "read", star: "starred", unstar: "starred",
+  discardDrafts: "trash",
 };
 
 function ActionButton({ action, onClick }: { action: ThreadAction; onClick: () => void }) {
   const { t } = useT();
-  const trash = action === "trash";
+  const trash = action === "trash" || action === "discardDrafts";
   // Labels as on the approved tile on wide screens; icons with the same accessible name and a tooltip below. Delete
   // names its key (TASK-021b), so its tooltip shows on wide screens too.
   return (
@@ -50,6 +51,7 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   const api = useApi();
   const actionView: View = searching ? "inbox" : view;
   const act = useThreadAction(actionView, searching ? SEARCH_LIST : undefined);
+  const confirmFinal = useConfirmFinal();
   const stays = (a: ThreadAction) => (searching ? staysInSearch(a) : staysInView(view, a));
   const { list: mailboxes, byId } = useMailboxes();
   // Not while the shell moves away from it after an action (TASK-035-1): it may be gone on the server.
@@ -57,9 +59,28 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1, enabled: !leaving });
   const heading = useRef<HTMLHeadingElement>(null);
   const [expandAll, setExpandAll] = useState(false);
-  // The AI summary of this thread (TASK-028): the toolbar asks (again) by bumping `nonce`; gone with another thread.
+  // The AI summary of this thread (TASK-028): the toolbar asks by bumping `nonce`; gone with another thread. A stored
+  // summary (TASK-028b) shows when the thread opens, without asking the model; "Zapri" hides it until the thread is
+  // opened again or "Povzetek" is pressed.
   const ai = useAiReady();
-  const [summary, setSummary] = useState<{ id: string; nonce: number } | null>(null);
+  const [summary, setSummary] = useState<{ id: string; nonce: number | null } | null>(null);
+  const [hidden, setHidden] = useState<string | null>(null);
+  const stored = useQuery({ queryKey: ["ai", "summary", id], queryFn: () => api.aiSummary(id), enabled: ai.known && !leaving, retry: false });
+  const storedSummary = stored.data ?? null;
+  // Another thread: what was asked or hidden belonged to the previous one (coming back never asks the model again).
+  if (summary && summary.id !== id) setSummary(null);
+  if (hidden !== null && hidden !== id) setHidden(null);
+  const asked = summary?.id === id && ai.ready;
+  const summaryShown = asked || (storedSummary !== null && hidden !== id);
+  // "Povzetek": shows the stored summary, or asks for one; pressed again it hides the panel. A new summary over a stored
+  // one is asked from the panel ("Ponovno ustvari", "Osveži povzetek").
+  const toggleSummary = () => {
+    if (summaryShown) {
+      setSummary(null);
+      setHidden(id);
+    } else if (storedSummary) setHidden(null);
+    else setSummary({ id, nonce: 0 });
+  };
 
   // Which messages open is decided once, from the state at opening: marking read must not fold them again.
   const openAtStart = useRef<Set<string> | null>(null);
@@ -107,11 +128,18 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   const flagged = d.messages.some((m) => m.flagged);
   const move = quickMove(actionView);
   const run = (a: ThreadAction) => {
-    act([id], a);
-    if (!stays(a)) {
-      if (!onRemove([id])) onClose();
-    } else if (a === "markUnread") onClose();
+    const go = () => {
+      act([id], a, { undoable: !isFinal(a) });
+      if (!stays(a)) {
+        if (!onRemove([id])) onClose();
+      } else if (a === "markUnread") onClose();
+    };
+    // Discarding the drafts cannot be undone: it asks first, as on the row (TASK-018h).
+    if (a === "discardDrafts") confirmFinal(a, [{ subject: d.subject }], go);
+    else go();
   };
+  // TASK-018h: in Drafts the toolbar offers no move (it would take the conversation's mail along) and Delete discards.
+  const remove = deleteAction(actionView);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -120,15 +148,15 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
           <Icon name="back" size={18} />
           <span className="max-sm:sr-only">{t("read.back")}</span>
         </button>
-        <ActionButton action={move} onClick={() => run(move)} />
-        {actionView !== "trash" && <ActionButton action="trash" onClick={() => run("trash")} />}
+        {actionView !== "drafts" && <ActionButton action={move} onClick={() => run(move)} />}
+        {remove !== "deleteForever" && <ActionButton action={remove} onClick={() => run(remove)} />}
         {ai.ready && (
           <Tooltip label={t("assist.summary.tip")}>
             <button
               type="button"
-              aria-pressed={summary?.id === id}
-              onClick={() => setSummary((s) => ({ id, nonce: s?.id === id ? s.nonce + 1 : 0 }))}
-              className={`flex min-h-10 items-center gap-2 rounded-control px-2.5 hover:bg-hover hover:text-ink ${summary?.id === id ? "bg-selected text-ink" : "text-muted"}`}
+              aria-pressed={summaryShown}
+              onClick={toggleSummary}
+              className={`flex min-h-10 items-center gap-2 rounded-control px-2.5 hover:bg-hover hover:text-ink ${summaryShown ? "bg-selected text-ink" : "text-muted"}`}
             >
               <Icon name="sparkle" size={19} />
               {/* Labelled at every width: a new feature is not recognised from an icon alone. */}
@@ -159,7 +187,18 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
             </span>
           )}
         </p>
-        {ai.ready && summary?.id === id && <SummaryPanel threadId={id} nonce={summary.nonce} onClose={() => setSummary(null)} />}
+        {summaryShown && (
+          <SummaryPanel
+            key={id}
+            threadId={id}
+            nonce={asked ? summary.nonce : null}
+            stored={storedSummary}
+            onClose={() => {
+              setSummary(null);
+              setHidden(id);
+            }}
+          />
+        )}
         {d.messages.map((m) => (
           <MessageCard
             key={m.id}

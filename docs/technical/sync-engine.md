@@ -299,7 +299,8 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
   refused row is treated like any folder the server does not list. `GET /folders` hides refused rows.
 
 ### Delete forever (TASK-023-1, ADR-045)
-- Local first: `expungeLocally` (`@dt-mail/db`, called by the api's `deleteForever` and empty Trash) removes the
+- Local first: `expungeLocally` (`@dt-mail/db`, called by the api's `deleteForever`, empty Trash and `discardDrafts`,
+  TASK-018h: there for draft locations in Drafts, or `\Draft` outside Trash and Junk) removes the
   locations under the mailbox's exclusive envelope lock and thread lock, deletes messages left without a location (body
   and attachment rows cascade), refreshes threads and returns the change records. Each server copy becomes a
   `pending_expunges` row (folder, UID, UIDVALIDITY); a placeholder queues its move's source instead (the pending move
@@ -428,8 +429,15 @@ No change records (nothing a client shows changes). Log line: `{"msg":"search in
   resolution with merge aliases, bulk writes (`unnest` updates, array parameters — no list of one bind parameter per
   message, so 70 000-message folders work).
 - Aggregates (`message_count`, `unread_count`, first/last date, `has_attachments`, `flagged`, `participants` = senders
-  latest first ≤ 10, `snippet` = snippet of the latest message that has one) are recomputed for every thread a run touches, and for the
-  threads of `touched` messages (flag changes). Empty threads are deleted.
+  latest first ≤ 10, `snippet`) are recomputed for every thread a run touches, and for the threads of `touched` messages
+  (flag changes). Empty threads are deleted. Drafts never set the list (TASK-018f, ADR-063): `last_message_at` and `snippet`
+  come from the newest message that is not a draft (`messages.draft`, i.e. `\Draft` in every location); a thread of drafts
+  only takes them from its newest draft. `last_draft_at` = the newest draft's time (Drafts view order). A sent reply (its
+  Sent copy has no `\Draft`) bumps the thread like received mail. `aggregate_version` = `THREAD_AGGREGATE_VERSION` (1).
+- Backfill (`threads/aggregates.ts` `rebuildThreadAggregates`, each sync cycle, up to 5 batches of 2,000 threads): threads
+  with an older `aggregate_version` are brought to the current rules; only those holding a draft are recomputed (others
+  cannot differ), and only threads whose sort time or snippet changed get a change record. Resumable (progress is the
+  version in the rows); database only; logs counts.
 - Called by the envelope sync after every committed batch (with the batch's message ids), so the inbox list is complete
   after its first batch, and once more at the end of every envelope run, so messages left unthreaded by a failure or
   crash are picked up. A threading failure never fails a folder (threads are derived data); it is counted in

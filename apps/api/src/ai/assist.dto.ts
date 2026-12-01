@@ -22,6 +22,38 @@ export class SummarizeDto {
   locale?: "sl" | "en";
 }
 
+export class SummaryQueryDto {
+  @ApiProperty({ type: String, format: "uuid" })
+  @Matches(UUID)
+  threadId!: string;
+}
+
+/** The stored summary of a thread (TASK-028b). Never the model or provider: those are technical (ADR-060). */
+export class StoredSummaryDto {
+  @ApiProperty({ type: String, description: "Plain text as streamed: bullets `- `, an optional open-questions heading" })
+  text!: string;
+
+  @ApiProperty({ type: String, format: "date-time" })
+  createdAt!: string;
+
+  @ApiProperty({ type: String, enum: LOCALES })
+  language!: "sl" | "en";
+
+  @ApiProperty({ type: String, format: "uuid", description: "The newest message the summary covered" })
+  basedOnMessageId!: string;
+
+  @ApiProperty({ type: Number, description: "Older messages the context cap left out when it was made" })
+  omittedBlocks!: number;
+
+  @ApiProperty({ type: Number, description: "Messages (not drafts) newer than `basedOnMessageId`: > 0 = the summary is stale" })
+  newMessages!: number;
+}
+
+export class SummaryResponseDto {
+  @ApiProperty({ type: StoredSummaryDto, nullable: true, description: "null: no summary stored for this thread" })
+  summary!: StoredSummaryDto | null;
+}
+
 export class DraftReplyDto {
   @ApiPropertyOptional({ type: String, format: "uuid", description: "The thread; may be left out when `messageId` is given (a reopened reply draft knows only its message)" })
   @IsOptional()
