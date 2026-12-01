@@ -1,5 +1,5 @@
 import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, Signature, SignatureInput, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -421,6 +421,22 @@ export class MailboxStore {
     if (input.displayName !== undefined) m.displayName = input.displayName?.trim() || null;
     return { ...m };
   }
+  /** Signatures set in this session (TASK-041); the others are `fixtureSignature`'s. */
+  readonly signatures = new Map<string, Signature>();
+  signature(id: string): Signature | FixtureError {
+    if (!this.mailboxes.some((x) => x.id === id)) return fail(404, "not_found", "id", "not_found");
+    return fixtureSignature(this.mailboxes, id, this.signatures);
+  }
+  /** As the api: blank HTML is no signature, over 10 240 bytes is 400 `html`/`too_large`, options left out stay. */
+  setSignature(id: string, input: SignatureInput): Signature | FixtureError {
+    const current = this.signature(id);
+    if ("status" in current) return current;
+    const html = input.html && !/^(\s|<p>(\s|&nbsp;|<br\s*\/?>)*<\/p>)*$/.test(input.html) ? input.html.trim() : null;
+    if (html && new TextEncoder().encode(html).length > 10_240) return fail(400, "validation_failed", "html", "too_large");
+    const next = { html, onNew: input.onNew ?? current.onNew, onReply: input.onReply ?? current.onReply };
+    this.signatures.set(id, next);
+    return { ...next };
+  }
 }
 
 /**
@@ -469,14 +485,19 @@ export function matchContacts(list: readonly ContactSuggestion[], q: string, lim
 /** The draft behind the fixture thread with `draftCount: 1` (a reply in progress). */
 export const FIXTURE_DRAFT_ID = "40000000-0000-4000-8000-000000000001";
 
-export function fixtureIdentities(now: number, mailboxes: Mailbox[] = fixtureMailboxes(now)): Identity[] {
-  return mailboxes.map((m, i) => ({
-    mailboxId: m.id,
-    address: m.address,
-    displayName: m.displayName,
-    isDefault: i === 0,
-    signatureHtml: i === 0 ? "<p>Eva Zgled<br>Zgled studio</p>" : null,
-  }));
+/** The fixture signature of the first mailbox (synthetic). */
+export const FIXTURE_SIGNATURE = "<p>Eva Zgled<br>Zgled studio</p>";
+
+/** A mailbox's signature as `GET /mailboxes/:id/signature` answers it: the first mailbox has one, the others none. */
+export function fixtureSignature(mailboxes: Mailbox[], id: string, stored?: ReadonlyMap<string, Signature>): Signature {
+  return stored?.get(id) ?? { html: mailboxes[0]?.id === id ? FIXTURE_SIGNATURE : null, onNew: true, onReply: true };
+}
+
+export function fixtureIdentities(now: number, mailboxes: Mailbox[] = fixtureMailboxes(now), signatures?: ReadonlyMap<string, Signature>): Identity[] {
+  return mailboxes.map((m, i) => {
+    const sig = fixtureSignature(mailboxes, m.id, signatures);
+    return { mailboxId: m.id, address: m.address, displayName: m.displayName, isDefault: i === 0, signatureHtml: sig.html, signatureOnNew: sig.onNew, signatureOnReply: sig.onReply };
+  });
 }
 
 /** In-memory drafts and uploads with the api's version rule (PUT with another version → conflict). */
@@ -535,7 +556,7 @@ export class DraftStore {
     return d ? this.withAttachments(d) : "not_found";
   }
   /** POST /messages/:id/forward (TASK-018d): a draft with the forwarded part and pending copies of the files. */
-  forward(meta: MessageMeta, body: MessageBody, subject: string | null, mailboxId: string): Draft {
+  forward(meta: MessageMeta, body: MessageBody, subject: string | null, mailboxId: string, signatureHtml: string | null = null): Draft {
     const id = `40000000-0000-4000-8000-${String(100 + ++this.seq).padStart(12, "0")}`;
     const at = this.now();
     const ids = meta.attachments
@@ -551,7 +572,8 @@ export class DraftStore {
     const draft: Draft = {
       id, mailboxId, version: 1, replyToMessageId: null, forwardOfMessageId: meta.id, to: [], cc: [], bcc: [],
       subject: /^\s*(fw|fwd|posl\.?)\s*:/i.test(subject ?? "") ? subject! : `Fwd: ${(subject ?? "").replace(/^\s*((re|odg)\s*:\s*)+/i, "")}`.trim(),
-      html: "<p></p>", text: "",
+      // As the api: an empty line, then the signature (TASK-041); its text part as `signatureText` makes it.
+      html: `<p></p>${signatureHtml ?? ""}`, text: signatureHtml ? signatureHtml.replace(/<br\s*\/?>/g, "\n").replace(/<\/p>/g, "\n\n").replace(/<[^>]*>/g, "").trim() : "",
       forwardedHtml: `<div class="dt-forward"><div class="dt-forward-header">---------- Posredovano sporočilo ----------<br>${lines.map(escapeHtml).join("<br>")}</div><br>${original}</div>`,
       forwardedText: ["---------- Posredovano sporočilo ----------", ...lines, "", body.text ?? ""].join("\n"),
       attachmentIds: ids, attachments: [], createdAt: new Date(at).toISOString(), updatedAt: new Date(at).toISOString(),

@@ -1,4 +1,4 @@
-import type { Draft, DraftAttachment, DraftInput, MessageBody, MessageMeta, Upload } from "./api";
+import type { Draft, DraftAttachment, DraftInput, Identity, MessageBody, MessageMeta, Upload } from "./api";
 
 /** Pure composer logic (TASK-018): recipients, reply/forward set-up, the draft body sent to the api. */
 
@@ -219,6 +219,50 @@ export function safeLink(input: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * An image address the editor and signatures accept (TASK-041): `https:` with a real host, nothing else (`http:` would
+ * be mixed content and is refused by the api's signature rules, `data:` is not stored).
+ */
+export function imageSource(input: string): string | null {
+  const value = input.trim();
+  if (!value || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && url.hostname.includes(".") ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A link in a signature: as `safeLink`, but `https:` or `mailto:` only (the api keeps no other link in a signature). */
+export function signatureLink(input: string): string | null {
+  const href = safeLink(input);
+  return href && /^(https:|mailto:)/i.test(href) ? href : null;
+}
+
+/** Which kind of message a signature goes into: a new message, or a reply / reply all / forward. */
+export type SignatureKind = "new" | "reply";
+
+/** The identity's signature for that kind of message, or "" when it has none or it is not used there (TASK-041). */
+export function signatureFor(identity: Pick<Identity, "signatureHtml" | "signatureOnNew" | "signatureOnReply"> | undefined, kind: SignatureKind): string {
+  if (!identity?.signatureHtml) return "";
+  return (kind === "new" ? identity.signatureOnNew : identity.signatureOnReply) ? identity.signatureHtml : "";
+}
+
+/** Without the empty paragraphs at the end, when a quote follows the signature (`tail`); else as it is. */
+export const settled = (html: string, tail: string) => (tail ? html.replace(/(?:<p><\/p>)+$/, "") : html);
+
+/**
+ * The body above an inserted signature block, or null when the block (and the quote after it) is no longer the untouched
+ * end of the body. Empty paragraphs after a quote do not count: TipTap's trailing-node plugin adds one after a closing
+ * blockquote with the first transaction after the editor started, sometimes after the start was recorded (TASK-041).
+ */
+export function signatureHead(html: string, block: { html: string; tail: string }): string | null {
+  const body = settled(html, block.tail);
+  const end = block.html + settled(block.tail, block.tail);
+  return body.endsWith(end) ? body.slice(0, body.length - end.length) : null;
 }
 
 /** The api's attachment cap (api.md §Drafts): 25 MB per file and together. */

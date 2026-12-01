@@ -116,6 +116,8 @@ export interface MockState {
   mailboxWriteError: MockOptions["mailboxWriteError"] | null;
   /** DELETE /mailboxes/:id requests with their CSRF header. */
   mailboxRemovals: { id: string; csrf: string | null }[];
+  /** Bodies of PUT /mailboxes/:id/signature with the CSRF header (TASK-041). */
+  signatureWrites: { id: string; body: Record<string, unknown>; csrf: string | null }[];
   /** DELETE /mailboxes/:id answers this status (500 …) while set. */
   mailboxRemoveFails: number | null;
   /** `mailboxId` of each GET /folders, in order (null = all). */
@@ -221,7 +223,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [], summaries: new Map() },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], suggestQueries: [], folderQueries: [],
-    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
+    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     changes: [],
@@ -331,6 +333,24 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return route.fulfill({ status: 204 });
     }
     const mailboxes = state.mailboxes.mailboxes;
+    /** The caller's identities as GET /identities answers them (signatures set in this test included). */
+    const identities = () => {
+      const own = new Set(mailboxes.map((m) => m.id));
+      return (options.identities ?? ((x) => x))(fixtureIdentities(Date.now(), mailboxes, state.mailboxes.signatures)).filter((i) => own.has(i.mailboxId));
+    };
+    const signatureMatch = path.match(/^\/api\/v1\/mailboxes\/([0-9a-f-]{36})\/signature$/);
+    if (signatureMatch) {
+      const id = signatureMatch[1]!;
+      let r;
+      if (req.method() === "PUT") {
+        const body = req.postDataJSON() as Record<string, unknown>;
+        state.signatureWrites.push({ id, body, csrf: req.headers()["x-csrf-token"] ?? null });
+        if (state.mailboxWriteError) return error(route, state.mailboxWriteError.status, state.mailboxWriteError.code);
+        r = state.mailboxes.setSignature(id, body as never);
+      } else r = state.mailboxes.signature(id);
+      if ("status" in r && "code" in r) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
+      return route.fulfill({ json: r });
+    }
     if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: state.mailboxes.list() } });
     if (path === "/api/v1/folders") {
       const id = new URL(req.url()).searchParams.get("mailboxId");
@@ -560,10 +580,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (!knownScope(body.mailboxId ?? null, body.domain ?? null)) return error(route, 404, "not_found");
       return route.fulfill({ json: state.threads.emptyTrash(body) });
     }
-    if (path === "/api/v1/identities") {
-      const own = new Set(mailboxes.map((m) => m.id));
-      return route.fulfill({ json: { items: (options.identities ?? ((x) => x))(fixtureIdentities(Date.now(), mailboxes)).filter((i) => own.has(i.mailboxId)) } });
-    }
+    if (path === "/api/v1/identities") return route.fulfill({ json: { items: identities() } });
     const draftMatch = path.match(/^\/api\/v1\/drafts(?:\/([0-9a-f-]{36}))?$/);
     if (draftMatch) {
       const id = draftMatch[1] ?? null;
@@ -604,7 +621,9 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const meta = state.threads.message(forwardMatch[1]!);
       const detail = meta ? state.threads.detail(meta.threadId) : null;
       if (!meta || !detail) return error(route, 404, "not_found");
-      const draft = state.drafts.forward(meta, fixtureBody(meta, "blocked"), detail.subject, detail.mailboxId);
+      // As the api (TASK-041): the forward starts with the mailbox's signature when it goes on replies and forwards.
+      const identity = identities().find((i) => i.mailboxId === detail.mailboxId);
+      const draft = state.drafts.forward(meta, fixtureBody(meta, "blocked"), detail.subject, detail.mailboxId, identity?.signatureOnReply ? identity.signatureHtml : null);
       return route.fulfill({ status: 201, json: draft });
     }
     const sendMatch = path.match(/^\/api\/v1\/drafts\/([0-9a-f-]{36})\/send$/);

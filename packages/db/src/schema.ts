@@ -477,6 +477,12 @@ export interface MailboxesTable {
   display_name_seeded_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** New Inbox mail of this mailbox is pushed to the user's devices (TASK-022-2); on by default. */
   push_new_mail: Generated<boolean>;
+  /** Cleaned signature HTML (TASK-041, ADR-067); null = none. ≤ 10 240 UTF-8 bytes. */
+  signature_html: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The composer inserts the signature in new messages (default on). */
+  signature_on_new: Generated<boolean>;
+  /** The composer inserts the signature in replies and forwards, and the api in a forward draft (default on). */
+  signature_on_reply: Generated<boolean>;
 }
 
 export type PushTargetKind = "webpush" | "apns" | "fcm" | "expo";
@@ -977,6 +983,9 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "display_name_seeded_at",
     "sign_in",
     "push_new_mail",
+    "signature_html",
+    "signature_on_new",
+    "signature_on_reply",
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],

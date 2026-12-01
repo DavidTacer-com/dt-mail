@@ -439,6 +439,57 @@ test("sender name from the mailbox menu: the sent message's From is `Name <addre
   expect(raw).toMatch(new RegExp(`^From: =\\?UTF-8\\?[QB]\\?.+\\?= <${ALICE.replace(/\./g, "\\.")}>\\r?$`, "im"));
 });
 
+test("signature from the mailbox menu: Mailpit gets it below the text in the HTML and the text/plain part (TASK-041)", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the desktop switcher is enough; the dialog is covered on mobile by the mock suite");
+  // The signature's image address must not reach a network from the test browser: a 1×1 PNG stands in.
+  await page.route("https://zgled.example/**", (route) => route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64") }));
+  await signIn(page);
+  await waitForThread(page, "Order list");
+  const switcher = page.locator("aside").getByRole("navigation", { name: "Nabiralniki" });
+  await switcher.getByRole("link", { name: new RegExp(`^${ALICE.replace(/\./g, "\\.")}`) }).hover();
+  await switcher.getByRole("button", { name: `Možnosti: ${ALICE}`, exact: true }).click();
+  await switcher.getByRole("button", { name: "Podpis" }).click();
+  const dialog = page.getByRole("dialog", { name: "Podpis" });
+  const editor = dialog.getByRole("textbox", { name: "Besedilo podpisa" });
+  await editor.click();
+  await page.keyboard.type("Alica Zgled");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("Zgled d.o.o. ");
+  await dialog.getByRole("button", { name: "Povezava" }).click();
+  await dialog.getByRole("textbox", { name: "Naslov povezave" }).fill("https://zgled.example/podjetje");
+  await dialog.getByRole("textbox", { name: "Naslov povezave" }).press("Enter");
+  await dialog.getByRole("button", { name: "Slika" }).click();
+  await dialog.getByRole("textbox", { name: "Naslov slike" }).fill("https://zgled.example/logo.png");
+  await dialog.getByRole("textbox", { name: "Opis slike" }).fill("Logo Zgled");
+  await dialog.getByRole("button", { name: "Vstavi" }).click();
+  await dialog.getByRole("button", { name: "Shrani podpis" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(toast(page)).toContainText(`Podpis za ${ALICE} je shranjen.`);
+
+  await page.getByRole("button", { name: "Novo sporočilo" }).click();
+  const c = page.getByRole("dialog").last();
+  const body = c.getByRole("textbox", { name: "Besedilo sporočila" });
+  await expect(body).toContainText("Alica Zgled"); // inserted below the empty first line
+  const subject = `Signature ${run}`;
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("textbox", { name: "Zadeva" }).fill(subject);
+  await body.locator("p").first().click();
+  await page.keyboard.type("Message with a signature.");
+  await c.getByRole("button", { name: "Pošlji" }).click();
+  await expect(toast(page)).toContainText("Sporočilo je poslano.", { timeout: 60_000 });
+
+  await expect.poll(async () => (await mailpit(subject)).length, { timeout: 30_000 }).toBe(1);
+  const [captured] = await mailpit(subject);
+  const detail = (await (await fetch(`${mailEnv.mailpitUrl}/api/v1/message/${captured!.ID}`)).json()) as { HTML: string; Text: string };
+  // HTML: the text, then the signature with its link and https image as stored (cleaned by the api).
+  expect(detail.HTML).toMatch(/Message with a signature\.[\s\S]*Alica Zgled<br\s*\/?>Zgled d\.o\.o\. <a [^>]*href="https:\/\/zgled\.example\/podjetje"[^>]*>https:\/\/zgled\.example\/podjetje<\/a>/);
+  const img = /<img [^>]*>/.exec(detail.HTML)?.[0] ?? "";
+  expect(img).toContain('src="https://zgled.example/logo.png"');
+  expect(img).toContain('alt="Logo Zgled"');
+  // text/plain: the readable version below the text.
+  expect(detail.Text.replace(/\r\n/g, "\n")).toContain("Message with a signature.\n\nAlica Zgled\nZgled d.o.o. https://zgled.example/podjetje[Logo Zgled]");
+});
+
 // Last: it gives alice's account a second mailbox (the stack starts from empty volumes on every run).
 test("bob's mailbox added as a second mailbox: All inboxes shows both, a reply from bob's thread is sent from bob", async ({ page }) => {
   await signIn(page);

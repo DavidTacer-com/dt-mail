@@ -1055,9 +1055,17 @@
             "type": "string"
           },
           "signatureHtml": {
-            "description": "Sanitised HTML; null until signatures exist (TASK-018)",
+            "description": "The mailbox's cleaned signature HTML (TASK-041); null = none",
             "nullable": true,
             "type": "string"
+          },
+          "signatureOnNew": {
+            "description": "Insert the signature in new messages",
+            "type": "boolean"
+          },
+          "signatureOnReply": {
+            "description": "Insert the signature in replies and forwards",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1065,6 +1073,8 @@
           "address",
           "displayName",
           "signatureHtml",
+          "signatureOnNew",
+          "signatureOnReply",
           "isDefault"
         ],
         "type": "object"
@@ -1882,6 +1892,26 @@
         ],
         "type": "object"
       },
+      "PutSignatureDto": {
+        "properties": {
+          "html": {
+            "description": "HTML; cleaned before it is stored (scripts, styles and data:/http: images go). Empty or blank = no signature. At most 10 240 UTF-8 bytes after cleaning (400 `too_large`)",
+            "maxLength": 50000,
+            "nullable": true,
+            "type": "string"
+          },
+          "onNew": {
+            "type": "boolean"
+          },
+          "onReply": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "html"
+        ],
+        "type": "object"
+      },
       "RefreshDto": {
         "properties": {
           "refreshToken": {
@@ -2019,6 +2049,29 @@
           "mailboxId",
           "created",
           "csrfToken"
+        ],
+        "type": "object"
+      },
+      "SignatureDto": {
+        "properties": {
+          "html": {
+            "description": "Cleaned HTML as stored (paragraphs, line breaks, bold, italic, underline, lists, https/mailto links, https images); null = no signature",
+            "nullable": true,
+            "type": "string"
+          },
+          "onNew": {
+            "description": "The composer inserts it in new messages (default true)",
+            "type": "boolean"
+          },
+          "onReply": {
+            "description": "The composer inserts it in replies and forwards, and a forward draft starts with it (default true)",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "html",
+          "onNew",
+          "onReply"
         ],
         "type": "object"
       },
@@ -5780,6 +5833,213 @@
               }
             },
             "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/mailboxes/{id}/signature": {
+      "get": {
+        "operationId": "MailboxesController_signature",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      },
+      "put": {
+        "operationId": "MailboxesController_setSignature",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutSignatureDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
           }
         },
         "security": [
