@@ -144,3 +144,13 @@ Model tier: high, no subagent.
   typecheck, api:check clean.
 - Deliberate break: ownership filter in `ownDraft` removed → `× drafts: … only the app's own drafts can change or go`,
   `1 failed | 6 passed` → restored → passed.
+
+## Stack E2E (coordinator's request before the last MCP PR)
+- `apps/web/e2e-stack/mcp.spec.ts`: real client → 401 → `/.well-known` on the web container → DCR → browser sign-in and
+  consent → PKCE code exchange → `list_mailboxes`, `list_threads` → app listed in Settings.
+- `STACK_E2E_RESET=1 sh infra/local/stack-e2e.sh e2e-stack/mcp.spec.ts` → `1 passed (6.2s)`; full stack suite with it
+  → `14 passed`, mcp spec failed once on a leftover grant of my previous run (strict-mode locator found two apps) → the
+  client name is now unique per run → `1 passed (6.1s)` with the leftovers still present.
+- First runs found two spec bugs (not product bugs): the provider used a `state` field, which the client library calls
+  as the optional `state()` method; fixed by renaming.
+- The spec loads `@modelcontextprotocol/client` from `apps/api` via `createRequire`, so `apps/web` gets no new dependency.
