@@ -171,6 +171,23 @@ export function isEmpty(f: ComposeFields, baseline = ""): boolean {
   return !f.to.length && !f.cc.length && !f.bcc.length && !f.subject.trim() && f.text.trim() === baseline.trim() && !f.attachments.length;
 }
 
+/**
+ * Nothing the user wrote (TASK-018f): recipients, subject, text and attachments are as the window started (a reply's
+ * prefilled To, "Re:" subject, signature and quote). Such a window is never stored, and closing it discards a draft it
+ * saved meanwhile, so an opened-and-closed reply leaves no quote-only draft behind.
+ */
+export function unchanged(f: ComposeFields, start: ComposeFields): boolean {
+  const list = (r: Recipient[]) => r.map((x) => x.address.trim().toLowerCase()).join(",");
+  return (
+    list(f.to) === list(start.to) &&
+    list(f.cc) === list(start.cc) &&
+    list(f.bcc) === list(start.bcc) &&
+    f.subject.trim() === start.subject.trim() &&
+    f.text.trim() === start.text.trim() &&
+    f.attachments.map((a) => a.id).join(",") === start.attachments.map((a) => a.id).join(",")
+  );
+}
+
 /** The api body: only valid recipients (invalid ones stay in the field, marked). */
 export function draftInput(f: ComposeFields): DraftInput {
   const addr = (list: Recipient[]) => list.filter((r) => r.valid).map((r) => ({ name: r.name, address: r.address }));

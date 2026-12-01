@@ -93,6 +93,12 @@ const THREAD_CHUNK = 500;
 /** Messages whose derived flags are recomputed per statement (`refreshDerivedFlags`). */
 const FLAG_CHUNK = 5000;
 
+/**
+ * Rules version of the thread list columns (`threads.aggregate_version`). 1 (ADR-063): drafts never set the sort time or
+ * the snippet. Raise it when the rules change; the worker recomputes older rows in batches (`rebuildThreadAggregates`).
+ */
+export const THREAD_AGGREGATE_VERSION = 1;
+
 /** Threads whose list columns were recomputed, and threads deleted because no message was left. */
 export interface ThreadRefresh {
   upserted: string[];
@@ -136,9 +142,14 @@ export async function refreshThreads(trx: Kysely<Database>, mailbox: MailboxRef,
         unread_count = agg.u,
         first_message_at = agg.f,
         last_message_at = agg.l,
+        last_draft_at = agg.d,
+        aggregate_version = ${THREAD_AGGREGATE_VERSION},
         has_attachments = agg.att,
         flagged = agg.fl,
+        -- Drafts never take over the list (ADR-063): the newest non-draft message's snippet; a thread with only drafts
+        -- shows its newest draft's.
         snippet = (select m.snippet from messages m where m.thread_id = t.id and m.snippet is not null
+                     and (not m.draft or agg.nd = 0)
                    order by m.received_at desc, m.id limit 1),
         participants = coalesce((
           select jsonb_agg(p.addr order by p.last desc) from (
@@ -152,7 +163,11 @@ export async function refreshThreads(trx: Kysely<Database>, mailbox: MailboxRef,
         updated_at = now()
       from (
         select thread_id, count(*)::int as c, (count(*) filter (where not seen))::int as u,
-               min(received_at) as f, max(received_at) as l, bool_or(has_attachments) as att, bool_or(flagged) as fl
+               min(received_at) as f,
+               -- The sort time follows the newest message that is not a draft (a sent reply bumps, a saved draft does not).
+               coalesce(max(received_at) filter (where not draft), max(received_at)) as l,
+               max(received_at) filter (where draft) as d, (count(*) filter (where not draft))::int as nd,
+               bool_or(has_attachments) as att, bool_or(flagged) as fl
         from messages where thread_id = any(${chunk}::uuid[]) group by thread_id
       ) agg
       where t.id = agg.thread_id and t.mailbox_id = ${mailbox.mailboxId}

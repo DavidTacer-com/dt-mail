@@ -299,7 +299,9 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   sent), Zadeva, body (`RichEditor`, TipTap, ADR-030), attachments (`POST /uploads`, 25 MB in total checked before
   upload). Escape or "Shrani in zapri" saves at once and closes (a window whose save failed stays open).
 - `_lib/use-draft.ts` `useDraftSave`: autosave 1.5 s after the last change, one request at a time, `POST /drafts` once
-  something is typed (an untouched message is never stored) then `PUT /drafts/:id` with `version`; 409 → "Osnutek je
+  something is typed (an untouched window is never stored: a new message, or a reply with only its prefilled To, `Re:`
+  subject, signature and quote, `compose.ts` `unchanged`) then `PUT /drafts/:id` with `version`; a window opened fresh
+  and closed with nothing of the user's in it is discarded, deleting a draft saved meanwhile (typed, then undone; TASK-018f); 409 → "Osnutek je
   bil medtem spremenjen …" with "Naloži novejšo" / "Obdrži mojo" (no save until chosen); 5xx/network → retry after
   5 s; 400 → "Preverite prejemnike in priloge". Unsaved changes ask before leaving the page. Discard deletes the draft.
 - `_lib/compose.ts`: the api's address rule (copy of `PLAIN_ADDRESS`), recipient parsing, reply / reply all

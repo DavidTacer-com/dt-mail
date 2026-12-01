@@ -249,6 +249,58 @@ test("reply: Mailpit receives it, threaded, and the Sent copy appears", async ({
   await expect.poll(() => imapFlags(ALICE, "Sent", subject), { timeout: 60_000 }).toContain("\\Seen");
 });
 
+test("a reply opened and closed, or kept as a draft, leaves the thread's place and preview in Prejeto (TASK-018f)", async ({ page }) => {
+  await signIn(page);
+  await waitForThread(page, "Weekly notes");
+  // Weekly notes (day 3) sits between Order list (day 4) and the welcome message (day 2); other tests only add newer mail.
+  const order = async () => {
+    const texts = await list(page).getByRole("link").allInnerTexts();
+    const at = (s: string) => texts.findIndex((x) => x.includes(s));
+    return { above: at("Order list") < at("Weekly notes"), below: at("Weekly notes") < at("Welcome to the test mailbox"), top: at("Weekly notes") === 0 };
+  };
+  const row = () => list(page).getByRole("link").filter({ hasText: "Weekly notes" }).first();
+  expect(await order()).toEqual({ above: true, below: true, top: false });
+  // The row's time and preview line (senders and count do change: the thread holds the draft, as in Gmail).
+  const shown = async () => ({ time: await row().locator("time").innerText(), preview: (await row().innerText()).trim().split("\n").at(-1) });
+  const before = await shown();
+  const reader = page.getByRole("region", { name: "Pogovor" });
+  const reply = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
+
+  // Opened and closed without writing: no draft anywhere.
+  await row().click();
+  await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
+  await expect(reply.getByRole("textbox", { name: "Besedilo sporočila" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(reply).toHaveCount(0);
+  const draftCopy = () => imapFlags(ALICE, "Drafts", "Re: Weekly notes").catch(() => null); // no Drafts folder yet: none
+  expect(await draftCopy()).toBeNull();
+
+  // Written and kept as a draft: the \Draft copy syncs back into the thread, which stays where its mail is.
+  await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
+  await page.keyboard.type(`Osnutek ${run}`);
+  await reply.getByRole("button", { name: "Shrani in zapri" }).click();
+  await expect(toast(page)).toContainText("Osnutek je shranjen.");
+  await expect.poll(draftCopy, { timeout: 60_000 }).toContain("\\Draft");
+  // Until the sync stored the copy in the thread (the api counts it as the thread's draft).
+  const drafts = async () => {
+    const r = await page.request.get("/api/v1/threads?view=inbox&limit=100");
+    const items = ((await r.json()) as { items: { subject: string | null; draftCount: number }[] }).items;
+    return items.find((i) => i.subject === "Weekly notes")?.draftCount;
+  };
+  await expect.poll(drafts, { timeout: 60_000 }).toBe(1);
+  await page.goto("/mail/inbox");
+  await expect(row()).toBeVisible();
+  expect(await order()).toEqual({ above: true, below: true, top: false });
+  expect(await shown()).toEqual(before);
+
+  // Leave nothing for later runs: discard the draft from the conversation.
+  await row().click();
+  await reader.getByRole("button", { name: "Nadaljuj z urejanjem" }).click();
+  await reply.getByRole("button", { name: "Zavrzi osnutek" }).click();
+  await expect(toast(page)).toContainText("Osnutek je zavržen.");
+  await expect.poll(draftCopy, { timeout: 60_000 }).toBeNull();
+});
+
 test("forward with attachments: fetched by the worker over IMAP, one removed, Mailpit gets the other with the forwarded header (TASK-018d)", async ({ page }) => {
   const subject = `Forward plan ${run}`;
   // Synthetic original with two real attachments; their bytes must arrive unchanged.
