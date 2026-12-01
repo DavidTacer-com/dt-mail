@@ -96,7 +96,16 @@ export class DraftsService {
     }
     const ids = [...new Set(input.attachmentIds)];
     if (ids.length) {
-      const found = await db.selectFrom("uploads").select(["id", "size"]).where("id", "in", ids).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
+      // FOR KEY SHARE until the draft is written: the orphan cleanup (TASK-044, ADR-066) skips a row a save holds, and a
+      // save waiting on a row the cleanup holds finds it deleted (`unknown`), so a draft never lists a deleted upload.
+      const found = await db
+        .selectFrom("uploads")
+        .select(["id", "size"])
+        .where("id", "in", ids)
+        .where("tenant_id", "=", p.tenantId)
+        .where("user_id", "=", p.userId)
+        .forKeyShare()
+        .execute();
       if (found.length !== ids.length) throw invalid("attachmentIds", "unknown");
       // The whole message must stay APPENDable and sendable (servers commonly cap at 25–50 MB).
       const total = found.reduce((sum, u) => sum + u.size, 0);

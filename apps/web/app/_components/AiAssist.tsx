@@ -156,7 +156,7 @@ export function AiAssist({ editor, replyToMessageId, tail = () => null, onClose 
     </Tooltip>
   );
   const frame = (content: ReactNode) => (
-    <div data-testid="ai-assist" role="group" aria-labelledby={`${id}-t`} className="flex max-h-[45dvh] flex-col gap-2 overflow-y-auto border-t border-line px-4 pt-1 pb-2 text-sm md:max-h-80">
+    <div data-testid="ai-assist" role="group" aria-labelledby={`${id}-t`} className="flex max-h-[40dvh] flex-col gap-2 overflow-y-auto border-t border-line px-4 pt-1 pb-2 text-sm md:max-h-52">
       <div className="flex items-center gap-1.5">
         <Icon name="sparkle" size={16} />
         <h3 id={`${id}-t`} className="flex-1 font-semibold">

@@ -19,6 +19,7 @@ export * from "./moves.js";
 export * from "./role-folders.js";
 export * from "./expunge.js";
 export * from "./mailbox-purge.js";
+export * from "./upload-cleanup.js";
 export * from "./schema.js";
 // Re-exported so consumers use the same Kysely as this package (one version in the tree).
 export { sql, type Kysely, type RawBuilder, type Transaction } from "kysely";

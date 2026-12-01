@@ -385,7 +385,9 @@ createdAt, updatedAt }`. `state` is `ready` for uploads; forwarded copies start 
 - Uploads: ≤ 25 MB (`details: [{ field: "file", issue: "too_large" }]`, also when the declared length is larger, before
   the body is read), one file, no other fields; at most 2 uploads per user and 8 in all at once in a process (multer
   buffers the file), beyond the queue 429; filename without path, control or bidi characters, raw UTF-8 names
-  re-decoded; type/subtype only; ≤ 250 MB stored per user (`issue: "quota"`). An `Idempotency-Key` on an upload does not
+  re-decoded; type/subtype only; ≤ 250 MB stored per user (`issue: "quota"`; an upload no draft lists any more leaves the
+  quota 24 h after it was made or its last draft was deleted, worker maintenance, TASK-044, ADR-066). A draft save whose
+  upload was removed meanwhile is 400 `attachmentIds: unknown`. An `Idempotency-Key` on an upload does not
   cover the file (the hash is taken before multer reads it): reuse a key only to retry the same file.
 - HTML is sanitised with the mail sanitiser (`@dt-mail/mail-html`, ADR-025) before it is stored; the user's own
   remote images stay in `src` (`remoteImages: "keep"`).

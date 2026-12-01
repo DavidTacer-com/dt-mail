@@ -237,7 +237,8 @@ name. Rows that had a name at migration time are marked; rows without one get th
 ## Tables of `0013_drafts` (TASK-018)
 - `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the
   beta like bodies, ADR-025). Per user at most 250 MB stored (checked under a per-user advisory lock). Orphans (never
-  attached, or their draft deleted/sent) are cleaned up by TASK-024.
+  attached, taken off a draft, or their draft deleted/sent) are deleted by the worker after 24 h (TASK-044, ADR-066,
+  `purgeOrphanUploads` in `upload-cleanup.ts`).
 - `drafts`: composer working copy, owned by user and mailbox; `version` for optimistic concurrency; recipients as
   jsonb `[{ name, address }]`; `html` sanitised before it is stored; `attachment_ids` = upload ids; `deleted_at` set by
   DELETE until the worker has removed the IMAP copy. Reply/forward references are set null when the message goes.
@@ -306,9 +307,19 @@ Expand-only. Status: Built.
 ## `0040_signatures` (TASK-041, ADR-067)
 `mailboxes.signature_html` (null = none; check `octet_length between 1 and 10240`), `signature_on_new` and
 `signature_on_reply` (boolean, not null, default true). Written only through `SignaturesService` (cleaned HTML).
-Expand-only; an older image ignores the columns. Number 0039 is reserved for another stream: migrations apply in name
-order (`allowUnorderedMigrations` false), so 0039 must reach `dev` before this one is applied anywhere it matters.
+Expand-only; an older image ignores the columns. Applies after `0039_upload_cleanup`. Status: Built.
+
+## `0039_upload_cleanup` (TASK-044, ADR-066)
+Index `drafts_attachment_ids` (GIN on `drafts.attachment_ids`): the orphan upload cleanup asks which drafts list an upload
+(`attachment_ids && $ids`, `@> array[id]`) without scanning every draft (deleted drafts stay as rows). Expand-only.
 Status: Built.
+
+`purgeOrphanUploads(db, { graceMs?, batch? })` deletes an upload when it is older than the grace period (24 h) and no
+draft needs it: none live, none deleted (discarded or sent) within the grace period, none with a `scheduled` or
+`sending` outbox row. Per user: `uploads:<user>` advisory lock (the quota lock), candidate rows `for update skip locked`,
+then the references are read again in a new statement, then the delete. The api's draft create/update reads the uploads it
+is given `for key share` (`checkRefs`), so a save either holds the row (the cleanup skips it) or waits and finds it gone
+(`attachmentIds: unknown`). Returns user ids and counts only.
 
 ## `0038_ai_summaries` (TASK-028b, ADR-065)
 `ai_summaries` (`id`; `tenant_id`, `user_id` FK to `users` cascade; `mailbox_id` FK to `mailboxes` cascade; `thread_id` FK to

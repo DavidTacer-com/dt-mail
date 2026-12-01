@@ -326,6 +326,22 @@ export function AssistantPanel({ view, mailboxId, domain }: { view: View; mailbo
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, setOpen]);
+  // On a phone the sheet covers the whole screen: the toast (undo of a confirmed action) sits just above its input
+  // form instead of over it (TASK-043). Same variable the full-screen composer uses (TASK-038).
+  const form = useRef<HTMLFormElement>(null);
+  const shown = open && ready;
+  useEffect(() => {
+    const el = form.current;
+    if (!shown || !phone || !el) return;
+    const publish = () => document.documentElement.style.setProperty("--dt-toast-bottom", `${Math.ceil(el.getBoundingClientRect().height) + 12}px`);
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty("--dt-toast-bottom");
+    };
+  }, [shown, phone]);
   if (!open || !ready) return null;
 
   const submit = (q = text) => {
@@ -401,6 +417,7 @@ export function AssistantPanel({ view, mailboxId, domain }: { view: View; mailbo
         </p>
       </div>
       <form
+        ref={form}
         onSubmit={(e) => {
           e.preventDefault();
           submit();
