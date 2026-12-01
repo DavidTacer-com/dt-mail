@@ -7,6 +7,7 @@ import type { Database, Kysely } from "@dt-mail/db";
 import { Public } from "../auth/principal.js";
 import type { HttpRequest, HttpResponse } from "../common/http.js";
 import { DB } from "../db/db.module.js";
+import { DraftsService } from "../drafts/drafts.service.js";
 import { OauthService } from "../oauth/oauth.service.js";
 import { TenantResolver } from "../tenant/tenant.js";
 import { createDtMcpHandler } from "./mcp.handler.js";
@@ -44,8 +45,9 @@ export class McpController implements OnModuleDestroy {
     @Inject(DB) db: Kysely<Database>,
     @Inject(OauthService) private readonly oauth: OauthService,
     @Inject(TenantResolver) private readonly tenants: TenantResolver,
+    @Inject(DraftsService) drafts: DraftsService,
   ) {
-    this.handler = createDtMcpHandler(db);
+    this.handler = createDtMcpHandler(db, drafts);
   }
 
   async onModuleDestroy(): Promise<void> {

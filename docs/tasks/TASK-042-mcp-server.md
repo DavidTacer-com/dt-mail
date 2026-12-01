@@ -1,6 +1,6 @@
 # TASK-042 — MCP server: connect Claude or another AI client to dt-mail
 
-Status: 042-1 and 042-2 Built (OAuth server, consent, connected apps; MCP endpoint and read tools); 042-3, 042-4 Planned · ADR-068 accepted · Stream A10 · Model tier: high (auth/security-critical)
+Status: 042-1, 042-2, 042-3 Built (OAuth server, consent, connected apps; MCP endpoint, read and draft tools); 042-4 Planned · ADR-068 accepted · Stream A10 · Model tier: high (auth/security-critical)
 Read first: docs/00-MANIFEST.md, docs/03-DECISIONS.md (ADR-013, ADR-014, ADR-035, ADR-052, ADR-059, ADR-060, ADR-062,
 ADR-068), docs/technical/ai.md, `apps/api/src/auth`, `apps/api/src/ai/assistant.tools.ts`, `apps/api/src/drafts`,
 `apps/api/src/media/ssrf.ts` + `safe-fetch.ts`, `apps/web/app/_components/SettingsDialog.tsx`.
@@ -145,7 +145,7 @@ chars; at authorize time it must equal a registered URI exactly (loopback: equal
 Annotations `readOnlyHint: false, destructiveHint: false, idempotentHint: false`.
 | Tool | Input | Output | Rules |
 |---|---|---|---|
-| `create_draft` | `to[]`, `cc[]?`, `bcc[]?` (≤ 20 each, plain addresses), `subject` ≤ 300, `body` plain text ≤ 20,000, `replyToMessageId?`, `mailboxId?` | draft id, mailbox, recipients, `newRecipients`, "not sent" note, a link that opens the draft in dt-mail | through `DraftsService.create` (IMAP append to Drafts); reply defaults as `prepare_draft`; `mcp_grant_id` set; signature of the mailbox appended as the composer does (TASK-041 once merged) |
+| `create_draft` | `to[]`, `cc[]?`, `bcc[]?` (≤ 20 each, plain addresses), `subject` ≤ 300, `body` plain text ≤ 20,000, `replyToMessageId?`, `mailboxId?` | draft id, mailbox, recipients, `newRecipients`, "not sent" note, a link to Osnutki | through `DraftsService.create` (IMAP append to Drafts); reply defaults as `prepare_draft`; `mcp_grant_id` set; the mailbox signature is added with 042-4 (TASK-041) |
 | `update_draft` | `draftId`, any of the fields above | as above | only drafts with this grant's `mcp_grant_id`, not being sent (409 → error) |
 | `discard_draft` | `draftId` | ok | same restriction; `DraftsService.remove` |
 | `list_drafts` (`mail.read`) | `limit` ≤ 50 | the user's drafts: id, subject, recipients, updated, `createdByThisApp` | — |
