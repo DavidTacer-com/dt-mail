@@ -1,13 +1,19 @@
 # Povezava Clauda (ali druge AI aplikacije) z DT Mail
 
-Stanje: **Built** (TASK-042-1 … 042-3) — deluje, ko je izdaja s TASK-042 na produkciji. Claude pošto bere, išče in
-pripravlja osnutke; podpis (042-4) pride za TASK-041.
+Stanje: **Built** (TASK-042-1 … 042-4) — deluje, ko je izdaja s TASK-042 na produkciji. Claude pošto bere, išče,
+pripravlja osnutke in (če to dovolite) bere in shrani podpis.
 
 ## Kaj aplikacija dobi
 - Branje pošte, map in nabiralnikov **vašega** računa (vseh vaših nabiralnikov).
 - Pripravljanje osnutkov (če to dovolite): pojavijo se v Osnutkih, pošljete jih vi. Spreminja ali briše lahko le osnutke,
   ki jih je naredil sam.
+- Podpis (če to dovolite): Claude ga lahko oblikuje in shrani za izbrani nabiralnik; DT Mail ga očisti (brez skript,
+  slogov, slik po http). Osnutki, ki jih pripravi Claude, ga dobijo kot v urejevalniku.
 - Nikoli ne pošilja, ne briše in ne premika pošte.
+
+Primer: „Naredi mi podpis z imenom, nazivom in povezavo na dtmail.davidtacer.com ter ga shrani za moj glavni nabiralnik.“
+Claude vam ga pred shranjevanjem pokaže; ker zahteva dovoljenje „brala in shranjevala vaš podpis“, ga ob povezavi pustite
+obkljukanega.
 - Pošta, ki jo Claude prebere, gre k ponudniku aplikacije (Anthropic), ker ste ga povezali vi.
 
 ## Claude (claude.ai, namizna in mobilna aplikacija)

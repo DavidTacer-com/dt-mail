@@ -42,13 +42,13 @@ async function webUser() {
   await t.t.db.insertInto("message_bodies").values({ message_id: messageId, tenant_id: DEFAULT_TENANT_ID, text_body: "The budget review is on Thursday." }).execute();
   await t.t.db.insertInto("message_locations").values({ folder_id: folderId, uid: 1, tenant_id: DEFAULT_TENANT_ID, message_id: messageId, seen: true, flagged: false, draft: false }).execute();
   await writeSearchDocuments(t.t.db, [{ messageId, tenantId: DEFAULT_TENANT_ID, mailboxId, subject: "Budget review", from: addressText([from]), to: "", body: "The budget review is on Thursday." }]);
-  return { userId: mb.user_id, cookie, threadId };
+  return { userId: mb.user_id, cookie, threadId, mailboxId };
 }
 
 /** The OAuth dance as a real client does it, with the user's consent given through the consent API. */
-async function connect(user: { cookie: string }, scopes?: string[]) {
+async function connect(user: { cookie: string }, scopes?: string[], requested = "mail.read drafts.write") {
   const clientInformation = await registerClient(origin, { metadata: meta, clientMetadata: { client_name: "SDK test client", redirect_uris: [REDIRECT], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" } });
-  const { authorizationUrl, codeVerifier } = await startAuthorization(origin, { metadata: meta, clientInformation, redirectUrl: REDIRECT, scope: "mail.read drafts.write", state: "s1", resource: `${origin}/api/mcp` });
+  const { authorizationUrl, codeVerifier } = await startAuthorization(origin, { metadata: meta, clientInformation, redirectUrl: REDIRECT, scope: requested, state: "s1", resource: `${origin}/api/mcp` });
   const a = await fetch(authorizationUrl, { redirect: "manual" });
   expect(a.status).toBe(302);
   const r = new URL(a.headers.get("location")!).searchParams.get("r")!;
@@ -243,4 +243,73 @@ describe("MCP over Streamable HTTP with a real client", () => {
       await client.close();
     }
   });
+
+  it("signatures: set (cleaned) and read with settings.signature; MCP drafts carry it by the new/reply options", async () => {
+    const user = await webUser();
+    const other = await webUser();
+    const { tokens } = await connect(user, undefined, "mail.read drafts.write settings.signature");
+    expect(tokens.scope).toBe("mail.read drafts.write settings.signature");
+    const client = await mcpClient(tokens.access_token, "legacy");
+    try {
+      const names = (await client.listTools()).tools.map((x) => x.name);
+      expect(names).toEqual(expect.arrayContaining(["get_signature", "set_signature"]));
+      const set = await client.callTool({
+        name: "set_signature",
+        arguments: { mailboxId: user.mailboxId, html: '<p style="color:red">Ana Novak<br><b>DT</b> <a href="https://dt.example">dt.example</a></p><script>alert(1)</script><img src="http://insecure.example/x.png">', onReply: false },
+      });
+      expect(set.isError).toBeFalsy();
+      const saved = set.structuredContent as { html: string; text: string; cleaned: boolean; onNew: boolean; onReply: boolean };
+      expect(saved.cleaned).toBe(true);
+      expect(saved.html).not.toMatch(/script|style|http:/);
+      expect(saved).toMatchObject({ onNew: true, onReply: false, text: "Ana Novak\nDT dt.example <https://dt.example>" });
+      const got = await client.callTool({ name: "get_signature", arguments: { mailboxId: user.mailboxId } });
+      expect((got.structuredContent as { signatures: { html: string }[] }).signatures[0]!.html).toBe(saved.html);
+      // The REST view of the same row agrees (one service).
+      const row = await t.t.db.selectFrom("mailboxes").select(["signature_html", "signature_on_reply"]).where("id", "=", user.mailboxId).executeTakeFirstOrThrow();
+      expect(row).toEqual({ signature_html: saved.html, signature_on_reply: false });
+
+      // A new message gets the signature below the body; a reply does not (onReply off).
+      const fresh = await client.callTool({ name: "create_draft", arguments: { to: ["colleague@example.test"], subject: "Hi", body: "See you." } });
+      const freshRow = await t.t.db.selectFrom("drafts").select(["html", "text"]).where("id", "=", (fresh.structuredContent as { draftId: string }).draftId).executeTakeFirstOrThrow();
+      // The draft path sanitises like any draft (links get target/rel), so compare the shape, not the bytes.
+      expect(freshRow.html).toMatch(/^<p>See you\.<\/p><p>Ana Novak<br \/><strong>DT<\/strong> <a href="https:\/\/dt\.example"[^>]*>dt\.example<\/a><\/p>$/);
+      expect(freshRow.text).toBe("See you.\n\nAna Novak\nDT dt.example <https://dt.example>");
+      const message = await t.t.db.selectFrom("messages").select("id").where("thread_id", "=", user.threadId).executeTakeFirstOrThrow();
+      const reply = await client.callTool({ name: "create_draft", arguments: { replyToMessageId: message.id, body: "Thanks." } });
+      const replyRow = await t.t.db.selectFrom("drafts").select("html").where("id", "=", (reply.structuredContent as { draftId: string }).draftId).executeTakeFirstOrThrow();
+      expect(replyRow.html).toBe("<p>Thanks.</p>");
+
+      // Plain text works; another user's mailbox is not found; empty text removes the signature.
+      const asText = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, text: "Ana\nDT Mail" } });
+      expect((asText.structuredContent as { html: string }).html).toBe("<p>Ana<br />DT Mail</p>");
+      expect((await client.callTool({ name: "set_signature", arguments: { mailboxId: other.mailboxId, text: "x" } })).isError).toBe(true);
+      expect((await t.t.db.selectFrom("mailboxes").select("signature_html").where("id", "=", other.mailboxId).executeTakeFirstOrThrow()).signature_html).toBeNull();
+      const removed = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, text: "" } });
+      expect((removed.structuredContent as { html: string | null }).html).toBeNull();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("signatures: not listed or callable without settings.signature; at most 10 saves an hour", async () => {
+    const user = await webUser();
+    const narrow = await connect(user);
+    const res = await fetch(`${origin}/api/mcp`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${narrow.tokens.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "set_signature", arguments: { mailboxId: user.mailboxId, text: "x" } } }),
+    });
+    expect(res.status).toBe(403);
+    const wide = await connect(user, undefined, "mail.read settings.signature");
+    const client = await mcpClient(wide.tokens.access_token, "legacy");
+    try {
+      for (let i = 0; i < 10; i++) expect((await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, text: `v${i}` } })).isError, `save ${i}`).toBeFalsy();
+      const over = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, text: "v10" } });
+      expect(over.isError).toBe(true);
+      expect(JSON.stringify(over.content)).toContain("rate_limited");
+    } finally {
+      await client.close();
+    }
+  });
+
 });
