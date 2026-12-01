@@ -177,8 +177,10 @@ Model tier: high, no subagent.
 - `get_signature`, `set_signature` (scope `settings.signature`) over `SignaturesService`; 10 saves an hour per grant;
   `cleaned` flag when the stored HTML differs from the input; plain `text` accepted.
 - MCP drafts get the mailbox's signature by its new/reply option (`bodyWithSignature` in `mail-tools/drafts.ts`), as
-  ADR-067 asks of paths other than the composer; `update_draft` with a new body adds it again. The assistant's
-  `prepare_draft` is unchanged (follow-up: same rule for in-app assistant drafts).
+  ADR-067 asks of paths other than the composer; `update_draft` with a new body adds it again.
+- The in-app assistant's `prepare_draft` follows the same rule (coordinator: include it in 042-4); new test in
+  `assistant.int.test.ts` (reply option on → signature below the body in HTML and text; off → none); assistant 11/11.
+  Deliberate break: flag off → that test fails → restored. Broad `ai, mcp, drafts` 103/103.
 - Before it: plain-merged the updated `feat/TASK-042-oauth` (with dev, 0040) into the stacked drafts branch; one conflict
   (an import line in `apps/web/app/_lib/api/fake.ts`), resolved.
 - Tests: `apps/api/src/mcp` 16/16 (real client: cleaning of script/style/http image, get = stored, REST row equal, new
