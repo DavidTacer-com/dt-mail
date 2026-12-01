@@ -1,0 +1,72 @@
+# MCP server and its authorization server
+
+Status: **Built** (TASK-042-1a: authorization server, consent and connected-apps API; 042-1b: consent page, settings
+section and well-known routes in the web app, its own PR). **Planned**: the MCP endpoint `/api/mcp`
+and its tools (042-2 … 042-4). Decisions: ADR-068 and its amendment. Spec: `docs/tasks/TASK-042-mcp-server.md`.
+
+## What it is
+A user connects an AI client (Claude custom connector, Claude Code, another MCP client) to their DT Mail. The client
+finds the authorization server from the MCP endpoint, registers itself (DCR) or is known by its metadata document (CIMD),
+sends the user's browser to DT Mail's consent page, and receives a short-lived access token and a rotating refresh token.
+The user sees and revokes every such grant in Settings → Povezane aplikacije.
+
+## Endpoints
+
+| Path | Served by | Auth | Notes |
+|---|---|---|---|
+| `/.well-known/oauth-protected-resource/api/mcp` (and without the suffix) | web (route handler) | public | RFC 9728; resource = `<origin>/api/mcp` |
+| `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` | web (route handler) | public | RFC 8414; issuer = `<origin>` |
+| `/api/v1/oauth/metadata/{protected-resource,authorization-server}` | api | public | the same documents (`@dt-mail/core` builds both) |
+| `POST /api/v1/oauth/register` | api | public | RFC 7591, public clients only, 10/h per IP, 200/day per tenant |
+| `GET /api/v1/oauth/authorize` | api | public | validates, stores a 10-min request, 302 → `/oauth/consent?r=…` |
+| `GET /api/v1/oauth/requests/:id`, `POST …/decision` | api | **cookie session** (+ CSRF) | the consent page; bound to the first user who opens it |
+| `POST /api/v1/oauth/token` | api | public | `authorization_code` (PKCE S256) and `refresh_token` (rotating); 30/min per IP + client |
+| `POST /api/v1/oauth/revoke` | api | public | RFC 7009; refresh token → whole grant |
+| `GET /api/v1/connected-apps`, `DELETE /api/v1/connected-apps/:id` | api | session or native token | list and revoke; also returns the connector URL |
+
+The origin is built from the request's `Host` (`originFromHost`: https, http only for loopback in development), never
+from `X-Forwarded-Host`. The tenant is resolved from the same host as for every other request. The OAuth protocol
+endpoints answer RFC errors (`{error, error_description}`), are excluded from OpenAPI, and send `Cache-Control: no-store`.
+An authorize request with an unknown client or an unregistered redirect URI shows a plain error page and never redirects.
+
+## Tables (migration 0041)
+`oauth_clients` (DCR rows and cached CIMD documents), `oauth_requests` (pending consents, id stored hashed),
+`oauth_grants` (connected apps), `oauth_codes` (60 s, single use), `oauth_tokens` (access 15 min, refresh 60 days idle
+and at most 180 days from consent). Every secret (request id, code, access and refresh token) is 32 random bytes,
+base64url, stored only as `sha256("dt-mail/mcp-<kind>/v1|" + value)`; the kinds can never be confused with each other
+or with cookie and native tokens (`sessions`). Cleanup of expired rows and unused DCR clients (24 h without a grant)
+runs from the register and authorize paths at most every 10 minutes per process.
+
+## Lifecycle rules
+- PKCE S256 only; `plain` or a missing challenge is refused before any code exists.
+- A code is redeemed once; a second redemption revokes the grant (`code_reuse`).
+- A refresh token rotates on every use. The rotated token still works for 30 s (lost response); after that its use
+  revokes the grant and every token of it (`token_reuse`). Scope may be narrowed on refresh, never widened.
+- `resource` (RFC 8707) must be `<origin>/api/mcp` when sent (case-insensitive scheme and host); tokens carry it, and
+  `verifyAccessToken` checks it, the tenant, the grant, the user's status and expiry on every call.
+- Revocation (connected apps, RFC 7009, suspended user) counts from the next request.
+
+## CIMD
+A `client_id` that is an https URL with a path is fetched by `fetchClientMetadata` through the image proxy's SSRF guard
+(`fetchRemoteImage`): public addresses only (every DNS answer checked and the connection pinned), port 443, no
+redirects, ≤ 5 KB, 5 s. The document must name its own URL as `client_id`, list 1–10 redirect URIs by our rules and be a
+public client. Cached by `Cache-Control: max-age`, clamped to 5 min – 24 h. A `web` client with loopback redirect URIs is
+refused (OIDC rule); a DCR client without `application_type` and with a loopback redirect is `native`.
+
+## Consent page (`apps/web/app/oauth/consent`)
+Signed-out users go through `/sign-in?next=/oauth/consent?r=…` (`safeNext` accepts exactly that shape). The page shows the
+self-declared name with "Ni preverjeno", the redirect host large, the registration date, a warning for loopback-only
+clients, the account and mailbox count, the scopes (mail.read fixed) and a privacy note. "Zavrni" is the primary button,
+has focus and is the form's default (Enter); Escape denies too. `next.config` sends `frame-ancestors 'none'` and
+`X-Frame-Options: DENY` for `/oauth/*`.
+
+## Logging and privacy
+Nothing here logs tokens, codes, client names, redirect URIs, addresses or IPs (DCR keeps only a SHA-256 of the IP).
+Mail a connected client reads goes to that client's provider by the user's choice; the privacy-policy text is in the
+task spec (§Privacy).
+
+## Tests
+`apps/api/src/oauth/oauth.int.test.ts` (flow over HTTP: DCR, authorize errors, consent binding and CSRF, token errors,
+code reuse, rotation and theft, hashing, tenant/resource binding, suspended user, connected apps, RFC 7009, CIMD
+caching), `cimd.test.ts` (SSRF: loopback, private, link-local, rebinding, redirect, size), `redirect.test.ts`,
+`packages/core/src/oauth.test.ts`, `apps/web/app/_lib/oauth/well-known.test.ts`, `apps/web/e2e/oauth-consent.spec.ts`.

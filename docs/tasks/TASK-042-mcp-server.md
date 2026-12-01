@@ -1,6 +1,6 @@
 # TASK-042 — MCP server: connect Claude or another AI client to dt-mail
 
-Status: Planned (design approved, ADR-068 accepted) · Stream A10 · Model tier: high (auth/security-critical)
+Status: 042-1 Built (OAuth server, consent, connected apps); 042-2…4 Planned · ADR-068 accepted · Stream A10 · Model tier: high (auth/security-critical)
 Read first: docs/00-MANIFEST.md, docs/03-DECISIONS.md (ADR-013, ADR-014, ADR-035, ADR-052, ADR-059, ADR-060, ADR-062,
 ADR-068), docs/technical/ai.md, `apps/api/src/auth`, `apps/api/src/ai/assistant.tools.ts`, `apps/api/src/drafts`,
 `apps/api/src/media/ssrf.ts` + `safe-fetch.ts`, `apps/web/app/_components/SettingsDialog.tsx`.
@@ -21,11 +21,11 @@ naših mailov, da bo znal kreirati osnutke, da lahko kar prek claude kreiramo po
 Claude ──POST /api/mcp (no token)──────────────▶ api: 401  WWW-Authenticate: Bearer resource_metadata="…", scope="mail.read drafts.write"
        ──GET /.well-known/oauth-protected-resource/api/mcp ─▶ web rewrite ─▶ api: { resource, authorization_servers:[origin], scopes_supported }
        ──GET /.well-known/oauth-authorization-server ───────▶ web rewrite ─▶ api: RFC 8414 metadata
-       ──POST /api/oauth/register (DCR)  or  client_id = https URL (CIMD) ─▶ api
-browser──GET /api/oauth/authorize?…&code_challenge(S256)&resource ─▶ api: validate, store request ─▶ 302 /oauth/consent?r=<id>
+       ──POST /api/v1/oauth/register (DCR)  or  client_id = https URL (CIMD) ─▶ api
+browser──GET /api/v1/oauth/authorize?…&code_challenge(S256)&resource ─▶ api: validate, store request ─▶ 302 /oauth/consent?r=<id>
        ──web /oauth/consent (cookie session; sign-in first if needed) ─▶ POST /api/v1/oauth/requests/:id/decision (CSRF)
        ──302 redirect_uri?code&state&iss
-Claude ──POST /api/oauth/token (code + verifier | refresh_token) ─▶ access 15 min + rotating refresh
+Claude ──POST /api/v1/oauth/token (code + verifier | refresh_token) ─▶ access 15 min + rotating refresh
        ──POST /api/mcp  Authorization: Bearer … ─▶ tools/list, tools/call
 ```
 
@@ -48,17 +48,17 @@ Claude ──POST /api/oauth/token (code + verifier | refresh_token) ─▶ acce
 
 **Endpoints** (api; `@Public()` where noted; OAuth endpoints answer RFC 6749 errors `{error, error_description}`, not
 the app's error format, and are outside OpenAPI; the consent API is in OpenAPI):
-- `GET /api/oauth/metadata/protected-resource` (public) — `{ resource: "<origin>/api/mcp", authorization_servers:
+- `GET /api/v1/oauth/metadata/protected-resource` (public) — `{ resource: "<origin>/api/mcp", authorization_servers:
   ["<origin>"], scopes_supported: [mail.read, drafts.write, settings.signature], bearer_methods_supported: ["header"],
   resource_name: "DT Mail" }`. Reached at `/.well-known/oauth-protected-resource/api/mcp` (and without the path suffix).
-- `GET /api/oauth/metadata/authorization-server` (public) — `issuer` = origin, endpoints, `response_types_supported:
+- `GET /api/v1/oauth/metadata/authorization-server` (public) — `issuer` = origin, endpoints, `response_types_supported:
   ["code"]`, `grant_types_supported: ["authorization_code", "refresh_token"]`, `code_challenge_methods_supported:
   ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported: true`,
   `registration_endpoint`, `revocation_endpoint`, `scopes_supported` (+ `offline_access`),
   `authorization_response_iss_parameter_supported: true`. Reached at `/.well-known/oauth-authorization-server` and
   `/.well-known/openid-configuration` (the latter only for clients that try OIDC discovery; no id tokens are issued).
 - Origin: from the tenant (`tenants.primary_domain`, else `DT_PUBLIC_ORIGIN`), never from `X-Forwarded-Host`.
-- `POST /api/oauth/register` (public, JSON, RFC 7591) — `redirect_uris` required and checked by the redirect rules,
+- `POST /api/v1/oauth/register` (public, JSON, RFC 7591) — `redirect_uris` required and checked by the redirect rules,
   `client_name` optional (default "Neznana aplikacija"/"Unknown app"), `grant_types`/`response_types` must be within ours,
   `token_endpoint_auth_method` forced to `none`, other fields ignored (no `logo_uri`: the consent page never loads a
   client's image). Answer 201 with `client_id`, `client_id_issued_at`, the stored metadata. Rate limit 10/h per IP
@@ -67,7 +67,7 @@ the app's error format, and are outside OpenAPI; the consent API is in OpenAPI):
   (`media/ssrf.ts`: public addresses only, no redirects to private ranges), `Accept: application/json`, ≤ 5 KB, 5 s;
   document `client_id` must equal the URL; `redirect_uris` required; cached per `Cache-Control` max-age, at most 24 h,
   at least 5 min; fetch failures → `invalid_client`. Never fetched during a token request when a fresh cache row exists.
-- `GET /api/oauth/authorize` (public) — `response_type=code`, `client_id`, `redirect_uri` (required, rule below),
+- `GET /api/v1/oauth/authorize` (public) — `response_type=code`, `client_id`, `redirect_uri` (required, rule below),
   `code_challenge` + `code_challenge_method=S256` (required), `scope` (unknown scopes dropped; none left → `mail.read`;
   `offline_access` accepted and ignored: refresh tokens are always issued), `state`, `resource` (must equal the MCP URL
   when given). Errors before the redirect URI is trusted (unknown client, bad redirect) render a plain error page and never
@@ -78,12 +78,12 @@ the app's error format, and are outside OpenAPI; the consent API is in OpenAPI):
 - `POST /api/v1/oauth/requests/:id/decision` (cookie session + CSRF, not bearer) — `{ approve: boolean, scopes: string[] }`
   (subset of requested, must keep `mail.read`). Approve → grant + code; deny → `error=access_denied`. Answers
   `{ redirectTo }`; the page navigates there (a 302 would be swallowed by fetch).
-- `POST /api/oauth/token` (public, `application/x-www-form-urlencoded`) — `authorization_code`: code, `code_verifier`
+- `POST /api/v1/oauth/token` (public, `application/x-www-form-urlencoded`) — `authorization_code`: code, `code_verifier`
   (43–128 chars, S256 must match), `redirect_uri` equal to the authorize one, `client_id` equal, `resource` equal if given;
   answer `{ access_token, token_type: "Bearer", expires_in: 900, refresh_token, scope }`, `Cache-Control: no-store`.
   `refresh_token`: rotates; the old one stays valid 30 s (`REFRESH_GRACE_MS`) for a lost response, afterwards its use
   revokes the grant (`invalid_grant`). Scope may be narrowed, never widened. Rate limit 30/min per client id + IP.
-- `POST /api/oauth/revoke` (public, RFC 7009) — revokes the token's whole grant for a refresh token, only the token for an
+- `POST /api/v1/oauth/revoke` (public, RFC 7009) — revokes the token's whole grant for a refresh token, only the token for an
   access token; always 200.
 - `GET /api/v1/connected-apps` and `DELETE /api/v1/connected-apps/:id` (session or native token) — the caller's active
   grants: name, verified flag, redirect host, scopes, created, last used. Delete revokes the grant and its tokens in one
@@ -100,7 +100,8 @@ chars; at authorize time it must equal a registered URI exactly (loopback: equal
   the scope list with checkboxes (`mail.read` fixed), a note "Pošta, ki jo aplikacija prebere, gre k ponudniku te
   aplikacije. DT Mail z aplikacijo nikoli ne pošilja, ne briše in ne premika pošte." and links to the privacy policy.
   "Aplikacija prvič registrirana {date}" (the client row's `created_at`; "danes" for a client registered today, which is
-  every DCR reconnect and worth noticing for a CIMD client seen before). Buttons "Zavrni" (primary style, initial focus,
+  every DCR reconnect and worth noticing for a CIMD client seen before). When every redirect URI of the client is a loopback address, a warning: "Ta aplikacija teče na vašem računalniku. Dovolite
+  le, če ste jo pravkar sami zagnali." Buttons "Zavrni" (primary style, initial focus,
   Enter/Escape deny) and "Dovoli" (secondary). Response header `Content-Security-Policy: frame-ancestors 'none'`.
 - Settings dialog, section "Povezane aplikacije" / "Connected apps": list with name, host, scopes, "Povezano …",
   "Nazadnje uporabljeno …", "Prekliči dostop" with a confirm; empty state explains how to connect Claude (link to the
@@ -160,8 +161,7 @@ signature is appended to mail the user sends. Exact shapes follow TASK-041's API
 **Well-known documents on the web host** (042-1): Caddy sends `/.well-known/*` to the web container. Both documents hold
 only the origin and constants, so the web app serves them itself with route handlers
 (`app/.well-known/oauth-protected-resource/[[...path]]/route.ts`, `app/.well-known/oauth-authorization-server/route.ts`,
-`app/.well-known/openid-configuration/route.ts`) built from one shared module (`packages/contracts` or a new tiny
-`@dt-mail/oauth-meta`) that the api's `/api/oauth/metadata/*` routes use too, with the origin from the request `Host`
+`app/.well-known/openid-configuration/route.ts`) built from one shared module (`@dt-mail/core`, `oauth.ts`) that the api's `/api/v1/oauth/metadata/*` routes use too, with the origin from the request `Host`
 (never `X-Forwarded-Host`). A proxying rewrite was rejected: Next's proxy may replace `Host`, and the api would then
 resolve the wrong tenant. A test asserts both servers return identical documents for the same host.
 
@@ -254,8 +254,8 @@ Guide and `docs/technical/mcp.md` grow with each PR.
 - Connected apps list shows the grant; revoking it stops the client within one request.
 
 ## Open items
-- The MCP spec site could not be read from the design session (host not reachable); the 2026-07-28 revision details
-  (CIMD/DCR status, protocol-version header, `instructions`) were taken from Claude's connector docs and secondary
-  summaries. 042-1 re-checks the normative text before code (allow `modelcontextprotocol.io` in the environment or read
-  the spec repository) and amends this spec if it differs.
+- Spec re-checked in 042-1 against the specification repository (2026-07-28 and 2025-11-25): see the ADR-068
+  amendment (offline_access only in AS metadata, localhost-only warning, DCR `application_type`, two transport eras on
+  one endpoint). 042-2 follows the amendment for `initialize` vs `server/discover`; the server `instructions` go in the
+  `initialize` result (legacy) and the `server/discover` result (modern), and every tool description repeats the rule.
 - Later (new ADR): `send_draft` with confirmation in dt-mail only; attachment content; resources; per-mailbox grants.

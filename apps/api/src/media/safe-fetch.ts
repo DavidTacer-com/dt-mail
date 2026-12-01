@@ -30,12 +30,16 @@ export interface FetchLimits {
   totalTimeoutMs?: number;
   /** Aborts the fetch (the client went away). */
   signal?: AbortSignal;
+  /** Request headers instead of the image proxy's (`accept`, `user-agent`); `accept-encoding` stays identity. */
+  headers?: Record<string, string>;
 }
 
 export interface FetchedImage {
   body: Buffer;
   /** The upstream Content-Type header (informational only: the proxy sniffs the bytes). */
   contentType: string | undefined;
+  /** The upstream Cache-Control header (CIMD caching, TASK-042). */
+  cacheControl?: string | undefined;
 }
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
@@ -79,11 +83,11 @@ function pinnedLookup(pinned: ResolvedAddress): LookupFunction {
   }) as LookupFunction;
 }
 
-function oneHop(url: URL, pinned: ResolvedAddress, policy: FetchPolicy, idleMs: number, signal: AbortSignal): Promise<IncomingMessage> {
+function oneHop(url: URL, pinned: ResolvedAddress, policy: FetchPolicy, idleMs: number, signal: AbortSignal, headers: Record<string, string>): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const req = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
       method: "GET",
-      headers: UPSTREAM_HEADERS,
+      headers,
       lookup: pinnedLookup(pinned),
       agent: false,
       signal,
@@ -137,7 +141,7 @@ export async function fetchRemoteImage(href: string, policy: FetchPolicy, limits
   try {
     for (let hop = 0; ; hop++) {
       const pinned = await target(url, policy);
-      const res = await oneHop(url, pinned, policy, limits.idleTimeoutMs ?? 5_000, signal);
+      const res = await oneHop(url, pinned, policy, limits.idleTimeoutMs ?? 5_000, signal, { ...UPSTREAM_HEADERS, ...limits.headers, "accept-encoding": "identity" });
       const status = res.statusCode ?? 0;
       if (REDIRECTS.has(status)) {
         res.destroy();
@@ -155,7 +159,7 @@ export async function fetchRemoteImage(href: string, policy: FetchPolicy, limits
         throw new ImageFetchError("upstream");
       }
       const contentType = res.headers["content-type"];
-      return { body: await readCapped(res, maxBytes), contentType };
+      return { body: await readCapped(res, maxBytes), contentType, cacheControl: res.headers["cache-control"] };
     }
   } catch (error) {
     if (error instanceof ImageFetchError) throw error;
