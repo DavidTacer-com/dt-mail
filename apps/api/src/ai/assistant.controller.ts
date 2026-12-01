@@ -20,7 +20,7 @@ import { sendAiStream, SSE_DESCRIPTION } from "./sse.js";
 const STREAM = {
   description:
     `${SSE_DESCRIPTION} The assistant adds: \`event: tool\` \`{name, phase: start|end, ok?}\`; \`event: source\` \`{threadId, mailboxId, subject}\` (a thread it read); ` +
-    "`event: draft` `{draftId, mailboxId, replyToMessageId, to, subject, newRecipients}` (a saved, unsent draft); `event: proposal` `{id, action, threadIds, folderId, folderName}` " +
+    "`event: draft` `{draftId, mailboxId, replyToMessageId, to, subject, excerpt, newRecipients}` (a saved, unsent draft); `event: proposal` `{id, action, threadIds, threads: [{threadId, subject, from}], folderId, folderName}` " +
     "(an action for the user to confirm with POST /threads/actions). Its `done` is `{stopReason (end|max_tokens|refusal|limit|other), limit (steps|tokens|input|null), steps, inputTokens, outputTokens, model, mode}`.",
   content: { "text/event-stream": { schema: { type: "string" } } },
 };

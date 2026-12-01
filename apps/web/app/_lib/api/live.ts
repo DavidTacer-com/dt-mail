@@ -1,8 +1,7 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Upload } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Upload } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
-import type { AiStreamDone } from "./types";
 
 /**
  * MailApi over the generated client. Same origin as the web app (Caddy routes /api/* in prod; `next dev` rewrites
@@ -46,6 +45,41 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     if (response.status === 204 || (response.status === 202 && json === undefined)) return undefined as T;
     if (json === undefined || json === null || typeof json !== "object") throw new ApiError(response.status, "internal");
     return json as T;
+  }
+
+  /**
+   * A streamed AI call (TASK-028/029): `delta` text to `onText`, other events (`tool`, `source`, …) to `onEvent`; resolves
+   * with the `done` data. No Idempotency-Key: a stream is not replayed; a retry is a new call. Refusals before the stream
+   * are JSON errors; `event: error` rejects after what arrived.
+   */
+  async function stream(path: string, body: unknown, onText: (text: string) => void, onEvent: (event: string, data: Record<string, unknown>) => void, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    if (!csrfToken) await api.me();
+    const headers: Record<string, string> = { accept: "text/event-stream", "content-type": "application/json" };
+    if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+    const response = await fetchImpl(new Request(`${origin}${path}`, { method: "POST", headers, credentials: "same-origin", body: JSON.stringify(body), ...(signal ? { signal } : {}) }));
+    if (!response.ok || !response.body) {
+      const json: unknown = await response.json().catch(() => undefined);
+      throw fail(response.status, json, response.headers.get("retry-after"));
+    }
+    let done: Record<string, unknown> | null = null;
+    let failure: ApiError | null = null;
+    const parse = createSseParser((e) => {
+      const data = JSON.parse(e.data) as Record<string, unknown>;
+      if (e.event === "delta") {
+        if (typeof data.text === "string") onText(data.text);
+      } else if (e.event === "done") done = data;
+      else if (e.event === "error") failure = fail(502, { error: data });
+      else onEvent(e.event, data);
+    });
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    for (;;) {
+      const { value, done: end } = await reader.read();
+      if (end) break;
+      parse(value);
+    }
+    if (failure) throw failure;
+    if (!done) throw new ApiError(502, "ai_provider_error");
+    return done;
   }
 
   const api: MailApi = {
@@ -122,6 +156,10 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action, ...(view ? { view } : {}) });
       return { items: r.items, undo: r.undo ?? null };
     },
+    async moveThreads(threadIds, folderId) {
+      const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action: "move", folderId });
+      return { items: r.items, undo: r.undo ?? null };
+    },
     async restoreThreads(undoToken) {
       return (await send<ActionResult>("POST", "/api/v1/threads/actions", { action: "restore", undoToken })).items;
     },
@@ -167,32 +205,13 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     updateAiSettings: (input) => send<AiSettings>("PUT", "/api/v1/ai/settings", input),
     testAiKey: (apiKey) => send<AiTestResult>("POST", "/api/v1/ai/test", apiKey === undefined ? {} : { apiKey }),
     async aiStream({ feature, body }, onText, signal) {
-      // No Idempotency-Key: a stream is not replayed; a retry is a new call (TASK-028).
-      if (!csrfToken) await api.me();
-      const headers: Record<string, string> = { accept: "text/event-stream", "content-type": "application/json" };
-      if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
-      const response = await fetchImpl(new Request(`${origin}/api/v1/ai/${feature}`, { method: "POST", headers, credentials: "same-origin", body: JSON.stringify(body), ...(signal ? { signal } : {}) }));
-      if (!response.ok || !response.body) {
-        const json: unknown = await response.json().catch(() => undefined);
-        throw fail(response.status, json, response.headers.get("retry-after"));
-      }
-      let done: AiStreamDone | null = null;
-      let failure: ApiError | null = null;
-      const parse = createSseParser((e) => {
-        const data = JSON.parse(e.data) as Record<string, unknown>;
-        if (e.event === "delta" && typeof data.text === "string") onText(data.text);
-        else if (e.event === "done") done = { stopReason: String(data.stopReason), omittedBlocks: Number(data.omittedBlocks ?? 0), cut: data.cut === true };
-        else if (e.event === "error") failure = fail(502, { error: data });
-      });
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      for (;;) {
-        const { value, done: end } = await reader.read();
-        if (end) break;
-        parse(value);
-      }
-      if (failure) throw failure;
-      if (!done) throw new ApiError(502, "ai_provider_error");
-      return done;
+      const data = await stream(`/api/v1/ai/${feature}`, body, onText, () => undefined, signal);
+      return { stopReason: String(data.stopReason), omittedBlocks: Number(data.omittedBlocks ?? 0), cut: data.cut === true };
+    },
+    async assistant(body, onText, onEvent, signal) {
+      const data = await stream("/api/v1/ai/assistant", body, onText, (event, d) => onEvent({ ...d, type: event } as AssistantEvent), signal);
+      const limit = data.limit;
+      return { stopReason: String(data.stopReason), limit: limit === "steps" || limit === "tokens" || limit === "input" ? limit : null };
     },
   };
   return api;

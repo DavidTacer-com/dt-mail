@@ -541,8 +541,8 @@ checks. A key is never returned (only `"Anthropic ••••last4"`) and never
 - TASK-029 (`assistant.controller.ts`): `POST /ai/assistant { messages: [{ role: user|assistant, text (1–8000) }] (1–30,
   first and last the user's), mailboxId? | domain?, tz? }` (smart, metered `assistant` per model call). Scope as in `GET
   /threads` (404 for another user's mailbox or a domain without the caller's mailboxes). Besides `delta` the stream carries
-  `tool` `{name, phase, ok?}`, `source` `{threadId, mailboxId, subject}`, `draft` `{draftId, mailboxId, replyToMessageId, to,
-  subject, newRecipients}` and `proposal` `{id, action, threadIds, folderId, folderName}`; `done` is `{stopReason, limit,
+  `tool` `{name, phase, ok?}`, `source` `{threadId, mailboxId, subject, from, date}`, `draft` `{draftId, mailboxId, replyToMessageId, to,
+  subject, excerpt, newRecipients}` and `proposal` `{id, action, threadIds, threads, folderId, folderName}`; `done` is `{stopReason, limit,
   steps, inputTokens, outputTokens, model, mode}`. Nothing is sent, moved or deleted: a proposal is confirmed by the client
   with `POST /threads/actions`. Details in `ai.md` §Assistant.
 Tests: `ai.int.test.ts`, `gateway.int.test.ts`, `assist.int.test.ts`, `assistant.int.test.ts`. Status: Built.

@@ -547,3 +547,25 @@ unmount aborts, the settings query is refreshed at the end so usage updates).
 - **AI off**: no "Povzetek"; the composer's AI panel says AI is off and "Vklopi AI v nastavitvah" opens Settings at the AI
   section (`useSettings.show("ai")`, anchor `#settings-ai`, its title focused).
 - No provider name anywhere (ADR-060). Tests: `ai-assist.test.ts` (unit), `e2e/ai-assist.spec.ts` (mocked stream).
+
+## AI assistant (TASK-029, ADR-062)
+Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.assistant` (`POST /ai/assistant`).
+- **Entry**: a sparkle button "AI pomočnik" next to the search field (desktop) and in the phone header, shown only when AI is
+  ready (`useAiReady`). It toggles the panel.
+- **Panel**: a 400 px side panel on the right on desktop (non-modal, under the composer dock); a full-screen sheet on phones
+  (modal). Escape or × closes it; closing keeps the conversation, "Nov pogovor" clears it.
+- **Turn**: the question and the conversation so far (`conversation()`: the user's questions and the finished answers as text,
+  at most 30, starting with a question) go to the api with the list's scope (`mailboxId` or `domain`) and the browser's time
+  zone. The answer streams in; tool steps show as status lines ("Iščem po pošti …", "Berem pogovor …", a refused unknown tool
+  in the danger colour); "Ustavi" aborts. A running turn survives closing the panel (module-level `AbortController`).
+- **Sources**: the threads the assistant read (`source` events) link to the thread in the current view and scope; on a phone
+  the sheet closes so the thread shows.
+- **Drafts**: a card says the draft is ready and not sent, with subject and recipients; addresses the user never wrote to
+  (`newRecipients`) are named in a warning; "Odpri osnutek" opens it in the docked composer (`useOpenCompose({ draftId })`).
+- **Proposals**: "Potrdi" runs the action with `POST /threads/actions` (`move` with its `folderId`), then the usual toast with
+  undo by the server's token; "Prekliči" marks it cancelled. Nothing runs without the click.
+- **State**: `useAssistant` (Zustand), tab memory only; nothing is stored by the api besides metering. No provider name
+  anywhere (ADR-060). Errors reuse the composer assist's messages (`assistErrorKey`), with the Settings link for `ai_off`.
+- Tests: `_lib/assistant.test.ts` (events → state, state → request), `e2e/assistant.spec.ts` (mocked stream: ask, steps,
+  answer, citation, follow-up, draft opens in the composer, confirm and cancel with undo, off, quota, phone sheet).
+  Screenshots: `docs/tasks/TASK-029/` (`SCREENSHOTS=1`).
