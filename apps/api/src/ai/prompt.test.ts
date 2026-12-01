@@ -38,7 +38,7 @@ describe("buildPrompt", () => {
 
 describe("bindTools", () => {
   it("runs a tool with the caller's scope; ids in the model's input are dropped", async () => {
-    const run = vi.fn(async () => "ok");
+    const run = vi.fn(async () => ({ text: "ok" }));
     const tool: AiTool = { name: "get_thread", description: "d", inputSchema: {}, run };
     const [bound] = bindTools({ tenantId: "t1", userId: "alice" }, [tool]);
     await bound!.run({ threadId: "x", userId: "bob", tenant_id: "t2", USER_ID: "bob" });

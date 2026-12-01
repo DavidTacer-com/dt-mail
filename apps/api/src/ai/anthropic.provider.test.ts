@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ANTHROPIC_VERSION, AnthropicProvider } from "./anthropic.provider.js";
+import { ANTHROPIC_VERSION, AnthropicProvider, replayTurn } from "./anthropic.provider.js";
 import { AiProviderError, type ProviderEvent, type ProviderRequest } from "./provider.js";
 
 // The adapter against a local stand-in of the Messages API (no network, no paid model): request shape, stream parsing,
@@ -77,6 +77,7 @@ describe("AnthropicProvider.stream", () => {
       { type: "text", text: "Zdravo, " },
       { type: "text", text: "svet ✓" },
       { type: "usage", usage: { outputTokens: 12 } },
+      { type: "turn", content: [{ type: "thinking", thinking: "hidden" }, { type: "text", text: "Zdravo, svet ✓" }] },
       { type: "stop", reason: "end" },
     ]);
     const call = seen[0]!;
@@ -92,6 +93,65 @@ describe("AnthropicProvider.stream", () => {
       messages: [{ role: "user", content: REQ.content }],
       output_config: { effort: "low" },
     });
+  });
+
+  it("tool use: sends the conversation and tools, parses tool calls, rebuilds the turn with the thinking signature", async () => {
+    handler = (_req, _body, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(
+        sse([
+          STREAM[0]!,
+          ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } }],
+          ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig-1" } }],
+          ["content_block_stop", { type: "content_block_stop", index: 0 }],
+          ["content_block_start", { type: "content_block_start", index: 1, content_block: { type: "tool_use", id: "toolu_1", name: "search_mail", input: {} } }],
+          ["content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"query": "ACF' } }],
+          ["content_block_delta", { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: ' migracija"}' } }],
+          ["content_block_stop", { type: "content_block_stop", index: 1 }],
+          ["content_block_start", { type: "content_block_start", index: 2, content_block: { type: "tool_use", id: "toolu_2", name: "list_mailboxes", input: {} } }],
+          ["content_block_stop", { type: "content_block_stop", index: 2 }],
+          ["message_delta", { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 30 } }],
+        ]),
+      );
+    };
+    seen.length = 0;
+    const messages = [
+      { role: "user" as const, content: [{ type: "text", text: "Kaj je pisal Oliver?" }] },
+      { role: "assistant" as const, content: [{ type: "tool_use", id: "toolu_0", name: "list_folders", input: {} }] },
+      { role: "user" as const, content: [{ type: "tool_result", tool_use_id: "toolu_0", content: "none" }] },
+    ];
+    const tools = [{ name: "search_mail", description: "d", inputSchema: { type: "object" } }];
+    const events = await collect(provider.stream({ ...REQ, messages, tools, toolChoice: "none" }, new AbortController().signal));
+    expect(events.filter((e) => e.type === "tool_use" || e.type === "turn" || e.type === "stop")).toEqual([
+      { type: "tool_use", id: "toolu_1", name: "search_mail", input: { query: "ACF migracija" } },
+      { type: "tool_use", id: "toolu_2", name: "list_mailboxes", input: {} },
+      {
+        type: "turn",
+        content: [
+          { type: "thinking", thinking: "", signature: "sig-1" },
+          { type: "tool_use", id: "toolu_1", name: "search_mail", input: { query: "ACF migracija" } },
+          { type: "tool_use", id: "toolu_2", name: "list_mailboxes", input: {} },
+        ],
+      },
+      { type: "stop", reason: "tool_use" },
+    ]);
+    const body = JSON.parse(seen[0]!.body) as Record<string, unknown>;
+    expect(body.messages).toEqual(messages);
+    expect(body.tools).toEqual([{ name: "search_mail", description: "d", input_schema: { type: "object" } }]);
+    expect(body.tool_choice).toEqual({ type: "none" });
+  });
+
+  it("replayTurn: after a mid-output fallback only text stays before the boundary; earlier tool calls are not run", () => {
+    const blocks = [
+      { type: "thinking", thinking: "", signature: "a" },
+      { type: "text", text: "Del" },
+      { type: "tool_use", id: "t0", name: "search_mail", input: {} },
+      { type: "fallback", from: { model: "x" }, to: { model: "y" } },
+      { type: "thinking", thinking: "", signature: "b" },
+      { type: "tool_use", id: "t1", name: "get_thread", input: { threadId: "1" } },
+    ];
+    expect(replayTurn(blocks)).toEqual({ content: [blocks[1], blocks[3], blocks[4], blocks[5]], toolUses: [{ id: "t1", name: "get_thread", input: { threadId: "1" } }] });
+    expect(replayTurn(blocks.slice(0, 3)).content).toEqual(blocks.slice(0, 3));
   });
 
   it("asks for the server-side refusal fallback when the class has it, and reports a refusal", async () => {

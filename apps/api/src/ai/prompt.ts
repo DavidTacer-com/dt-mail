@@ -107,7 +107,18 @@ export interface ToolScope {
   userId: string;
 }
 
-export interface AiTool<I = unknown, O = unknown> {
+/** Something a tool reports to the client (a thread it read, a draft it prepared, an action it proposes); never to the model. */
+export type AiToolEvent = { type: "source" | "draft" | "proposal" } & Record<string, unknown>;
+
+/** What a tool gives back: our own text for the model, untrusted content as data blocks, events for the client. */
+export interface ToolOutput {
+  text: string;
+  data?: readonly AiData[];
+  events?: readonly AiToolEvent[];
+  isError?: boolean;
+}
+
+export interface AiTool<I = unknown, O = ToolOutput> {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
@@ -115,10 +126,10 @@ export interface AiTool<I = unknown, O = unknown> {
   run(scope: ToolScope, input: I): Promise<O>;
 }
 
-export type BoundTool = { name: string; description: string; inputSchema: Record<string, unknown>; run(input: unknown): Promise<unknown> };
+export type BoundTool<O = ToolOutput> = { name: string; description: string; inputSchema: Record<string, unknown>; run(input: unknown): Promise<O> };
 
 /** The tools of one call, each bound to the caller. Fields named like a scope in the model's input are dropped. */
-export function bindTools(scope: ToolScope, tools: readonly AiTool[]): BoundTool[] {
+export function bindTools<O>(scope: ToolScope, tools: readonly AiTool<never, O>[]): BoundTool<O>[] {
   const fixed = Object.freeze({ tenantId: scope.tenantId, userId: scope.userId });
   return tools.map((t) => ({
     name: t.name,
@@ -126,7 +137,7 @@ export function bindTools(scope: ToolScope, tools: readonly AiTool[]): BoundTool
     inputSchema: t.inputSchema,
     run: (input: unknown) => {
       const clean = input && typeof input === "object" && !Array.isArray(input) ? Object.fromEntries(Object.entries(input).filter(([k]) => !/^(tenant|user)_?id$/i.test(k))) : input;
-      return t.run(fixed, clean);
+      return t.run(fixed, clean as never);
     },
   }));
 }
