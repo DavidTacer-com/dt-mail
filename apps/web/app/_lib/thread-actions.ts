@@ -27,6 +27,9 @@ export function actionsFor(view: View, anyUnread: boolean, allFlagged: boolean):
       return ["untrash", "deleteForever", read];
     case "junk":
       return ["notSpam", "trash"];
+    case "drafts":
+      // TASK-018g: in Drafts deleting discards the drafts only; moving a conversation out of Drafts means nothing.
+      return ["discardDrafts", read, star];
     default:
       return ["archive", "trash", read, star, "spam"];
   }
@@ -43,9 +46,16 @@ export function quickMove(view: View): ThreadAction {
  * bulk bar has none either).
  */
 export function quickActions(view: View, unread: boolean, flagged = false): ThreadAction[] {
-  const base = [quickMove(view), view === "trash" ? "deleteForever" : "trash", unread ? "markRead" : "markUnread"] satisfies ThreadAction[];
+  const read: ThreadAction = unread ? "markRead" : "markUnread";
+  const base: ThreadAction[] = view === "drafts" ? [deleteAction(view), read] : [quickMove(view), deleteAction(view), read];
   return canStar(view) ? [...base, flagged ? "unstar" : "star"] : base;
 }
+
+/**
+ * What Delete (the button, Backspace and Delete) does in a view: to Trash; in Trash delete forever (TASK-023-1); in
+ * Drafts discard the drafts and nothing else (TASK-018g: moving the conversation there took its received mail along).
+ */
+export const deleteAction = (view: View): ThreadAction => (view === "trash" ? "deleteForever" : view === "drafts" ? "discardDrafts" : "trash");
 
 /** Starring is offered where the bulk bar offers it: not in Trash and Junk. */
 export const canStar = (view: View) => view !== "trash" && view !== "junk";
@@ -73,6 +83,7 @@ const ISSUE_KEYS: Readonly<Record<string, MessageKey>> = {
   no_archive_folder: "toast.error.noArchive",
   no_junk_folder: "toast.error.noJunk",
   no_inbox_folder: "toast.error.noInbox",
+  sending: "toast.error.draftSending",
 };
 
 /**
@@ -84,7 +95,7 @@ export function actionErrorKey(error: unknown): MessageKey {
   if (!(error instanceof ApiError)) return "toast.failed";
   if (error.status === 409) {
     for (const d of error.details) {
-      const key = d.field === "action" ? ISSUE_KEYS[d.issue] : undefined;
+      const key = d.field === "action" || (d.field === "threadIds" && d.issue === "sending") ? ISSUE_KEYS[d.issue] : undefined;
       if (key) return key;
     }
   }
@@ -132,7 +143,8 @@ export function useThreadAction(view: View, list?: ActionList) {
   const counts = list?.counts ?? true;
 
   const mutation = useMutation({
-    mutationFn: ({ ids, action }: { ids: string[]; action: ThreadAction } & Required<RunOptions>) => api.threadAction(ids, action),
+    // The view goes along (TASK-018g): the api refuses a move taken in Drafts. Search results have no view of their own.
+    mutationFn: ({ ids, action }: { ids: string[]; action: ThreadAction } & Required<RunOptions>) => api.threadAction(ids, action, list ? undefined : countView(view)),
     onMutate: async ({ ids, action }) => {
       await queryClient.cancelQueries({ queryKey: key });
       const set = new Set(ids);

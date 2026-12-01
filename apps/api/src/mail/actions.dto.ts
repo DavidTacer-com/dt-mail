@@ -1,10 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf } from "class-validator";
-import { DOMAIN, MessageMetaDto, ThreadSummaryDto } from "./mail.dto.js";
+import { DOMAIN, MessageMetaDto, THREAD_VIEWS, ThreadSummaryDto, type ThreadView } from "./mail.dto.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export const THREAD_ACTIONS = ["markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "trash", "untrash", "spam", "notSpam", "move", "deleteForever", "restore"] as const;
+export const THREAD_ACTIONS = ["markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "trash", "untrash", "spam", "notSpam", "move", "deleteForever", "discardDrafts", "restore"] as const;
 export type ThreadAction = (typeof THREAD_ACTIONS)[number];
 export const MESSAGE_ACTIONS = ["markRead", "markUnread", "star", "unstar", "restore"] as const;
 export type MessageAction = (typeof MESSAGE_ACTIONS)[number];
@@ -24,10 +24,19 @@ export class ThreadActionsBodyDto {
     type: String,
     enum: THREAD_ACTIONS,
     description:
-      "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). restore: undo.",
+      "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018g): the threads' drafts (Drafts folder, or `\\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). restore: undo.",
   })
   @IsIn(THREAD_ACTIONS)
   action!: ThreadAction;
+
+  @ApiPropertyOptional({
+    type: String,
+    enum: THREAD_VIEWS,
+    description: "The view the action was taken in (TASK-018g). With `drafts`, moves (archive, trash, spam, move, …) answer 400 `not_in_drafts`: deleting there is `discardDrafts`",
+  })
+  @IsOptional()
+  @IsIn(THREAD_VIEWS)
+  view?: ThreadView;
 
   @ApiPropertyOptional({ type: String, format: "uuid", description: "Target folder of `move` (required for it; the threads' mailbox)" })
   @IsOptional()

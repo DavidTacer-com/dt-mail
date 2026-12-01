@@ -1372,10 +1372,10 @@ export interface components {
         };
         ThreadActionsBodyDto: {
             /**
-             * @description Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). restore: undo.
+             * @description Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018g): the threads' drafts (Drafts folder, or `\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). restore: undo.
              * @enum {string}
              */
-            action: "markRead" | "markUnread" | "star" | "unstar" | "archive" | "moveToInbox" | "trash" | "untrash" | "spam" | "notSpam" | "move" | "deleteForever" | "restore";
+            action: "markRead" | "markUnread" | "star" | "unstar" | "archive" | "moveToInbox" | "trash" | "untrash" | "spam" | "notSpam" | "move" | "deleteForever" | "discardDrafts" | "restore";
             /**
              * Format: uuid
              * @description Target folder of `move` (required for it; the threads' mailbox)
@@ -1385,6 +1385,11 @@ export interface components {
             threadIds?: string[];
             /** @description `restore`: the `undo.token` of an earlier action */
             undoToken?: string;
+            /**
+             * @description The view the action was taken in (TASK-018g). With `drafts`, moves (archive, trash, spam, move, …) answer 400 `not_in_drafts`: deleting there is `discardDrafts`
+             * @enum {string}
+             */
+            view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "folder";
         };
         ThreadActionsResponseDto: {
             /** @description The affected threads after the change (local; IMAP follows) */

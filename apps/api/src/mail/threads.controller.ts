@@ -39,7 +39,7 @@ export class ThreadsController {
   @ApiOkResponse({ type: ThreadActionsResponseDto })
   @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found", "conflict")
   async act(@CurrentPrincipal() p: Principal, @Body() body: ThreadActionsBodyDto): Promise<ThreadActionsResponseDto> {
-    const outcome = await this.actions.onThreads(p, body.action, body.threadIds, body.undoToken, body.folderId);
+    const outcome = await this.actions.onThreads(p, body.action, body.threadIds, body.undoToken, body.folderId, body.view);
     const scope = await scopeOf(this.db, p);
     return { items: await summariesByIds(this.db, p, scope, outcome.threadIds), undo: outcome.undo };
   }

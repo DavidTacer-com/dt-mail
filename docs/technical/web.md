@@ -118,7 +118,8 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   focus on the row (`useListOrder.advanced`). Below 1280 px only focus moves; Enter on the link opens; with a
   conversation open the list is hidden and the arrows do nothing.
 - Backspace/Delete: `trash` on the selection (bulk bar behaviour), else the focused row (hover action behaviour), else
-  the open thread, through `onRemove` (TASK-035-1 advance) and the undo toast. Nothing in Trash.
+  the open thread, through `onRemove` (TASK-035-1 advance) and the undo toast. Nothing in Trash. In Drafts the keys
+  discard the drafts after the confirm dialog (TASK-018g, below).
 - Escape below 1280 px closes the open conversation; focus returns to its row.
 - The focused row: inset 2px ink ring on the `<li>` (`:has(>a:focus-visible)`) and the hover background; the link's own
   outline is off. "Izbriši" tooltips show "⌫" (`TRASH_KEY`), buttons carry `aria-keyshortcuts="Backspace Delete"`.
@@ -160,6 +161,21 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   `{ mailboxId }` in a mailbox scope and `{}` in All inboxes, empties the Trash lists optimistically (`emptiedTrash`), toast "Smetnjak izpraznjen.", focus to the
   list title; views, folders, threads and thread are refetched after either. Fake api and e2e mock: `ThreadStore.expunge`,
   `emptyTrash`, `trashMessages` (Trash's total follows the store); the mock records `trashEmpties`.
+
+## Delete in Drafts discards the drafts (TASK-018g, ADR-064)
+- What Delete does per view is `deleteAction(view)`: `trash` everywhere, `deleteForever` in Trash, `discardDrafts` in
+  Drafts. In Osnutki the row's hover actions are "Zavrzi osnutek" (`discardDrafts`, icon `trash`, `danger` on hover),
+  read state, star; the bulk bar the same; the reading pane's toolbar has no move button there and its Delete is
+  "Zavrzi osnutek". Archive, Spam and Move are never offered in Drafts.
+- Hover, bulk bar, toolbar and Backspace/Delete all ask first with the confirm dialog (`useConfirmFinal`, shared with
+  delete forever): "Zavržem osnutek?" + "Osnutek v »…« bo izbrisan tudi s strežnika. Ostala sporočila pogovora ostanejo,
+  kjer so. Tega ni mogoče razveljaviti."; two or more: "Zavržem osnutke v {count} pogovorih?". Toast "Osnutek zavržen."
+  without undo. A draft being sent → "Osnutek se pošilja. Prekličite pošiljanje, nato ga zavrzite."
+- `ConfirmDialog` ignores a native `close` event that arrives after it was asked for again (the event comes a task
+  later; Backspace right after Cancel used to have its new dialog shut by the old event).
+- Optimistically the row leaves Drafts only (`staysInView` is false only there); the refetch that follows keeps it out
+  (the api removed the draft locations at once). Every thread action sends the list's view (`view`, `countView`;
+  search results send none), so the api refuses a move taken in Drafts.
 
 ## Multiple mailboxes (TASK-033)
 - `_lib/use-mailboxes.ts`: `useMailboxes()` (`["mailboxes"]` plus each mailbox's marker colour and short label),

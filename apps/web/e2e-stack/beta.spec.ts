@@ -475,3 +475,64 @@ test("a further mailbox with only INBOX: hover Delete works, and Trash appears o
   await expect.poll(serverFolders, { timeout: 60_000 }).toEqual(["INBOX", "Trash"]);
   await expect.poll(async () => ({ inbox: await imapFlags(fresh, "INBOX", subject), trash: await imapFlags(fresh, "Trash", subject) }), { timeout: 60_000 }).toEqual({ inbox: null, trash: [] });
 });
+
+/** Messages in an IMAP folder whose body contains `text`, as a second client finds them. */
+async function imapBodyCount(user: string, folder: string, text: string): Promise<number> {
+  const client = await connectImap(user);
+  try {
+    const lock = await client.getMailboxLock(folder);
+    try {
+      return ((await client.search({ body: text }, { uid: true })) || []).length;
+    } finally {
+      lock.release();
+    }
+  } finally {
+    await client.logout();
+  }
+}
+
+test("discard a reply draft from Osnutki (TASK-018g): the IMAP Drafts copy goes, the INBOX message stays", async ({ page, isMobile }) => {
+  test.skip(isMobile, "hover actions are desktop only");
+  await signIn(page);
+  await waitForThread(page, "Weekly notes");
+  await list(page).getByRole("link").filter({ hasText: "Weekly notes" }).first().click();
+  await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Odgovori", exact: true }).click();
+  const reply = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) });
+  const marker = `discard-${run}`;
+  await reply.getByRole("textbox", { name: "Besedilo sporočila" }).click({ position: { x: 24, y: 16 } });
+  await page.keyboard.type(`Draft ${marker}`);
+  await reply.getByRole("button", { name: "Shrani in zapri" }).click();
+  // The worker appends the draft to Drafts (after the autosave pause) and the sync lists it in Osnutki. All inboxes may
+  // list bob's "Weekly notes" (his mailbox was added above) first: the draft is in that thread's mailbox.
+  let owner = "";
+  await expect
+    .poll(async () => {
+      for (const user of [ALICE, BOB]) if ((await imapBodyCount(user, "Drafts", marker)) === 1) owner = user;
+      return owner;
+    }, { timeout: 60_000 })
+    .not.toBe("");
+  const drafts = page.getByRole("list", { name: "Osnutki" });
+  await page.goto("/mail/drafts");
+  await expect(async () => {
+    await page.reload();
+    await expect(drafts.getByRole("listitem").filter({ hasText: "Weekly notes" }).first()).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 60_000 });
+
+  const row = drafts.getByRole("listitem").filter({ hasText: "Weekly notes" }).first();
+  await row.hover();
+  await row.getByRole("button", { name: /^Zavrzi osnutek: / }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Zavrzi osnutek" }).click();
+  await expect(toast(page)).toContainText("Osnutek zavržen.");
+  await expect(drafts.getByRole("listitem").filter({ hasText: "Weekly notes" })).toHaveCount(0);
+
+  // On the server: the draft is gone from Drafts; the received message is still in INBOX and nothing reached Trash.
+  await expect.poll(() => imapBodyCount(owner, "Drafts", marker), { timeout: 60_000 }).toBe(0);
+  expect(await imapFlags(owner, "INBOX", "Weekly notes")).not.toBeNull();
+  expect(await imapFlags(owner, "Trash", "Weekly notes")).toBeNull();
+  // After the sync caught up, a reload shows it neither back in Osnutki nor gone from Prejeto.
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Osnutki" })).toBeVisible();
+  await expect(drafts.getByRole("listitem").filter({ hasText: "Weekly notes" })).toHaveCount(0);
+  await page.goto("/mail/inbox");
+  await waitForThread(page, "Weekly notes");
+});

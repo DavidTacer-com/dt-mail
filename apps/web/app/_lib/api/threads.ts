@@ -60,12 +60,17 @@ export function staysInSearch(action: ThreadAction): boolean {
 }
 
 export const threadActions = [
-  "markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "trash", "untrash", "spam", "notSpam", "deleteForever",
+  "markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "trash", "untrash", "spam", "notSpam", "deleteForever", "discardDrafts",
 ] as const;
 export type ThreadAction = (typeof threadActions)[number];
-/** Every action but `deleteForever` (TASK-023-1), which removes the threads' Trash copies for good: no undo exists. */
-export type ReversibleAction = Exclude<ThreadAction, "deleteForever">;
-export const isReversible = (action: ThreadAction): action is ReversibleAction => action !== "deleteForever";
+/**
+ * Every action but `deleteForever` (TASK-023-1) and `discardDrafts` (TASK-018g), which remove the threads' Trash copies
+ * or drafts for good: no undo exists.
+ */
+export type ReversibleAction = Exclude<ThreadAction, "deleteForever" | "discardDrafts">;
+export const isReversible = (action: ThreadAction): action is ReversibleAction => action !== "deleteForever" && action !== "discardDrafts";
+/** Actions that cannot be undone ask first (a confirm dialog). */
+export const isFinal = (action: ThreadAction): action is "deleteForever" | "discardDrafts" => !isReversible(action);
 
 /** The action that undoes `action` (undo = the client sends the inverse, agreed with the coordinator). */
 export const inverseAction: Record<ReversibleAction, ReversibleAction> = {
@@ -117,6 +122,8 @@ export function inView(view: View, t: { location: Location; flagged: boolean; se
 export function staysInView(view: View, action: ThreadAction): boolean {
   // Delete forever takes only the Trash copies; a thread listed elsewhere keeps its other copies there.
   if (action === "deleteForever") return view !== "trash";
+  // Discarding drafts takes only the drafts (TASK-018g): the conversation stays in every other view.
+  if (action === "discardDrafts") return view !== "drafts";
   const target = MOVES[action];
   if (target) {
     if (view === "unread") return target === "inbox";

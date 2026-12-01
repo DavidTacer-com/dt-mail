@@ -74,7 +74,7 @@ test.describe("hover action", () => {
     await button.click();
     await dialog(page).getByRole("button", { name: "Trajno izbriši", exact: true }).click();
     await expect(page.locator(`li[data-thread-id="${id}"]`)).toHaveCount(0);
-    expect(api.actions).toEqual([{ threadIds: [id], action: "deleteForever", csrf: "fixture-csrf-token" }]);
+    expect(api.actions).toEqual([{ threadIds: [id], action: "deleteForever", view: "trash", csrf: "fixture-csrf-token" }]);
     expect(api.threads.threads.some((t) => t.id === id)).toBe(false);
     await expect(page.getByRole("status")).toContainText("Trajno izbrisano.");
     await expect(page.getByRole("status").getByRole("button", { name: "Razveljavi" })).toHaveCount(0);
@@ -113,7 +113,7 @@ test("a selection in Trash is deleted forever after the confirm (plural title)",
   for (const id of ids) await expect(page.locator(`li[data-thread-id="${id}"]`)).toHaveCount(0);
   await expect(rows(page)).toHaveCount(3);
   expect(api.actions).toHaveLength(1);
-  expect(api.actions[0]).toEqual({ threadIds: ids, action: "deleteForever", csrf: "fixture-csrf-token" });
+  expect(api.actions[0]).toEqual({ threadIds: ids, action: "deleteForever", view: "trash", csrf: "fixture-csrf-token" });
   expect(inTrash(api)).toHaveLength(3);
   await expect(page.getByRole("status")).toContainText("Trajno izbrisano.");
   await expect(page.locator("#list-title")).toBeFocused();

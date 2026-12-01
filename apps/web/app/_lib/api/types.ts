@@ -144,7 +144,8 @@ export interface MailApi {
   search(query: SearchQuery): Promise<Page<ThreadSummary>>;
   /** Addresses the user sent to or got mail from that match what is typed in a recipient field (`GET /contacts/suggest`, TASK-039), best first. */
   suggestContacts(q: string, limit?: number): Promise<ContactSuggestion[]>;
-  threadAction(threadIds: string[], action: ThreadAction): Promise<ActionResult>;
+  /** `view`: the api view the action was taken in (TASK-018g: in Drafts the api refuses moves). */
+  threadAction(threadIds: string[], action: ThreadAction, view?: ApiView): Promise<ActionResult>;
   /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
   restoreThreads(undoToken: string): Promise<ThreadSummary[]>;
   /**

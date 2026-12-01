@@ -29,7 +29,7 @@ describe("thread actions", () => {
             expect(staysInView(view, action), `${view} ${location} ${action}`).toBe(view !== "trash");
             continue;
           }
-          const after = { ...before, location: MOVES[action] ?? location, flagged: action === "unstar" ? false : before.flagged, unreadCount: action === "markRead" ? 0 : 1 };
+          const after = { ...before, location: MOVES[action] ?? location, flagged: action === "unstar" ? false : before.flagged, unreadCount: action === "markRead" ? 0 : 1, draftCount: action === "discardDrafts" ? 0 : 1 };
           // The one deliberate difference: Unread keeps a thread read in it until the user leaves (ADR-041).
           const kept = view === "unread" && action === "markRead";
           expect(inView(view, after), `${view} ${location} ${action}`).toBe(kept ? false : staysInView(view, action));

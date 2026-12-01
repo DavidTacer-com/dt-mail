@@ -77,6 +77,7 @@ export function ConfirmDialog() {
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) {
+      release(); // an earlier opener whose late `close` event is skipped (below)
       opener.current = document.activeElement;
       opener.current?.setAttribute("data-confirm-opener", "");
       d.showModal();
@@ -98,6 +99,9 @@ export function ConfirmDialog() {
       aria-labelledby={open ? titleId : undefined}
       aria-describedby={open ? bodyId : undefined}
       onClose={() => {
+        // The `close` event comes a task later: a dialog asked for again meanwhile (Backspace right after Cancel) is
+        // open again and must not be closed by the old one's event (TASK-018g).
+        if (ref.current?.open) return;
         release();
         if (useConfirm.getState().open) close();
       }}

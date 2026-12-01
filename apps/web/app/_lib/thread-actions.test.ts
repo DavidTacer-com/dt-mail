@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { actionErrorKey, actionsFor, emptiedTrash, quickActions, quickMove, unreadDelta, type ThreadPages } from "./thread-actions";
-import { ApiError, views, type ThreadSummary } from "./api";
+import { actionErrorKey, actionsFor, deleteAction, emptiedTrash, quickActions, quickMove, unreadDelta, type ThreadPages } from "./thread-actions";
+import { ApiError, MOVES, staysInView, views, type ThreadSummary } from "./api";
 
 describe("actionsFor", () => {
   it("offers what fits the view and the selection", () => {
@@ -9,6 +9,29 @@ describe("actionsFor", () => {
     expect(actionsFor("archive", false, false)[0]).toBe("moveToInbox");
     expect(actionsFor("trash", true, false)).toEqual(["untrash", "deleteForever", "markRead"]);
     expect(actionsFor("junk", false, false)).toEqual(["notSpam", "trash"]);
+  });
+});
+
+describe("Drafts (TASK-018g)", () => {
+  it("Delete discards the drafts; no move of the conversation is offered anywhere in Drafts", () => {
+    expect(quickActions("drafts", true)).toEqual(["discardDrafts", "markRead", "star"]);
+    expect(quickActions("drafts", false, true)).toEqual(["discardDrafts", "markUnread", "unstar"]);
+    expect(actionsFor("drafts", true, false)).toEqual(["discardDrafts", "markRead", "star"]);
+    for (const a of [...quickActions("drafts", true), ...actionsFor("drafts", false, true)]) expect(MOVES[a], a).toBeUndefined();
+    expect(deleteAction("drafts")).toBe("discardDrafts");
+    expect(deleteAction("trash")).toBe("deleteForever");
+    for (const view of views.filter((v) => v !== "drafts" && v !== "trash")) expect(deleteAction(view), view).toBe("trash");
+  });
+  it("discard is offered only in Drafts; the conversation leaves Drafts and stays everywhere else", () => {
+    for (const view of views.filter((v) => v !== "drafts")) {
+      expect(quickActions(view, true), view).not.toContain("discardDrafts");
+      expect(actionsFor(view, true, false), view).not.toContain("discardDrafts");
+      expect(staysInView(view, "discardDrafts"), view).toBe(true);
+    }
+    expect(staysInView("drafts", "discardDrafts")).toBe(false);
+  });
+  it("a draft being sent has its own error text", () => {
+    expect(actionErrorKey(new ApiError(409, "conflict", [{ field: "threadIds", issue: "sending" }]))).toBe("toast.error.draftSending");
   });
 });
 
