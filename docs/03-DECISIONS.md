@@ -1602,7 +1602,7 @@ more table and leaves with the mail; a backup holds it like the cache. A summary
 deleted counts later mail from the summary's own time.
 
 ## ADR-068 — MCP server: a stateless Streamable HTTP endpoint at `/api/mcp`, dt-mail as its own OAuth 2.1 server, read and draft tools only
-Date: 2026-12-01 · Status: Proposed (agent, TASK-042 design; coordinator's brief relaying the Owner's request) · Refines:
+Date: 2026-12-01 · Status: Accepted (coordinator, 2026-12-01; agent design for TASK-042, the Owner's request relayed by the coordinator) · Refines:
 ADR-014 (product AI), ADR-062 (tools)
 
 Context: The Owner wants to connect Claude (claude.ai, Claude desktop, Claude Code custom connector) or another AI client
