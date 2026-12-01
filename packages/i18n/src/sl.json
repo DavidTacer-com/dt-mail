@@ -609,5 +609,8 @@
   "assistant.proposal.safe": "Nič se ne zgodi, dokler ne potrdite.",
   "assistant.proposal.labelDoneState": "Predlog · opravljeno",
   "assistant.proposal.labelCancelled": "Predlog · preklicano",
-  "assistant.proposal.labelFailed": "Predlog · ni uspelo"
+  "assistant.proposal.labelFailed": "Predlog · ni uspelo",
+  "assist.summary.storedAt": "Povzetek z dne {date}",
+  "assist.summary.stale": "Na voljo so nova sporočila",
+  "assist.summary.refresh": "Osveži povzetek"
 }

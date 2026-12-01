@@ -2,13 +2,14 @@
 
 Status: Built (026-1: data, gateway, adapters; 026-2: `/api/v1/ai/*`, SSE helper; 028-1: thread summary, draft reply,
 rewrite, ADR-061; 028-2: web UI, `web.md` §AI summary and composer assist; 029-1: the assistant's tool loop and tools,
-ADR-062).
+ADR-062; 028b: stored thread summaries, ADR-065).
 Provider: Anthropic (Owner, 2026-11-30). AI is off until a user turns it on.
 
 ## Pieces
 | Piece | Where | What |
 |---|---|---|
 | Data | migration 0036 | `ai_settings` (mode, BYOK key reference, managed flag and quota per tenant/user), `ai_usage` (one row per call) |
+| Stored summaries | migration 0038, `apps/api/src/ai/summaries.ts` | `ai_summaries`: the latest summary per user and thread (TASK-028b, ADR-065) |
 | Config | `apps/api/src/ai/ai.config.ts` | model classes, effort, quota default, caps, limits (env below) |
 | Provider interface | `apps/api/src/ai/provider.ts` | `stream`, `checkKey`, `AiProviderError` codes |
 | Anthropic adapter | `apps/api/src/ai/anthropic.provider.ts` | Messages API over `fetch`, SSE parser, error mapping |
@@ -64,6 +65,15 @@ async summary(@CurrentPrincipal() p: Principal, @Req() req: HttpRequest, @Res() 
   `omittedBlocks` / `cut`. The rewrite keeps the default (`ai_input_too_large`; its text is capped at 30,000 characters).
 - Outputs are plain text (bullets `- `, paragraphs separated by a blank line). The web turns drafts into editor paragraphs;
   nothing is sent or saved by these endpoints.
+- Stored summaries (TASK-028b, ADR-065): `summarize` passes its stream through `storeOnDone`, which upserts the text into
+  `ai_summaries` (tenant, user, mailbox, thread, `based_on_message_id` = the newest message of the call, language, omitted
+  blocks, model) when the stream ends with `done` and non-empty text (not on a refusal), **before** `done` is sent; a stopped
+  or failed answer keeps the earlier row. `GET /ai/summary?threadId` returns `{ summary: { text, createdAt, language,
+  basedOnMessageId, omittedBlocks, newMessages } | null }` for the caller's own row (404 for a foreign thread);
+  `newMessages` counts non-draft messages after `based_on_message_id` in (received_at, id) order (if that message is gone:
+  after `created_at`). No model or provider in the answer. Rows go with the thread (FK cascade), with the mailbox purge
+  (explicit delete before the threads), with the user, and when the effective mode becomes off (`PUT /ai/settings`). Not a
+  log: no prompt, one row per thread, never in a log line; a store failure logs `ai_summary_store_failed` with the error class.
 - Prompts: `prompts/summary.v1.ts`, `draft-reply.v1.ts`, `rewrite.v1.ts`; `prompts/index.ts` names the versions in use. A
   wording change is a new file (`*.v2.ts`) and a switch in the index, reviewed in a PR. Never logged.
 
@@ -176,6 +186,8 @@ and in the privacy policy / DPA (legal text, the Owner's).
 - Integration (`pnpm test:int`): `gateway.int.test.ts` (real Postgres and vault, fake provider).
 - Integration over HTTP: `ai.int.test.ts` (settings, key storage, B vs A, test, SSE end to end, quota, logs grepped);
   `assist.int.test.ts` (TASK-028: each feature streams, B vs A, off, quota, context cap, hostile-mail fixture, logs);
+  `summaries.int.test.ts` (TASK-028b: stored on done, read back, stale by newer mail but not by a draft, replaced, failed or
+  empty answers keep the old one, B vs A, deleted with the thread, the mailbox purge and AI off);
   `assistant.int.test.ts` (TASK-029: scripted tool loop, B vs A by ids, search and scope, step and token caps, quota,
   hostile-mail fixtures with no side effect, logs).
 - The shared test app (`test-app.test-util.ts`) replaces the provider with the fake: no test reaches a provider.

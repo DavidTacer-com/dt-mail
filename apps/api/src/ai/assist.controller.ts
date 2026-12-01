@@ -1,4 +1,4 @@
-import { Body, Controller, Inject, Post, Req, Res } from "@nestjs/common";
+import { Body, Controller, Get, Header, Inject, Post, Query, Req, Res } from "@nestjs/common";
 import { ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import type { Database, Kysely } from "@dt-mail/db";
 import { assertJson } from "../auth/auth.controller.js";
@@ -8,11 +8,12 @@ import { ApiErrors, ApiException } from "../common/errors.js";
 import type { HttpRequest, HttpResponse } from "../common/http.js";
 import { DB } from "../db/db.module.js";
 import { sameSite, withRetryAfter } from "./ai.controller.js";
-import { DraftReplyDto, RewriteDto, SummarizeDto } from "./assist.dto.js";
+import { DraftReplyDto, RewriteDto, SummarizeDto, SummaryQueryDto, SummaryResponseDto } from "./assist.dto.js";
 import { messageBlocks, threadMessages, threadOfMessage, upToTarget } from "./assist.service.js";
 import { AiGateway } from "./gateway.js";
 import { DRAFT_REPLY_INSTRUCTIONS, draftReplyTask, REWRITE_INSTRUCTIONS, rewriteTask, SUMMARY_INSTRUCTIONS, summaryTask } from "./prompts/index.js";
 import { sendAiStream, SSE_DESCRIPTION } from "./sse.js";
+import { storedSummary, storeOnDone } from "./summaries.js";
 
 const STREAM = { description: SSE_DESCRIPTION, content: { "text/event-stream": { schema: { type: "string" } } } };
 const REFUSALS = ["validation_failed", "unauthenticated", "forbidden", "not_found", "ai_off", "ai_input_too_large", "ai_quota_exceeded", "rate_limited", "unavailable"] as const;
@@ -34,7 +35,9 @@ export class AssistController {
   /**
    * Summary of a thread in the UI language (`locale`, default the account's): 3–6 bullets, then open questions / next steps
    * when there are any. Model class `fast`. Messages oldest first, drafts left out, quoted history stripped; a thread too
-   * long for one call loses its oldest messages first (`done.omittedBlocks`). Metered as `thread_summary`.
+   * long for one call loses its oldest messages first (`done.omittedBlocks`). Metered as `thread_summary`. A summary that
+   * ends with `done` is stored as the caller's latest summary of the thread (`GET /ai/summary`, TASK-028b) before `done` is
+   * sent; a stopped or failed one keeps the earlier summary.
    */
   @Post("summarize")
   @ApiOkResponse(STREAM)
@@ -44,15 +47,31 @@ export class AssistController {
     sameSite(req);
     await withRetryAfter(res, () =>
       sendAiStream(req, res, async (signal) => {
-        const { messages, locale } = await threadMessages(this.db, p, body.threadId);
+        const { messages, locale, threadId, mailboxId } = await threadMessages(this.db, p, body.threadId);
         upToTarget(messages); // a thread without messages (drafts only) is 404
-        return this.gateway.start(
+        const language = body.locale ?? locale;
+        const stream = await this.gateway.start(
           p,
-          { feature: "thread_summary", modelClass: "fast", instructions: SUMMARY_INSTRUCTIONS, data: messageBlocks(messages), prompt: summaryTask(body.locale ?? locale), maxTokens: 700, fit: "oldest_first" },
+          { feature: "thread_summary", modelClass: "fast", instructions: SUMMARY_INSTRUCTIONS, data: messageBlocks(messages), prompt: summaryTask(language), maxTokens: 700, fit: "oldest_first" },
           signal,
         );
+        // The newest message is always in the call (the context cap drops the oldest first).
+        return storeOnDone(this.db, { tenantId: p.tenantId, userId: p.userId, mailboxId, threadId, basedOnMessageId: messages.at(-1)!.id, language }, stream);
       }),
     );
+  }
+
+  /**
+   * The caller's stored summary of a thread (TASK-028b): the latest one that finished, with `newMessages` = messages (not
+   * drafts) that arrived after the newest one it covered. `summary: null` when there is none. Reading costs no tokens and
+   * never starts a new summary. A foreign or unknown thread is 404.
+   */
+  @Get("summary")
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ type: SummaryResponseDto })
+  @ApiErrors("validation_failed", "unauthenticated", "not_found")
+  async summary(@CurrentPrincipal() p: Principal, @Query() q: SummaryQueryDto): Promise<SummaryResponseDto> {
+    return { summary: await storedSummary(this.db, p, q.threadId) };
   }
 
   /**

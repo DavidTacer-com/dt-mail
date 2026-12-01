@@ -97,6 +97,8 @@ export async function purgeMailboxData(db: Kysely<Database>, mailboxId: string, 
       return rows.rows.length;
     })) &&
     (await drain(async (trx, mb) => {
+      // AI summaries of these threads (TASK-028b) go first, explicitly (the thread FK would cascade them too).
+      await trx.deleteFrom("ai_summaries").where("mailbox_id", "=", mailboxId).execute();
       const rows = await sql<{ id: string }>`
         delete from threads where id in (select id from threads where mailbox_id = ${mailboxId} limit ${batch}) returning id`.execute(trx);
       counts.threads += rows.rows.length;

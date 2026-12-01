@@ -4,6 +4,7 @@ import type { Principal } from "../auth/principal.js";
 import type { VaultRef } from "../auth/vault.provider.js";
 import { ApiException } from "../common/errors.js";
 import { effectiveMode, managedAllowed, monthlyTokens, quotaPeriod } from "./access.js";
+import { deleteSummaries } from "./summaries.js";
 import type { AiSettingsDto, AiTestResultDto, UpdateAiSettingsDto } from "./ai.dto.js";
 import type { AiGateway } from "./gateway.js";
 
@@ -84,6 +85,8 @@ export class AiSettingsService {
       }
       if (mode === "managed" && body.mode === "managed" && !managedAllowed(s)) throw new ApiException("validation_failed", "The managed plan is not enabled", [{ field: "mode", issue: "managed_not_allowed" }]);
       await trx.updateTable("ai_settings").set({ mode, updated_at: new Date() }).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
+      // AI off (chosen, or the last key removed): the stored summaries go too (TASK-028b, ADR-065).
+      if (effectiveMode(await this.gateway.settingsOf(p, trx)) === "off") await deleteSummaries(trx, p);
     });
     return this.settings(p);
   }

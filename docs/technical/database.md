@@ -303,6 +303,13 @@ default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index
 aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
 Expand-only. Status: Built.
 
+## `0038_ai_summaries` (TASK-028b, ADR-065)
+`ai_summaries` (`id`; `tenant_id`, `user_id` FK to `users` cascade; `mailbox_id` FK to `mailboxes` cascade; `thread_id` FK to
+`threads` cascade; `based_on_message_id` (no FK); `language` sl|en; `text` 1–20,000; `omitted_blocks`; `model`; `created_at`;
+unique `(tenant_id, user_id, thread_id)`; indexes on `thread_id` and `mailbox_id` for the cascades). The latest summary per
+user and thread: derived mail content, not a log; no prompt. The mailbox purge deletes a mailbox's rows before its threads.
+Expand-only. Status: Built.
+
 ## `0036_ai` (TASK-026-1, ADR-059)
 `ai_settings` (one row per tenant (`user_id` null) and per user, unique `(tenant_id, user_id)` nulls not distinct; `mode`
 off|byok|managed, null on a user row = follow the tenant, a tenant row needs one; `provider` anthropic; `credential_id` FK to

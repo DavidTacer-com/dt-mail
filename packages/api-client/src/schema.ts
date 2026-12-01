@@ -101,6 +101,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AssistController_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ai/test": {
         parameters: {
             query?: never;
@@ -1341,6 +1357,23 @@ export interface components {
             /** Format: uuid */
             userId: string;
         };
+        StoredSummaryDto: {
+            /**
+             * Format: uuid
+             * @description The newest message the summary covered
+             */
+            basedOnMessageId: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            language: "sl" | "en";
+            /** @description Messages (not drafts) newer than `basedOnMessageId`: > 0 = the summary is stale */
+            newMessages: number;
+            /** @description Older messages the context cap left out when it was made */
+            omittedBlocks: number;
+            /** @description Plain text as streamed: bullets `- `, an optional open-questions heading */
+            text: string;
+        };
         SubscribeDto: {
             /** @description Push service endpoint; only the browsers' push services are accepted */
             endpoint: string;
@@ -1354,6 +1387,10 @@ export interface components {
             locale?: "sl" | "en";
             /** Format: uuid */
             threadId: string;
+        };
+        SummaryResponseDto: {
+            /** @description null: no summary stored for this thread */
+            summary: components["schemas"]["StoredSummaryDto"] | null;
         };
         SyncResponseDto: {
             changes: components["schemas"]["ChangeDto"][];
@@ -2192,6 +2229,63 @@ export interface operations {
             };
             /** @description unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    AssistController_summary: {
+        parameters: {
+            query: {
+                threadId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummaryResponseDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
