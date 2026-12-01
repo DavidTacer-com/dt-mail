@@ -79,6 +79,8 @@ test("reply to the 2nd message: its To and quote, linked to it; the buttons unde
   // Under the last message: still the last one.
   await reader(page).getByRole("button", { name: "Odgovori", exact: true }).click();
   await expect(composer(page).getByRole("textbox", { name: "Besedilo sporočila" }).locator("blockquote")).toContainText("V sredo ali četrtek");
+  // Stored once something is written (an untouched reply is never stored, TASK-018g).
+  await page.keyboard.type("Zadnji.");
   await expect.poll(() => api.draftWrites.at(-1)?.body?.replyToMessageId).toBe(MESSAGE(3));
 });
 
@@ -174,3 +176,28 @@ for (const scheme of ["light", "dark"] as const) {
     await page.screenshot({ path: `${dir}-menu.png` });
   });
 }
+
+test("opening a reply stores nothing until the user writes, also when the quote ends the body (TASK-018g)", async ({ page, api }) => {
+  // Owner on prod, 2026-12-01: quote-only reply drafts appeared in threads he only read. The editor's own normalisation of
+  // a body ending in the quote (an empty paragraph after the blockquote) was taken for an edit and autosaved.
+  await open(page);
+  await reader(page).getByRole("button", { name: "Odgovori", exact: true }).click();
+  await expect(composer(page).getByRole("textbox", { name: "Besedilo sporočila" }).locator("blockquote")).toContainText("V sredo ali četrtek");
+  await page.waitForTimeout(2500); // past the autosave pause
+  expect(api.draftWrites).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(composer(page)).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(api.draftWrites).toEqual([]);
+
+  // Reply to an earlier message from its own button: the same.
+  await expand(page, 1);
+  await cards(page).nth(0).getByRole("button", { name: /^Odgovori: / }).click();
+  await expect(composer(page).getByRole("textbox", { name: "Besedilo sporočila" }).locator("blockquote")).toBeVisible();
+  await page.waitForTimeout(2500);
+  expect(api.draftWrites).toEqual([]);
+  // A real edit is still saved.
+  await page.keyboard.type("Da.");
+  await expect.poll(() => api.draftWrites.map((w) => w.method)).toEqual(["POST"]);
+  expect(api.draftWrites[0]!.body!.text).toMatch(/^Da\./);
+});

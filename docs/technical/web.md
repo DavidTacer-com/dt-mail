@@ -314,6 +314,9 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   (`RecipientField`: chips on `,` `;` Enter Tab or blur, pasted lists split, invalid entries kept as marked chips and never
   sent), Zadeva, body (`RichEditor`, TipTap, ADR-030), attachments (`POST /uploads`, 25 MB in total checked before
   upload). Escape or "Shrani in zapri" saves at once and closes (a window whose save failed stays open).
+- `RichEditor` reports the initial content with `onStart` (TipTap `onCreate`) and only later updates with `onChange`: TipTap's
+  own normalisation while the editor is created (an empty paragraph after a quote that ends the body) arrives before
+  `onCreate` and is not an edit (TASK-018g: it autosaved quote-only reply drafts nobody wrote).
 - `_lib/use-draft.ts` `useDraftSave`: autosave 1.5 s after the last change, one request at a time, `POST /drafts` once
   something is typed (an untouched message is never stored) then `PUT /drafts/:id` with `version`; 409 → "Osnutek je
   bil medtem spremenjen …" with "Naloži novejšo" / "Obdrži mojo" (no save until chosen); 5xx/network → retry after
