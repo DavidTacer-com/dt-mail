@@ -1,8 +1,8 @@
 # MCP server and its authorization server
 
 Status: **Built** (TASK-042-1a: authorization server, consent and connected-apps API; 042-1b: consent page, settings
-section and well-known routes in the web app, its own PR). **Built** (042-2, 042-3): the MCP endpoint `/api/mcp` with
-the read and draft tools. **Planned**: signature tools (042-4, after TASK-041). Decisions: ADR-068 and its amendment. Spec: `docs/tasks/TASK-042-mcp-server.md`.
+section and well-known routes in the web app, its own PR). **Built** (042-2 … 042-4): the MCP endpoint `/api/mcp` with
+the read, draft and signature tools. Decisions: ADR-068 and its amendment. Spec: `docs/tasks/TASK-042-mcp-server.md`.
 
 ## What it is
 A user connects an AI client (Claude custom connector, Claude Code, another MCP client) to their DT Mail. The client
@@ -113,3 +113,14 @@ reaches the outbox or SMTP. `update_draft` and `discard_draft` find only drafts 
 turned into paragraphs (`textToHtml`), so no client HTML reaches a draft. Reply defaults, address rules and
 `newRecipients` (addresses the user never wrote to and that are not in the answered message) are shared with the in-app
 assistant (`apps/api/src/mail-tools/drafts.ts`). At most 30 drafts an hour per grant (`mcp_usage`, tool `create_draft`).
+
+### Signature tools (TASK-042-4, scope `settings.signature`)
+`get_signature` (all the user's mailboxes or one: stored HTML, plain text by `signatureText`, `onNew`, `onReply`) and
+`set_signature` (`html` or plain `text`, optional `onNew`/`onReply`; empty removes it). Both go through
+`SignaturesService` (TASK-041, ADR-067): own mailboxes only, `sanitizeSignatureHtml`, 10 KB after cleaning, audit and a
+`mailbox` change record so other devices refresh. The result says `cleaned: true` when the stored HTML differs from what
+was sent. At most 10 saves an hour per grant.
+**Drafts carry the signature** (ADR-067: paths other than the composer insert it themselves): `create_draft` adds the
+mailbox's signature below the body when the mailbox's option for that kind (new / reply) is on, HTML and text alike;
+`update_draft` with a new body adds it again. The in-app assistant's `prepare_draft` follows the same rule (shared
+`draftInput`, coordinator's request in 042-4).

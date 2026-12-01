@@ -350,3 +350,30 @@ describe("logs", () => {
     expect(out).not.toMatch(/QUESTIONPROBE|ANSWERPROBE|strežnika|Oliver|ACF/);
   });
 });
+
+describe("prepare_draft and the signature", () => {
+  it("prepare_draft adds the mailbox's signature below the body by its reply option (ADR-067, TASK-042-4)", async () => {
+    await t.t.db.updateTable("mailboxes").set({ signature_html: "<p>Alice<br />DT Mail</p>", signature_on_reply: true }).where("id", "=", aliceMb).execute();
+    try {
+      fake.options = {
+        script: (req, step): FakeTurn => {
+          if (step === 0) return { tools: [{ name: "prepare_draft", input: { replyToMessageId: acf.messages[0], body: "Petek je v redu." } }] };
+          return { text: "Pripravljeno." };
+        },
+      };
+      const r = await ask(alice, "Odgovori Oliverju, da petek ustreza.");
+      const draft = r.of("draft")[0]!;
+      const row = await t.t.db.selectFrom("drafts").select(["text", "html"]).where("id", "=", draft.draftId as string).executeTakeFirstOrThrow();
+      expect(row).toEqual({ html: "<p>Petek je v redu.</p><p>Alice<br />DT Mail</p>", text: "Petek je v redu.\n\nAlice\nDT Mail" });
+      await t.t.db.updateTable("mailboxes").set({ signature_on_reply: false }).where("id", "=", aliceMb).execute();
+      fake.options = {
+        script: (req, step): FakeTurn => (step === 0 ? { tools: [{ name: "prepare_draft", input: { replyToMessageId: acf.messages[0], body: "Brez podpisa." } }] } : { text: "Ok." }),
+      };
+      const off = await ask(alice, "Še en odgovor.");
+      const offRow = await t.t.db.selectFrom("drafts").select("html").where("id", "=", off.of("draft")[0]!.draftId as string).executeTakeFirstOrThrow();
+      expect(offRow.html).toBe("<p>Brez podpisa.</p>");
+    } finally {
+      await t.t.db.updateTable("mailboxes").set({ signature_html: null, signature_on_reply: true }).where("id", "=", aliceMb).execute();
+    }
+  });
+});

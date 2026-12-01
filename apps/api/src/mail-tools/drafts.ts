@@ -1,4 +1,5 @@
 import type { Database, Kysely } from "@dt-mail/db";
+import { signatureText } from "@dt-mail/mail-html";
 import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
 import { PLAIN_ADDRESS, type DraftInputDto } from "../drafts/drafts.dto.js";
@@ -38,6 +39,24 @@ export function addressList(v: unknown, field: string): string[] | undefined {
   });
 }
 
+/**
+ * The draft's HTML and text from a plain-text body, with the mailbox's signature below it when the mailbox's option for
+ * this kind of message (new or reply) is on — as the web composer inserts it (ADR-067: paths other than the composer
+ * insert it themselves; the worker never adds one). The signature is stored cleaned, so it is used as is.
+ */
+export async function bodyWithSignature(db: Kysely<Database>, p: Principal, mailboxId: string, reply: boolean, body: string): Promise<{ html: string; text: string }> {
+  const mb = await db
+    .selectFrom("mailboxes")
+    .select(["signature_html", "signature_on_new", "signature_on_reply"])
+    .where("id", "=", mailboxId)
+    .where("tenant_id", "=", p.tenantId)
+    .where("user_id", "=", p.userId)
+    .executeTakeFirst();
+  const sig = mb && (reply ? mb.signature_on_reply : mb.signature_on_new) ? mb.signature_html : null;
+  if (!sig) return { html: textToHtml(body), text: body };
+  return { html: `${textToHtml(body)}${sig}`, text: `${body.replace(/\s+$/, "")}\n\n${signatureText(sig)}` };
+}
+
 export interface DraftRequest {
   replyToMessageId?: string;
   mailboxId?: string;
@@ -46,6 +65,8 @@ export interface DraftRequest {
   bcc?: string[];
   subject?: string;
   body: string;
+  /** Add the mailbox's signature as the composer would (MCP and assistant drafts, TASK-042-4, ADR-067). */
+  signature?: boolean;
 }
 
 /**
@@ -101,6 +122,7 @@ export async function draftInput(
   for (const c of contacts) known.add(c.address);
   for (const s of self) known.add(s);
   const addr = (list: string[] | undefined) => (list ?? []).map((address) => ({ name: null, address }));
+  const content = r.signature ? await bodyWithSignature(db, p, mailboxId, replyTo !== null, r.body) : { html: textToHtml(r.body), text: r.body };
   return {
     input: {
       mailboxId,
@@ -110,8 +132,8 @@ export async function draftInput(
       cc: addr(r.cc),
       bcc: addr(r.bcc),
       subject: subject ?? "",
-      html: textToHtml(r.body),
-      text: r.body,
+      html: content.html,
+      text: content.text,
       attachmentIds: [],
     },
     newRecipients: lower.filter((a) => !known.has(a)),
