@@ -126,3 +126,54 @@ test("Settings lists connected apps with the connector URL, and revoking asks fi
   await expect(section.getByTestId("apps-empty")).toBeVisible();
   expect(deletes).toEqual(["00000000-0000-4000-8000-0000000000c1"]);
 });
+
+/** Proof screenshots for docs/tasks/TASK-042 (run with SCREENSHOTS=1); skipped otherwise, like screenshots.spec.ts. */
+test.describe("screenshots", () => {
+  test.skip(!process.env.SCREENSHOTS, "set SCREENSHOTS=1 to write proof screenshots");
+  for (const scheme of ["light", "dark"] as const) {
+    test(`consent ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page);
+      await mockOauth(page);
+      await page.goto(CONSENT);
+      await page.getByTestId("consent-deny").waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: `../../docs/tasks/TASK-042/${info.project.name}-${scheme}-consent.png`, fullPage: true });
+    });
+
+    test(`consent loopback ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page);
+      await mockOauth(page, { ...REQUEST, clientName: "Claude Code", kind: "cimd", redirectHost: "localhost:53111", loopbackOnly: true, scopes: ["mail.read", "drafts.write", "settings.signature"] });
+      await page.goto(CONSENT);
+      await page.getByTestId("consent-loopback").waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: `../../docs/tasks/TASK-042/${info.project.name}-${scheme}-consent-loopback.png`, fullPage: true });
+    });
+
+    test(`connected apps ${scheme}`, async ({ page }, info) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await mockApi(page);
+      await page.route("**/api/v1/connected-apps", (route) =>
+        route.fulfill({
+          json: {
+            connectorUrl: "https://dtmail.davidtacer.com/api/mcp",
+            items: [
+              { id: "00000000-0000-4000-8000-0000000000c1", clientName: "Claude", redirectHost: "claude.ai", scopes: ["mail.read", "drafts.write"], createdAt: "2026-11-30T10:00:00.000Z", lastUsedAt: "2026-12-01T09:12:00.000Z" },
+              { id: "00000000-0000-4000-8000-0000000000c2", clientName: "Claude Code", redirectHost: "localhost:53111", scopes: ["mail.read"], createdAt: "2026-12-01T08:00:00.000Z", lastUsedAt: null },
+            ],
+          },
+        }),
+      );
+      await page.goto("/mail/inbox");
+      await expect(page.getByRole("list", { name: "Prejeto", exact: true }).getByRole("listitem").first()).toBeVisible();
+      if (await page.getByRole("button", { name: "Meni" }).isVisible()) await page.getByRole("button", { name: "Meni" }).click();
+      await page.getByRole("button", { name: "Nastavitve" }).click();
+      const section = page.getByRole("dialog", { name: "Nastavitve" }).getByRole("region", { name: "Povezane aplikacije" });
+      await section.scrollIntoViewIfNeeded();
+      await section.getByTestId("connected-app").first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await section.screenshot({ path: `../../docs/tasks/TASK-042/${info.project.name}-${scheme}-connected-apps.png` });
+    });
+  }
+});
