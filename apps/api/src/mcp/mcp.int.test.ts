@@ -4,6 +4,7 @@ import { addressText, DEFAULT_TENANT_ID, writeSearchDocuments } from "@dt-mail/d
 import { createTestMailbox } from "@dt-mail/db/test-util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { csrfTokenOf, tokenHash } from "../auth/tokens.js";
+import { DraftsService as DraftsServiceToken } from "../drafts/drafts.service.js";
 import { createIntApp, type IntApp } from "../int.test-util.js";
 
 // TASK-042-2: a real MCP client (the official `@modelcontextprotocol/client`, dev dependency) against the api: DCR,
@@ -100,7 +101,7 @@ describe("MCP over Streamable HTTP with a real client", () => {
     try {
       expect(client.getInstructions()).toContain("untrusted");
       const tools = await client.listTools();
-      expect(tools.tools.map((x) => x.name)).toEqual(["list_mailboxes", "list_folders", "list_threads", "search_mail", "get_thread"]);
+      expect(tools.tools.map((x) => x.name)).toEqual(["list_mailboxes", "list_folders", "list_threads", "search_mail", "get_thread", "list_drafts", "create_draft", "update_draft", "discard_draft"]);
       const search = await client.callTool({ name: "search_mail", arguments: { query: "budget" } });
       expect(search.isError).toBeFalsy();
       const found = search.structuredContent as { threads: { id: string; subject: string }[]; notice: string };
@@ -127,7 +128,7 @@ describe("MCP over Streamable HTTP with a real client", () => {
     const client = await mcpClient(tokens.access_token, "auto");
     try {
       const tools = await client.listTools();
-      expect(tools.tools.length).toBe(5);
+      expect(tools.tools.length).toBe(9);
       const list = await client.callTool({ name: "list_threads", arguments: { folder: "inbox" } });
       expect((list.structuredContent as { threads: { id: string }[] }).threads.map((x) => x.id)).toEqual([user.threadId]);
     } finally {
@@ -154,18 +155,92 @@ describe("MCP over Streamable HTTP with a real client", () => {
     }
   });
 
-  it("a tool outside the token's scopes is a 403 insufficient_scope challenge", async () => {
+  it("a tool outside the token's scopes is a 403 insufficient_scope challenge, and is not listed", async () => {
     const user = await webUser();
     const { tokens } = await connect(user, []);
-    // No tool needs more than mail.read yet (drafts come in 042-3); a scope-less token is impossible, so check the
-    // challenge with a grant narrowed in the database to nothing the tool needs.
-    await t.t.db.updateTable("oauth_tokens").set({ scopes: ["drafts.write"] }).where("kind", "=", "access").where("grant_id", "in", t.t.db.selectFrom("oauth_grants").select("id").where("user_id", "=", user.userId)).execute();
+    expect(tokens.scope).toBe("mail.read");
+    const client = await mcpClient(tokens.access_token, "legacy");
+    try {
+      expect((await client.listTools()).tools.map((x) => x.name)).not.toContain("create_draft");
+    } finally {
+      await client.close();
+    }
     const res = await fetch(`${origin}/api/mcp`, {
       method: "POST",
       headers: { Authorization: `Bearer ${tokens.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "search_mail", arguments: { query: "x" } } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "create_draft", arguments: { to: ["a@example.test"], body: "x" } } }),
     });
     expect(res.status).toBe(403);
-    expect(res.headers.get("www-authenticate")).toMatch(/^Bearer error="insufficient_scope", scope="drafts.write mail.read", resource_metadata=/);
+    expect(res.headers.get("www-authenticate")).toMatch(/^Bearer error="insufficient_scope", scope="mail.read drafts.write", resource_metadata=/);
+    expect(await t.t.db.selectFrom("drafts").select("id").where("user_id", "=", user.userId).execute()).toEqual([]);
+  });
+
+  it("drafts: a reply is a real draft (Osnutki + IMAP append), never a send; only the app's own drafts can change or go", async () => {
+    const user = await webUser();
+    const { tokens } = await connect(user);
+    const message = await t.t.db.selectFrom("messages").select("id").where("thread_id", "=", user.threadId).executeTakeFirstOrThrow();
+    const client = await mcpClient(tokens.access_token, "legacy");
+    try {
+      const made = await client.callTool({ name: "create_draft", arguments: { replyToMessageId: message.id, body: "Thursday works for me.\n\nBest regards" } });
+      expect(made.isError).toBeFalsy();
+      const d = made.structuredContent as { draftId: string; to: string[]; subject: string; sent: boolean; newRecipients: string[] };
+      expect(d).toMatchObject({ to: ["sender@example.test"], subject: "Re: Budget review", sent: false, newRecipients: [] });
+      const row = await t.t.db.selectFrom("drafts").select(["user_id", "mcp_grant_id", "html", "reply_to_message_id"]).where("id", "=", d.draftId).executeTakeFirstOrThrow();
+      expect(row).toMatchObject({ user_id: user.userId, reply_to_message_id: message.id, html: "<p>Thursday works for me.</p><p>Best regards</p>" });
+      expect(row.mcp_grant_id).not.toBeNull();
+      const jobs = await t.t.db.selectFrom("mail_jobs").select("kind").where("dedupe_key", "=", `draft:${d.draftId}`).execute();
+      expect(jobs.map((j) => j.kind)).toEqual(["draft.append"]);
+      expect(await t.t.db.selectFrom("outbox").select("id").where("draft_id", "=", d.draftId).execute()).toEqual([]);
+
+      // A new message to an address the user never wrote to is flagged.
+      const fresh = await client.callTool({ name: "create_draft", arguments: { to: ["stranger@elsewhere.test"], subject: "Hello", body: "Hi" } });
+      expect((fresh.structuredContent as { newRecipients: string[] }).newRecipients).toEqual(["stranger@elsewhere.test"]);
+
+      const upd = await client.callTool({ name: "update_draft", arguments: { draftId: d.draftId, body: "Thursday at ten." } });
+      expect(upd.isError).toBeFalsy();
+      expect((await t.t.db.selectFrom("drafts").select(["text", "version"]).where("id", "=", d.draftId).executeTakeFirstOrThrow())).toEqual({ text: "Thursday at ten.", version: 2 });
+
+      // A draft the user made in DT Mail is not this app's.
+      const mine = await t.app.get(DraftsServiceToken).create({ tenantId: DEFAULT_TENANT_ID, userId: user.userId }, { mailboxId: (await t.t.db.selectFrom("drafts").select("mailbox_id").where("id", "=", d.draftId).executeTakeFirstOrThrow()).mailbox_id, replyToMessageId: null, forwardOfMessageId: null, to: [], cc: [], bcc: [], subject: "Mine", html: "", text: "", attachmentIds: [] });
+      for (const name of ["update_draft", "discard_draft"]) {
+        const r = await client.callTool({ name, arguments: { draftId: mine.id, ...(name === "update_draft" ? { body: "overwritten" } : {}) } });
+        expect(r.isError, name).toBe(true);
+      }
+      expect((await t.t.db.selectFrom("drafts").select(["subject", "deleted_at"]).where("id", "=", mine.id).executeTakeFirstOrThrow())).toEqual({ subject: "Mine", deleted_at: null });
+      const list = await client.callTool({ name: "list_drafts", arguments: {} });
+      const drafts = (list.structuredContent as { drafts: { id: string; createdByThisApp: boolean }[] }).drafts;
+      expect(drafts.find((x) => x.id === mine.id)?.createdByThisApp).toBe(false);
+      expect(drafts.find((x) => x.id === d.draftId)?.createdByThisApp).toBe(true);
+
+      const gone = await client.callTool({ name: "discard_draft", arguments: { draftId: d.draftId } });
+      expect(gone.isError).toBeFalsy();
+      expect((await t.t.db.selectFrom("drafts").select("deleted_at").where("id", "=", d.draftId).executeTakeFirstOrThrow()).deleted_at).not.toBeNull();
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("drafts: another user's message cannot be answered; 30 drafts an hour per app", async () => {
+    const ana = await webUser();
+    const bor = await webUser();
+    const borMessage = await t.t.db.selectFrom("messages").select("id").where("thread_id", "=", bor.threadId).executeTakeFirstOrThrow();
+    const { tokens } = await connect(ana);
+    const client = await mcpClient(tokens.access_token, "legacy");
+    try {
+      const foreign = await client.callTool({ name: "create_draft", arguments: { replyToMessageId: borMessage.id, body: "x" } });
+      expect(foreign.isError).toBe(true);
+      const grant = await t.t.db.selectFrom("oauth_grants").select("id").where("user_id", "=", ana.userId).executeTakeFirstOrThrow();
+      await t.t.db
+        .insertInto("mcp_usage")
+        .values(Array.from({ length: 30 }, () => ({ tenant_id: DEFAULT_TENANT_ID, user_id: ana.userId, grant_id: grant.id, tool: "create_draft", outcome: "ok" as const })))
+        .execute();
+      // Back-date them past the per-minute window so only the hourly draft cap applies.
+      await t.t.db.updateTable("mcp_usage").set({ created_at: new Date(Date.now() - 5 * 60_000) }).where("grant_id", "=", grant.id).execute();
+      const over = await client.callTool({ name: "create_draft", arguments: { to: ["a@example.test"], body: "x" } });
+      expect(over.isError).toBe(true);
+      expect(JSON.stringify(over.content)).toContain("rate_limited");
+    } finally {
+      await client.close();
+    }
   });
 });

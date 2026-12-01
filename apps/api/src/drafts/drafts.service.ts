@@ -142,13 +142,18 @@ export class DraftsService {
     return this.toDto(p, row);
   }
 
-  async create(p: Principal, input: DraftInputDto): Promise<DraftDto> {
+  /** `opts.mcpGrantId`: the connected app that created it (TASK-042-3); only that app may later change or discard it. */
+  async create(p: Principal, input: DraftInputDto, opts: { mcpGrantId?: string } = {}): Promise<DraftDto> {
     const row = await this.db.transaction().execute(async (trx) => {
       const ids = await this.checkRefs(trx, p, input);
       await sql`select pg_advisory_xact_lock(hashtextextended(${`drafts:${p.userId}`}, 0))`.execute(trx);
       const live = await trx.selectFrom("drafts").select(sql<string>`count(*)`.as("n")).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("deleted_at", "is", null).executeTakeFirstOrThrow();
       if (Number(live.n) >= MAX_DRAFTS) throw invalid("drafts", "quota");
-      const created = await trx.insertInto("drafts").values({ tenant_id: p.tenantId, user_id: p.userId, ...this.fields(input, ids) }).returningAll().executeTakeFirstOrThrow();
+      const created = await trx
+        .insertInto("drafts")
+        .values({ tenant_id: p.tenantId, user_id: p.userId, ...this.fields(input, ids), ...(opts.mcpGrantId ? { mcp_grant_id: opts.mcpGrantId } : {}) })
+        .returningAll()
+        .executeTakeFirstOrThrow();
       await this.queueAppend(trx, p, created);
       await this.recordDraft(trx, p, created.id, "upsert");
       return created;

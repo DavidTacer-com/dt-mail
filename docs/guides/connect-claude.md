@@ -1,11 +1,13 @@
 # Povezava Clauda (ali druge AI aplikacije) z DT Mail
 
-Stanje: **Built** (TASK-042-1, 042-2) — deluje, ko je izdaja s TASK-042 na produkciji. Zaenkrat Claude pošto bere in
-išče; osnutke (042-3) in podpis (042-4) doda naslednja izdaja.
+Stanje: **Built** (TASK-042-1 … 042-3) — deluje, ko je izdaja s TASK-042 na produkciji. Claude pošto bere, išče in
+pripravlja osnutke; podpis (042-4) pride za TASK-041.
 
 ## Kaj aplikacija dobi
 - Branje pošte, map in nabiralnikov **vašega** računa (vseh vaših nabiralnikov).
-- Nikoli ne pošilja, ne briše in ne premika pošte. Osnutki, ko bodo na voljo, se pojavijo v Osnutkih in jih pošljete vi.
+- Pripravljanje osnutkov (če to dovolite): pojavijo se v Osnutkih, pošljete jih vi. Spreminja ali briše lahko le osnutke,
+  ki jih je naredil sam.
+- Nikoli ne pošilja, ne briše in ne premika pošte.
 - Pošta, ki jo Claude prebere, gre k ponudniku aplikacije (Anthropic), ker ste ga povezali vi.
 
 ## Claude (claude.ai, namizna in mobilna aplikacija)

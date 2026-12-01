@@ -129,3 +129,18 @@ Model tier: high, no subagent.
   integration test does not run; the client test takes the AS metadata from the api's `/api/v1/oauth/metadata/*` copy
   (identical by construction, unit-tested on both sides). The stack E2E is the place for the full discovery path.
 - A real Claude connector: after release (Owner, guide in `docs/guides/connect-claude.md`).
+
+## 042-3 — Draft tools
+Model tier: high, no subagent.
+- `apps/api/src/mail-tools/drafts.ts`: the assistant's reply defaults, address rules and `newRecipients` as a shared
+  function (`draftInput`); `prepare_draft` uses it (assistant int tests 10/10 unchanged). `newRecipients` now also checks
+  cc/bcc and never marks the user's own addresses.
+- `DraftsService.create(p, input, { mcpGrantId })` stores the grant on the draft.
+- MCP tools `list_drafts` (mail.read), `create_draft`, `update_draft`, `discard_draft` (drafts.write); tool context
+  (db, drafts service, grant, origin); 30 drafts an hour per grant.
+- Tests: `apps/api/src/mcp` 14/14 (real client: reply draft with IMAP append job and no outbox row, `newRecipients` for a
+  stranger, update, app-made-only update/discard, list flag, discard, foreign message refused, hourly cap, scope 403 with a
+  real mail.read-only grant and the tool not listed). Broad: `mcp, drafts, ai, oauth, mail` 250/250; unit 970/970; lint,
+  typecheck, api:check clean.
+- Deliberate break: ownership filter in `ownDraft` removed → `× drafts: … only the app's own drafts can change or go`,
+  `1 failed | 6 passed` → restored → passed.
