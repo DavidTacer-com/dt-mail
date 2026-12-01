@@ -184,8 +184,8 @@ describe("GET /api/v1/identities", () => {
     const second = await secondMailbox(a.p);
     const r = await get(a.p, "identities");
     expect(r.body.items).toEqual([
-      { mailboxId: a.mailbox, address: expect.any(String), displayName: "Ana", signatureHtml: null, isDefault: true },
-      { mailboxId: second, address: expect.any(String), displayName: null, signatureHtml: null, isDefault: false },
+      { mailboxId: a.mailbox, address: expect.any(String), displayName: "Ana", signatureHtml: null, signatureOnNew: true, signatureOnReply: true, isDefault: true },
+      { mailboxId: second, address: expect.any(String), displayName: null, signatureHtml: null, signatureOnNew: true, signatureOnReply: true, isDefault: false },
     ]);
     const b = await account();
     expect((await get(b.p, "identities")).body.items.map((i) => i.mailboxId)).toEqual([b.mailbox]);

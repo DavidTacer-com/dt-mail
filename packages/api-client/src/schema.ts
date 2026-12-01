@@ -453,6 +453,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mailboxes/{id}/signature": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["MailboxesController_signature"];
+        put: operations["MailboxesController_setSignature"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -1141,8 +1157,12 @@ export interface components {
             isDefault: boolean;
             /** Format: uuid */
             mailboxId: string;
-            /** @description Sanitised HTML; null until signatures exist (TASK-018) */
+            /** @description The mailbox's cleaned signature HTML (TASK-041); null = none */
             signatureHtml: string | null;
+            /** @description Insert the signature in new messages */
+            signatureOnNew: boolean;
+            /** @description Insert the signature in replies and forwards */
+            signatureOnReply: boolean;
         };
         IdentityListDto: {
             items: components["schemas"]["IdentityDto"][];
@@ -1429,6 +1449,12 @@ export interface components {
         PushTargetListDto: {
             items: components["schemas"]["PushTargetDto"][];
         };
+        PutSignatureDto: {
+            /** @description HTML; cleaned before it is stored (scripts, styles and data:/http: images go). Empty or blank = no signature. At most 10 240 UTF-8 bytes after cleaning (400 `too_large`) */
+            html: string | null;
+            onNew?: boolean;
+            onReply?: boolean;
+        };
         RefreshDto: {
             refreshToken: string;
         };
@@ -1470,6 +1496,14 @@ export interface components {
             mailboxId: string;
             /** Format: uuid */
             userId: string;
+        };
+        SignatureDto: {
+            /** @description Cleaned HTML as stored (paragraphs, line breaks, bold, italic, underline, lists, https/mailto links, https images); null = no signature */
+            html: string | null;
+            /** @description The composer inserts it in new messages (default true) */
+            onNew: boolean;
+            /** @description The composer inserts it in replies and forwards, and a forward draft starts with it (default true) */
+            onReply: boolean;
         };
         StoredSummaryDto: {
             /**
@@ -4215,6 +4249,154 @@ export interface operations {
             };
             /** @description unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    MailboxesController_signature: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    MailboxesController_setSignature: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutSignatureDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignatureDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { ApiError, type Mailbox } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
@@ -10,21 +10,25 @@ import { waitUnit } from "../_lib/send";
 import { senderNameInput, SENDER_NAME_MAX } from "../_lib/sender-name";
 import { addMailboxInput, mailboxOutcome, manualDefaults, tlsForPort, type MailboxField, type MailboxOutcome, type ManualFields } from "../_lib/add-mailbox";
 import { useMailboxes } from "../_lib/use-mailboxes";
+import { signatureBytes, SIGNATURE_MAX_BYTES } from "../_lib/signature";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 import { MailboxMarker } from "./MailboxMarker";
+import { SignatureEditor } from "./SignatureEditor";
+import { Switch } from "./NotificationsSection";
 
 /**
  * Which mailbox dialog is open: adding one, a new password for a mailbox the server refused (TASK-033-2), its sender
- * name (TASK-037), or making it the primary address (TASK-036).
+ * name (TASK-037), making it the primary address (TASK-036), or its signature (TASK-041).
  */
 type Open =
   | { kind: "add" }
   | { kind: "password"; mailbox: Pick<Mailbox, "id" | "address"> }
   | { kind: "name"; mailbox: Pick<Mailbox, "id" | "address" | "displayName"> }
   | { kind: "primary"; mailbox: Pick<Mailbox, "id" | "address"> }
+  | { kind: "signature"; mailbox: Pick<Mailbox, "id" | "address"> }
   | null;
-const TITLE = { add: "mailbox.add.title", password: "mailbox.password.title", name: "mailbox.name.title", primary: "mailbox.primary.title" } as const;
+const TITLE = { add: "mailbox.add.title", password: "mailbox.password.title", name: "mailbox.name.title", primary: "mailbox.primary.title", signature: "signature.title" } as const;
 export const useMailboxDialog = create<{ open: Open; show(open: Open): void }>((set) => ({ open: null, show: (open) => set({ open }) }));
 
 type ErrorOutcome = Extract<MailboxOutcome, { kind: "error" }>;
@@ -582,6 +586,121 @@ function NameForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbox, "i
 }
 
 /**
+ * The mailbox's signature (TASK-041): an editor with the composer's formatting, when it is used (new messages; replies
+ * and forwards) and a preview of how it sits under a message. Saved with PUT; the api cleans it and answers the stored
+ * version. Empty = no signature.
+ */
+function SignatureForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbox, "id" | "address">; close: () => void; setBusy: (b: boolean) => void; busy: boolean }) {
+  const { t } = useT();
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const toast = useToast((s) => s.show);
+  const errorId = useId();
+  const labelId = useId();
+  const alive = useAlive();
+  const { byId } = useMailboxes();
+  const stored = useQuery({ queryKey: ["signature", mailbox.id], queryFn: () => api.signature(mailbox.id), staleTime: 0, gcTime: 0 });
+  const [html, setHtml] = useState<string | null>(null);
+  const [onNew, setOnNew] = useState<boolean | null>(null);
+  const [onReply, setOnReply] = useState<boolean | null>(null);
+  const [error, setError] = useState<"signature.tooLarge" | "signature.failed" | "mailbox.error.gone" | null>(null);
+  const current = html ?? stored.data?.html ?? "";
+  const tooLarge = signatureBytes(current) > SIGNATURE_MAX_BYTES;
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!stored.data) return;
+    if (tooLarge) return setError("signature.tooLarge");
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = await api.setSignature(mailbox.id, { html: current || null, onNew: onNew ?? stored.data.onNew, onReply: onReply ?? stored.data.onReply });
+      if (!alive.current) return;
+      // The composer reads signatures from the identities.
+      void queryClient.invalidateQueries({ queryKey: ["identities"] });
+      toast({ message: t(saved.html ? "signature.done" : "signature.cleared", { address: mailbox.address }) });
+      close();
+    } catch (err) {
+      if (!alive.current) return;
+      const large = err instanceof ApiError && err.status === 400 && err.details.some((d) => d.issue === "too_large");
+      setError(large ? "signature.tooLarge" : err instanceof ApiError && err.status === 404 ? "mailbox.error.gone" : "signature.failed");
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+  return (
+    <form method="post" onSubmit={(e) => void submit(e)} className="flex min-h-0 flex-1 flex-col" aria-busy={busy || stored.isPending}>
+      <Frame
+        title={t("signature.title")}
+        close={close}
+        busy={busy}
+        actions={
+          <>
+            <button type="button" disabled={busy} onClick={close} className={secondary}>
+              {t("mailbox.add.cancel")}
+            </button>
+            <button type="submit" disabled={busy || !stored.data} className={primary}>
+              {busy ? t("signature.saving") : t("signature.submit")}
+            </button>
+          </>
+        }
+      >
+        <p className="flex items-center gap-2 font-semibold">
+          <MailboxMarker marker={byId.get(mailbox.id)?.marker ?? 0} />
+          {mailbox.address}
+        </p>
+        <p className="text-muted">{t("signature.intro")}</p>
+        {stored.isError ? (
+          <p role="alert" className="text-danger">
+            {t("signature.loadFailed")}
+          </p>
+        ) : !stored.data ? (
+          <p role="status" className="text-muted">
+            {t("signature.loading")}
+          </p>
+        ) : (
+          <>
+            <div>
+              <p id={labelId} className="mb-1 font-semibold">
+                {t("signature.editor")}
+              </p>
+              <SignatureEditor
+                initialHtml={stored.data.html ?? ""}
+                labelledBy={labelId}
+                describedBy={error ? errorId : `${errorId}-hint`}
+                invalid={error === "signature.tooLarge" || tooLarge}
+                onChange={(next) => {
+                  setHtml(next);
+                  if (error === "signature.tooLarge") setError(null);
+                }}
+              />
+              <p id={`${errorId}-hint`} className="mt-1 text-sm text-muted">
+                {t("signature.empty")}
+              </p>
+            </div>
+            <div className="grid">
+              <Switch label={t("signature.onNew")} checked={onNew ?? stored.data.onNew} onChange={setOnNew} />
+              <Switch label={t("signature.onReply")} checked={onReply ?? stored.data.onReply} onChange={setOnReply} />
+            </div>
+            <section aria-labelledby={`${labelId}-preview`} className="grid gap-1">
+              <h3 id={`${labelId}-preview`} className="font-semibold">
+                {t("signature.preview")}
+              </h3>
+              {/* The editor's own HTML (its schema only: no scripts, links and images checked), as the composer inserts it. */}
+              <div data-signature-preview className="dt-editor rounded-control border border-line bg-paper px-3 py-2.5 font-read text-[16px] leading-[1.5]">
+                <p className="text-muted">{t("signature.previewText")}</p>
+                {current ? <div className="mt-[0.7em] [&>*+*]:mt-[0.7em]" dangerouslySetInnerHTML={{ __html: current }} /> : <p className="text-muted italic">{t("signature.previewNone")}</p>}
+              </div>
+            </section>
+          </>
+        )}
+        <ErrorLine id={errorId} text={error ? t(error) : null} />
+      </Frame>
+    </form>
+  );
+}
+
+/**
  * The dialog's frame: a top bar (close; on phones at the left, as on a sheet), the step's title (the one serif
  * heading), the body that scrolls, and the actions pinned at the bottom with a shadow while more of the body is below.
  */
@@ -660,6 +779,7 @@ export function MailboxDialog() {
       {open?.kind === "password" && <PasswordForm mailbox={open.mailbox} close={close} busy={busy} setBusy={setBusy} />}
       {open?.kind === "name" && <NameForm mailbox={open.mailbox} close={close} busy={busy} setBusy={setBusy} />}
       {open?.kind === "primary" && <PrimaryForm mailbox={open.mailbox} close={close} busy={busy} setBusy={setBusy} />}
+      {open?.kind === "signature" && <SignatureForm mailbox={open.mailbox} close={close} busy={busy} setBusy={setBusy} />}
     </dialog>
   );
 }

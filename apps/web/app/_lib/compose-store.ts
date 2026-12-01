@@ -12,6 +12,8 @@ export interface ComposeWindow {
   unsaved?: boolean;
   /** Focused when the window opened (its button): focus returns there when it closes. */
   opener?: HTMLElement | null;
+  /** A draft the api made just now for this window (a forward): its starting signature may still be swapped (TASK-041). */
+  fresh?: boolean;
 }
 
 /** Docked windows side by side, like the Gmail model (PRODUCT-SPEC: several drafts open at once). */
@@ -22,7 +24,7 @@ interface ComposeState {
   /** The window shown large and centred (desktop), if any. */
   expanded: string | null;
   /** false: all windows have unsaved changes, nothing was opened (the caller says so). */
-  open(w: { draftId?: string; init?: ComposeInit; opener?: HTMLElement | null }): boolean;
+  open(w: { draftId?: string; init?: ComposeInit; opener?: HTMLElement | null; fresh?: boolean }): boolean;
   close(key: string): void;
   setMinimized(key: string, minimized: boolean): void;
   setExpanded(key: string | null): void;
@@ -36,7 +38,7 @@ let seq = 0;
 export const useCompose = create<ComposeState>((set, get) => ({
   windows: [],
   expanded: null,
-  open({ draftId, init, opener }) {
+  open({ draftId, init, opener, fresh }) {
     const { windows } = get();
     const existing = draftId ? windows.find((w) => w.draftId === draftId) : undefined;
     if (existing) {
@@ -51,7 +53,7 @@ export const useCompose = create<ComposeState>((set, get) => ({
       if (!victim) return false;
       kept = windows.filter((w) => w !== victim);
     }
-    const next: ComposeWindow = { key: `c${++seq}`, minimized: false, opener: opener ?? null, ...(draftId ? { draftId } : {}), ...(init ? { init } : {}) };
+    const next: ComposeWindow = { key: `c${++seq}`, minimized: false, opener: opener ?? null, ...(draftId ? { draftId } : {}), ...(init ? { init } : {}), ...(fresh ? { fresh } : {}) };
     set({ windows: [...kept, next] });
     return true;
   },

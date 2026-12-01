@@ -145,7 +145,7 @@ describe("POST /api/v1/mailboxes", () => {
     const list = await call(s, "GET", "mailboxes");
     expect((list.body.items as { id: string; isPrimary: boolean }[]).map((m) => [m.id, m.isPrimary])).toEqual([[s.mailboxId, true], [row.id, false]]);
     const ids = await call(s, "GET", "identities");
-    expect(ids.body.items).toEqual([expect.objectContaining({ mailboxId: s.mailboxId, isDefault: true }), { mailboxId: row.id, address: email, displayName: "Work", signatureHtml: null, isDefault: false }]);
+    expect(ids.body.items).toEqual([expect.objectContaining({ mailboxId: s.mailboxId, isDefault: true }), { mailboxId: row.id, address: email, displayName: "Work", signatureHtml: null, signatureOnNew: true, signatureOnReply: true, isDefault: false }]);
     // A draft (reply) can be written from it.
     const draft = await call(s, "POST", "drafts", { mailboxId: row.id, to: [], cc: [], bcc: [], subject: "x", html: "<p>x</p>", text: "x", attachmentIds: [] });
     expect(draft.status).toBe(201);
