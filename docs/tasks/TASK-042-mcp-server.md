@@ -1,6 +1,6 @@
 # TASK-042 — MCP server: connect Claude or another AI client to dt-mail
 
-Status: 042-1 Built (OAuth server, consent, connected apps); 042-2…4 Planned · ADR-068 accepted · Stream A10 · Model tier: high (auth/security-critical)
+Status: 042-1 and 042-2 Built (OAuth server, consent, connected apps; MCP endpoint and read tools); 042-3, 042-4 Planned · ADR-068 accepted · Stream A10 · Model tier: high (auth/security-critical)
 Read first: docs/00-MANIFEST.md, docs/03-DECISIONS.md (ADR-013, ADR-014, ADR-035, ADR-052, ADR-059, ADR-060, ADR-062,
 ADR-068), docs/technical/ai.md, `apps/api/src/auth`, `apps/api/src/ai/assistant.tools.ts`, `apps/api/src/drafts`,
 `apps/api/src/media/ssrf.ts` + `safe-fetch.ts`, `apps/web/app/_components/SettingsDialog.tsx`.

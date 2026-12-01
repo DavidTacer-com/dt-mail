@@ -1,8 +1,8 @@
 # MCP server and its authorization server
 
 Status: **Built** (TASK-042-1a: authorization server, consent and connected-apps API; 042-1b: consent page, settings
-section and well-known routes in the web app, its own PR). **Planned**: the MCP endpoint `/api/mcp`
-and its tools (042-2 … 042-4). Decisions: ADR-068 and its amendment. Spec: `docs/tasks/TASK-042-mcp-server.md`.
+section and well-known routes in the web app, its own PR). **Built** (042-2): the MCP endpoint `/api/mcp` with the
+read tools. **Planned**: draft tools (042-3), signature tools (042-4). Decisions: ADR-068 and its amendment. Spec: `docs/tasks/TASK-042-mcp-server.md`.
 
 ## What it is
 A user connects an AI client (Claude custom connector, Claude Code, another MCP client) to their DT Mail. The client
@@ -40,8 +40,9 @@ runs from the register and authorize paths at most every 10 minutes per process.
 ## Lifecycle rules
 - PKCE S256 only; `plain` or a missing challenge is refused before any code exists.
 - A code is redeemed once; a second redemption revokes the grant (`code_reuse`).
-- A refresh token rotates on every use. The rotated token still works for 30 s (lost response); after that its use
-  revokes the grant and every token of it (`token_reuse`). Scope may be narrowed on refresh, never widened.
+- A refresh token rotates on every use. The rotated token still works for 30 s (lost response): a replay revokes the
+  pair issued at its first use (and anything issued from that pair) before one new pair is issued, so the grant never
+  has two live chains; after 30 s its use revokes the grant and every token of it (`token_reuse`). Scope may be narrowed on refresh, never widened.
 - `resource` (RFC 8707) must be `<origin>/api/mcp` when sent (case-insensitive scheme and host); tokens carry it, and
   `verifyAccessToken` checks it, the tenant, the grant, the user's status and expiry on every call.
 - Revocation (connected apps, RFC 7009, suspended user) counts from the next request.
@@ -70,3 +71,31 @@ task spec (§Privacy).
 code reuse, rotation and theft, hashing, tenant/resource binding, suspended user, connected apps, RFC 7009, CIMD
 caching), `cimd.test.ts` (SSRF: loopback, private, link-local, rebinding, redirect, size), `redirect.test.ts`,
 `packages/core/src/oauth.test.ts`, `apps/web/app/_lib/oauth/well-known.test.ts`, `apps/web/e2e/oauth-consent.spec.ts`.
+
+## MCP endpoint (`/api/mcp`, TASK-042-2)
+`apps/api/src/mcp`: `mcp.controller.ts` (HTTP front: tenant, Origin, bearer, scope challenge), `mcp.handler.ts` (the
+SDK's `createMcpHandler` with one low-level `Server` per request), `tools.ts` (tool definitions over the shared
+`apps/api/src/mail-tools/read.ts`, which `GET /threads` and the in-app assistant use too), `usage.ts` (`mcp_usage` and the
+per-grant limits). The route is excluded from the `/api/v1` prefix and from OpenAPI; its JSON body parser allows 256 KB.
+
+| Request | Answer |
+|---|---|
+| no / unknown / expired token, a cookie or a native token | 401, `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write"` (+ `error="invalid_token"` when a token was sent) |
+| `Origin` other than the tenant's origin | 403 |
+| `tools/call` of a tool outside the token's scopes | 403, `WWW-Authenticate: Bearer error="insufficient_scope", scope="…", resource_metadata="…"` |
+| body over 256 KB | 400 `validation_failed` (the app maps 413) |
+| 2025-era request (`initialize` …) | stateless legacy serving; GET/DELETE 405 |
+| 2026-07-28 request (envelope in `_meta`) | modern serving, `server/discover` |
+
+Tools (scope `mail.read`, read-only): `list_mailboxes`, `list_folders`, `list_threads` (inbox, sent, drafts, archive,
+starred, unread, trash, junk or a folder id; cursor pages), `search_mail` (the app's search operators), `get_thread`
+(6,000 characters per message, 30,000 per thread, oldest left out first; attachment names and sizes only). Results are
+`structuredContent` plus the same JSON as text, with a `notice` that mail content is untrusted; tool errors are
+`isError` results with a code (`not_found`, `validation_failed: field: issue`, `rate_limited: retry after N s`).
+Limits: 60 calls a minute and 1,000 an hour per grant (counted in `mcp_usage`, refused calls not counted).
+`mcp_usage` keeps tenant, user, grant, tool, outcome, result count and duration; rows older than 90 days are deleted by
+`deleteOldUsage` (to be scheduled with TASK-024's cleanups).
+
+### Test with a real client
+`apps/api/src/mcp/mcp.int.test.ts` uses `@modelcontextprotocol/client` 2.4.0: DCR, PKCE authorization, consent through
+the session API, token exchange and refresh with the library's helpers, then tools in the legacy and the 2026-07-28 era.

@@ -664,6 +664,19 @@ export interface OauthTokensTable {
   revoked_at: Date | null;
 }
 
+/** One MCP tool call (TASK-042-2): ids and counts only; audit and rate limits. */
+export interface McpUsageTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  grant_id: string;
+  tool: string;
+  outcome: "ok" | "error" | "rate_limited" | "forbidden";
+  result_count: Generated<number>;
+  duration_ms: Generated<number>;
+  created_at: Generated<Date>;
+}
+
 /** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
 export interface ContactsTable {
   tenant_id: string;
@@ -750,6 +763,8 @@ export interface DraftsTable {
   deleted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   created_at: CreatedAt;
   updated_at: Timestamp;
+  /** The connected app (MCP grant) that created it, TASK-042; null for drafts made in DT Mail. */
+  mcp_grant_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export type MailJobState = "queued" | "running" | "done" | "failed";
@@ -834,6 +849,7 @@ export interface Database {
   oauth_grants: OauthGrantsTable;
   oauth_codes: OauthCodesTable;
   oauth_tokens: OauthTokensTable;
+  mcp_usage: McpUsageTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -969,6 +985,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   oauth_requests: ["id", "id_hash", "tenant_id", "client_id", "redirect_uri", "scopes", "state", "code_challenge", "resource", "user_id", "expires_at", "created_at"],
   oauth_grants: ["id", "tenant_id", "user_id", "client_id", "client_name", "redirect_host", "scopes", "created_at", "last_used_at", "revoked_at", "revoked_reason"],
   oauth_codes: ["code_hash", "tenant_id", "grant_id", "redirect_uri", "code_challenge", "resource", "expires_at", "used_at"],
+  mcp_usage: ["id", "tenant_id", "user_id", "grant_id", "tool", "outcome", "result_count", "duration_ms", "created_at"],
   oauth_tokens: ["token_hash", "tenant_id", "grant_id", "kind", "scopes", "resource", "expires_at", "created_at", "rotated_at", "revoked_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
   threads: [
@@ -1097,6 +1114,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
     "forwarded_html",
     "forwarded_text",
+    "mcp_grant_id",
   ],
   mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
   outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at"],

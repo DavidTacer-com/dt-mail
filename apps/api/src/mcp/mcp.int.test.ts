@@ -1,0 +1,171 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { Client, exchangeAuthorization, refreshAuthorization, registerClient, startAuthorization, StreamableHTTPClientTransport, type AuthorizationServerMetadata } from "@modelcontextprotocol/client";
+import { addressText, DEFAULT_TENANT_ID, writeSearchDocuments } from "@dt-mail/db";
+import { createTestMailbox } from "@dt-mail/db/test-util";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { csrfTokenOf, tokenHash } from "../auth/tokens.js";
+import { createIntApp, type IntApp } from "../int.test-util.js";
+
+// TASK-042-2: a real MCP client (the official `@modelcontextprotocol/client`, dev dependency) against the api: DCR,
+// PKCE, consent through the session API, token exchange and refresh with the library's own OAuth helpers, then tools
+// over Streamable HTTP in the 2025 (legacy, as Claude's connectors) and 2026-07-28 (modern) eras. Synthetic mail only.
+
+let t: IntApp;
+let origin = "";
+let meta: AuthorizationServerMetadata;
+const REDIRECT = "http://127.0.0.1:43123/callback";
+
+beforeAll(async () => {
+  t = await createIntApp([], { realAuth: true });
+  origin = t.url.replace(/\/$/, "");
+  meta = (await (await fetch(`${origin}/api/v1/oauth/metadata/authorization-server`)).json()) as AuthorizationServerMetadata;
+});
+afterAll(async () => {
+  await t.close();
+});
+
+async function webUser() {
+  const mailboxId = await createTestMailbox(t.t.db);
+  const mb = await t.t.db.selectFrom("mailboxes").select("user_id").where("id", "=", mailboxId).executeTakeFirstOrThrow();
+  const cookie = randomBytes(32).toString("base64url");
+  await t.t.db.insertInto("sessions").values({ tenant_id: DEFAULT_TENANT_ID, user_id: mb.user_id, token_hash: tokenHash(cookie), user_agent: null, last_seen_at: new Date(), expires_at: new Date(Date.now() + 3_600_000), device_id: null, replaced_by: null }).execute();
+  const { id: folderId } = await t.t.db.insertInto("folders").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mailboxId, path: "INBOX", name: "INBOX", special_use: "inbox", special_use_source: "server", uidvalidity: 1 }).returning("id").executeTakeFirstOrThrow();
+  const at = new Date(Date.UTC(2026, 10, 3, 9));
+  const { id: threadId } = await t.t.db.insertInto("threads").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mailboxId, first_message_at: at, last_message_at: at, message_count: 1, unread_count: 0, flagged: false, has_attachments: false }).returning("id").executeTakeFirstOrThrow();
+  const from = { name: "Sender Example", address: "sender@example.test" };
+  const { id: messageId } = await t.t.db
+    .insertInto("messages")
+    .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mailboxId, identity_key: `m:${randomUUID()}`, subject: "Budget review", from_addrs: JSON.stringify([from]), to_addrs: JSON.stringify([]), reply_to_addrs: JSON.stringify([]), received_at: at, sent_at: at, size: 10, seen: true, body_state: "fetched", thread_id: threadId })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await t.t.db.insertInto("message_bodies").values({ message_id: messageId, tenant_id: DEFAULT_TENANT_ID, text_body: "The budget review is on Thursday." }).execute();
+  await t.t.db.insertInto("message_locations").values({ folder_id: folderId, uid: 1, tenant_id: DEFAULT_TENANT_ID, message_id: messageId, seen: true, flagged: false, draft: false }).execute();
+  await writeSearchDocuments(t.t.db, [{ messageId, tenantId: DEFAULT_TENANT_ID, mailboxId, subject: "Budget review", from: addressText([from]), to: "", body: "The budget review is on Thursday." }]);
+  return { userId: mb.user_id, cookie, threadId };
+}
+
+/** The OAuth dance as a real client does it, with the user's consent given through the consent API. */
+async function connect(user: { cookie: string }, scopes?: string[]) {
+  const clientInformation = await registerClient(origin, { metadata: meta, clientMetadata: { client_name: "SDK test client", redirect_uris: [REDIRECT], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" } });
+  const { authorizationUrl, codeVerifier } = await startAuthorization(origin, { metadata: meta, clientInformation, redirectUrl: REDIRECT, scope: "mail.read drafts.write", state: "s1", resource: `${origin}/api/mcp` });
+  const a = await fetch(authorizationUrl, { redirect: "manual" });
+  expect(a.status).toBe(302);
+  const r = new URL(a.headers.get("location")!).searchParams.get("r")!;
+  const d = await fetch(`${origin}/api/v1/oauth/requests/${r}/decision`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: `__Host-dt_session=${user.cookie}`, "X-CSRF-Token": csrfTokenOf(user.cookie) },
+    body: JSON.stringify({ approve: true, ...(scopes ? { scopes } : {}) }),
+  });
+  const back = new URL(((await d.json()) as { redirectTo: string }).redirectTo);
+  const tokens = await exchangeAuthorization(origin, { metadata: meta, clientInformation, authorizationCode: back.searchParams.get("code")!, iss: back.searchParams.get("iss")!, codeVerifier, redirectUri: REDIRECT, resource: new URL(`${origin}/api/mcp`) });
+  return { clientInformation, tokens };
+}
+
+async function mcpClient(accessToken: string, mode: "legacy" | "auto") {
+  const client = new Client({ name: "dt-mail-test", version: "1" }, { versionNegotiation: { mode } });
+  const transport = new StreamableHTTPClientTransport(new URL(`${origin}/api/mcp`), { requestInit: { headers: { Authorization: `Bearer ${accessToken}` } } });
+  await client.connect(transport);
+  return client;
+}
+
+describe("MCP over Streamable HTTP with a real client", () => {
+  it("answers 401 with the resource metadata challenge without a token, and refuses foreign origins and other credentials", async () => {
+    const none = await fetch(`${origin}/api/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    expect(none.status).toBe(401);
+    expect(none.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write"`);
+    const bad = await fetch(`${origin}/api/mcp`, { method: "POST", headers: { Authorization: `Bearer ${"x".repeat(43)}`, "Content-Type": "application/json" }, body: "{}" });
+    expect(bad.status).toBe(401);
+    expect(bad.headers.get("www-authenticate")).toContain('error="invalid_token"');
+    const user = await webUser();
+    const cookie = await fetch(`${origin}/api/mcp`, { method: "POST", headers: { Cookie: `__Host-dt_session=${user.cookie}`, "Content-Type": "application/json" }, body: "{}" });
+    expect(cookie.status).toBe(401);
+    const { tokens } = await connect(user);
+    const foreign = await fetch(`${origin}/api/mcp`, { method: "POST", headers: { Authorization: `Bearer ${tokens.access_token}`, Origin: "https://evil.example", "Content-Type": "application/json" }, body: "{}" });
+    expect(foreign.status).toBe(403);
+    // Over 256 KB: refused before anything runs (the app maps 413 to 400 validation_failed, ADR-022). 150 KB still reaches
+    // the server (the MCP parser, not the 100 KB default) and is answered in-band.
+    const post = (body: unknown) =>
+      fetch(`${origin}/api/mcp`, { method: "POST", headers: { Authorization: `Bearer ${tokens.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify(body) });
+    const huge = await post({ x: "y".repeat(300 * 1024) });
+    expect(huge.status).toBe(400);
+    expect(((await huge.json()) as { error: { code: string } }).error.code).toBe("validation_failed");
+    const big = await post({ jsonrpc: "2.0", id: 3, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "x".repeat(150 * 1024), version: "1" } } });
+    expect(big.status).toBe(200);
+  });
+
+  it("legacy era (as Claude's connectors): initialize, list tools by scope, search and read the user's mail", async () => {
+    const user = await webUser();
+    const { tokens } = await connect(user);
+    const client = await mcpClient(tokens.access_token, "legacy");
+    try {
+      expect(client.getInstructions()).toContain("untrusted");
+      const tools = await client.listTools();
+      expect(tools.tools.map((x) => x.name)).toEqual(["list_mailboxes", "list_folders", "list_threads", "search_mail", "get_thread"]);
+      const search = await client.callTool({ name: "search_mail", arguments: { query: "budget" } });
+      expect(search.isError).toBeFalsy();
+      const found = search.structuredContent as { threads: { id: string; subject: string }[]; notice: string };
+      expect(found.threads.map((x) => x.id)).toEqual([user.threadId]);
+      expect(found.notice).toContain("untrusted");
+      const thread = await client.callTool({ name: "get_thread", arguments: { threadId: user.threadId } });
+      expect((thread.structuredContent as { messages: { text: string }[] }).messages[0]!.text).toBe("The budget review is on Thursday.");
+      const missing = await client.callTool({ name: "get_thread", arguments: { threadId: randomUUID() } });
+      expect(missing.isError).toBe(true);
+    } finally {
+      await client.close();
+    }
+    const usage = await t.t.db.selectFrom("mcp_usage").select(["tool", "outcome", "result_count"]).where("user_id", "=", user.userId).orderBy("id").execute();
+    expect(usage).toEqual([
+      { tool: "search_mail", outcome: "ok", result_count: 1 },
+      { tool: "get_thread", outcome: "ok", result_count: 1 },
+      { tool: "get_thread", outcome: "error", result_count: 0 },
+    ]);
+  });
+
+  it("modern era (2026-07-28 negotiation) serves the same tools", async () => {
+    const user = await webUser();
+    const { tokens } = await connect(user);
+    const client = await mcpClient(tokens.access_token, "auto");
+    try {
+      const tools = await client.listTools();
+      expect(tools.tools.length).toBe(5);
+      const list = await client.callTool({ name: "list_threads", arguments: { folder: "inbox" } });
+      expect((list.structuredContent as { threads: { id: string }[] }).threads.map((x) => x.id)).toEqual([user.threadId]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("a refreshed token keeps working; a revoked app stops at the next request; another user's thread is not found", async () => {
+    const ana = await webUser();
+    const bor = await webUser();
+    const { clientInformation, tokens } = await connect(ana);
+    const fresh = await refreshAuthorization(origin, { metadata: meta, clientInformation, refreshToken: tokens.refresh_token!, resource: new URL(`${origin}/api/mcp`) });
+    const client = await mcpClient(fresh.access_token, "legacy");
+    try {
+      const foreign = await client.callTool({ name: "get_thread", arguments: { threadId: bor.threadId } });
+      expect(foreign.isError).toBe(true);
+      expect(JSON.stringify(foreign.content)).not.toContain("budget");
+      const grant = await t.t.db.selectFrom("oauth_grants").select("id").where("user_id", "=", ana.userId).executeTakeFirstOrThrow();
+      const del = await fetch(`${origin}/api/v1/connected-apps/${grant.id}`, { method: "DELETE", headers: { Cookie: `__Host-dt_session=${ana.cookie}`, "X-CSRF-Token": csrfTokenOf(ana.cookie) } });
+      expect(del.status).toBe(204);
+      await expect(client.callTool({ name: "list_mailboxes", arguments: {} })).rejects.toThrow();
+    } finally {
+      await client.close().catch(() => {});
+    }
+  });
+
+  it("a tool outside the token's scopes is a 403 insufficient_scope challenge", async () => {
+    const user = await webUser();
+    const { tokens } = await connect(user, []);
+    // No tool needs more than mail.read yet (drafts come in 042-3); a scope-less token is impossible, so check the
+    // challenge with a grant narrowed in the database to nothing the tool needs.
+    await t.t.db.updateTable("oauth_tokens").set({ scopes: ["drafts.write"] }).where("kind", "=", "access").where("grant_id", "in", t.t.db.selectFrom("oauth_grants").select("id").where("user_id", "=", user.userId)).execute();
+    const res = await fetch(`${origin}/api/mcp`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokens.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "search_mail", arguments: { query: "x" } } }),
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers.get("www-authenticate")).toMatch(/^Bearer error="insufficient_scope", scope="drafts.write mail.read", resource_metadata=/);
+  });
+});
