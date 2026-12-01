@@ -152,8 +152,8 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     async messageBody(id, images) {
       return unwrap(client.GET("/api/v1/messages/{id}/body", { params: { path: { id }, query: { images } } }));
     },
-    async threadAction(threadIds, action) {
-      const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action });
+    async threadAction(threadIds, action, view) {
+      const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action, ...(view ? { view } : {}) });
       return { items: r.items, undo: r.undo ?? null };
     },
     async moveThreads(threadIds, folderId) {

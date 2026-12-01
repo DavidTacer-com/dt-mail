@@ -299,7 +299,8 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
   refused row is treated like any folder the server does not list. `GET /folders` hides refused rows.
 
 ### Delete forever (TASK-023-1, ADR-045)
-- Local first: `expungeLocally` (`@dt-mail/db`, called by the api's `deleteForever` and empty Trash) removes the
+- Local first: `expungeLocally` (`@dt-mail/db`, called by the api's `deleteForever`, empty Trash and `discardDrafts`,
+  TASK-018h: there for draft locations in Drafts, or `\Draft` outside Trash and Junk) removes the
   locations under the mailbox's exclusive envelope lock and thread lock, deletes messages left without a location (body
   and attachment rows cascade), refreshes threads and returns the change records. Each server copy becomes a
   `pending_expunges` row (folder, UID, UIDVALIDITY); a placeholder queues its move's source instead (the pending move

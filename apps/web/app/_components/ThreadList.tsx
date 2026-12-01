@@ -5,10 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { keepPreviousData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { listDate } from "@dt-mail/core";
-import { ApiError, staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
+import { ApiError, isFinal, staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
-import { actionsFor, canStar, quickActions, useEmptyTrash, useThreadAction } from "../_lib/thread-actions";
+import { actionsFor, canStar, deleteAction, quickActions, useEmptyTrash, useThreadAction } from "../_lib/thread-actions";
 import { browserTimeZone, listHref, markMatches, matchWords } from "../_lib/search";
 import { reconcile, SETTLE_AFTER_HIDDEN_MS, settleUnread, useKept, withKept } from "../_lib/unread-view";
 import { useMailboxes, useScopeCounts, useScopeMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
@@ -25,9 +25,10 @@ import type { OnRemove } from "./MailShell";
 const ACTION_ICON: Record<ThreadAction, IconName> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", markRead: "opened",
   markUnread: "read", star: "starred", unstar: "starred", spam: "junk", notSpam: "inbox", deleteForever: "trashForever",
+  discardDrafts: "trash",
 };
 
-const subjectOf = (th: ThreadSummary, t: (k: "list.noSubject") => string) => th.subject?.trim() || t("list.noSubject");
+const subjectOf = (th: Pick<ThreadSummary, "subject">, t: (k: "list.noSubject") => string) => th.subject?.trim() || t("list.noSubject");
 
 function sender(th: ThreadSummary): string {
   const names = th.participants.map((p) => p.name ?? p.address);
@@ -35,29 +36,32 @@ function sender(th: ThreadSummary): string {
 }
 
 /**
- * Delete forever asks first (it cannot be undone, TASK-023-1); `run` sends it once the user confirmed. No undo in the
- * toast: the server has nothing to put back.
+ * Delete forever (TASK-023-1) and discarding drafts (TASK-018h) ask first: they cannot be undone; `run` sends the action
+ * once the user confirmed. No undo in the toast: the server has nothing to put back.
  */
-function useDeleteForever() {
+export function useConfirmFinal() {
   const { t, tn } = useT();
   const ask = useConfirm((s) => s.ask);
   // One conversation is named by its subject (one line, cut with an ellipsis); two or more are counted.
-  return (threads: ThreadSummary[], run: () => void) =>
+  return (action: "deleteForever" | "discardDrafts", threads: Pick<ThreadSummary, "subject">[], run: () => void) =>
     ask({
       ...(threads.length === 1
-        ? { title: t("deleteForever.titleOne"), body: t("deleteForever.bodyOne"), subject: subjectOf(threads[0]!, t) }
-        : { title: tn("deleteForever.title", threads.length), body: t("deleteForever.body") }),
-      confirmLabel: t("action.deleteForever"),
+        ? { title: t(`${action}.titleOne`), body: t(`${action}.bodyOne`), subject: subjectOf(threads[0]!, t) }
+        : { title: tn(`${action}.title`, threads.length), body: t(`${action}.body`) }),
+      confirmLabel: t(`action.${action}`),
       onConfirm: run,
     });
 }
+
+/** The actions Backspace and Delete trigger (TASK-021b), which name the keys in their tooltips. */
+const onDeleteKey = (a: ThreadAction) => a === "trash" || a === "discardDrafts";
 
 /** The star key's hint in tooltips and for assistive technology (TASK-034c). */
 export const STAR_KEY = ["S"];
 export const STAR_ARIA = "s";
 
-/** Delete forever: ink at rest like its neighbours, the danger colour on hover and keyboard focus. */
-const dangerOnHover = (a: ThreadAction) => (a === "deleteForever" ? "hover:text-danger focus-visible:text-danger" : "");
+/** Delete forever and discard: ink at rest like their neighbours, the danger colour on hover and keyboard focus. */
+const dangerOnHover = (a: ThreadAction) => (isFinal(a) ? "hover:text-danger focus-visible:text-danger" : "");
 
 /** After a row leaves the list, keyboard focus goes to its neighbour (or the list title), never to <body>. */
 function focusAfterRemoval(li: HTMLElement | null) {
@@ -110,7 +114,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
   stays: (action: ThreadAction) => boolean;
 }) {
   const { t, locale } = useT();
-  const confirmDelete = useDeleteForever();
+  const confirmFinal = useConfirmFinal();
   const unread = th.unreadCount > 0;
   const quick = quickActions(view, unread, th.flagged);
   const starAction: ThreadAction = th.flagged ? "unstar" : "star";
@@ -222,20 +226,20 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
         <span aria-hidden className="h-8 w-14 bg-gradient-to-r from-transparent to-hover to-70% group-data-selected:to-selected group-data-open:to-selected" />
         <div data-row-bar className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
         {quick.map((a) => (
-          <Tooltip key={a} beside="[data-row-bar]" label={t(`action.${a}`)} shortcut={a === "trash" ? TRASH_KEY : a === "star" || a === "unstar" ? STAR_KEY : undefined}>
+          <Tooltip key={a} beside="[data-row-bar]" label={t(`action.${a}`)} shortcut={onDeleteKey(a) ? TRASH_KEY : a === "star" || a === "unstar" ? STAR_KEY : undefined}>
           <button
             type="button"
             data-action={a}
-            aria-keyshortcuts={a === "trash" ? TRASH_ARIA : a === "star" || a === "unstar" ? STAR_ARIA : undefined}
+            aria-keyshortcuts={onDeleteKey(a) ? TRASH_ARIA : a === "star" || a === "unstar" ? STAR_ARIA : undefined}
             aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
             onClick={(e) => {
               const li = e.currentTarget.closest("li");
               const run = () => {
                 // The open conversation leaving: the shell opens the next one and focuses its row (TASK-035-1).
                 if (!stays(a) && !onRemove([th.id])) focusAfterRemoval(li);
-                act([th.id], a, { undoable: a !== "deleteForever" });
+                act([th.id], a, { undoable: !isFinal(a) });
               };
-              if (a === "deleteForever") confirmDelete([th], run);
+              if (isFinal(a)) confirmFinal(a, [th], run);
               else run();
             }}
             className={`grid size-7 place-items-center rounded-[4px] hover:bg-hover ${dangerOnHover(a)} ${a === "unstar" ? "text-star" : ""}`}
@@ -252,7 +256,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
 
 function BulkBar({ view, items, selected, setSelected, act, stays, onRemove }: { view: View; items: ThreadSummary[]; selected: Set<string>; setSelected: (s: Set<string>) => void; act: Act; stays: (action: ThreadAction) => boolean; onRemove: OnRemove }) {
   const { t, tn } = useT();
-  const confirmDelete = useDeleteForever();
+  const confirmFinal = useConfirmFinal();
   const chosen = items.filter((th) => selected.has(th.id));
   const all = chosen.length === items.length;
   const actions = actionsFor(view, chosen.some((th) => th.unreadCount > 0), chosen.every((th) => th.flagged));
@@ -274,20 +278,20 @@ function BulkBar({ view, items, selected, setSelected, act, stays, onRemove }: {
         {tn("list.selected", chosen.length)}
       </span>
       {actions.map((a) => (
-        <Tooltip key={a} label={t(`action.${a}`)} shortcut={a === "trash" ? TRASH_KEY : undefined}>
+        <Tooltip key={a} label={t(`action.${a}`)} shortcut={onDeleteKey(a) ? TRASH_KEY : undefined}>
         <button
           type="button"
           aria-label={t(`action.${a}`)}
-          aria-keyshortcuts={a === "trash" ? TRASH_ARIA : undefined}
+          aria-keyshortcuts={onDeleteKey(a) ? TRASH_ARIA : undefined}
           onClick={() => {
             const ids = [...selected];
             const run = () => {
               const advanced = !stays(a) && onRemove(ids);
-              act(ids, a, { undoable: a !== "deleteForever" });
+              act(ids, a, { undoable: !isFinal(a) });
               setSelected(new Set());
               if (!advanced) requestAnimationFrame(() => document.getElementById("list-title")?.focus());
             };
-            if (a === "deleteForever") confirmDelete(chosen, run);
+            if (isFinal(a)) confirmFinal(a, chosen, run);
             else run();
           }}
           className={`grid size-10 place-items-center rounded-control hover:bg-hover ${dangerOnHover(a)} ${a === "unstar" ? "text-star" : ""}`}
@@ -464,8 +468,9 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
   }, [wantMore, items.length, hasNextPage, isFetchNextPageError, fetching, fetchNextPage]);
   const router = useRouter();
   // The keys read the current render's values through a ref, so the listener is added once.
-  const keys = useRef({ items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected });
-  keys.current = { items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected };
+  const confirmFinal = useConfirmFinal();
+  const keys = useRef({ items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected, confirmFinal });
+  keys.current = { items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected, confirmFinal };
   useEffect(() => {
     // TASK-021b: ↑/↓ Home/End move through the rows (side by side the reading pane follows), Backspace/Delete move to
     // Trash (the selection, else the focused row, else the open thread), Escape closes the conversation in a single pane.
@@ -488,21 +493,33 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
         return;
       }
       if (key === "trash") {
-        // In Trash, Delete forever stays behind its button and confirmation.
-        if (k.actionView === "trash" || k.stays("trash")) return;
+        // In Trash, Delete forever stays behind its button and confirmation. In Drafts the keys discard the drafts
+        // (TASK-018h), after the same kind of confirmation.
+        const action = deleteAction(k.actionView);
+        if (action === "deleteForever" || k.stays(action)) return;
+        const final = isFinal(action);
         e.preventDefault();
         if (k.selected.size) {
           const ids = [...k.selected];
-          const advanced = k.onRemove(ids);
-          k.act(ids, "trash", { undoable: true });
-          k.setSelected(new Set());
-          if (!advanced) requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+          const run = () => {
+            const advanced = k.onRemove(ids);
+            k.act(ids, action, { undoable: !final });
+            k.setSelected(new Set());
+            if (!advanced) requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+          };
+          if (final) k.confirmFinal(action, k.items.filter((th) => k.selected.has(th.id)), run);
+          else run();
         } else {
           const id = focusedRow ?? k.openId;
-          if (!id) return;
-          const li = rowOf(id);
-          if (!k.onRemove([id]) && li) focusAfterRemoval(li);
-          k.act([id], "trash", { undoable: true });
+          const th = id ? k.items.find((x) => x.id === id) : undefined;
+          if (!id || (final && !th)) return;
+          const run = () => {
+            const li = rowOf(id);
+            if (!k.onRemove([id]) && li) focusAfterRemoval(li);
+            k.act([id], action, { undoable: !final });
+          };
+          if (final) k.confirmFinal(action, [th!], run);
+          else run();
         }
         return;
       }

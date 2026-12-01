@@ -2166,7 +2166,7 @@
       "ThreadActionsBodyDto": {
         "properties": {
           "action": {
-            "description": "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent and Drafts → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). restore: undo.",
+            "description": "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent, Drafts, Trash and Junk → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018h): the threads' drafts (Drafts folder, or `\\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). restore: undo.",
             "enum": [
               "markRead",
               "markUnread",
@@ -2180,6 +2180,7 @@
               "notSpam",
               "move",
               "deleteForever",
+              "discardDrafts",
               "restore"
             ],
             "type": "string"
@@ -2201,6 +2202,20 @@
           "undoToken": {
             "description": "`restore`: the `undo.token` of an earlier action",
             "maxLength": 100,
+            "type": "string"
+          },
+          "view": {
+            "description": "The view the action was taken in (TASK-018h). With `drafts`, moves (archive, trash, spam, move, …) answer 400 `not_in_drafts`: deleting there is `discardDrafts`",
+            "enum": [
+              "inbox",
+              "starred",
+              "drafts",
+              "sent",
+              "archive",
+              "trash",
+              "junk",
+              "folder"
+            ],
             "type": "string"
           }
         },

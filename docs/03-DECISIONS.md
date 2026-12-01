@@ -1548,6 +1548,31 @@ Decision:
 Consequences: Saving or syncing a draft no longer changes the order of any folder view. `participants`, `message_count` and
 `has_attachments` still include drafts (the thread view shows them). The snippet builder still keeps DT Mail's own
 attribution line "Dne … je … napisal:" when a sent reply has no text of its own; rare, left for a snippet rules change.
+
+## ADR-064 — Delete in Drafts discards the drafts only; moves taken in Drafts are refused
+Date: 2026-12-01 · Status: Accepted (agent, hotfix TASK-018h; prod bug reported by the Owner 2026-12-01) · Refines:
+ADR-033 (moves), ADR-045 (delete forever), ADR-053 (draft change records)
+
+Context: In Osnutki, the row of a conversation with a reply draft offered the usual actions. "Izbriši" sent the thread
+action `trash`, which moves every location of the thread except Drafts: the Owner's received messages went from Prejeto
+to Smetnjak, the draft stayed, and the row left Osnutki and came back with the next refetch.
+Decision:
+- A new thread action `discardDrafts`: only the threads' drafts go, for good — their locations in a Drafts folder, or
+  `\Draft` outside Trash and Junk (the Drafts view's own rule). Locally at once through `expungeLocally` with
+  `pending_expunges` + `writeback.expunge` (exactly those UIDs), and the caller's own `drafts` rows behind them deleted
+  as `DELETE /drafts/:id` does it (`draft.remove`, a `draft` delete change record). A draft being sent → 409, nothing
+  changes. No other message of the thread is touched.
+- No undo: a confirm dialog before every discard (hover, bulk bar, toolbar, Backspace/Delete), the pattern of delete
+  forever. Rejected: an undo toast that restores the draft — the IMAP copy is expunged by the worker within seconds, so
+  an undo would have to rebuild the draft row and re-append it (a second write path for a rare action); a delayed send
+  of the request is lost when the tab closes.
+- `POST /threads/actions` takes the optional `view`; with `drafts` every move answers 400 `not_in_drafts`. The web
+  client sends its view with every action and offers no Archive, Spam or Move in Drafts.
+Consequences: Deleting in Osnutki can never move received mail again from a current client. A client loaded before the
+release sends no `view` and still offers the old `trash` until it updates (ADR-057: the update is offered, not forced);
+the api cannot tell that request from a trash taken in Prejeto. Mail already moved by the bug comes back with "Obnovi"
+in Smetnjak (`untrash`: received mail to Prejeto, the user's own to Poslano).
+
 ## ADR-065 — Thread summaries are stored per user as derived mail content; deleted with the thread, the mailbox and AI off
 Date: 2026-12-01 · Status: Accepted (agent, Owner's report 2026-12-01; coordinator's TASK-028b brief) · Amends: ADR-014
 (privacy line "Prompts and completions are not logged"), ADR-059 (metering never stores text)

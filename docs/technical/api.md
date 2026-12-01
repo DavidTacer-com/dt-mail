@@ -276,7 +276,7 @@ the same summaries, order (`lastMessageAt` desc, `id` desc) and cursor as `GET /
   | `untrash` | Trash | Inbox; a message from one of the user's addresses → Sent (Inbox if none) |
   | `spam` | Inbox, Archive, ordinary folders | Junk |
   | `notSpam` | Junk | Inbox |
-  | `move` + `folderId` | everything but Sent and Drafts | `folderId` (selectable, of the threads' mailbox) |
+  | `move` + `folderId` | everything but Sent, Drafts, Trash and Junk (TASK-018h) | `folderId` (selectable, of the threads' mailbox) |
   The target folder of a role is the mailbox's folder with that role. A mailbox without a Trash, Archive or Junk gets
   one on first use (ADR-044): the row is created at once (`folders.server_create = 'pending'`, listed by
   `GET /folders`, a `label` change record), the move proceeds locally, the worker creates the folder on the server
@@ -301,6 +301,17 @@ folder once the worker gave it its real UID); before the write-back this cancels
   good — locally at once (a message left without a location goes with its body and attachment rows), on the server by
   the worker (`writeback.expunge`); copies in other folders stay; `undo` is always null. Threads that keep other
   messages come back in `items`.
+- Discard drafts (TASK-018h, ADR-064): `discardDrafts` (threads only)
+  deletes the threads' **drafts** for good: their locations in a Drafts folder, or flagged `\Draft` in any folder but
+  Trash and Junk (what the Drafts view lists). Locally at once with the IMAP copies queued (`pending_expunges`,
+  `writeback.expunge`, as delete forever); the caller's own `drafts` rows behind them (`messages.draft_id`) are deleted
+  as `DELETE /drafts/:id` does it (`deleted_at`, a `draft.remove` job that also clears copies the sync has not seen yet,
+  a `draft` delete change record). Received and sent mail of the threads is never touched; `undo` is always null. A
+  draft with a scheduled or running send → 409 `threadIds` / `sending` and nothing changes.
+- Optional `view` (TASK-018h): the view the action was taken in. With `view: "drafts"` every move (`archive`, `trash`,
+  `spam`, `moveToInbox`, `untrash`, `notSpam`, `move`) answers 400 `action` / `not_in_drafts` and nothing changes: a
+  thread move taken in Drafts moved the conversation's received mail and left the draft (prod bug 2026-12-01). The web
+  client sends its view with every action; without `view` the api cannot tell (older clients until they update).
 - `POST /api/v1/views/trash/empty` `{ mailboxId?, domain? }` → 200 `{ removed }`: every message in Trash when the request
   started, of that mailbox or of all the caller's mailboxes, in transactions of 2000 locations; no undo. A foreign or
   unknown `mailboxId` → 404.

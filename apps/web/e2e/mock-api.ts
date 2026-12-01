@@ -129,7 +129,7 @@ export interface MockState {
   /** Paths of GET /img/<token> (proxied images actually loaded). */
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
-  actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; csrf: string | null }[];
+  actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string; csrf: string | null }[];
   /** Bodies of POST /views/trash/empty, with their CSRF header. */
   trashEmpties: { body: { mailboxId?: string; domain?: string }; csrf: string | null }[];
   drafts: DraftStore;
@@ -533,13 +533,16 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return route.fulfill({ json: body });
     }
     if (path === "/api/v1/threads/actions" && req.method() === "POST") {
-      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string };
+      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string };
       state.actions.push({ ...body, csrf: req.headers()["x-csrf-token"] ?? null });
       if (options.actionsFail) return error(route, 500, "internal");
       if (body.action === "restore") {
         const items = state.threads.restore(body.undoToken ?? "");
         return items === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: { items, undo: null } });
       }
+      // TASK-018h: as the api, a move taken in Drafts is refused (deleting there is `discardDrafts`).
+      if (body.view === "drafts" && MOVES[body.action])
+        return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "not_in_drafts" }] } } });
       if (options.trashRefused && body.action === "trash")
         return route.fulfill({ status: 409, json: { error: { code: "conflict", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "trash_folder_not_created" }] } } });
       if (options.movesNotSupported && MOVES[body.action])

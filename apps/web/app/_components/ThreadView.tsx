@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type View } from "../_lib/api";
+import { isFinal, isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
-import { quickMove, useThreadAction } from "../_lib/thread-actions";
+import { deleteAction, quickMove, useThreadAction } from "../_lib/thread-actions";
 import { Icon, type IconName } from "./Icon";
 import { MessageCard } from "./MessageCard";
 import { MailboxMarker } from "./MailboxMarker";
@@ -14,15 +14,16 @@ import { useAiReady } from "../_lib/use-ai";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { useListOrder } from "../_lib/open-next";
 import type { OnRemove } from "./MailShell";
-import { SEARCH_LIST, TRASH_ARIA, TRASH_KEY } from "./ThreadList";
+import { SEARCH_LIST, TRASH_ARIA, TRASH_KEY, useConfirmFinal } from "./ThreadList";
 
 const ICON: Partial<Record<ThreadAction, IconName>> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", notSpam: "inbox", markUnread: "read", star: "starred", unstar: "starred",
+  discardDrafts: "trash",
 };
 
 function ActionButton({ action, onClick }: { action: ThreadAction; onClick: () => void }) {
   const { t } = useT();
-  const trash = action === "trash";
+  const trash = action === "trash" || action === "discardDrafts";
   // Labels as on the approved tile on wide screens; icons with the same accessible name and a tooltip below. Delete
   // names its key (TASK-021b), so its tooltip shows on wide screens too.
   return (
@@ -50,6 +51,7 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   const api = useApi();
   const actionView: View = searching ? "inbox" : view;
   const act = useThreadAction(actionView, searching ? SEARCH_LIST : undefined);
+  const confirmFinal = useConfirmFinal();
   const stays = (a: ThreadAction) => (searching ? staysInSearch(a) : staysInView(view, a));
   const { list: mailboxes, byId } = useMailboxes();
   // Not while the shell moves away from it after an action (TASK-035-1): it may be gone on the server.
@@ -126,11 +128,18 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   const flagged = d.messages.some((m) => m.flagged);
   const move = quickMove(actionView);
   const run = (a: ThreadAction) => {
-    act([id], a);
-    if (!stays(a)) {
-      if (!onRemove([id])) onClose();
-    } else if (a === "markUnread") onClose();
+    const go = () => {
+      act([id], a, { undoable: !isFinal(a) });
+      if (!stays(a)) {
+        if (!onRemove([id])) onClose();
+      } else if (a === "markUnread") onClose();
+    };
+    // Discarding the drafts cannot be undone: it asks first, as on the row (TASK-018h).
+    if (a === "discardDrafts") confirmFinal(a, [{ subject: d.subject }], go);
+    else go();
   };
+  // TASK-018h: in Drafts the toolbar offers no move (it would take the conversation's mail along) and Delete discards.
+  const remove = deleteAction(actionView);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -139,8 +148,8 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
           <Icon name="back" size={18} />
           <span className="max-sm:sr-only">{t("read.back")}</span>
         </button>
-        <ActionButton action={move} onClick={() => run(move)} />
-        {actionView !== "trash" && <ActionButton action="trash" onClick={() => run("trash")} />}
+        {actionView !== "drafts" && <ActionButton action={move} onClick={() => run(move)} />}
+        {remove !== "deleteForever" && <ActionButton action={remove} onClick={() => run(remove)} />}
         {ai.ready && (
           <Tooltip label={t("assist.summary.tip")}>
             <button
