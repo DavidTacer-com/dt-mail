@@ -86,3 +86,13 @@ ADR-068 amendment, `docs/tasks/TASK-042-mcp-server.md`, `docs/technical/mcp.md`,
 ## Open questions / risks
 - Migration 0041 lands after 0039 (B11) and 0040 (C26); this branch will plain-merge dev when they are in.
 - The connector URL (`/api/mcp`) is shown in settings before the endpoint exists (042-2); release 042-1 together with 042-2.
+
+## 042-1b screenshots (coordinator's request before merging #161)
+Written by `SCREENSHOTS=1 npx playwright test e2e/oauth-consent.spec.ts -g screenshots` (mocked api, synthetic fixture
+account), desktop 1440×900 and phone (Pixel 7), light and dark:
+- Consent: `docs/tasks/TASK-042/{desktop,mobile}-{light,dark}-consent.png`
+- Consent for a loopback-only client (Claude Code style, all three scopes): `docs/tasks/TASK-042/{desktop,mobile}-{light,dark}-consent-loopback.png`
+- Settings → Povezane aplikacije: `docs/tasks/TASK-042/{desktop,mobile}-{light,dark}-connected-apps.png`
+Checked by eye: "Ni preverjeno" badge, redirect host large, registration date, loopback warning in the danger colour,
+`mail.read` fixed, "Zavrni" primary with the focus ring (stacked on top on the phone), privacy link, connected-apps rows
+with host, scopes, dates and "Prekliči dostop".

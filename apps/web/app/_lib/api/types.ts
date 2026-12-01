@@ -58,6 +58,10 @@ export interface AssistantDone {
 export type PushSettings = Schemas["PushSettingsDto"];
 export type PushSettingsInput = Schemas["UpdatePushSettingsDto"];
 export type PushTarget = Schemas["PushTargetDto"];
+/** An AI client asking for access (TASK-042, consent page) and a granted one ("Povezane aplikacije"). */
+export type OauthRequest = Schemas["OauthRequestDto"];
+export type ConnectedApp = Schemas["ConnectedAppDto"];
+export type ConnectedApps = Schemas["ConnectedAppListDto"];
 export type PushSubscriptionInput = Schemas["SubscribeDto"];
 export type AddMailboxInput = Schemas["AddMailboxDto"];
 export type ManualServer = Schemas["ManualServerDto"];
@@ -238,6 +242,14 @@ export interface MailApi {
   assistant(request: AssistantRequest, onText: (text: string) => void, onEvent: (e: AssistantEvent) => void, signal?: AbortSignal): Promise<AssistantDone>;
   /** The caller's stored summary of a thread (TASK-028b), null when there is none; reading costs no tokens. 404 foreign. */
   aiSummary(threadId: string): Promise<StoredSummary | null>;
+  /** An authorization request for the consent page (TASK-042); 404 when unknown, expired or opened by another user. */
+  oauthRequest(id: string): Promise<OauthRequest>;
+  /** Approve (with the chosen scopes) or deny; resolves with where to send the browser. Single use (then 404). */
+  decideOauthRequest(id: string, approve: boolean, scopes?: OauthRequest["scopes"]): Promise<string>;
+  /** The caller's connected AI apps and the connector URL. */
+  connectedApps(): Promise<ConnectedApps>;
+  /** Revokes a connected app at once; 404 when it is not the caller's. */
+  revokeConnectedApp(id: string): Promise<void>;
 }
 
 /** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */
