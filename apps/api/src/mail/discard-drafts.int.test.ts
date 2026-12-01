@@ -6,7 +6,7 @@ import type { Principal } from "../auth/principal.js";
 import { createIntApp, type IntApp } from "../int.test-util.js";
 import { asPrincipal } from "../test-app.test-util.js";
 
-// TASK-018g: deleting in Drafts discards the drafts and nothing else; moves taken in Drafts are refused. Synthetic rows
+// TASK-018h: deleting in Drafts discards the drafts and nothing else; moves taken in Drafts are refused. Synthetic rows
 // as the sync stores them (no mail content).
 
 let t: IntApp;
@@ -83,7 +83,7 @@ afterAll(async () => {
   await t?.close();
 });
 
-describe("POST /api/v1/threads/actions — Drafts (TASK-018g)", () => {
+describe("POST /api/v1/threads/actions — Drafts (TASK-018h)", () => {
   it("the prod bug: discard from Drafts leaves the Inbox messages where they are and removes the reply draft for good", async () => {
     const draftId = await draftRow(me, mb);
     const th = await thread(mb, [{ at: 1, in: [f.INBOX!] }, { at: 2, in: [f.Sent!], from: self }, { at: 3, in: [f.INBOX!] }, { at: 4, in: [f.Drafts!], from: self, draft: true, draftId }]);

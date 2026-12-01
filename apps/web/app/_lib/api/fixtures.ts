@@ -189,7 +189,7 @@ export class ThreadStore {
     this.remove((t) => t.location === "trash" && threadIds.includes(t.id));
     return (found as StoredThread[]).filter((t) => this.threads.includes(t)).map(strip);
   }
-  /** Discard drafts (TASK-018g): the threads lose their drafts, nothing else changes (location, read state, star). */
+  /** Discard drafts (TASK-018h): the threads lose their drafts, nothing else changes (location, read state, star). */
   discard(threadIds: string[]): ThreadSummary[] {
     const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
     if (found.some((t) => !t)) throw new Error("not_found");

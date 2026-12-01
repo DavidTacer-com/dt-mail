@@ -91,7 +91,7 @@ export class MailActions {
   async onThreads(p: Principal, action: ThreadAction, threadIds: string[] | undefined, undoToken: string | undefined, folderId?: string, view?: ThreadView): Promise<ActionOutcome> {
     if (action === "restore") return this.restore(p, undoToken!);
     if (!threadIds?.length) throw new ApiException("validation_failed", "threadIds is required", [{ field: "threadIds", issue: "required" }]);
-    // TASK-018g: a thread move taken in Drafts would move the conversation's received mail and leave the draft (a
+    // TASK-018h: a thread move taken in Drafts would move the conversation's received mail and leave the draft (a
     // trash there emptied the user's Inbox). Deleting in Drafts is `discardDrafts`; nothing else moves from there.
     if (view === "drafts" && isMoveAction(action)) throw new ApiException("validation_failed", "Moves are not offered in Drafts; discard the drafts instead", [{ field: "action", issue: "not_in_drafts" }]);
     if (action === "move" && !folderId) throw new ApiException("validation_failed", "folderId is required for move", [{ field: "folderId", issue: "required" }]);
@@ -214,7 +214,8 @@ export class MailActions {
       for (const l of locations) {
         const role = roleOf.get(l.folder_id) ?? null;
         let to: string | undefined;
-        if (explicit) to = role === "sent" || role === "drafts" ? undefined : explicit.id;
+        // To a folder: Sent and Drafts stay, and so do Trash and Junk (TASK-018h: a move took deleted mail back out of Trash).
+        if (explicit) to = role === "sent" || role === "drafts" || role === "trash" || role === "junk" ? undefined : explicit.id;
         else {
           const rule = MOVES[action as Exclude<MoveAction, "move">];
           if (!rule.takes(role)) continue;
@@ -274,7 +275,7 @@ export class MailActions {
   }
 
   /**
-   * Discard drafts (TASK-018g): only the threads' drafts go, for good: their locations in a Drafts folder, or flagged
+   * Discard drafts (TASK-018h): only the threads' drafts go, for good: their locations in a Drafts folder, or flagged
    * `\Draft` outside Trash and Junk (what the Drafts view lists). Locally at once with the IMAP expunge queued
    * (`writeback.expunge`, as delete forever); the caller's own draft rows behind them are deleted as DELETE /drafts/:id
    * does it (`draft.remove` clears copies the sync has not seen yet, a change record per draft). Received and sent mail

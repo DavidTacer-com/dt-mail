@@ -522,7 +522,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         const items = state.threads.restore(body.undoToken ?? "");
         return items === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: { items, undo: null } });
       }
-      // TASK-018g: as the api, a move taken in Drafts is refused (deleting there is `discardDrafts`).
+      // TASK-018h: as the api, a move taken in Drafts is refused (deleting there is `discardDrafts`).
       if (body.view === "drafts" && MOVES[body.action])
         return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "not_in_drafts" }] } } });
       if (options.trashRefused && body.action === "trash")

@@ -1,4 +1,4 @@
-# TASK-018g — Delete in Osnutki discards the draft only (hotfix, data safety)
+# TASK-018h — Delete in Osnutki discards the draft only (hotfix, data safety)
 Depends on: TASK-018 (drafts API, `draft.remove`), TASK-023-1 (delete forever, `expungeLocally`), TASK-034/034c (hover
 actions), TASK-021b (list keys), TASK-013c (role folders)
 Read first: docs/00-MANIFEST.md; docs/03-DECISIONS.md (ADR-033, ADR-045, ADR-053, ADR-064); docs/technical/api.md
@@ -26,6 +26,13 @@ in Drafts.
 - Guard: optional `view` in the body; `view: "drafts"` with any move (`archive`, `trash`, `spam`, `moveToInbox`,
   `untrash`, `notSpam`, `move`) → 400 `action` / `not_in_drafts`, nothing changes. Flags stay allowed.
 - OpenAPI and the generated client regenerated.
+
+### 1b. Actions × views matrix (coordinator, 2026-12-01)
+- `action-matrix.int.test.ts`: trash, archive, spam, move, untrash, discardDrafts × inbox, drafts, sent, trash, junk,
+  starred, unread, a domain group, All inboxes, the assistant (no view); threads Inbox + Sent + Drafts and Inbox + Trash.
+  Each cell asserts where every message is afterwards.
+- Found and fixed: `move` to a folder took a message already in Trash or Junk out of it. Trash and Junk copies now
+  stay, like Sent and Drafts.
 
 ### 2. Web
 - `deleteAction(view)`: `discardDrafts` in Drafts, `deleteForever` in Trash, `trash` elsewhere. In Drafts: hover actions

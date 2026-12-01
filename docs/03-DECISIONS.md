@@ -1523,7 +1523,7 @@ Consequences: A turn costs up to 6 model calls; follow-up questions re-read mail
 the steps of a turn is a later cost improvement. The tools are the only path from the model to mail; adding a tool needs an ADR.
 
 ## ADR-064 — Delete in Drafts discards the drafts only; moves taken in Drafts are refused
-Date: 2026-12-01 · Status: Accepted (agent, hotfix TASK-018g; prod bug reported by the Owner 2026-12-01) · Refines:
+Date: 2026-12-01 · Status: Accepted (agent, hotfix TASK-018h; prod bug reported by the Owner 2026-12-01) · Refines:
 ADR-033 (moves), ADR-045 (delete forever), ADR-053 (draft change records)
 
 Context: In Osnutki, the row of a conversation with a reply draft offered the usual actions. "Izbriši" sent the thread

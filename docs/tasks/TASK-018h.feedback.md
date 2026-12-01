@@ -1,4 +1,4 @@
-# TASK-018g feedback — Delete in Osnutki discards the draft only
+# TASK-018h feedback — Delete in Osnutki discards the draft only
 
 ## Models used (part — tier — subagent yes/no)
 Plan, API, web, tests, docs — high — no subagent (hotfix, one session, stream B10).
@@ -15,12 +15,17 @@ See the PR's `ci-ok` run. No deploy (dev is not deployed; prod with the next rel
 - Web: `deleteAction(view)`; in Drafts hover/bulk/toolbar/Backspace-Delete discard after a confirm dialog; no Archive,
   Spam or Move there; every action sends its view.
 - ADR-064 (confirm dialog instead of undo, the guard, the old-client limit).
+- Coordinator addition: an integration matrix of thread actions × views (`action-matrix.int.test.ts`, 60 cells). It
+  found one more wrong combination, fixed here: `move` to a folder took a message already in Trash (or Junk) out of it
+  with the conversation, in every view. A move now leaves Trash and Junk copies, like Sent and Drafts.
+- Renamed from TASK-018g to TASK-018h (018g was taken by stream B9, #152).
 
 ## Files changed (path — why)
 - `apps/api/src/mail/actions.dto.ts` — `discardDrafts`, `view`.
 - `apps/api/src/mail/actions.service.ts` — the guard, `discardDrafts`, `expunge` takes a rows hook (lock order).
 - `apps/api/src/mail/threads.controller.ts` — passes `view`.
 - `apps/api/src/mail/discard-drafts.int.test.ts` — new integration tests.
+- `apps/api/src/mail/action-matrix.int.test.ts` — actions × views matrix (coordinator's request).
 - `packages/api-client/*` — regenerated.
 - `apps/web/app/_lib/api/{threads,types,live,fixtures}.ts` — action, `isFinal`, `staysInView`, view in the request, fake store.
 - `apps/web/app/_lib/thread-actions.ts` — `deleteAction`, Drafts actions, view sent, `sending` error text.
@@ -58,9 +63,15 @@ All from this session, 2026-12-01:
   test (see "Found on the way"). After the fix: `drafts-discard.spec.ts` + `delete-forever.spec.ts`, `--repeat-each=3`,
   8 rounds → 8 × "48 passed".
 - Stack E2E (`STACK_E2E_RESET=1 pnpm test:e2e:stack`, real Dovecot + worker) → `13 passed (2.6m)`, including "discard a
-  reply draft from Osnutki (TASK-018g): the IMAP Drafts copy goes, the INBOX message stays". A first run failed that
+  reply draft from Osnutki (TASK-018h): the IMAP Drafts copy goes, the INBOX message stays". A first run failed that
   test: the reply was made on bob's "Weekly notes" (All inboxes lists it first once bob's mailbox is added by an
   earlier test), so the test now checks the mailbox that holds the draft.
+
+- Matrix (`action-matrix.int.test.ts`): actions trash, archive, spam, move, untrash, discardDrafts × views inbox,
+  drafts, sent, trash, junk, starred, unread, a domain group, All inboxes and the assistant (no view); fixture threads
+  Inbox + Sent + Drafts and Inbox + Trash in one request. Before the move fix: `Tests 7 failed | 53 passed (60)` (every
+  `move` cell; `B: ["Work*", "Work*"]` instead of `["Work*", "Trash"]`). After: with the other mail and drafts suites
+  `Test Files 9 passed (9) / Tests 144 passed (144)`.
 
 ## Found on the way
 `ConfirmDialog` dropped a dialog asked for right after Cancel: the native `close` event arrives a task later and closed
@@ -81,7 +92,7 @@ event while the dialog is open again is ignored (and the older opener's mark is 
   Trash) ran 8 × 3 times green, CI runs the rest.
 
 ## Docs updated
-`docs/tasks/TASK-018g-drafts-delete.md`, ADR-064 in `docs/03-DECISIONS.md`, `docs/technical/api.md`,
+`docs/tasks/TASK-018h-drafts-delete.md`, ADR-064 in `docs/03-DECISIONS.md`, `docs/technical/api.md`,
 `docs/technical/web.md`, `docs/technical/sync-engine.md`. HANDOFF and the task index stay with the coordinator.
 
 ## Open questions / risks
@@ -90,4 +101,4 @@ event while the dialog is open again is ignored (and the older opener's mark is 
   that user's next autosave appends it again. Rare; not handled.
 
 ## Suggested commit message
-fix: delete in Drafts discards the draft only, never moves the conversation (TASK-018g)
+fix: delete in Drafts discards the draft only, never moves the conversation (TASK-018h)

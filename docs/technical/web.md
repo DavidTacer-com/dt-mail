@@ -119,7 +119,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   conversation open the list is hidden and the arrows do nothing.
 - Backspace/Delete: `trash` on the selection (bulk bar behaviour), else the focused row (hover action behaviour), else
   the open thread, through `onRemove` (TASK-035-1 advance) and the undo toast. Nothing in Trash. In Drafts the keys
-  discard the drafts after the confirm dialog (TASK-018g, below).
+  discard the drafts after the confirm dialog (TASK-018h, below).
 - Escape below 1280 px closes the open conversation; focus returns to its row.
 - The focused row: inset 2px ink ring on the `<li>` (`:has(>a:focus-visible)`) and the hover background; the link's own
   outline is off. "Izbriši" tooltips show "⌫" (`TRASH_KEY`), buttons carry `aria-keyshortcuts="Backspace Delete"`.
@@ -162,7 +162,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   list title; views, folders, threads and thread are refetched after either. Fake api and e2e mock: `ThreadStore.expunge`,
   `emptyTrash`, `trashMessages` (Trash's total follows the store); the mock records `trashEmpties`.
 
-## Delete in Drafts discards the drafts (TASK-018g, ADR-064)
+## Delete in Drafts discards the drafts (TASK-018h, ADR-064)
 - What Delete does per view is `deleteAction(view)`: `trash` everywhere, `deleteForever` in Trash, `discardDrafts` in
   Drafts. In Osnutki the row's hover actions are "Zavrzi osnutek" (`discardDrafts`, icon `trash`, `danger` on hover),
   read state, star; the bulk bar the same; the reading pane's toolbar has no move button there and its Delete is

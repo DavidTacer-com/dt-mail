@@ -2,7 +2,7 @@ import { expect, test as base, type Page } from "@playwright/test";
 import { mockApi, type MockState } from "./mock-api";
 
 /**
- * TASK-018g (prod bug 2026-12-01): in Osnutki, Delete discards the drafts only, after a confirm (no undo exists). It never
+ * TASK-018h (prod bug 2026-12-01): in Osnutki, Delete discards the drafts only, after a confirm (no undo exists). It never
  * moves the conversation: its received mail stays in Prejeto and the draft does not come back after a refetch. The hover
  * row, the bulk bar, Backspace/Delete and the reading pane's toolbar all do the same; Archive and Spam are not offered.
  */
@@ -102,7 +102,7 @@ test("Backspace on the open draft thread asks, then discards; the toolbar offers
   // Focus is back on the row the key was pressed on.
   await expect(page.locator(`li[data-thread-id="${th.id}"] > a`)).toBeFocused();
 
-  // At once after the cancel (TASK-018g found a race here: the cancelled dialog's late `close` event shut the new one).
+  // At once after the cancel (TASK-018h found a race here: the cancelled dialog's late `close` event shut the new one).
   await page.keyboard.press("Delete");
   await dialog(page).getByRole("button", { name: "Zavrzi osnutek" }).click();
   await expectDiscarded(page, api, th.id);

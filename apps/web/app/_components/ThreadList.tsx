@@ -36,7 +36,7 @@ function sender(th: ThreadSummary): string {
 }
 
 /**
- * Delete forever (TASK-023-1) and discarding drafts (TASK-018g) ask first: they cannot be undone; `run` sends the action
+ * Delete forever (TASK-023-1) and discarding drafts (TASK-018h) ask first: they cannot be undone; `run` sends the action
  * once the user confirmed. No undo in the toast: the server has nothing to put back.
  */
 export function useConfirmFinal() {
@@ -494,7 +494,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
       }
       if (key === "trash") {
         // In Trash, Delete forever stays behind its button and confirmation. In Drafts the keys discard the drafts
-        // (TASK-018g), after the same kind of confirmation.
+        // (TASK-018h), after the same kind of confirmation.
         const action = deleteAction(k.actionView);
         if (action === "deleteForever" || k.stays(action)) return;
         const final = isFinal(action);

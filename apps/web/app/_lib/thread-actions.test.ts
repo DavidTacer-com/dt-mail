@@ -12,7 +12,7 @@ describe("actionsFor", () => {
   });
 });
 
-describe("Drafts (TASK-018g)", () => {
+describe("Drafts (TASK-018h)", () => {
   it("Delete discards the drafts; no move of the conversation is offered anywhere in Drafts", () => {
     expect(quickActions("drafts", true)).toEqual(["discardDrafts", "markRead", "star"]);
     expect(quickActions("drafts", false, true)).toEqual(["discardDrafts", "markUnread", "unstar"]);

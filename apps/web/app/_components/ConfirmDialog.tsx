@@ -100,7 +100,7 @@ export function ConfirmDialog() {
       aria-describedby={open ? bodyId : undefined}
       onClose={() => {
         // The `close` event comes a task later: a dialog asked for again meanwhile (Backspace right after Cancel) is
-        // open again and must not be closed by the old one's event (TASK-018g).
+        // open again and must not be closed by the old one's event (TASK-018h).
         if (ref.current?.open) return;
         release();
         if (useConfirm.getState().open) close();

@@ -115,11 +115,11 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
         if (!onRemove([id])) onClose();
       } else if (a === "markUnread") onClose();
     };
-    // Discarding the drafts cannot be undone: it asks first, as on the row (TASK-018g).
+    // Discarding the drafts cannot be undone: it asks first, as on the row (TASK-018h).
     if (a === "discardDrafts") confirmFinal(a, [{ subject: d.subject }], go);
     else go();
   };
-  // TASK-018g: in Drafts the toolbar offers no move (it would take the conversation's mail along) and Delete discards.
+  // TASK-018h: in Drafts the toolbar offers no move (it would take the conversation's mail along) and Delete discards.
   const remove = deleteAction(actionView);
 
   return (

@@ -64,7 +64,7 @@ export const threadActions = [
 ] as const;
 export type ThreadAction = (typeof threadActions)[number];
 /**
- * Every action but `deleteForever` (TASK-023-1) and `discardDrafts` (TASK-018g), which remove the threads' Trash copies
+ * Every action but `deleteForever` (TASK-023-1) and `discardDrafts` (TASK-018h), which remove the threads' Trash copies
  * or drafts for good: no undo exists.
  */
 export type ReversibleAction = Exclude<ThreadAction, "deleteForever" | "discardDrafts">;
@@ -122,7 +122,7 @@ export function inView(view: View, t: { location: Location; flagged: boolean; se
 export function staysInView(view: View, action: ThreadAction): boolean {
   // Delete forever takes only the Trash copies; a thread listed elsewhere keeps its other copies there.
   if (action === "deleteForever") return view !== "trash";
-  // Discarding drafts takes only the drafts (TASK-018g): the conversation stays in every other view.
+  // Discarding drafts takes only the drafts (TASK-018h): the conversation stays in every other view.
   if (action === "discardDrafts") return view !== "drafts";
   const target = MOVES[action];
   if (target) {

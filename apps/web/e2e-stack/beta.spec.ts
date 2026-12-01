@@ -491,7 +491,7 @@ async function imapBodyCount(user: string, folder: string, text: string): Promis
   }
 }
 
-test("discard a reply draft from Osnutki (TASK-018g): the IMAP Drafts copy goes, the INBOX message stays", async ({ page, isMobile }) => {
+test("discard a reply draft from Osnutki (TASK-018h): the IMAP Drafts copy goes, the INBOX message stays", async ({ page, isMobile }) => {
   test.skip(isMobile, "hover actions are desktop only");
   await signIn(page);
   await waitForThread(page, "Weekly notes");

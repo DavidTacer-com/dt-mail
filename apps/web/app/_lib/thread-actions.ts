@@ -28,7 +28,7 @@ export function actionsFor(view: View, anyUnread: boolean, allFlagged: boolean):
     case "junk":
       return ["notSpam", "trash"];
     case "drafts":
-      // TASK-018g: in Drafts deleting discards the drafts only; moving a conversation out of Drafts means nothing.
+      // TASK-018h: in Drafts deleting discards the drafts only; moving a conversation out of Drafts means nothing.
       return ["discardDrafts", read, star];
     default:
       return ["archive", "trash", read, star, "spam"];
@@ -53,7 +53,7 @@ export function quickActions(view: View, unread: boolean, flagged = false): Thre
 
 /**
  * What Delete (the button, Backspace and Delete) does in a view: to Trash; in Trash delete forever (TASK-023-1); in
- * Drafts discard the drafts and nothing else (TASK-018g: moving the conversation there took its received mail along).
+ * Drafts discard the drafts and nothing else (TASK-018h: moving the conversation there took its received mail along).
  */
 export const deleteAction = (view: View): ThreadAction => (view === "trash" ? "deleteForever" : view === "drafts" ? "discardDrafts" : "trash");
 
@@ -143,7 +143,7 @@ export function useThreadAction(view: View, list?: ActionList) {
   const counts = list?.counts ?? true;
 
   const mutation = useMutation({
-    // The view goes along (TASK-018g): the api refuses a move taken in Drafts. Search results have no view of their own.
+    // The view goes along (TASK-018h): the api refuses a move taken in Drafts. Search results have no view of their own.
     mutationFn: ({ ids, action }: { ids: string[]; action: ThreadAction } & Required<RunOptions>) => api.threadAction(ids, action, list ? undefined : countView(view)),
     onMutate: async ({ ids, action }) => {
       await queryClient.cancelQueries({ queryKey: key });
