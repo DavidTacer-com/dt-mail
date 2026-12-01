@@ -99,6 +99,11 @@ Limits: 60 calls a minute and 1,000 an hour per grant (counted in `mcp_usage`, r
 ### Test with a real client
 `apps/api/src/mcp/mcp.int.test.ts` uses `@modelcontextprotocol/client` 2.4.0: DCR, PKCE authorization, consent through
 the session API, token exchange and refresh with the library's helpers, then tools in the legacy and the 2026-07-28 era.
+`apps/web/e2e-stack/mcp.spec.ts` (stack E2E, `pnpm test:e2e:stack`) covers the whole path the way an AI app runs it: the
+client starts at `/api/mcp`, follows the 401 to `/.well-known/*` on the web container behind the one-origin proxy,
+registers (DCR), the browser signs in and allows on the consent page (loopback warning shown), the client finishes PKCE
+and calls tools, and the app is listed in Settings. The spec loads `@modelcontextprotocol/client` from `apps/api` (its
+approved dev dependency), so the web app has no new dependency.
 
 ### Draft tools (TASK-042-3, scope `drafts.write`)
 `create_draft`, `update_draft`, `discard_draft`; `list_drafts` needs only `mail.read`. Drafts go through `DraftsService`
