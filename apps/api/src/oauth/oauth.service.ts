@@ -372,6 +372,11 @@ export class OauthService {
         scopes = OAUTH_SCOPES.filter((s) => asked.includes(s));
       }
       if (!row.rotated_at) await trx.updateTable("oauth_tokens").set({ rotated_at: sql`now()` }).where("token_hash", "=", row.token_hash).execute();
+      else {
+        // Replayed inside the grace (a lost response): the pair issued at the first use — and anything issued from it since —
+        // is revoked before a new pair is issued, so the grant never forks into two live token chains.
+        await trx.updateTable("oauth_tokens").set({ revoked_at: sql`now()` }).where("grant_id", "=", row.grant_id).where("created_at", ">=", row.rotated_at).where("revoked_at", "is", null).execute();
+      }
       return issue(trx, tenantId, row.grant_id, scopes, resource, row.grant_created_at);
     });
     if (outcome instanceof OauthError) throw outcome;

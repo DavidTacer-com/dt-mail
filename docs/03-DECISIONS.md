@@ -1771,3 +1771,22 @@ audience; rotation of public clients' refresh tokens; `iss` per RFC 9207 is a SH
   (`app/.well-known/**`), like `/sw.js` (ADR-057) beside ADR-017's `/healthz`: constant documents from `@dt-mail/core`,
   no feature logic. A DCR client that omits `application_type` is `native` when a redirect URI is loopback (most 2025
   clients do not send the field); only an explicit `web` with loopback redirects is refused.
+
+**ADR-068 amendment — MCP protocol layer from the official SDK (2026-12-01, TASK-042-2).** Owner, relayed by the
+coordinator and confirmed in this session ("Odobravam @modelcontextprotocol/server@2.4.0 in @modelcontextprotocol/client@2.4.0"):
+the protocol layer uses the official SDK at runtime, so spec revisions follow with a version bump rather than our own code.
+This replaces the ADR's "own code, no MCP library at runtime" for the MCP side; OAuth stays our own code as designed.
+- `@modelcontextprotocol/server` **2.4.0** (Apache-2.0; dependencies `@modelcontextprotocol/core` and `zod` only) in the api,
+  `@modelcontextprotocol/client` **2.4.0** as a dev dependency for the real-client test; both pinned exactly. The older
+  all-in-one `@modelcontextprotocol/sdk` (express, hono, cors, …) is not used.
+- `createMcpHandler` serves **both eras** on `/api/mcp`: the 2026-07-28 revision (per-request envelope, `server/discover`,
+  header checks, `resultType`) and, for 2025-era clients such as Claude's connectors today, a stateless fallback
+  (`initialize` per request, no session id, GET/DELETE 405). This supersedes the earlier amendment's plan to hand-write the
+  two eras. Responses are JSON (`responseMode: "json"`). A fresh low-level `Server` per request is built from the caller the
+  controller verified; the SDK never sees or checks tokens (`authInfo` is pass-through).
+- Kept in front of the SDK, in our controller: the tenant from `Host`, the Origin check (403), our own MCP access tokens
+  only (cookies and native tokens → 401 with the RFC 9728 challenge), the per-tool scope check as HTTP 403
+  `insufficient_scope` with a `WWW-Authenticate` challenge, and a 256 KB body parser (larger → 400 `validation_failed`, the
+  app's mapping of 413). Inside the server: `tools/list` filtered by scope in a fixed order, the per-grant rate limit, and
+  `mcp_usage` rows (ids, tool, outcome, count, duration). No SDK auth helpers are used: ours already bind tokens to tenant,
+  resource and grant.
