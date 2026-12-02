@@ -1,3 +1,4 @@
+import { signatureBlock } from "@dt-mail/mail-html/signature-shared";
 import type { Draft, DraftAttachment, DraftInput, Identity, MessageBody, MessageMeta, Upload } from "./api";
 
 /** Pure composer logic (TASK-018): recipients, reply/forward set-up, the draft body sent to the api. */
@@ -245,14 +246,20 @@ export function signatureLink(input: string): string | null {
 /** Which kind of message a signature goes into: a new message, or a reply / reply all / forward. */
 export type SignatureKind = "new" | "reply";
 
-/** The identity's signature for that kind of message, or "" when it has none or it is not used there (TASK-041). */
-export function signatureFor(identity: Pick<Identity, "signatureHtml" | "signatureOnNew" | "signatureOnReply"> | undefined, kind: SignatureKind): string {
+/**
+ * The identity's signature for that kind of message, or "" when it has none or it is not used there (TASK-041). An
+ * HTML signature comes in its marked block, which the editor keeps as one non-editable node (TASK-041b, ADR-070).
+ */
+export function signatureFor(identity: Pick<Identity, "signatureHtml" | "signatureOnNew" | "signatureOnReply"> & { signatureMode?: Identity["signatureMode"] } | undefined, kind: SignatureKind): string {
   if (!identity?.signatureHtml) return "";
-  return (kind === "new" ? identity.signatureOnNew : identity.signatureOnReply) ? identity.signatureHtml : "";
+  return (kind === "new" ? identity.signatureOnNew : identity.signatureOnReply) ? signatureBlock(identity.signatureHtml, identity.signatureMode ?? "simple") : "";
 }
 
-/** Without the empty paragraphs at the end, when a quote follows the signature (`tail`); else as it is. */
-export const settled = (html: string, tail: string) => (tail ? html.replace(/(?:<p><\/p>)+$/, "") : html);
+/**
+ * Without the empty paragraphs at the end when they are TipTap's trailing node: after a quote that follows the
+ * signature (`tail`), or after a block that is not a paragraph (an HTML signature block, a list; TASK-041b). Else as it is.
+ */
+export const settled = (html: string, tail: string) => (tail || /<\/(?:div|blockquote|ul|ol)>(?:<p><\/p>)+$/.test(html) ? html.replace(/(?:<p><\/p>)+$/, "") : html);
 
 /**
  * The body above an inserted signature block, or null when the block (and the quote after it) is no longer the untouched
@@ -261,7 +268,7 @@ export const settled = (html: string, tail: string) => (tail ? html.replace(/(?:
  */
 export function signatureHead(html: string, block: { html: string; tail: string }): string | null {
   const body = settled(html, block.tail);
-  const end = block.html + settled(block.tail, block.tail);
+  const end = settled(block.html + block.tail, block.tail);
   return body.endsWith(end) ? body.slice(0, body.length - end.length) : null;
 }
 

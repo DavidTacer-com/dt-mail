@@ -107,6 +107,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     makePrimary: (id, password) => respond(() => mailboxResult(boxes.makePrimary(id, password))),
     signature: (id) => respond(() => mailboxResult(boxes.signature(id))),
     setSignature: (id, input) => respond(() => mailboxResult(boxes.setSignature(id, input))),
+    previewSignature: (id, html, mode) => respond(() => mailboxResult(boxes.previewSignature(id, html, mode))),
     viewCounts: () => respond(() => store.viewCounts()),
     folders: (mailboxId) => respond(() => fixtureFolders(mailboxId, store)),
     signIn: () => respond(() => ({ userId: me.userId, mailboxId: me.mailboxes[0]!.id, created: false, csrfToken: me.csrfToken ?? "" })),
@@ -178,7 +179,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         const d = m ? store.detail(m.threadId) : null;
         if (!m || !d) throw new ApiError(404, "not_found");
         const identity = fixtureIdentities(now(), boxes.mailboxes, boxes.signatures).find((i) => i.mailboxId === d.mailboxId);
-        return drafts.forward(m, fixtureBody(m, "blocked"), d.subject, d.mailboxId, identity?.signatureOnReply ? identity.signatureHtml : null);
+        return drafts.forward(m, fixtureBody(m, "blocked"), d.subject, d.mailboxId, identity?.signatureOnReply ? identity.signatureHtml : null, identity?.signatureMode);
       }),
     sendDraft: (id, undoSeconds) =>
       respond(() => {

@@ -1,3 +1,4 @@
+import { SIGNATURE_TABLE } from "@dt-mail/mail-html/fixtures";
 import { expect, test as base, type Page } from "@playwright/test";
 import { connectImap, mailEnv } from "@dt-mail/test-mail";
 
@@ -488,6 +489,61 @@ test("signature from the mailbox menu: Mailpit gets it below the text in the HTM
   expect(img).toContain('alt="Logo Zgled"');
   // text/plain: the readable version below the text.
   expect(detail.Text.replace(/\r\n/g, "\n")).toContain("Message with a signature.\n\nAlica Zgled\nZgled d.o.o. https://zgled.example/podjetje[Logo Zgled]");
+});
+
+test("HTML signature from the code field: Mailpit gets the styled table intact in HTML and readable in text/plain (TASK-041b)", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the desktop switcher is enough; the dialog is covered on mobile by the mock suite");
+  // The signature's https images must not reach a network from the test browser: a 1×1 PNG stands in.
+  await page.route("https://cdn.primer.example/**", (route) => route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64") }));
+  await signIn(page);
+  await waitForThread(page, "Order list");
+  const switcher = page.locator("aside").getByRole("navigation", { name: "Nabiralniki" });
+  await switcher.getByRole("link", { name: new RegExp(`^${ALICE.replace(/\./g, "\\.")}`) }).hover();
+  await switcher.getByRole("button", { name: `Možnosti: ${ALICE}`, exact: true }).click();
+  await switcher.getByRole("button", { name: "Podpis" }).click();
+  const dialog = page.getByRole("dialog", { name: "Podpis" });
+  await dialog.getByRole("radio", { name: "HTML koda" }).check();
+  // A generator's table signature, plus what must go: a script and an event handler.
+  await dialog.getByRole("textbox", { name: "HTML koda podpisa" }).fill(SIGNATURE_TABLE.replace("<table ", '<table onclick="steal()" ') + "<script>alert(1)</script>");
+  await expect(dialog.frameLocator('iframe[title="Predogled podpisa"]').getByText("Vodja prodaje")).toBeVisible();
+  await expect(dialog.locator("[data-signature-removed]")).toContainText("<script>");
+  await dialog.getByRole("button", { name: "Shrani podpis" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(toast(page)).toContainText(`Podpis za ${ALICE} je shranjen.`);
+
+  await page.getByRole("button", { name: "Novo sporočilo" }).click();
+  const c = page.getByRole("dialog").last();
+  const body = c.getByRole("textbox", { name: "Besedilo sporočila" });
+  await expect(c.frameLocator('iframe[title="Podpis (HTML)"]').getByText("Vodja prodaje")).toBeVisible();
+  const subject = `HTML signature ${run}`;
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill(`${BOB},`);
+  await c.getByRole("textbox", { name: "Zadeva" }).fill(subject);
+  await body.locator("p").first().click();
+  await page.keyboard.type("Message with an HTML signature.");
+  await c.getByRole("button", { name: "Pošlji" }).click();
+  await expect(toast(page)).toContainText("Sporočilo je poslano.", { timeout: 60_000 });
+
+  await expect.poll(async () => (await mailpit(subject)).length, { timeout: 30_000 }).toBe(1);
+  const [captured] = await mailpit(subject);
+  const detail = (await (await fetch(`${mailEnv.mailpitUrl}/api/v1/message/${captured!.ID}`)).json()) as { HTML: string; Text: string };
+  // HTML: the text, then the signature's marked block with its tables, cell attributes, inline styles, images and links.
+  expect(detail.HTML).toMatch(/Message with an HTML signature\.[\s\S]*<div data-dt-signature="html"><table cellpadding="0" cellspacing="0" border="0" style="[^"]*font-family:Arial, sans-serif">/);
+  for (const kept of [
+    '<td width="96" valign="top" style="padding-right:16px;border-right:2px solid #1d6f5f">',
+    'src="https://cdn.primer.example/sig/logo.png"',
+    '<h3 style="margin:0px;font-size:18px;color:rgb(29, 42, 51)">',
+    'href="tel:+38610000000"',
+    'href="mailto:ana.zgled@primer.example"',
+    '<p style="margin:12px 0 0;font-size:11px;color:#6b7177;max-width:480px">To sporočilo je namenjeno samo naslovniku.</p>',
+  ])
+    expect(detail.HTML).toContain(kept);
+  expect(detail.HTML).not.toMatch(/<script|onclick|class="sig-table"/);
+  // text/plain: readable, below the text.
+  const text = detail.Text.replace(/\r\n/g, "\n");
+  expect(text).toContain("Message with an HTML signature.\n\n[Primer d.o.o.] Ana Zgled\nVodja prodaje");
+  expect(text).toContain("[T] +386 1 000 00 00 <+38610000000>");
+  expect(text).toContain("[W] www.primer.example <https://www.primer.example/>");
+  expect(text).not.toMatch(/<td|<table|style=/);
 });
 
 // Last: it gives alice's account a second mailbox (the stack starts from empty volumes on every run).

@@ -42,11 +42,14 @@ export function MailFrame({
   title,
   original = false,
   onColours,
+  ownImages = false,
 }: {
   html: string;
   title: string;
   original?: boolean;
   onColours?: (own: boolean) => void;
+  /** The user's own HTML (a signature, TASK-041b): its https images load directly instead of through the proxy. */
+  ownImages?: boolean;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(0);
@@ -60,8 +63,8 @@ export function MailFrame({
     return mailLook(own, theme, current, original || failedFor === links);
   }, [own, theme, original, failedFor, links]);
   const base = useMemo(
-    () => mailSrcdoc(links, window.location.origin, look, appFontFaces(document.styleSheets, window.location.origin)),
-    [links, look],
+    () => mailSrcdoc(links, window.location.origin, look, appFontFaces(document.styleSheets, window.location.origin), ownImages),
+    [links, look, ownImages],
   );
   const { srcDoc, gen } = useMemo(() => {
     const n = String(++generation);

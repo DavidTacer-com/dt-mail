@@ -1,5 +1,6 @@
+import { signatureBlock, signatureText } from "@dt-mail/mail-html/signature-shared";
 import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, Signature, SignatureInput, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -441,15 +442,28 @@ export class MailboxStore {
     if (!this.mailboxes.some((x) => x.id === id)) return fail(404, "not_found", "id", "not_found");
     return fixtureSignature(this.mailboxes, id, this.signatures);
   }
-  /** As the api: blank HTML is no signature, over 10 240 bytes is 400 `html`/`too_large`, options left out stay. */
-  setSignature(id: string, input: SignatureInput): Signature | FixtureError {
+  /**
+   * As the api: blank HTML is no signature, over 10 240 (simple) or 32 768 (HTML) bytes is 400 `html`/`too_large`, the
+   * mode and options left out stay. `clean` stands in for the api's sanitiser (the e2e mock passes the real one; the
+   * in-browser fake only trims).
+   */
+  setSignature(id: string, input: SignatureInput, clean: SignatureCleaner = trimOnly): Signature | FixtureError {
     const current = this.signature(id);
     if ("status" in current) return current;
-    const html = input.html && !/^(\s|<p>(\s|&nbsp;|<br\s*\/?>)*<\/p>)*$/.test(input.html) ? input.html.trim() : null;
-    if (html && new TextEncoder().encode(html).length > 10_240) return fail(400, "validation_failed", "html", "too_large");
-    const next = { html, onNew: input.onNew ?? current.onNew, onReply: input.onReply ?? current.onReply };
+    const mode = input.mode ?? current.mode;
+    const cleaned = input.html ? clean(input.html, mode).html : "";
+    const html = cleaned && !/^(\s|<p>(\s|&nbsp;|<br\s*\/?>)*<\/p>)*$/.test(cleaned) ? cleaned : null;
+    if (html && new TextEncoder().encode(html).length > (mode === "html" ? 32_768 : 10_240)) return fail(400, "validation_failed", "html", "too_large");
+    const next: Signature = { html, mode, onNew: input.onNew ?? current.onNew, onReply: input.onReply ?? current.onReply };
     this.signatures.set(id, next);
     return { ...next };
+  }
+  /** As `POST /mailboxes/:id/signature/preview`: what `setSignature` would store, nothing stored. */
+  previewSignature(id: string, html: string, mode: SignatureMode, clean: SignatureCleaner = trimOnly): SignaturePreview | FixtureError {
+    const current = this.signature(id);
+    if ("status" in current) return current;
+    const out = clean(html, mode);
+    return { html: out.html, bytes: new TextEncoder().encode(out.html).length, maxBytes: mode === "html" ? 32_768 : 10_240, removed: mode === "html" ? out.removed : null };
   }
 }
 
@@ -499,18 +513,24 @@ export function matchContacts(list: readonly ContactSuggestion[], q: string, lim
 /** The draft behind the fixture thread with `draftCount: 1` (a reply in progress). */
 export const FIXTURE_DRAFT_ID = "40000000-0000-4000-8000-000000000001";
 
+/** The api's signature cleaning, or a stand-in for it (TASK-041b). */
+export type SignatureCleaner = (html: string, mode: SignatureMode) => { html: string; removed: NonNullable<SignaturePreview["removed"]> };
+const NOTHING_REMOVED = { tags: [], attributes: [], styles: [], images: 0, links: 0 };
+/** The in-browser fake has no sanitiser: it only trims (the e2e mock uses the real one). */
+const trimOnly: SignatureCleaner = (html) => ({ html: html.trim(), removed: NOTHING_REMOVED });
+
 /** The fixture signature of the first mailbox (synthetic). */
 export const FIXTURE_SIGNATURE = "<p>Eva Zgled<br>Zgled studio</p>";
 
 /** A mailbox's signature as `GET /mailboxes/:id/signature` answers it: the first mailbox has one, the others none. */
 export function fixtureSignature(mailboxes: Mailbox[], id: string, stored?: ReadonlyMap<string, Signature>): Signature {
-  return stored?.get(id) ?? { html: mailboxes[0]?.id === id ? FIXTURE_SIGNATURE : null, onNew: true, onReply: true };
+  return stored?.get(id) ?? { html: mailboxes[0]?.id === id ? FIXTURE_SIGNATURE : null, mode: "simple", onNew: true, onReply: true };
 }
 
 export function fixtureIdentities(now: number, mailboxes: Mailbox[] = fixtureMailboxes(now), signatures?: ReadonlyMap<string, Signature>): Identity[] {
   return mailboxes.map((m, i) => {
     const sig = fixtureSignature(mailboxes, m.id, signatures);
-    return { mailboxId: m.id, address: m.address, displayName: m.displayName, isDefault: i === 0, signatureHtml: sig.html, signatureOnNew: sig.onNew, signatureOnReply: sig.onReply };
+    return { mailboxId: m.id, address: m.address, displayName: m.displayName, isDefault: i === 0, signatureHtml: sig.html, signatureMode: sig.mode, signatureOnNew: sig.onNew, signatureOnReply: sig.onReply };
   });
 }
 
@@ -570,7 +590,7 @@ export class DraftStore {
     return d ? this.withAttachments(d) : "not_found";
   }
   /** POST /messages/:id/forward (TASK-018d): a draft with the forwarded part and pending copies of the files. */
-  forward(meta: MessageMeta, body: MessageBody, subject: string | null, mailboxId: string, signatureHtml: string | null = null): Draft {
+  forward(meta: MessageMeta, body: MessageBody, subject: string | null, mailboxId: string, signatureHtml: string | null = null, signatureMode: SignatureMode = "simple"): Draft {
     const id = `40000000-0000-4000-8000-${String(100 + ++this.seq).padStart(12, "0")}`;
     const at = this.now();
     const ids = meta.attachments
@@ -586,8 +606,8 @@ export class DraftStore {
     const draft: Draft = {
       id, mailboxId, version: 1, replyToMessageId: null, forwardOfMessageId: meta.id, to: [], cc: [], bcc: [],
       subject: /^\s*(fw|fwd|posl\.?)\s*:/i.test(subject ?? "") ? subject! : `Fwd: ${(subject ?? "").replace(/^\s*((re|odg)\s*:\s*)+/i, "")}`.trim(),
-      // As the api: an empty line, then the signature (TASK-041); its text part as `signatureText` makes it.
-      html: `<p></p>${signatureHtml ?? ""}`, text: signatureHtml ? signatureHtml.replace(/<br\s*\/?>/g, "\n").replace(/<\/p>/g, "\n\n").replace(/<[^>]*>/g, "").trim() : "",
+      // As the api: an empty line, then the signature (TASK-041; an HTML one in its marked block, TASK-041b) and its text.
+      html: `<p></p>${signatureHtml ? signatureBlock(signatureHtml, signatureMode) : ""}`, text: signatureHtml ? signatureText(signatureHtml) : "",
       forwardedHtml: `<div class="dt-forward"><div class="dt-forward-header">---------- Posredovano sporočilo ----------<br>${lines.map(escapeHtml).join("<br>")}</div><br>${original}</div>`,
       forwardedText: ["---------- Posredovano sporočilo ----------", ...lines, "", body.text ?? ""].join("\n"),
       attachmentIds: ids, attachments: [], createdAt: new Date(at).toISOString(), updatedAt: new Date(at).toISOString(),

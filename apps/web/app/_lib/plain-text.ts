@@ -1,10 +1,12 @@
 import type { Node as PmNode } from "@tiptap/pm/model";
+import { signatureText } from "@dt-mail/mail-html/signature-shared";
 
 /**
  * The text/plain part of a message, from the editor's document (TASK-041). Exactly TipTap's `getText({ blockSeparator })`
  * (the separator before every block but the first, a line break as a new line), plus what the HTML part shows but plain text would lose:
  * a link whose text is not its address keeps the address after it (`splet <https://…>`, a `mailto:` without the
- * scheme), an image its alt text in brackets (`[Logo]`, nothing without alt). The api builds a forward's signature text
+ * scheme), an image its alt text in brackets (`[Logo]`, nothing without alt), an HTML signature block its text by
+ * `signatureText` (TASK-041b). The api builds a forward's signature text
  * with the same rules (`signatureText`, @dt-mail/mail-html).
  */
 export function plainText(doc: PmNode, blockSeparator = "\n\n"): string {
@@ -40,6 +42,8 @@ const sameAddress = (a: string, b: string) => a.replace(/\/$/, "") === b.replace
 
 function leaf(node: PmNode): string {
   if (node.type.name === "hardBreak") return "\n";
+  // An HTML signature block (TASK-041b): its readable text, by the api's rules (`signatureText`).
+  if (node.type.name === "htmlSignature") return signatureText(String(node.attrs.html ?? ""));
   if (node.type.name === "image") {
     const alt = String(node.attrs.alt ?? "").trim();
     return alt ? `[${alt}]` : "";
