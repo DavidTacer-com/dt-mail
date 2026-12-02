@@ -120,6 +120,11 @@ assistant (`apps/api/src/mail-tools/drafts.ts`). At most 30 drafts an hour per g
 `SignaturesService` (TASK-041, ADR-067): own mailboxes only, `sanitizeSignatureHtml`, 10 KB after cleaning, audit and a
 `mailbox` change record so other devices refresh. The result says `cleaned: true` when the stored HTML differs from what
 was sent. At most 10 saves an hour per grant.
+**HTML signatures (TASK-041b, ADR-070):** `set_signature` takes `mode` (`simple` | `html`; left out, the stored mode
+stays; plain `text` is always simple); `html` mode keeps tables and inline styles (≤ 32 KB after cleaning) and
+`cleaned` then means "something was removed" (the cleaner reorders attributes). `get_signature` returns `mode`. Drafts
+carry an HTML signature as its marked block `<div data-dt-signature="html">` (`signatureBlock`), its text by
+`signatureText`.
 **Drafts carry the signature** (ADR-067: paths other than the composer insert it themselves): `create_draft` adds the
 mailbox's signature below the body when the mailbox's option for that kind (new / reply) is on, HTML and text alike;
 `update_draft` with a new body adds it again. The in-app assistant's `prepare_draft` follows the same rule (shared

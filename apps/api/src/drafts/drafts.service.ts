@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { rewriteMailImages } from "@dt-mail/core";
 import { enqueueMailJob, recordChange, sql, type Database, type Draft, type Kysely, type MailAddressInput, type Transaction } from "@dt-mail/db";
-import { sanitizeMailHtml, signatureText } from "@dt-mail/mail-html";
+import { sanitizeMailHtml, signatureBlock, signatureText, type SignatureMode } from "@dt-mail/mail-html";
 import type { Principal } from "../auth/principal.js";
 import { CapabilityUrls } from "../capability/capability-urls.js";
 import { ApiException } from "../common/errors.js";
@@ -21,8 +21,11 @@ export const DRAFT_REMOVE = "draft.remove";
 /** TASK-018d: fills a forward draft's pending attachment copies from IMAP (run on the original's mailbox). */
 export const FORWARD_FETCH = "forward.fetch";
 export const forwardJobKey = (draftId: string) => `forward:${draftId}`;
-/** A forward draft's own part: an empty line to write on, then the signature (already cleaned when it was stored). */
-export const forwardBody = (signatureHtml: string | null) => `<p></p>${signatureHtml ?? ""}`;
+/**
+ * A forward draft's own part: an empty line to write on, then the signature (already cleaned when it was stored); an
+ * HTML signature in its marked block, as the composer inserts it (ADR-070).
+ */
+export const forwardBody = (signatureHtml: string | null, mode: SignatureMode = "simple") => `<p></p>${signatureHtml ? signatureBlock(signatureHtml, mode) : ""}`;
 export const draftJobKey = (id: string) => `draft:${id}`;
 
 const NOT_FOUND = () => new ApiException("not_found", "Draft not found");
@@ -209,7 +212,7 @@ export class DraftsService {
       .innerJoin("mailboxes as mb", "mb.id", "m.mailbox_id")
       .innerJoin("users as u", "u.id", "mb.user_id")
       .leftJoin("message_bodies as b", "b.message_id", "m.id")
-      .select(["m.id", "m.mailbox_id", "m.subject", "m.from_addrs", "m.to_addrs", "m.cc_addrs", "m.sent_at", "m.received_at", "m.body_state", "b.html_body", "b.text_body", "u.locale", "mb.signature_html", "mb.signature_on_reply"])
+      .select(["m.id", "m.mailbox_id", "m.subject", "m.from_addrs", "m.to_addrs", "m.cc_addrs", "m.sent_at", "m.received_at", "m.body_state", "b.html_body", "b.text_body", "u.locale", "mb.signature_html", "mb.signature_on_reply", "mb.signature_mode"])
       .where("m.id", "=", messageId)
       .where("m.tenant_id", "=", p.tenantId)
       .where("mb.user_id", "=", p.userId)
@@ -280,7 +283,7 @@ export class DraftsService {
           subject: headerSafe(forwardSubject(msg.subject)).slice(0, 998),
           // Room to write above the forwarded part, then the mailbox's signature when it goes on forwards (TASK-041), in
           // both parts: a forward sent without an edit is sent as stored.
-          html: forwardBody(signature),
+          html: forwardBody(signature, msg.signature_mode),
           text: signature ? signatureText(signature) : "",
           forwarded_html: forwarded.html,
           forwarded_text: forwarded.text.slice(0, 1_000_000),

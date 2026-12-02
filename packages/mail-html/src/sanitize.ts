@@ -29,11 +29,11 @@ const COMMON = ["align", "valign", "dir", "lang", "title", "width", "height", "b
  * on every measure until the height cap.
  */
 const VIEWPORT_UNIT = String.raw`\d\s*(?:[dsl]?v(?:h|w|i|b|min|max)|cq(?:h|w|i|b|min|max))\b`;
-const SAFE_VALUE = new RegExp(String.raw`^(?!.*(url\s*\(|expression|javascript:|@import|\\|${VIEWPORT_UNIT}))[-#%.,()/\w\s"']{0,200}$`, "i");
+export const SAFE_VALUE = new RegExp(String.raw`^(?!.*(url\s*\(|expression|javascript:|@import|\\|${VIEWPORT_UNIT}))[-#%.,()/\w\s"']{0,200}$`, "i");
 /** `background` only as a colour (the shorthand could carry an image). */
 /** A font stack: family names only (quoted or not), long enough for the system stacks notification mail uses. */
-const FONT_FAMILY = /^(?!.*(url\s*\(|expression|javascript:|\\))[-\w\s"',.]{1,600}$/i;
-const COLOUR = /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\([\d\s.,%]{5,40}\)|hsla?\([\d\s.,%deg]{5,40}\))$/i;
+export const FONT_FAMILY = /^(?!.*(url\s*\(|expression|javascript:|\\))[-\w\s"',.]{1,600}$/i;
+export const COLOUR = /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\([\d\s.,%]{5,40}\)|hsla?\([\d\s.,%deg]{5,40}\))$/i;
 const STYLE_PROPS = [
   "background-color", "border", "border-bottom", "border-collapse", "border-color", "border-left", "border-radius",
   "border-right", "border-spacing", "border-style", "border-top", "border-width",
@@ -98,6 +98,8 @@ export function sanitizeMailHtml(input: string, options: SanitizeOptions = {}): 
       "*": COMMON,
       a: [...COMMON, "href", "name", "target", "rel"],
       img: [...COMMON, "src", "alt", "data-dt-src"],
+      // The block of an HTML signature in the user's own composer HTML (ADR-070); dropped below for anything else.
+      div: [...COMMON, "data-dt-signature"],
       td: [...COMMON, "colspan", "rowspan", "nowrap"],
       th: [...COMMON, "colspan", "rowspan", "nowrap", "scope"],
       table: [...COMMON, "cellpadding", "cellspacing", "summary"],
@@ -122,6 +124,8 @@ export function sanitizeMailHtml(input: string, options: SanitizeOptions = {}): 
       body: (_tagName, attribs) => ({ tagName: "div", attribs }),
       "*": (tagName, attribs) => {
         const next = { ...attribs };
+        // Only a draft's own HTML signature block keeps its marker (ADR-070): received mail never has one.
+        if (!keepRemote || tagName !== "div" || next["data-dt-signature"] !== "html") delete next["data-dt-signature"];
         if (next.style)
           next.style = next.style.replace(FONT_DECL, (_m, sep: string, prop: string, value: string) => {
             const important = /!\s*important\s*$/i.test(value);

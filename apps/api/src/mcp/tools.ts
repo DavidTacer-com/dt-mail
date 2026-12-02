@@ -6,7 +6,8 @@ import type { DraftDto } from "../drafts/drafts.dto.js";
 import type { DraftsService } from "../drafts/drafts.service.js";
 import { addressList, bodyWithSignature, draftInput, MAX_BODY_CHARS, MAX_SUBJECT_CHARS, textToHtml } from "../mail-tools/drafts.js";
 import type { SignaturesService } from "../account/signatures.service.js";
-import { signatureText } from "@dt-mail/mail-html";
+import { signatureText, type SignatureMode } from "@dt-mail/mail-html";
+import { SIGNATURE_INPUT_MAX } from "../account/account.dto.js";
 import { check, LIST_FOLDERS, listFolders, listMailboxes, listThreadsIn, readThread, searchMail, type ListFolder } from "../mail-tools/read.js";
 import type { ThreadSummaryDto } from "../mail/mail.dto.js";
 import { scopeOf } from "../mail/mail.queries.js";
@@ -300,7 +301,8 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "get_signature",
     title: "Get signatures",
-    description: "The signature of each of the user's mailboxes (or one): its HTML as stored, the same as plain text, and whether it is added to new messages and to replies.",
+    description:
+      "The signature of each of the user's mailboxes (or one): its HTML as stored, its mode (simple: written in DT Mail's editor; html: pasted HTML code with tables and styles), the same as plain text, and whether it is added to new messages and to replies.",
     scope: "settings.signature",
     inputSchema: { type: "object", properties: { mailboxId: uuidSchema }, additionalProperties: false },
     annotations: READ,
@@ -311,7 +313,7 @@ export const MCP_TOOLS: McpTool[] = [
       const out = [];
       for (const b of wanted) {
         const sig = await signatures.get(p, b.id);
-        out.push({ mailboxId: b.id, address: b.address, html: sig.html, text: sig.html ? signatureText(sig.html) : null, onNew: sig.onNew, onReply: sig.onReply });
+        out.push({ mailboxId: b.id, address: b.address, html: sig.html, mode: sig.mode, text: sig.html ? signatureText(sig.html) : null, onNew: sig.onNew, onReply: sig.onReply });
       }
       return { result: { signatures: out }, count: out.length };
     },
@@ -320,14 +322,15 @@ export const MCP_TOOLS: McpTool[] = [
     name: "set_signature",
     title: "Save a signature",
     description:
-      "Save the signature of one of the user's mailboxes; it is added to messages the user writes in DT Mail. Give html (paragraphs, line breaks, bold, italic, underline, lists, https/mailto links, https images with alt; anything else is removed, max 10 KB after cleaning) or plain text, and optionally whether it goes on new messages and on replies. Empty html or text removes it. Returns the signature as stored and whether something was removed. Confirm the wording with the user before saving.",
+      "Save the signature of one of the user's mailboxes; it is added to messages the user writes in DT Mail. Give html or plain text, and optionally whether it goes on new messages and on replies. mode \"simple\" keeps paragraphs, line breaks, bold, italic, underline, lists, https/mailto links and https images with alt (max 10 KB after cleaning); mode \"html\" is for a designed signature's HTML code and also keeps tables, divs, spans, headings, rules, tel: links and inline styles from a safe list (max 32 KB after cleaning); scripts, event handlers, forms, frames, url() in CSS, positioning and non-https images are always removed. Without mode the stored mode stays; text is always simple. Empty html or text removes it. Returns the signature as stored and whether something was removed. Confirm the wording with the user before saving.",
     scope: "settings.signature",
     inputSchema: {
       type: "object",
       properties: {
         mailboxId: { ...uuidSchema, description: "From list_mailboxes" },
-        html: { type: "string", maxLength: 50_000 },
-        text: { type: "string", maxLength: 10_000, description: "Plain text instead of html; lines kept" },
+        html: { type: "string", maxLength: SIGNATURE_INPUT_MAX },
+        mode: { type: "string", enum: ["simple", "html"], description: "How html is cleaned; left out: the stored mode" },
+        text: { type: "string", maxLength: 10_000, description: "Plain text instead of html; lines kept (mode simple)" },
         onNew: { type: "boolean" },
         onReply: { type: "boolean" },
       },
@@ -351,15 +354,23 @@ export const MCP_TOOLS: McpTool[] = [
         if (v !== undefined && typeof v !== "boolean") throw new ApiException("validation_failed", field, [{ field, issue: "a boolean" }]);
         return v as boolean | undefined;
       };
+      if (a.mode !== undefined && a.mode !== "simple" && a.mode !== "html") throw new ApiException("validation_failed", "mode", [{ field: "mode", issue: "simple or html" }]);
+      let mode = a.mode as SignatureMode | undefined;
       let html: string | null | undefined;
-      if (a.html !== undefined) html = check.string(a.html, "html", 50_000);
-      else if (a.text !== undefined) html = textToHtml(check.string(a.text, "text", 10_000));
+      if (a.html !== undefined) html = check.string(a.html, "html", SIGNATURE_INPUT_MAX);
+      else if (a.text !== undefined) {
+        html = textToHtml(check.string(a.text, "text", 10_000));
+        mode = "simple";
+      }
       if (typeof html === "string" && html.trim() === "") html = null;
       const current = html === undefined ? await signatures.get(p, mailboxId) : null;
-      const saved = await signatures.set(p, mailboxId, { html: html === undefined ? current!.html : html, onNew: bool(a.onNew, "onNew"), onReply: bool(a.onReply, "onReply") });
+      const saved = await signatures.set(p, mailboxId, { html: html === undefined ? current!.html : html, mode, onNew: bool(a.onNew, "onNew"), onReply: bool(a.onReply, "onReply") });
       const norm = (h: string | null | undefined) => (h ?? "").replace(/\s+/g, " ").trim();
+      // HTML code comes back with attributes in another order: "cleaned" there means something was removed.
+      const removed = typeof html === "string" && saved.mode === "html" ? signatures.preview(html, "html").removed : null;
+      const cleaned = typeof html !== "string" ? false : removed ? Object.values(removed).some((v) => (Array.isArray(v) ? v.length > 0 : v > 0)) : norm(saved.html) !== norm(html);
       return {
-        result: { mailboxId, html: saved.html, text: saved.html ? signatureText(saved.html) : null, onNew: saved.onNew, onReply: saved.onReply, cleaned: html !== undefined && html !== null && norm(saved.html) !== norm(html) },
+        result: { mailboxId, html: saved.html, mode: saved.mode, text: saved.html ? signatureText(saved.html) : null, onNew: saved.onNew, onReply: saved.onReply, cleaned },
         count: 1,
       };
     },

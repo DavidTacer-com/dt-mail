@@ -376,4 +376,23 @@ describe("prepare_draft and the signature", () => {
       await t.t.db.updateTable("mailboxes").set({ signature_html: null, signature_on_reply: true }).where("id", "=", aliceMb).execute();
     }
   });
+
+  it("prepare_draft puts an HTML signature in its marked block, intact through the draft sanitiser (TASK-041b, ADR-070)", async () => {
+    const sig = '<table cellpadding="0" style="font-family:Arial, sans-serif"><tr><td style="padding-right:12px"><img src="https://cdn.dt.example/logo.png" alt="DT" /></td><td><b>Alice</b><br /><a href="tel:+38610000000" target="_blank" rel="noopener noreferrer">01 000 00 00</a></td></tr></table>';
+    await t.t.db.updateTable("mailboxes").set({ signature_html: sig, signature_mode: "html", signature_on_reply: true }).where("id", "=", aliceMb).execute();
+    try {
+      fake.options = {
+        script: (_req, step): FakeTurn => (step === 0 ? { tools: [{ name: "prepare_draft", input: { replyToMessageId: acf.messages[0], body: "Petek je v redu." } }] } : { text: "Pripravljeno." }),
+      };
+      const r = await ask(alice, "Odgovori Oliverju, da petek ustreza.");
+      const row = await t.t.db.selectFrom("drafts").select(["text", "html"]).where("id", "=", r.of("draft")[0]!.draftId as string).executeTakeFirstOrThrow();
+      // The draft sanitiser keeps the marked block, the table, its styles and the https image (attribute order may change).
+      expect(row.html.startsWith('<p>Petek je v redu.</p><div data-dt-signature="html"><table cellpadding="0" style="font-family:Arial, sans-serif"><tr><td style="padding-right:12px"><img ')).toBe(true);
+      expect(row.html).toContain('src="https://cdn.dt.example/logo.png"');
+      expect(row.html).toMatch(/<b>Alice<\/b><br \/><a [^>]*href="tel:\+38610000000"[^>]*>01 000 00 00<\/a><\/td><\/tr><\/table><\/div>$/);
+      expect(row.text).toBe("Petek je v redu.\n\n[DT] Alice\n01 000 00 00 <+38610000000>");
+    } finally {
+      await t.t.db.updateTable("mailboxes").set({ signature_html: null, signature_mode: "simple", signature_on_reply: true }).where("id", "=", aliceMb).execute();
+    }
+  });
 });

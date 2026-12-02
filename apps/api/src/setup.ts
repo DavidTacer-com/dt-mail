@@ -10,10 +10,18 @@ import { API_PREFIX } from "./prefix.js";
 // express.json from the Express that @nestjs/platform-express runs on (no second copy, no new dependency).
 const nestExpress = createRequire(createRequire(import.meta.url).resolve("@nestjs/platform-express"));
 const largeJson = (nestExpress("express") as { json(o: { limit: string }): (req: unknown, res: unknown, next: (e?: unknown) => void) => void }).json({ limit: "5mb" });
+const signatureJson = (nestExpress("express") as { json(o: { limit: string }): (req: unknown, res: unknown, next: (e?: unknown) => void) => void }).json({ limit: "512kb" });
 const mcpJson = (nestExpress("express") as { json(o: { limit: string }): (req: unknown, res: unknown, next: (e?: unknown) => void) => void }).json({ limit: "256kb" });
 /** The MCP endpoint's bodies up to 256 KB (TASK-042-2, ADR-068); a larger one is 413 before anything runs. */
 function mcpJsonParser(req: unknown, res: unknown, next: (e?: unknown) => void): void {
   mcpJson(req, res, next);
+}
+/**
+ * Signature HTML up to 200 000 characters before cleaning (TASK-041b, ADR-070: pasted HTML code carries style blocks
+ * and comments), so up to 512 KB on the signature routes only.
+ */
+function signatureJsonParser(req: unknown, res: unknown, next: (e?: unknown) => void): void {
+  signatureJson(req, res, next);
 }
 /** Named: Nest skips its own parser only for a middleware called `jsonParser`, which this must not be taken for. */
 function draftsJsonParser(req: unknown, res: unknown, next: (e?: unknown) => void): void {
@@ -34,6 +42,7 @@ export function configureApp(app: INestApplication): OpenAPIObject {
   // the public ones. This parser runs first and marks the body parsed, so Nest's own json parser skips it.
   app.use(`/${API_PREFIX}/drafts`, draftsJsonParser);
   app.use("/api/mcp", mcpJsonParser);
+  app.use(`/${API_PREFIX}/mailboxes/:id/signature`, signatureJsonParser);
   app.use(requestIdMiddleware);
   app.useGlobalPipes(validationPipe());
   app.useGlobalFilters(new ErrorFilter());

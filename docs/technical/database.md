@@ -93,7 +93,7 @@ match `mx:mail.datavallis.com`, no domain list. Profiles hold no secret.
 ## Tables of `0009_accounts` (TASK-007)
 | Table | Columns | Rules |
 |---|---|---|
-| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at`, `manual`, `is_primary`, `paused_at`, `cache_purged_at`, `display_name_seeded_at`, `sign_in`, `signature_html`, `signature_on_new`, `signature_on_reply` | unique (`tenant_id`, `user_id`, `lower(address)`) (`0020`), (`tenant_id`, `lower(address)`) where `is_primary` (`0021`, ADR-037) and where `sign_in` (`0032`, ADR-052: one sign-in mailbox per address, any number of further ones), (`user_id`) where `is_primary` (`0032`); `is_primary` mirrors `users.primary_mailbox_id`; checks `not is_primary or sign_in`, `not (sign_in and manual)`; trigger `mailboxes_primary_signs_in` sets `sign_in` on a primary row; status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
+| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at`, `manual`, `is_primary`, `paused_at`, `cache_purged_at`, `display_name_seeded_at`, `sign_in`, `signature_html`, `signature_on_new`, `signature_on_reply`, `signature_mode` | unique (`tenant_id`, `user_id`, `lower(address)`) (`0020`), (`tenant_id`, `lower(address)`) where `is_primary` (`0021`, ADR-037) and where `sign_in` (`0032`, ADR-052: one sign-in mailbox per address, any number of further ones), (`user_id`) where `is_primary` (`0032`); `is_primary` mirrors `users.primary_mailbox_id`; checks `not is_primary or sign_in`, `not (sign_in and manual)`; trigger `mailboxes_primary_signs_in` sets `sign_in` on a primary row; status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
 | `devices` | `id`, `tenant_id`, `user_id`, `name`, `platform`, `created_at`, `last_seen_at`, `revoked_at` | platform `web`/`ios`/`android`/`macos`/`windows`/`linux`/`other`; FK to users, cascade |
 | `auth_attempts` | `id`, `tenant_id`, `scope` (`address`/`ip`/`user`), `key_hash`, `at` | failed sign-ins and mailbox adds (`user` from `0020`); `key_hash` = SHA-256, never the address or IP |
 
@@ -303,6 +303,12 @@ Table `contacts` (one row per mailbox and address: `name`, `name_key`, `name_at`
 default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index `threads_aggregate_rebuild (mailbox_id,
 aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
 Expand-only. Status: Built.
+
+## `0043_signature_mode` (TASK-041b, ADR-070)
+`mailboxes.signature_mode` (text, not null, default `simple`, check `in ('simple', 'html')`); the signature size check
+`mailboxes_signature_html_check` is recreated as `octet_length between 1 and 32768` (the api keeps 10 240 for a simple
+signature). Expand-only: the code before it never writes more than 10 240 bytes. Down removes signatures over 10 240
+bytes before restoring the old check. Status: Built.
 
 ## `0040_signatures` (TASK-041, ADR-067)
 `mailboxes.signature_html` (null = none; check `octet_length between 1 and 10240`), `signature_on_new` and

@@ -113,15 +113,17 @@ export const MAIL_ROOT_ID = "dt-mail";
 /**
  * The document a message's HTML renders in (TASK-016, ADR-028). Three layers: the server's sanitiser (ADR-025), the
  * iframe sandbox (no scripts, no forms, no top navigation) and this CSP, which only lets images come from our image
- * proxy and attachment URLs (or data:) and fonts from our origin. Links are normalised in the browser before the
+ * proxy and attachment URLs (or data:) and fonts from our origin; the user's own signature (`ownImages`) also its https
+ * images. Links are normalised in the browser before the
  * document is built (`normalizeLinks`).
  * Layout (TASK-016b, ADR-034): the content sits in one wrapper the parent measures, so the frame grows to the content
  * and never scrolls inside; content wider than the message (data tables) scrolls sideways inside the wrapper only.
  */
-export function mailSrcdoc(html: string, origin: string, look: MailLook = mailLook(false, "light"), fontCss = ""): string {
+export function mailSrcdoc(html: string, origin: string, look: MailLook = mailLook(false, "light"), fontCss = "", ownImages = false): string {
   const csp = [
     "default-src 'none'",
-    `img-src ${origin}/api/v1/img/ ${origin}/api/v1/attachments/ data:`,
+    // The user's own signature (TASK-041b) shows its https images directly, as the composer's editor does (ADR-067).
+    `img-src ${origin}/api/v1/img/ ${origin}/api/v1/attachments/ data:${ownImages ? " https:" : ""}`,
     `font-src ${origin}`,
     "style-src 'unsafe-inline'",
     "media-src 'none'",

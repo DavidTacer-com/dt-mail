@@ -118,3 +118,124 @@ export const BRAND_NEWSLETTER = `<!doctype html><html>${head}
 <tr><td style="padding: 20px 24px; background-color: #1a1a1a; color: #bbbbbb; font-size: 12px"><img src="https://img.orbita.example/noc.png" alt="Orbita Noč" width="120" height="32" style="display: block">
 <p style="margin: 12px 0 0">Orbita d.o.o. · Prejemate, ker ste naročeni na novice. <a href="https://orbita.example/odjava" style="color: #ffffff">Odjava</a></p></td></tr>
 </table></td></tr></table></body></html>`;
+
+/*
+ * HTML signatures as people paste them (TASK-041b): the output of signature generators, Outlook and Gmail. Every
+ * name, address, number and domain is invented (`.example` domains only).
+ */
+
+/** A generator-made table signature: logo cell, name and role, contact rows, a row of social icons, a disclaimer. */
+export const SIGNATURE_TABLE = `<table cellpadding="0" cellspacing="0" border="0" class="sig-table" style="vertical-align: -webkit-baseline-middle; font-size: medium; font-family: Arial;">
+  <tbody>
+    <tr>
+      <td width="96" valign="top" style="padding-right: 16px; border-right: 2px solid #1d6f5f;">
+        <img src="https://cdn.primer.example/sig/logo.png" width="80" height="80" alt="Primer d.o.o." style="display: block; max-width: 80px; border-radius: 40px;">
+      </td>
+      <td valign="top" style="padding-left: 16px;">
+        <h3 color="#1d2a33" style="margin: 0px; font-size: 18px; color: rgb(29, 42, 51);"><span>Ana</span><span>&nbsp;</span><span>Zgled</span></h3>
+        <p color="#1d2a33" font-size="medium" style="margin: 0px; color: rgb(29, 42, 51); font-size: 14px; line-height: 22px;"><span>Vodja prodaje</span></p>
+        <table cellpadding="0" cellspacing="0" border="0" style="margin-top: 8px; font-size: 13px;">
+          <tbody>
+            <tr height="25" style="vertical-align: middle;">
+              <td width="30" style="vertical-align: middle;"><img src="https://cdn.primer.example/sig/phone.png" width="13" alt="T" style="display: block;"></td>
+              <td style="padding: 0px; color: rgb(29, 42, 51);"><a href="tel:+38610000000" style="text-decoration: none; color: rgb(29, 42, 51);">+386 1 000 00 00</a></td>
+            </tr>
+            <tr height="25" style="vertical-align: middle;">
+              <td width="30" style="vertical-align: middle;"><img src="https://cdn.primer.example/sig/mail.png" width="13" alt="E" style="display: block;"></td>
+              <td style="padding: 0px;"><a href="mailto:ana.zgled@primer.example" style="text-decoration: none; color: rgb(29, 42, 51);">ana.zgled@primer.example</a></td>
+            </tr>
+            <tr height="25" style="vertical-align: middle;">
+              <td width="30" style="vertical-align: middle;"><img src="https://cdn.primer.example/sig/web.png" width="13" alt="W" style="display: block;"></td>
+              <td style="padding: 0px;"><a href="https://www.primer.example/" style="text-decoration: none; color: rgb(29, 42, 51);">www.primer.example</a></td>
+            </tr>
+          </tbody>
+        </table>
+        <table cellpadding="0" cellspacing="0" border="0" style="margin-top: 10px;">
+          <tbody>
+            <tr>
+              <td><a href="https://social.example/primer" style="display: inline-block; padding: 0px; background-color: rgb(29, 111, 95);"><img src="https://cdn.primer.example/sig/in.png" alt="LinkedIn" height="24" style="max-width: 135px; display: block;"></a></td>
+              <td width="5"><div></div></td>
+              <td><a href="https://video.example/@primer" style="display: inline-block; padding: 0px; background-color: rgb(29, 111, 95);"><img src="https://cdn.primer.example/sig/yt.png" alt="YouTube" height="24" style="max-width: 135px; display: block;"></a></td>
+            </tr>
+          </tbody>
+        </table>
+      </td>
+    </tr>
+  </tbody>
+</table>
+<p style="margin: 12px 0 0; font-size: 11px; color: #6b7177; max-width: 480px;">To sporočilo je namenjeno samo naslovniku.</p>`;
+
+/** Outlook's own signature HTML: a `<style>` block, MsoNormal classes, `<o:p>`, conditional comments, mso styles. */
+export const SIGNATURE_OUTLOOK = `<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><meta http-equiv=Content-Type content="text/html; charset=utf-8"><style><!--
+p.MsoNormal {margin:0cm; font-size:11.0pt; font-family:"Calibri",sans-serif;}
+--></style><!--[if gte mso 9]><xml><o:shapedefaults v:ext="edit" spidmax="1026" /></xml><![endif]--></head>
+<body lang=SL link="#0563C1" vlink="#954F72" style='word-wrap:break-word'><div class=WordSection1>
+<p class=MsoNormal><b><span style='font-size:10.0pt;font-family:"Segoe UI",sans-serif;color:#1F3864;mso-fareast-language:SL'>Bor Primerni</span></b><o:p></o:p></p>
+<p class=MsoNormal><span style='font-size:9.0pt;font-family:"Segoe UI",sans-serif;color:#7F7F7F'>Tehnična podpora | Primer d.o.o.<br>Testna ulica 1, 1000 Ljubljana<o:p></o:p></span></p>
+<p class=MsoNormal><span style='font-size:9.0pt'><a href="https://www.primer.example/"><span style='color:#0563C1'>www.primer.example</span></a><o:p></o:p></span></p>
+<p class=MsoNormal><img width=120 height=32 id="Picture_1" src="https://cdn.primer.example/sig/logo-wide.png" alt="Primer"><o:p></o:p></p>
+</div></body></html>`;
+
+/** Gmail's signature HTML: `dir="ltr"`, the `gmail_signature` classes, `<font>` with colour and size. */
+export const SIGNATURE_GMAIL = `<div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div dir="ltr"><div><font color="#444444" face="arial, sans-serif"><b>Cene Vzorec</b></font></div><div><font color="#888888" size="1">Oblikovalec</font></div><div><font size="1"><a href="https://studio.example" target="_blank">studio.example</a> · <a href="mailto:cene@studio.example" target="_blank">cene@studio.example</a></font></div><hr style="border:none;border-top:1px solid #dddddd;width:120px;margin:8px 0" align="left"></div></div>`;
+
+/**
+ * Attempts to run code, load content or escape the message, each in a signature-like wrapper. None of the patterns in
+ * `XSS_FORBIDDEN` may survive cleaning.
+ */
+export const XSS_CORPUS: string[] = [
+  `<script>alert(1)</script>Ana`,
+  `<img src="https://x.example/a.png" onerror="alert(1)">`,
+  `<img src=x onerror=alert(1)>`,
+  `<svg onload=alert(1)><circle r="5"/></svg>`,
+  `<a href="javascript:alert(1)">x</a>`,
+  `<a href="JaVaScRiPt:alert(1)">x</a>`,
+  `<a href="&#106;avascript:alert(1)">x</a>`,
+  `<a href="java\nscript:alert(1)">x</a>`,
+  `<a href=" javascript:alert(1)">x</a>`,
+  `<a href="vbscript:msgbox(1)">x</a>`,
+  `<a href="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">x</a>`,
+  `<a href="http://plain.example">x</a>`,
+  `<iframe src="https://x.example"></iframe>`,
+  `<iframe srcdoc="<script>alert(1)</script>"></iframe>`,
+  `<object data="https://x.example/a.swf"></object><embed src="https://x.example/a.swf">`,
+  `<form action="https://x.example"><input name="p"><button formaction="https://x.example">go</button></form>`,
+  `<style>@import url(https://x.example/a.css); body{background:url(https://x.example/t.png)}</style>`,
+  `<link rel="stylesheet" href="https://x.example/a.css">`,
+  `<meta http-equiv="refresh" content="0;url=https://x.example">`,
+  `<base href="https://x.example/">`,
+  `<div style="background-image:url(https://x.example/t.png)">x</div>`,
+  `<div style="background:url(javascript:alert(1))">x</div>`,
+  `<div style="width:expression(alert(1))">x</div>`,
+  `<div style="position:fixed;top:0;left:0;width:100%;height:100%;z-index:9999">x</div>`,
+  `<div style="position:absolute;top:-100px">x</div>`,
+  `<div style="behavior:url(x.htc);-moz-binding:url(x.xml#xss)">x</div>`,
+  `<div style="color:red;\\62 ackground:url(x)">x</div>`,
+  `<div style="height:100vh">x</div>`,
+  `<img src="data:image/png;base64,iVBORw0KGgo=">`,
+  `<img src="http://x.example/a.png">`,
+  `<img src="cid:logo@x">`,
+  `<img src="//x.example/a.png">`,
+  `<img srcset="https://x.example/a.png 1x" src="https://x.example/b.png">`,
+  `<img src="https://x.example/a.png" style="content:url(https://x.example/c.png)">`,
+  `<table background="https://x.example/bg.png"><tr><td background="javascript:alert(1)">x</td></tr></table>`,
+  `<div onclick="alert(1)" onmouseover="alert(1)" class="x" id="y">x</div>`,
+  `<math><mtext><table><mglyph><style><img src=x onerror=alert(1)>`,
+  `<noscript><p title="</noscript><img src=x onerror=alert(1)>"></noscript>`,
+  `<template><script>alert(1)</script></template>`,
+  `<textarea><script>alert(1)</script></textarea>`,
+  `<a href="https://x.example" target="_top">x</a>`,
+  `<video src="https://x.example/v.mp4"></video><audio src="https://x.example/a.mp3"></audio>`,
+  `<div data-dt-signature="html"><b>x</b></div>`,
+  `<!--<img src=x onerror=alert(1)>-->`,
+  `<img src="https://x.example/a.png" alt="x" width="1" height="1" style="display:none">`,
+];
+
+/** Patterns that must not appear in a cleaned signature (case-insensitive). */
+export const XSS_FORBIDDEN: RegExp[] = [
+  /<script/i, /javascript:/i, /vbscript:/i, /\son\w+\s*=/i, /url\s*\(/i, /expression\s*\(/i, /<iframe/i, /<object/i,
+  /<embed/i, /<form/i, /<input/i, /<button/i, /<style/i, /<link/i, /<meta/i, /<base/i, /<svg/i, /<math/i, /<video/i,
+  /<audio/i, /<textarea/i, /data:/i, /http:/i, /cid:/i, /position\s*:/i, /srcset/i, /formaction/i, /background\s*=/i,
+  /\sclass\s*=/i, /\sid\s*=/i, /data-dt-signature/i, /target="_top"/i, /\\/, /vh\b/i, /behavior/i, /binding/i,
+  /content\s*:/i, /z-index/i, /<!--/,
+];

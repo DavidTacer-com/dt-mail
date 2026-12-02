@@ -1,5 +1,5 @@
 import type { Database, Kysely } from "@dt-mail/db";
-import { signatureText } from "@dt-mail/mail-html";
+import { signatureBlock, signatureText } from "@dt-mail/mail-html";
 import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
 import { PLAIN_ADDRESS, type DraftInputDto } from "../drafts/drafts.dto.js";
@@ -42,19 +42,20 @@ export function addressList(v: unknown, field: string): string[] | undefined {
 /**
  * The draft's HTML and text from a plain-text body, with the mailbox's signature below it when the mailbox's option for
  * this kind of message (new or reply) is on — as the web composer inserts it (ADR-067: paths other than the composer
- * insert it themselves; the worker never adds one). The signature is stored cleaned, so it is used as is.
+ * insert it themselves; the worker never adds one). The signature is stored cleaned, so it is used as is; an HTML
+ * signature goes in its marked block, so the composer shows it as one block when the user opens the draft (ADR-070).
  */
 export async function bodyWithSignature(db: Kysely<Database>, p: Principal, mailboxId: string, reply: boolean, body: string): Promise<{ html: string; text: string }> {
   const mb = await db
     .selectFrom("mailboxes")
-    .select(["signature_html", "signature_on_new", "signature_on_reply"])
+    .select(["signature_html", "signature_on_new", "signature_on_reply", "signature_mode"])
     .where("id", "=", mailboxId)
     .where("tenant_id", "=", p.tenantId)
     .where("user_id", "=", p.userId)
     .executeTakeFirst();
   const sig = mb && (reply ? mb.signature_on_reply : mb.signature_on_new) ? mb.signature_html : null;
   if (!sig) return { html: textToHtml(body), text: body };
-  return { html: `${textToHtml(body)}${sig}`, text: `${body.replace(/\s+$/, "")}\n\n${signatureText(sig)}` };
+  return { html: `${textToHtml(body)}${signatureBlock(sig, mb!.signature_mode)}`, text: `${body.replace(/\s+$/, "")}\n\n${signatureText(sig)}` };
 }
 
 export interface DraftRequest {

@@ -198,7 +198,7 @@ test("a signature over 10 KB, or one the api refuses, is shown as too large; cle
   await expect(dialog.locator("[data-signature-preview]")).toContainText("Brez podpisa.");
   await dialog.getByRole("button", { name: "Shrani podpis" }).click();
   await expect(dialog).toBeHidden();
-  expect(api.signatureWrites.at(-1)!.body).toEqual({ html: null, onNew: true, onReply: true });
+  expect(api.signatureWrites.at(-1)!.body).toEqual({ html: null, mode: "simple", onNew: true, onReply: true });
   await expect(page.getByRole("status").filter({ hasText: "Podpis za info@zgled-studio.si je odstranjen." })).toBeVisible();
 
   // The api's own refusal (bytes after cleaning) is shown the same way.

@@ -5,7 +5,7 @@ import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
 import { ApiErrors, ApiException } from "../common/errors.js";
 import type { HttpRequest, HttpResponse } from "../common/http.js";
-import { AddMailboxDto, MailboxDto, MailboxIdParam, MakePrimaryDto, PutSignatureDto, SignatureDto, UpdateMailboxDto } from "./account.dto.js";
+import { AddMailboxDto, MailboxDto, MailboxIdParam, MakePrimaryDto, PutSignatureDto, SignatureDto, SignaturePreviewDto, SignaturePreviewInputDto, UpdateMailboxDto } from "./account.dto.js";
 import { MailboxesService } from "./mailboxes.service.js";
 import { SignaturesService } from "./signatures.service.js";
 
@@ -77,8 +77,9 @@ export class MailboxesController {
   }
 
   /**
-   * Sets the signature (TASK-041, ADR-067): the HTML is cleaned on the server and the cleaned version is returned (it can
-   * differ from what was sent); blank or null = no signature; options left out stay. More than 10 240 UTF-8 bytes after
+   * Sets the signature (TASK-041, ADR-067): the HTML is cleaned on the server by the rules of its mode (`simple` or
+   * `html`, TASK-041b, ADR-070) and the cleaned version is returned (it can differ from what was sent); blank or null =
+   * no signature; the mode and options left out stay. More than 10 240 (`simple`) or 32 768 (`html`) UTF-8 bytes after
    * cleaning: 400 `html`/`too_large`, nothing changes.
    */
   @Put(":id/signature")
@@ -88,6 +89,21 @@ export class MailboxesController {
   setSignature(@CurrentPrincipal() p: Principal, @Param() params: MailboxIdParam, @Body() body: PutSignatureDto, @Req() req: HttpRequest): Promise<SignatureDto> {
     assertJson(req);
     return this.signatures.set(p, params.id, body);
+  }
+
+  /**
+   * What `PUT` would store for this HTML in this mode, without storing anything (TASK-041b, ADR-070): the settings show
+   * it as a live preview with a note on what was removed. Another user's or a removed mailbox: 404.
+   */
+  @Post(":id/signature/preview")
+  @HttpCode(200)
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ type: SignaturePreviewDto })
+  @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found")
+  async previewSignature(@CurrentPrincipal() p: Principal, @Param() params: MailboxIdParam, @Body() body: SignaturePreviewInputDto, @Req() req: HttpRequest): Promise<SignaturePreviewDto> {
+    assertJson(req);
+    await this.signatures.get(p, params.id);
+    return this.signatures.preview(body.html, body.mode);
   }
 
   /**

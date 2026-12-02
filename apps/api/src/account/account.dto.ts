@@ -2,6 +2,12 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateBy, ValidateIf, ValidateNested, type ValidationOptions } from "class-validator";
 
+/**
+ * Characters of signature HTML accepted before cleaning (TASK-041b, ADR-070): pasted HTML (Outlook's especially) carries
+ * a style block, Office comments and indentation that cleaning removes. The stored limit applies after cleaning.
+ */
+export const SIGNATURE_INPUT_MAX = 200_000;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Control characters (CR, LF, TAB, NUL, DEL, C1) and the Unicode line/paragraph separators (TASK-037). */
@@ -180,6 +186,8 @@ export class IdentityDto {
   @ApiProperty({ type: String }) address!: string;
   @ApiProperty({ type: String, nullable: true }) displayName!: string | null;
   @ApiProperty({ type: String, nullable: true, description: "The mailbox's cleaned signature HTML (TASK-041); null = none" }) signatureHtml!: string | null;
+  @ApiProperty({ type: String, enum: ["simple", "html"], description: "How the signature was written (TASK-041b): `html` is inserted as one block, never re-parsed by the editor" })
+  signatureMode!: "simple" | "html";
   @ApiProperty({ type: Boolean, description: "Insert the signature in new messages" }) signatureOnNew!: boolean;
   @ApiProperty({ type: Boolean, description: "Insert the signature in replies and forwards" }) signatureOnReply!: boolean;
   @ApiProperty({ type: Boolean, description: "The primary mailbox" }) isDefault!: boolean;
@@ -190,10 +198,17 @@ export class IdentityListDto {
 }
 
 
-/** A mailbox's signature (TASK-041, ADR-067). */
+/** A mailbox's signature (TASK-041, ADR-067; modes TASK-041b, ADR-070). */
 export class SignatureDto {
-  @ApiProperty({ type: String, nullable: true, description: "Cleaned HTML as stored (paragraphs, line breaks, bold, italic, underline, lists, https/mailto links, https images); null = no signature" })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      "Cleaned HTML as stored; null = no signature. `simple`: paragraphs, line breaks, bold, italic, underline, lists, https/mailto links, https images. `html`: also tables, divs, spans, headings, rules and inline styles from a safe list",
+  })
   html!: string | null;
+  @ApiProperty({ type: String, enum: ["simple", "html"], description: "`simple`: written in the editor (≤ 10 240 bytes); `html`: pasted HTML code (≤ 32 768 bytes)" })
+  mode!: "simple" | "html";
   @ApiProperty({ type: Boolean, description: "The composer inserts it in new messages (default true)" }) onNew!: boolean;
   @ApiProperty({ type: Boolean, description: "The composer inserts it in replies and forwards, and a forward draft starts with it (default true)" }) onReply!: boolean;
 }
@@ -203,13 +218,19 @@ export class PutSignatureDto {
   @ApiProperty({
     type: String,
     nullable: true,
-    maxLength: 50_000,
-    description: "HTML; cleaned before it is stored (scripts, styles and data:/http: images go). Empty or blank = no signature. At most 10 240 UTF-8 bytes after cleaning (400 `too_large`)",
+    maxLength: SIGNATURE_INPUT_MAX,
+    description:
+      "HTML; cleaned by the rules of the mode before it is stored (scripts, event handlers, frames, forms, url() and data:/http: images go). Empty or blank = no signature. At most 10 240 (`simple`) or 32 768 (`html`) UTF-8 bytes after cleaning (400 `too_large`)",
   })
   @ValidateIf((_, v) => v !== null)
   @IsString()
-  @MaxLength(50_000)
+  @MaxLength(SIGNATURE_INPUT_MAX)
   html!: string | null;
+
+  @ApiPropertyOptional({ type: String, enum: ["simple", "html"], description: "Left out: the stored mode" })
+  @IsOptional()
+  @IsIn(["simple", "html"])
+  mode?: "simple" | "html";
 
   @ApiPropertyOptional({ type: Boolean })
   @IsOptional()
@@ -220,4 +241,33 @@ export class PutSignatureDto {
   @IsOptional()
   @IsBoolean()
   onReply?: boolean;
+}
+
+/** `POST /signatures/preview`: what a signature would be stored as (TASK-041b, ADR-070). */
+export class SignaturePreviewInputDto {
+  @ApiProperty({ type: String, maxLength: SIGNATURE_INPUT_MAX })
+  @IsString()
+  @MaxLength(SIGNATURE_INPUT_MAX)
+  html!: string;
+
+  @ApiProperty({ type: String, enum: ["simple", "html"] })
+  @IsIn(["simple", "html"])
+  mode!: "simple" | "html";
+}
+
+/** Names of what the HTML cleaning removed (never content). */
+export class SignatureRemovedDto {
+  @ApiProperty({ type: [String], description: "Element names (`script`, `iframe`, `style` …)" }) tags!: string[];
+  @ApiProperty({ type: [String], description: "Attribute names (`onclick`, `class`, `id` …)" }) attributes!: string[];
+  @ApiProperty({ type: [String], description: "CSS properties (`position`, `background-image` …)" }) styles!: string[];
+  @ApiProperty({ type: "integer", minimum: 0, description: "Images dropped (only https images stay)" }) images!: number;
+  @ApiProperty({ type: "integer", minimum: 0, description: "Links that lost their target (only https, mailto, tel stay)" }) links!: number;
+}
+
+export class SignaturePreviewDto {
+  @ApiProperty({ type: String, description: "The cleaned HTML, as `PUT` would store it" }) html!: string;
+  @ApiProperty({ type: "integer", minimum: 0, description: "Its UTF-8 bytes" }) bytes!: number;
+  @ApiProperty({ type: "integer", description: "The limit for this mode" }) maxBytes!: number;
+  @ApiProperty({ type: () => SignatureRemovedDto, nullable: true, description: "What was removed (`html` mode only; null for `simple`)" })
+  removed!: SignatureRemovedDto | null;
 }

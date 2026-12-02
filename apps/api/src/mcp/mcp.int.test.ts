@@ -244,7 +244,7 @@ describe("MCP over Streamable HTTP with a real client", () => {
     }
   });
 
-  it("signatures: set (cleaned) and read with settings.signature; MCP drafts carry it by the new/reply options", async () => {
+  it("signatures: set (cleaned) and read with settings.signature; MCP drafts carry it by the new/reply options; HTML mode", async () => {
     const user = await webUser();
     const other = await webUser();
     const { tokens } = await connect(user, undefined, "mail.read drafts.write settings.signature");
@@ -286,6 +286,36 @@ describe("MCP over Streamable HTTP with a real client", () => {
       expect((await t.t.db.selectFrom("mailboxes").select("signature_html").where("id", "=", other.mailboxId).executeTakeFirstOrThrow()).signature_html).toBeNull();
       const removed = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, text: "" } });
       expect((removed.structuredContent as { html: string | null }).html).toBeNull();
+
+      // HTML signatures (TASK-041b, ADR-070), on the same grant (one client registration per test keeps the per-IP limit).
+      {
+        const code =
+          '<table cellpadding="0" cellspacing="0" class="sig" style="font-family:Arial;position:fixed"><tr><td style="padding-right:12px;background-image:url(https://x.example/t.png)"><img src="https://cdn.dt.example/logo.png" width="64" alt="DT" onerror="alert(1)"></td><td><b style="color:#1d6f5f">Ana Novak</b><br><a href="tel:+38610000000">01 000 00 00</a></td></tr></table><script>alert(1)</script>';
+        const set = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, html: code, mode: "html" } });
+        expect(set.isError).toBeFalsy();
+        const saved = set.structuredContent as { html: string; mode: string; text: string; cleaned: boolean };
+        expect(saved).toMatchObject({ mode: "html", cleaned: true, text: "[DT] Ana Novak\n01 000 00 00 <+38610000000>" });
+        expect(saved.html).toContain('<table cellpadding="0" cellspacing="0" style="font-family:Arial, sans-serif"><tr><td style="padding-right:12px">');
+        expect(saved.html).not.toMatch(/script|onerror|class=|position|url\(/);
+        const got = await client.callTool({ name: "get_signature", arguments: { mailboxId: user.mailboxId } });
+        expect((got.structuredContent as { signatures: { mode: string; html: string }[] }).signatures[0]).toMatchObject({ mode: "html", html: saved.html });
+        // Options only: the HTML and its mode stay.
+        const opts = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, onNew: true } });
+        expect(opts.structuredContent).toMatchObject({ mode: "html", html: saved.html, cleaned: false });
+
+        // A new draft carries the marked block (the composer shows it as one block); its text part is readable.
+        const fresh = await client.callTool({ name: "create_draft", arguments: { to: ["colleague@example.test"], subject: "Hi", body: "See you." } });
+        const row = await t.t.db.selectFrom("drafts").select(["html", "text"]).where("id", "=", (fresh.structuredContent as { draftId: string }).draftId).executeTakeFirstOrThrow();
+        expect(row.html.startsWith('<p>See you.</p><div data-dt-signature="html"><table cellpadding="0" cellspacing="0" style="font-family:Arial, sans-serif">')).toBe(true);
+        expect(row.text).toBe("See you.\n\n[DT] Ana Novak\n01 000 00 00 <+38610000000>");
+
+        // A clean signature in HTML mode is not "cleaned" (attribute order may differ); plain text switches to simple.
+        const clean = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, html: '<table><tr><td style="color:#333">Ana</td></tr></table>' } });
+        expect(clean.structuredContent).toMatchObject({ mode: "html", cleaned: false, html: '<table><tr><td style="color:#333">Ana</td></tr></table>' });
+        const text = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, text: "Ana" } });
+        expect(text.structuredContent).toMatchObject({ mode: "simple", html: "<p>Ana</p>" });
+        expect((await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, html: "<p>x</p>", mode: "fancy" } })).isError).toBe(true);
+      }
     } finally {
       await client.close();
     }

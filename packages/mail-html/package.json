@@ -18,6 +18,11 @@
       "@dt-mail/source": "./src/fixtures.ts",
       "types": "./dist/fixtures.d.ts",
       "default": "./dist/fixtures.js"
+    },
+    "./signature-shared": {
+      "@dt-mail/source": "./src/signature-shared.ts",
+      "types": "./dist/signature-shared.d.ts",
+      "default": "./dist/signature-shared.js"
     }
   },
   "files": [
