@@ -153,11 +153,23 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
-      # With the browsers cached only the system libraries are installed.
-      - if: steps.browsers.outputs.cache-hit == 'true'
-        run: pnpm --filter @dt-mail/web exec playwright install-deps chromium
-      - if: steps.browsers.outputs.cache-hit != 'true'
-        run: pnpm --filter @dt-mail/web exec playwright install --with-deps chromium
+      # With the browsers cached only the system libraries are installed. Ubuntu's mirrors time out now and then
+      # (2026-12-01: #161, #165), so apt retries each download and the whole step is tried three times.
+      - name: Install Playwright system libraries
+        env:
+          WITH_BROWSER: ${{ steps.browsers.outputs.cache-hit != 'true' }}
+        run: |
+          echo 'Acquire::Retries "5"; Acquire::http::Timeout "30"; Acquire::https::Timeout "30";' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
+          for attempt in 1 2 3; do
+            if [ "$WITH_BROWSER" = "true" ]; then
+              pnpm --filter @dt-mail/web exec playwright install --with-deps chromium && exit 0
+            else
+              pnpm --filter @dt-mail/web exec playwright install-deps chromium && exit 0
+            fi
+            echo "attempt $attempt failed; retrying in $((attempt * 30)) s"
+            sleep $((attempt * 30))
+          done
+          exit 1
       - name: Run this shard
         working-directory: apps/web
         env:
