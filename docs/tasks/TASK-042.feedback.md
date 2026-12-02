@@ -190,3 +190,10 @@ Model tier: high, no subagent.
   on links, `<br />` serialisation); the product behaved as ADR-067 says; tests corrected.
 - Deliberate break: signature step skipped in `draftInput` → `× signatures: … MCP drafts carry it …` → restored → passed.
 - Docker in this container stopped twice during the session (daemon gone); restarted, IMAP container recreated (stale PID).
+
+## Fix 2026-12-02: signature scope never offered
+Owner connected Claude after release #165 and got no `get_signature`/`set_signature`. Claude asks for exactly the scopes
+of the 401 challenge, which listed only `mail.read drafts.write`, so the consent page never showed the signature
+permission. `OAUTH_DEFAULT_SCOPES` now holds all three scopes (the user unticks what they do not want), and an authorize
+request with no known scope gets the defaults instead of `mail.read` alone. Existing grants keep their scopes: reconnect
+(revoke in Povezane aplikacije, connect again) to get the signature tools.

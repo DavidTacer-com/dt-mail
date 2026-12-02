@@ -28,7 +28,7 @@ describe("documents", () => {
     });
     expect(as.scopes_supported).toContain("offline_access");
     expect(mcpChallenge("https://h.example", "invalid_token")).toBe(
-      'Bearer error="invalid_token", resource_metadata="https://h.example/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write"',
+      'Bearer error="invalid_token", resource_metadata="https://h.example/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write settings.signature"',
     );
   });
 });

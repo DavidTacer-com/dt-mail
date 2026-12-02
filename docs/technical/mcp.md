@@ -80,7 +80,7 @@ per-grant limits). The route is excluded from the `/api/v1` prefix and from Open
 
 | Request | Answer |
 |---|---|
-| no / unknown / expired token, a cookie or a native token | 401, `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write"` (+ `error="invalid_token"` when a token was sent) |
+| no / unknown / expired token, a cookie or a native token | 401, `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write settings.signature"` (+ `error="invalid_token"` when a token was sent) |
 | `Origin` other than the tenant's origin | 403 |
 | `tools/call` of a tool outside the token's scopes | 403, `WWW-Authenticate: Bearer error="insufficient_scope", scope="…", resource_metadata="…"` |
 | body over 256 KB | 400 `validation_failed` (the app maps 413) |

@@ -73,7 +73,7 @@ describe("MCP over Streamable HTTP with a real client", () => {
   it("answers 401 with the resource metadata challenge without a token, and refuses foreign origins and other credentials", async () => {
     const none = await fetch(`${origin}/api/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     expect(none.status).toBe(401);
-    expect(none.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write"`);
+    expect(none.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write settings.signature"`);
     const bad = await fetch(`${origin}/api/mcp`, { method: "POST", headers: { Authorization: `Bearer ${"x".repeat(43)}`, "Content-Type": "application/json" }, body: "{}" });
     expect(bad.status).toBe(401);
     expect(bad.headers.get("www-authenticate")).toContain('error="invalid_token"');
