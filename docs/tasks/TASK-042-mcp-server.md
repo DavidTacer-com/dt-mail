@@ -18,7 +18,7 @@ naših mailov, da bo znal kreirati osnutke, da lahko kar prek claude kreiramo po
 ## Overview
 
 ```
-Claude ──POST /api/mcp (no token)──────────────▶ api: 401  WWW-Authenticate: Bearer resource_metadata="…", scope="mail.read drafts.write"
+Claude ──POST /api/mcp (no token)──────────────▶ api: 401  WWW-Authenticate: Bearer resource_metadata="…", scope="mail.read drafts.write settings.signature"
        ──GET /.well-known/oauth-protected-resource/api/mcp ─▶ web rewrite ─▶ api: { resource, authorization_servers:[origin], scopes_supported }
        ──GET /.well-known/oauth-authorization-server ───────▶ web rewrite ─▶ api: RFC 8414 metadata
        ──POST /api/v1/oauth/register (DCR)  or  client_id = https URL (CIMD) ─▶ api
@@ -113,7 +113,7 @@ chars; at authorize time it must equal a registered URI exactly (loopback: equal
   than 90 days deleted daily) and `drafts.mcp_grant_id uuid null references oauth_grants on delete set null`.
 - `POST /api/mcp` — bearer only (an `Authorization` that is not an MCP access token, a cookie, or a native token → 401);
   401 carries `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/mcp",
-  scope="mail.read drafts.write"`; expired → `error="invalid_token"`. Grant revoked or user not active → 401. `Origin`
+  scope="mail.read drafts.write settings.signature"`; expired → `error="invalid_token"`. Grant revoked or user not active → 401. `Origin`
   present and not the tenant origin → 403. `Accept` must include `application/json`. Body ≤ 256 KB, a JSON-RPC batch
   (array) → error −32600 (not part of current revisions). Methods: `initialize` (server info "DT Mail", capabilities
   `{ tools: { listChanged: false } }`, `instructions` text below), `notifications/initialized` (202), `ping`,

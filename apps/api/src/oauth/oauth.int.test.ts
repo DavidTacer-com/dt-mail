@@ -198,6 +198,13 @@ describe("consent", () => {
     expect(shown.status).toBe(200);
     expect(shown.body).toMatchObject({ clientName: "Claude", kind: "dcr", redirectHost: "claude.ai", loopbackOnly: false, scopes: ["mail.read", "drafts.write"], mailboxCount: 1 });
     expect((await http("GET", `/api/v1/oauth/requests/${r}`, { cookie: bor.cookie })).status).toBe(404);
+    // A client that asks for no scope (or only unknown ones) is offered every scope; the user unticks on the consent page.
+    for (const scope of ["", "offline_access", "profile"]) {
+      const n = await http("GET", authorizeUrl(clientId, pkce().challenge, { scope }));
+      const rn = new URL(n.location!).searchParams.get("r")!;
+      const offered = await http("GET", `/api/v1/oauth/requests/${rn}`, { cookie: ana.cookie });
+      expect(offered.body).toMatchObject({ scopes: ["mail.read", "drafts.write", "settings.signature"] });
+    }
     expect((await http("POST", `/api/v1/oauth/requests/${r}/decision`, { cookie: bor.cookie, json: { approve: true } })).status).toBe(404);
     // CSRF header missing → 403; nothing decided.
     expect((await http("POST", `/api/v1/oauth/requests/${r}/decision`, { cookie: ana.cookie, csrf: false, json: { approve: true } })).status).toBe(403);
