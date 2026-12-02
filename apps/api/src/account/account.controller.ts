@@ -128,12 +128,12 @@ export class AccountController {
     const user = await this.db.selectFrom("users").select("primary_mailbox_id").where("id", "=", p.userId).where("tenant_id", "=", p.tenantId).executeTakeFirstOrThrow();
     const rows = await this.db
       .selectFrom("mailboxes")
-      .select(["id", "address", "display_name", "signature_html", "signature_on_new", "signature_on_reply"])
+      .select(["id", "address", "display_name", "signature_html", "signature_mode", "signature_on_new", "signature_on_reply"])
       .where("tenant_id", "=", p.tenantId)
       .where("user_id", "=", p.userId)
       .where("status", "<>", "removing")
       .orderBy("created_at")
       .execute();
-    return { items: rows.map((r) => ({ mailboxId: r.id, address: r.address, displayName: r.display_name, signatureHtml: r.signature_html, signatureOnNew: r.signature_on_new, signatureOnReply: r.signature_on_reply, isDefault: r.id === user.primary_mailbox_id })) };
+    return { items: rows.map((r) => ({ mailboxId: r.id, address: r.address, displayName: r.display_name, signatureHtml: r.signature_html, signatureMode: r.signature_mode, signatureOnNew: r.signature_on_new, signatureOnReply: r.signature_on_reply, isDefault: r.id === user.primary_mailbox_id })) };
   }
 }

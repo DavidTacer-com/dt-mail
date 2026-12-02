@@ -21,9 +21,11 @@ export function SignatureEditor({ initialHtml, onChange, labelledBy, describedBy
   const [panel, setPanel] = useState<"link" | "image" | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  // The content the editor starts with, once: the form's state follows the editor, never the other way round.
+  const [initial] = useState(initialHtml);
   const editor = useEditor({
     extensions: mailExtensions,
-    content: initialHtml,
+    content: initial,
     immediatelyRender: false,
     shouldRerenderOnTransaction: true,
     editorProps: {
@@ -36,6 +38,9 @@ export function SignatureEditor({ initialHtml, onChange, labelledBy, describedBy
         class: "dt-editor min-h-28 px-3 py-2.5 font-read text-[16px] leading-[1.5] outline-none",
       },
     },
+    // The content as the editor holds it from the start (TASK-041b: HTML code switched to the editor keeps only what the
+    // editor can hold, and that is what is saved, also without a further edit).
+    onCreate: ({ editor: e }) => onChangeRef.current(e.isEmpty ? "" : e.getHTML()),
     onUpdate: ({ editor: e }) => onChangeRef.current(e.isEmpty ? "" : e.getHTML()),
   });
   // The invalid state follows the form without recreating the editor.

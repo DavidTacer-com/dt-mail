@@ -1123,6 +1123,14 @@
             "nullable": true,
             "type": "string"
           },
+          "signatureMode": {
+            "description": "How the signature was written (TASK-041b): `html` is inserted as one block, never re-parsed by the editor",
+            "enum": [
+              "simple",
+              "html"
+            ],
+            "type": "string"
+          },
           "signatureOnNew": {
             "description": "Insert the signature in new messages",
             "type": "boolean"
@@ -1137,6 +1145,7 @@
           "address",
           "displayName",
           "signatureHtml",
+          "signatureMode",
           "signatureOnNew",
           "signatureOnReply",
           "isDefault"
@@ -2055,9 +2064,17 @@
       "PutSignatureDto": {
         "properties": {
           "html": {
-            "description": "HTML; cleaned before it is stored (scripts, styles and data:/http: images go). Empty or blank = no signature. At most 10 240 UTF-8 bytes after cleaning (400 `too_large`)",
-            "maxLength": 50000,
+            "description": "HTML; cleaned by the rules of the mode before it is stored (scripts, event handlers, frames, forms, url() and data:/http: images go). Empty or blank = no signature. At most 10 240 (`simple`) or 32 768 (`html`) UTF-8 bytes after cleaning (400 `too_large`)",
+            "maxLength": 200000,
             "nullable": true,
+            "type": "string"
+          },
+          "mode": {
+            "description": "Left out: the stored mode",
+            "enum": [
+              "simple",
+              "html"
+            ],
             "type": "string"
           },
           "onNew": {
@@ -2215,8 +2232,16 @@
       "SignatureDto": {
         "properties": {
           "html": {
-            "description": "Cleaned HTML as stored (paragraphs, line breaks, bold, italic, underline, lists, https/mailto links, https images); null = no signature",
+            "description": "Cleaned HTML as stored; null = no signature. `simple`: paragraphs, line breaks, bold, italic, underline, lists, https/mailto links, https images. `html`: also tables, divs, spans, headings, rules and inline styles from a safe list",
             "nullable": true,
+            "type": "string"
+          },
+          "mode": {
+            "description": "`simple`: written in the editor (≤ 10 240 bytes); `html`: pasted HTML code (≤ 32 768 bytes)",
+            "enum": [
+              "simple",
+              "html"
+            ],
             "type": "string"
           },
           "onNew": {
@@ -2230,8 +2255,106 @@
         },
         "required": [
           "html",
+          "mode",
           "onNew",
           "onReply"
+        ],
+        "type": "object"
+      },
+      "SignaturePreviewDto": {
+        "properties": {
+          "bytes": {
+            "description": "Its UTF-8 bytes",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "html": {
+            "description": "The cleaned HTML, as `PUT` would store it",
+            "type": "string"
+          },
+          "maxBytes": {
+            "description": "The limit for this mode",
+            "type": "integer"
+          },
+          "removed": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SignatureRemovedDto"
+              }
+            ],
+            "description": "What was removed (`html` mode only; null for `simple`)",
+            "nullable": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "html",
+          "bytes",
+          "maxBytes",
+          "removed"
+        ],
+        "type": "object"
+      },
+      "SignaturePreviewInputDto": {
+        "properties": {
+          "html": {
+            "maxLength": 200000,
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "simple",
+              "html"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "html",
+          "mode"
+        ],
+        "type": "object"
+      },
+      "SignatureRemovedDto": {
+        "properties": {
+          "attributes": {
+            "description": "Attribute names (`onclick`, `class`, `id` …)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "images": {
+            "description": "Images dropped (only https images stay)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "links": {
+            "description": "Links that lost their target (only https, mailto, tel stay)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "styles": {
+            "description": "CSS properties (`position`, `background-image` …)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tags": {
+            "description": "Element names (`script`, `iframe`, `style` …)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tags",
+          "attributes",
+          "styles",
+          "images",
+          "links"
         ],
         "type": "object"
       },
@@ -6384,6 +6507,136 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SignatureDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/mailboxes/{id}/signature/preview": {
+      "post": {
+        "operationId": "MailboxesController_previewSignature",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignaturePreviewInputDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignaturePreviewDto"
                 }
               }
             },

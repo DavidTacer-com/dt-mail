@@ -1825,3 +1825,48 @@ long transaction. The count is a separate query, so the banner's number can lag 
 change records grow with the number of threads (two per thread); a client more than 20 pages behind refetches instead of
 replaying (ADR-042). A revert after the write-back is given up reverts the whole batch of pending rows of that mailbox,
 as for any action (ADR-031).
+
+## ADR-070 — HTML signatures: a second mode with its own allow-list, stored as such, one non-editable block in the composer
+Date: 2026-12-02 · Status: Accepted (agent; Owner's request "podpis mora imeti opcijo da daš HTML kodo", coordinator's
+TASK-041b brief) · Amends: ADR-067 (signature rules, size, composer insertion)
+
+Context: Designed signatures (signature generators, Outlook, Gmail) are HTML with layout tables, inline styles, colours,
+fonts, a logo and social icons. ADR-067 cleans a signature down to what the composer's editor (TipTap) holds, which
+flattens such a signature into paragraphs. The Owner wants to paste the HTML code of a designed signature.
+Decision:
+- **A mode per signature**: `mailboxes.signature_mode` `simple` (the editor, ADR-067 unchanged) or `html` (pasted code),
+  migration 0043, expand-only. `PUT /mailboxes/:id/signature` takes `mode`; left out, the stored mode stays (a client that
+  knows no modes cannot turn an HTML signature simple). Identities carry `signatureMode`. MCP `set_signature` takes
+  `mode` (plain `text` is always simple); `get_signature` returns it.
+- **Its own allow-list** (`sanitizeHtmlSignature`, @dt-mail/mail-html), applied by the same `SignaturesService`: tags
+  `table`/`thead`/`tbody`/`tfoot`/`tr`/`td`/`th`, `div`, `span`, `p`, `br`, `hr`, `h1`–`h6`, `b`/`strong`, `i`/`em`, `u`,
+  `s`, `small`, `big`, `sub`, `sup`, `font`, `center`, lists, `a`, `img` (no `blockquote`: the composer finds the quoted
+  history by its first `<blockquote>`); attributes per tag with checked values (sizes, alignments, colours,
+  `cellpadding`/`cellspacing`/`border`, `role="presentation"`); `style` with a property allow-list (colours, `font-*`,
+  `text-*`, `line-height`, margins, paddings, borders, sizes, `vertical-align`, `display` as a box type only) and the
+  received-mail value rule (no `url()`, `expression`, `@import`, escapes or viewport units); links `https:`, `mailto:`,
+  `tel:`, always a new tab; images `https:` only. Everything else goes, also `class`/`id`, `position`, `<style>`, comments
+  and hidden elements with their content (no hidden text in a signature). The cleaning reports the names of what it
+  removed (never content) for the settings note.
+- **32 768 bytes after cleaning** for an HTML signature (simple stays 10 240): a designed signature repeats an inline
+  style on every cell; a logo, a contact table and a row of social icons already pass 10 KB. The database check is
+  raised to 32 768; input before cleaning up to 200 000 characters (pasted Outlook code carries a style block and Office
+  comments), so the signature routes take JSON bodies up to 512 KB.
+- **A preview without storing**: `POST /mailboxes/:id/signature/preview` `{ html, mode }` → the cleaned HTML, its size,
+  the limit and what was removed. The settings call it as the code is typed (debounced 400 ms, no Idempotency-Key) and
+  show the result in the same sandboxed frame as mail (`MailFrame`, plus `https:` images for the user's own HTML).
+- **One block in bodies**: an HTML signature goes into a body as `<div data-dt-signature="html">…</div>`
+  (`signatureBlock`; line breaks of the code become one space so the editor's parser cannot glue words together). The
+  composer's editor has an atom node `htmlSignature` holding that HTML: shown in a sandboxed frame, selectable, removed
+  as a whole (Delete/Backspace or ×), never re-parsed into paragraphs; "Od" swaps it like a simple signature (TASK-038
+  rules). The draft sanitiser keeps the marker on a `div` of the user's own HTML only (`remoteImages: "keep"`); received
+  mail never keeps it, so a quoted or forwarded message never becomes a signature block, and pasted HTML loses the
+  marker before the editor parses it. The editor re-checks the block's HTML when it serialises (no scripts, frames,
+  forms or `on*` attributes), a second layer behind the api's cleaning.
+- **Text part**: `signatureText` (dependency-free, shared by api and web) reads tables too: rows and blocks on lines,
+  cells apart by a space, links with their address, images as `[alt]`. Forwards, MCP and assistant drafts use the same
+  `signatureBlock` and `signatureText`.
+Consequences: Sent mail carries the signature's own HTML (and a harmless `data-dt-signature` attribute). An HTML
+signature cannot be edited inside a message, only removed or replaced by "Od"; it is edited in the settings' code field.
+Switching an HTML signature to the simple editor keeps only what the editor holds. Remote images in the user's own
+signature load from their host in the settings preview and the composer, as in ADR-067.

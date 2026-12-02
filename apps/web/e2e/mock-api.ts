@@ -2,6 +2,15 @@ import type { Page, Route } from "@playwright/test";
 import { DraftStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
 import type { ContactSuggestion, DraftInput, Identity, Mailbox } from "../app/_lib/api/types";
 import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
+import { sanitizeHtmlSignature } from "@dt-mail/mail-html";
+import type { SignatureCleaner } from "../app/_lib/api/fixtures";
+
+/**
+ * The api's own cleaning of an HTML signature (TASK-041b): what the e2e tests see is what the api would store. A simple
+ * signature is only trimmed, as before (its tests check what the editor sends).
+ */
+const cleanSignature: SignatureCleaner = (html, mode) =>
+  mode === "html" ? sanitizeHtmlSignature(html) : { html: html.trim(), removed: { tags: [], attributes: [], styles: [], images: 0, links: 0 } };
 
 export interface MockOptions {
   /** Start signed in (default true). */
@@ -118,6 +127,8 @@ export interface MockState {
   mailboxRemovals: { id: string; csrf: string | null }[];
   /** Bodies of PUT /mailboxes/:id/signature with the CSRF header (TASK-041). */
   signatureWrites: { id: string; body: Record<string, unknown>; csrf: string | null }[];
+  /** Bodies of POST /mailboxes/:id/signature/preview (TASK-041b). */
+  signaturePreviews: { id: string; body: { html: string; mode: "simple" | "html" }; csrf: string | null }[];
   /** DELETE /mailboxes/:id answers this status (500 …) while set. */
   mailboxRemoveFails: number | null;
   /** `mailboxId` of each GET /folders, in order (null = all). */
@@ -227,7 +238,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [], summaries: new Map() },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [],
-    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
+    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], signaturePreviews: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     changes: [],
@@ -342,15 +353,19 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const own = new Set(mailboxes.map((m) => m.id));
       return (options.identities ?? ((x) => x))(fixtureIdentities(Date.now(), mailboxes, state.mailboxes.signatures)).filter((i) => own.has(i.mailboxId));
     };
-    const signatureMatch = path.match(/^\/api\/v1\/mailboxes\/([0-9a-f-]{36})\/signature$/);
+    const signatureMatch = path.match(/^\/api\/v1\/mailboxes\/([0-9a-f-]{36})\/signature(\/preview)?$/);
     if (signatureMatch) {
       const id = signatureMatch[1]!;
       let r;
-      if (req.method() === "PUT") {
+      if (signatureMatch[2] && req.method() === "POST") {
+        const body = req.postDataJSON() as { html: string; mode: "simple" | "html" };
+        state.signaturePreviews.push({ id, body, csrf: req.headers()["x-csrf-token"] ?? null });
+        r = state.mailboxes.previewSignature(id, body.html, body.mode, cleanSignature);
+      } else if (req.method() === "PUT") {
         const body = req.postDataJSON() as Record<string, unknown>;
         state.signatureWrites.push({ id, body, csrf: req.headers()["x-csrf-token"] ?? null });
         if (state.mailboxWriteError) return error(route, state.mailboxWriteError.status, state.mailboxWriteError.code);
-        r = state.mailboxes.setSignature(id, body as never);
+        r = state.mailboxes.setSignature(id, body as never, cleanSignature);
       } else r = state.mailboxes.signature(id);
       if ("status" in r && "code" in r) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
       return route.fulfill({ json: r });
@@ -642,7 +657,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (!meta || !detail) return error(route, 404, "not_found");
       // As the api (TASK-041): the forward starts with the mailbox's signature when it goes on replies and forwards.
       const identity = identities().find((i) => i.mailboxId === detail.mailboxId);
-      const draft = state.drafts.forward(meta, fixtureBody(meta, "blocked"), detail.subject, detail.mailboxId, identity?.signatureOnReply ? identity.signatureHtml : null);
+      const draft = state.drafts.forward(meta, fixtureBody(meta, "blocked"), detail.subject, detail.mailboxId, identity?.signatureOnReply ? identity.signatureHtml : null, identity?.signatureMode);
       return route.fulfill({ status: 201, json: draft });
     }
     const sendMatch = path.match(/^\/api\/v1\/drafts\/([0-9a-f-]{36})\/send$/);

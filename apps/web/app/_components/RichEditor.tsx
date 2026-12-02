@@ -2,13 +2,13 @@
 import { useEffect, useId, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { safeLink } from "../_lib/compose";
-import { mailExtensions } from "../_lib/editor-schema";
+import { editorExtensions } from "./HtmlSignatureView";
 import { plainText } from "../_lib/plain-text";
 import { useT } from "../_lib/i18n";
 import { Tooltip } from "./Tooltip";
 import { Icon, type IconName } from "./Icon";
 
-export { mailExtensions };
+export { editorExtensions as mailExtensions };
 
 /** The editor's HTML and its readable text/plain version (links keep their address, images their alt text; TASK-041). */
 export const editorContent = (e: Editor): EditorChange => ({ html: e.getHTML(), text: plainText(e.state.doc, "\n\n") });
@@ -130,7 +130,7 @@ export function RichEditor({ initialHtml, label, onChange, onStart, autofocus, c
   // is not the user's edit: before `onCreate` updates are ignored; `onCreate` reports the normalised content (TASK-018g).
   const created = useRef(false);
   const editor = useEditor({
-    extensions: mailExtensions,
+    extensions: editorExtensions,
     content: initialHtml,
     immediatelyRender: false, // static prerender: the editor mounts in the browser only
     shouldRerenderOnTransaction: true, // the toolbar shows the formatting at the cursor

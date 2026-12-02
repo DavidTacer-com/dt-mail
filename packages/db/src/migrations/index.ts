@@ -41,6 +41,7 @@ import * as m0039 from "./0039_upload_cleanup.js";
 import * as m0040 from "./0040_signatures.js";
 import * as m0041 from "./0041_oauth.js";
 import * as m0042 from "./0042_mcp_usage.js";
+import * as m0043 from "./0043_signature_mode.js";
 
 // Static registry (no file-system scanning, ADR-020). Add each new migration here; names sort by prefix.
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -86,4 +87,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   "0040_signatures": m0040,
   "0041_oauth": m0041,
   "0042_mcp_usage": m0042,
+  "0043_signature_mode": m0043,
 };

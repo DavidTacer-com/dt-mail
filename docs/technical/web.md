@@ -345,6 +345,23 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   text is not the address (`splet <https://…>`, `mailto:` without the scheme) and an image's alt text as `[alt]`. The api
   builds a forward's signature text with the same rules (`signatureText`).
 
+### HTML signatures (TASK-041b, ADR-070)
+- The signature dialog has "Način": "Urejevalnik" (default, the editor above) or "HTML koda" (`SignatureHtmlField`): a
+  code textarea (monospace, no spell check, up to 200 000 characters), a live preview and a note. The code is sent to
+  `POST /mailboxes/:id/signature/preview` 400 ms after typing stops (no Idempotency-Key); the cleaned HTML shows in
+  `MailFrame` (sandboxed, `ownImages`: CSP also allows `https:` images) under "Pozdravljeni, …"; the note lists what the
+  api removed ("Pri čiščenju odstranjeno: <script>, onclick, position:, 1 slika (samo https)") or "Nič ni bilo
+  odstranjeno.". Over 32 KB after cleaning is refused before the request ("Podpis je prevelik (največ 32 KB po
+  čiščenju) …"). Save sends `mode`. Switching modes keeps each mode's content; the code starts from the simple
+  signature, the editor from the code's text (only what it holds is kept).
+- Composer: `signatureFor` returns an HTML signature as its marked block (`signatureBlock` from
+  `@dt-mail/mail-html/signature-shared`, a dependency-free entry). The editor's `htmlSignature` node (atom, block;
+  `_lib/editor-schema.ts`) keeps the HTML as an attribute; `HtmlSignatureView` shows it in a `MailFrame` with a
+  transparent cover (a click selects the block, links never open) and a × "Odstrani podpis"; Delete/Backspace remove
+  the selected block. Serialising re-checks the HTML in an inert document (`signatureElement`: no scripts, frames,
+  forms, `on*`). Pasted HTML loses the marker (`unmarkPasted`). "Od" swaps it by the TASK-038 rules; `settled` ignores
+  TipTap's trailing empty paragraph after a block at the end. `plainText` gives the block's text by `signatureText`.
+
 ## Composer (TASK-018)
 - `_lib/compose-store.ts` (Zustand): open windows, at most 3 (`MAX_WINDOWS`; the oldest gives way, its draft is
   saved), each a new message (`init`) or a draft (`draftId`). Opened from the sidebar's "Novo sporočilo", the phone's

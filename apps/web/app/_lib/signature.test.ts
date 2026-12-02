@@ -1,9 +1,9 @@
 import { getSchema } from "@tiptap/core";
 import { describe, expect, it } from "vitest";
 import { imageSource, settled, signatureFor, signatureHead, signatureLink } from "./compose";
-import { mailExtensions } from "./editor-schema";
+import { mailExtensions, unmarkPasted } from "./editor-schema";
 import { plainText } from "./plain-text";
-import { signatureBytes, SIGNATURE_MAX_BYTES } from "./signature";
+import { removedAnything, removedNames, signatureBytes, SIGNATURE_HTML_MAX_BYTES, SIGNATURE_INPUT_MAX, SIGNATURE_MAX_BYTES } from "./signature";
 
 // TASK-041: which signature goes where, when "Od" may swap it, and the readable text/plain part.
 
@@ -37,9 +37,17 @@ describe("signatureHead (is the inserted block still untouched?)", () => {
     expect(signatureHead(`<p></p><p>S</p>${quote}<p>after</p>`, { html: "<p>S</p>", tail: quote })).toBeNull();
     expect(signatureHead(`<p></p><p>X</p>${quote}`, { html: "<p>S</p>", tail: quote })).toBeNull();
   });
-  it("settled only strips after a quote", () => {
+  it("settled strips TipTap's trailing paragraphs only after a quote or a block that is not a paragraph", () => {
     expect(settled("<p>a</p><p></p><p></p>", "x")).toBe("<p>a</p>");
     expect(settled("<p>a</p><p></p>", "")).toBe("<p>a</p><p></p>");
+    expect(settled('<p></p><div data-dt-signature="html"><table></table></div><p></p>', "")).toBe('<p></p><div data-dt-signature="html"><table></table></div>');
+    expect(settled("<ul><li><p>a</p></li></ul><p></p>", "")).toBe("<ul><li><p>a</p></li></ul>");
+  });
+  it("an HTML signature block at the end of a new message: the trailing paragraph, recorded or not, does not count", () => {
+    const block = '<div data-dt-signature="html"><table><tr><td>S</td></tr></table></div>';
+    for (const recorded of [block, `${block}<p></p>`])
+      for (const html of [`<p>Hi</p>${block}`, `<p>Hi</p>${block}<p></p>`]) expect(signatureHead(html, { html: recorded, tail: "" })).toBe("<p>Hi</p>");
+    expect(signatureHead(`<p>Hi</p>${block}<p>after</p>`, { html: block, tail: "" })).toBeNull();
   });
 });
 
@@ -87,5 +95,39 @@ describe("plainText (the text/plain part)", () => {
   it("an image is its alt text in brackets, nothing without one", () => {
     const img = (alt: string | null) => schema.node("image", { src: "https://p.example/l.png", alt });
     expect(plainText(doc(p(text("A"), img("Logo"), img(null))))).toBe("A[Logo]");
+  });
+});
+
+// TASK-041b: HTML signatures go in as one marked block; their text part follows the api's rules.
+describe("HTML signatures", () => {
+  const table = '<table cellpadding="0"><tr><td><img src="https://p.example/l.png" alt="Logo"></td><td><b>Ana Zgled</b><br><a href="tel:+38610000000">01 000 00 00</a></td></tr></table>';
+  const html = { signatureHtml: table, signatureMode: "html" as const, signatureOnNew: true, signatureOnReply: false };
+
+  it("signatureFor wraps an HTML signature in its marked block, by the same options", () => {
+    expect(signatureFor(html, "new")).toBe(`<div data-dt-signature="html">${table}</div>`);
+    expect(signatureFor(html, "reply")).toBe("");
+    expect(signatureFor({ ...html, signatureMode: "simple" }, "new")).toBe(table);
+  });
+
+  it("the editor's schema parses the block as one htmlSignature node holding the HTML, and pasted HTML never becomes one", () => {
+    const schema = getSchema(mailExtensions);
+    expect(schema.nodes.htmlSignature?.spec.atom).toBe(true);
+    const spec = schema.nodes.htmlSignature!.spec.parseDOM![0]!;
+    expect(spec.tag).toBe('div[data-dt-signature="html"]');
+    expect(unmarkPasted('<div data-dt-signature="html"><b>x</b></div><DIV DATA-DT-SIGNATURE="html"></DIV>')).toBe('<div data-dt-pasted="html"><b>x</b></div><DIV data-dt-pasted="html"></DIV>');
+  });
+
+  it("plainText: the block's text by signatureText, after the text above it", () => {
+    const schema = getSchema(mailExtensions);
+    const d = schema.node("doc", null, [schema.node("paragraph", null, [schema.text("Hvala")]), schema.node("htmlSignature", { html: table })]);
+    expect(plainText(d)).toBe("Hvala\n\n[Logo] Ana Zgled\n01 000 00 00 <+38610000000>");
+  });
+
+  it("removedNames and removedAnything summarise the api's report", () => {
+    const r = { tags: ["script", "iframe"], attributes: ["onclick"], styles: ["position"], images: 0, links: 0 };
+    expect(removedNames(r)).toEqual(["<script>", "<iframe>", "onclick", "position:"]);
+    expect(removedNames({ ...r, attributes: Array.from({ length: 20 }, (_, i) => `a${i}`) }, 4)).toEqual(["<script>", "<iframe>", "a0", "a1", "…"]);
+    expect([removedAnything(r), removedAnything({ tags: [], attributes: [], styles: [], images: 1, links: 0 }), removedAnything({ tags: [], attributes: [], styles: [], images: 0, links: 0 }), removedAnything(null)]).toEqual([true, true, false, false]);
+    expect([SIGNATURE_HTML_MAX_BYTES, SIGNATURE_INPUT_MAX]).toEqual([32_768, 200_000]);
   });
 });

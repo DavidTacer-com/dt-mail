@@ -469,6 +469,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mailboxes/{id}/signature/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["MailboxesController_previewSignature"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -1191,6 +1207,11 @@ export interface components {
             mailboxId: string;
             /** @description The mailbox's cleaned signature HTML (TASK-041); null = none */
             signatureHtml: string | null;
+            /**
+             * @description How the signature was written (TASK-041b): `html` is inserted as one block, never re-parsed by the editor
+             * @enum {string}
+             */
+            signatureMode: "simple" | "html";
             /** @description Insert the signature in new messages */
             signatureOnNew: boolean;
             /** @description Insert the signature in replies and forwards */
@@ -1482,8 +1503,13 @@ export interface components {
             items: components["schemas"]["PushTargetDto"][];
         };
         PutSignatureDto: {
-            /** @description HTML; cleaned before it is stored (scripts, styles and data:/http: images go). Empty or blank = no signature. At most 10 240 UTF-8 bytes after cleaning (400 `too_large`) */
+            /** @description HTML; cleaned by the rules of the mode before it is stored (scripts, event handlers, frames, forms, url() and data:/http: images go). Empty or blank = no signature. At most 10 240 (`simple`) or 32 768 (`html`) UTF-8 bytes after cleaning (400 `too_large`) */
             html: string | null;
+            /**
+             * @description Left out: the stored mode
+             * @enum {string}
+             */
+            mode?: "simple" | "html";
             onNew?: boolean;
             onReply?: boolean;
         };
@@ -1530,12 +1556,44 @@ export interface components {
             userId: string;
         };
         SignatureDto: {
-            /** @description Cleaned HTML as stored (paragraphs, line breaks, bold, italic, underline, lists, https/mailto links, https images); null = no signature */
+            /** @description Cleaned HTML as stored; null = no signature. `simple`: paragraphs, line breaks, bold, italic, underline, lists, https/mailto links, https images. `html`: also tables, divs, spans, headings, rules and inline styles from a safe list */
             html: string | null;
+            /**
+             * @description `simple`: written in the editor (≤ 10 240 bytes); `html`: pasted HTML code (≤ 32 768 bytes)
+             * @enum {string}
+             */
+            mode: "simple" | "html";
             /** @description The composer inserts it in new messages (default true) */
             onNew: boolean;
             /** @description The composer inserts it in replies and forwards, and a forward draft starts with it (default true) */
             onReply: boolean;
+        };
+        SignaturePreviewDto: {
+            /** @description Its UTF-8 bytes */
+            bytes: number;
+            /** @description The cleaned HTML, as `PUT` would store it */
+            html: string;
+            /** @description The limit for this mode */
+            maxBytes: number;
+            /** @description What was removed (`html` mode only; null for `simple`) */
+            removed: components["schemas"]["SignatureRemovedDto"] | null;
+        };
+        SignaturePreviewInputDto: {
+            html: string;
+            /** @enum {string} */
+            mode: "simple" | "html";
+        };
+        SignatureRemovedDto: {
+            /** @description Attribute names (`onclick`, `class`, `id` …) */
+            attributes: string[];
+            /** @description Images dropped (only https images stay) */
+            images: number;
+            /** @description Links that lost their target (only https, mailto, tel stay) */
+            links: number;
+            /** @description CSS properties (`position`, `background-image` …) */
+            styles: string[];
+            /** @description Element names (`script`, `iframe`, `style` …) */
+            tags: string[];
         };
         StoredSummaryDto: {
             /**
@@ -4419,6 +4477,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignatureDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    MailboxesController_previewSignature: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignaturePreviewInputDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignaturePreviewDto"];
                 };
             };
             /** @description validation_failed */

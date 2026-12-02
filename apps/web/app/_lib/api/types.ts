@@ -75,6 +75,10 @@ export type Identity = Schemas["IdentityDto"];
 /** A mailbox's signature and when the composer inserts it (TASK-041). */
 export type Signature = Schemas["SignatureDto"];
 export type SignatureInput = Schemas["PutSignatureDto"];
+/** How a signature is written (TASK-041b): the simple editor or pasted HTML code. */
+export type SignatureMode = Signature["mode"];
+/** What `PUT` would store, with what the HTML cleaning removed (TASK-041b). */
+export type SignaturePreview = Schemas["SignaturePreviewDto"];
 export type Draft = Schemas["DraftDto"];
 export type DraftInput = Schemas["DraftInputDto"];
 export type Upload = Schemas["UploadDto"];
@@ -169,8 +173,13 @@ export interface MailApi {
   makePrimary(id: string, password: string): Promise<Mailbox>;
   /** The mailbox's signature (TASK-041); 404 for a mailbox that is not the caller's. */
   signature(mailboxId: string): Promise<Signature>;
-  /** Sets it: the api cleans the HTML and answers the stored version; 400 `html`/`too_large` over 10 240 bytes. */
+  /**
+   * Sets it: the api cleans the HTML by the rules of its mode and answers the stored version; 400 `html`/`too_large`
+   * over 10 240 (simple) or 32 768 (HTML) bytes.
+   */
   setSignature(mailboxId: string, input: SignatureInput): Promise<Signature>;
+  /** What `setSignature` would store for this HTML and mode, without storing it (TASK-041b, the settings preview). */
+  previewSignature(mailboxId: string, html: string, mode: SignatureMode): Promise<SignaturePreview>;
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;

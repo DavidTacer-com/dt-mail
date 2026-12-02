@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
-import { ApiError, type Mailbox } from "../_lib/api";
+import { ApiError, type Mailbox, type SignatureMode, type SignaturePreview } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
@@ -11,6 +11,7 @@ import { senderNameInput, SENDER_NAME_MAX } from "../_lib/sender-name";
 import { addMailboxInput, mailboxOutcome, manualDefaults, tlsForPort, type MailboxField, type MailboxOutcome, type ManualFields } from "../_lib/add-mailbox";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { signatureBytes, SIGNATURE_MAX_BYTES } from "../_lib/signature";
+import { SignatureHtmlField } from "./SignatureHtmlField";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 import { MailboxMarker } from "./MailboxMarker";
@@ -601,20 +602,32 @@ function SignatureForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbo
   const { byId } = useMailboxes();
   const stored = useQuery({ queryKey: ["signature", mailbox.id], queryFn: () => api.signature(mailbox.id), staleTime: 0, gcTime: 0 });
   const [html, setHtml] = useState<string | null>(null);
+  // TASK-041b: the editor (simple) or HTML code; each keeps what was typed while the other is shown.
+  const [mode, setMode] = useState<SignatureMode | null>(null);
+  const [code, setCode] = useState<string | null>(null);
+  const [preview, setPreview] = useState<SignaturePreview | null>(null);
   const [onNew, setOnNew] = useState<boolean | null>(null);
   const [onReply, setOnReply] = useState<boolean | null>(null);
-  const [error, setError] = useState<"signature.tooLarge" | "signature.failed" | "mailbox.error.gone" | null>(null);
-  const current = html ?? stored.data?.html ?? "";
-  const tooLarge = signatureBytes(current) > SIGNATURE_MAX_BYTES;
+  const [error, setError] = useState<"signature.tooLarge" | "signature.tooLargeHtml" | "signature.failed" | "mailbox.error.gone" | null>(null);
+  const storedMode = stored.data?.mode ?? "simple";
+  const currentMode = mode ?? storedMode;
+  /** The simple editor's HTML: the stored simple signature, or what the editor made of HTML code it was switched from. */
+  const current = html ?? (storedMode === "simple" ? (stored.data?.html ?? "") : "");
+  /** HTML code: the stored HTML signature, or the simple signature to start from. */
+  const currentCode = code ?? (storedMode === "html" ? (stored.data?.html ?? "") : current);
+  // HTML code is measured as the api would store it (the preview); the code itself may be larger before cleaning.
+  const tooLarge = currentMode === "html" ? !!preview && !!currentCode.trim() && preview.bytes > preview.maxBytes : signatureBytes(current) > SIGNATURE_MAX_BYTES;
+  const tooLargeKey = currentMode === "html" ? "signature.tooLargeHtml" : "signature.tooLarge";
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!stored.data) return;
-    if (tooLarge) return setError("signature.tooLarge");
+    if (tooLarge) return setError(tooLargeKey);
     setBusy(true);
     setError(null);
     try {
-      const saved = await api.setSignature(mailbox.id, { html: current || null, onNew: onNew ?? stored.data.onNew, onReply: onReply ?? stored.data.onReply });
+      const value = currentMode === "html" ? currentCode.trim() : current;
+      const saved = await api.setSignature(mailbox.id, { html: value || null, mode: currentMode, onNew: onNew ?? stored.data.onNew, onReply: onReply ?? stored.data.onReply });
       if (!alive.current) return;
       // The composer reads signatures from the identities.
       void queryClient.invalidateQueries({ queryKey: ["identities"] });
@@ -623,7 +636,7 @@ function SignatureForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbo
     } catch (err) {
       if (!alive.current) return;
       const large = err instanceof ApiError && err.status === 400 && err.details.some((d) => d.issue === "too_large");
-      setError(large ? "signature.tooLarge" : err instanceof ApiError && err.status === 404 ? "mailbox.error.gone" : "signature.failed");
+      setError(large ? tooLargeKey : err instanceof ApiError && err.status === 404 ? "mailbox.error.gone" : "signature.failed");
     } finally {
       if (alive.current) setBusy(false);
     }
@@ -660,12 +673,47 @@ function SignatureForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbo
           </p>
         ) : (
           <>
+            <fieldset className="grid gap-1">
+              <legend className="mb-1 font-semibold">{t("signature.mode")}</legend>
+              <div className="flex flex-wrap gap-2">
+                {(["simple", "html"] as const).map((m) => (
+                  <label key={m} className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-control border px-3 ${currentMode === m ? "border-ink bg-hover font-semibold" : "border-field"}`}>
+                    <input
+                      type="radio"
+                      name={`${labelId}-mode`}
+                      value={m}
+                      checked={currentMode === m}
+                      disabled={busy}
+                      onChange={() => {
+                        setMode(m);
+                        setError(null);
+                      }}
+                      className="size-4 accent-[var(--dt-color-ink)]"
+                    />
+                    {t(m === "simple" ? "signature.modeSimple" : "signature.modeHtml")}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            {currentMode === "html" ? (
+              <SignatureHtmlField
+                mailboxId={mailbox.id}
+                value={currentCode}
+                onChange={(next) => {
+                  setCode(next);
+                  if (error === "signature.tooLargeHtml") setError(null);
+                }}
+                onPreview={setPreview}
+                invalid={error === "signature.tooLargeHtml" || tooLarge}
+                describedBy={error ? errorId : undefined}
+              />
+            ) : (
             <div>
               <p id={labelId} className="mb-1 font-semibold">
                 {t("signature.editor")}
               </p>
               <SignatureEditor
-                initialHtml={stored.data.html ?? ""}
+                initialHtml={html ?? (code !== null ? code : (stored.data.html ?? ""))}
                 labelledBy={labelId}
                 describedBy={error ? errorId : `${errorId}-hint`}
                 invalid={error === "signature.tooLarge" || tooLarge}
@@ -678,10 +726,12 @@ function SignatureForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbo
                 {t("signature.empty")}
               </p>
             </div>
+            )}
             <div className="grid">
               <Switch label={t("signature.onNew")} checked={onNew ?? stored.data.onNew} onChange={setOnNew} />
               <Switch label={t("signature.onReply")} checked={onReply ?? stored.data.onReply} onChange={setOnReply} />
             </div>
+            {currentMode === "simple" && (
             <section aria-labelledby={`${labelId}-preview`} className="grid gap-1">
               <h3 id={`${labelId}-preview`} className="font-semibold">
                 {t("signature.preview")}
@@ -692,6 +742,7 @@ function SignatureForm({ mailbox, close, setBusy, busy }: { mailbox: Pick<Mailbo
                 {current ? <div className="mt-[0.7em] [&>*+*]:mt-[0.7em]" dangerouslySetInnerHTML={{ __html: current }} /> : <p className="text-muted italic">{t("signature.previewNone")}</p>}
               </div>
             </section>
+            )}
           </>
         )}
         <ErrorLine id={errorId} text={error ? t(error) : null} />

@@ -74,6 +74,15 @@ cleaned HTML (≤ 10 240 UTF-8 bytes, else 400 `html`/`too_large`), stores blank
 out. Columns `signature_html`, `signature_on_new`, `signature_on_reply` (migration 0040). Audit
 `mailbox.signature_updated`; change record `mailbox`/`upsert`. Signature content is never logged.
 
+**HTML signatures (TASK-041b, ADR-070).** `signature_mode` (`simple` | `html`, migration 0043) says which rules apply.
+`PUT` takes `mode`; left out, the stored mode stays. `html` is cleaned by `sanitizeHtmlSignature` (tables, divs, spans,
+headings, rules, inline styles from an allow-list, links `https:`/`mailto:`/`tel:`, images `https:` only; no scripts,
+event handlers, forms, frames, `<style>`, `class`/`id`, `url()`, positioning or hidden elements) and may have up to
+32 768 UTF-8 bytes after cleaning (simple: 10 240). Raw input up to 200 000 characters (JSON bodies on the signature
+routes up to 512 KB, `setup.ts`). `POST /mailboxes/:id/signature/preview` `{ html, mode }` returns what `PUT` would store
+(`html`, `bytes`, `maxBytes`, `removed`: names of removed elements, attributes and CSS properties, counts of dropped
+images and links) without storing, auditing or recording a change.
+
 ## Switch the primary (`POST /mailboxes/:id/primary`, TASK-036, ADR-052)
 `{ password }` → 200 `MailboxDto`. In order: another user's or a removed id → 404; already primary → 409
 `id`/`already_primary`; manual server → 409 `id`/`not_sign_in_server` (nothing tested, nothing counted). Then the

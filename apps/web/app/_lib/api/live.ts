@@ -107,6 +107,11 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       return unwrap(client.GET("/api/v1/mailboxes/{id}/signature", { params: { path: { id } } }));
     },
     setSignature: (id, input) => send<Signature>("PUT", `/api/v1/mailboxes/${encodeURIComponent(id)}/signature`, input),
+    // No Idempotency-Key: a preview stores nothing, and a key per keystroke would only fill the replay table.
+    async previewSignature(id, html, mode) {
+      if (!csrfToken) await api.me();
+      return unwrap(client.POST("/api/v1/mailboxes/{id}/signature/preview", { params: { path: { id } }, body: { html, mode }, ...csrf() }));
+    },
     async signIn(email, password) {
       const result = await unwrap(client.POST("/api/v1/auth/sign-in", { body: { email, password } }));
       csrfToken = result.csrfToken;
