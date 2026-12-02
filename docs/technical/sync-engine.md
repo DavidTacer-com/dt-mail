@@ -320,7 +320,9 @@ every worker, every 10 s) runs `purgeRemovedMailboxes` → `purgeMailboxData` pe
 `mailbox removed` with ids and counts only. Two workers skip each other's batches (`skip locked`). Hourly the same loop
 runs `purgePausedMailboxes` (TASK-023-3, ADR-048): further mailboxes paused (`auth_failed`) for 7 days lose their cache
 but keep the row (`paused mailbox cache purged`, counts only). A refused password sets `paused_at` and pauses only an
-`active` row (a `removing` one stays removing).
+`active` row (a `removing` one stays removing). Hourly too, `purgeOrphanUploadsLogged` (TASK-044, ADR-066) deletes
+uploads no draft needs any more and that are older than 24 h (`purgeOrphanUploads`, `database.md` §0039), up to 20 passes
+of 500; one `orphan uploads removed` line per user with `userId`, `uploads`, `bytes`, `ms` (never a file name).
 
 ## Bodies (TASK-010, ADR-011, ADR-025)
 - **Which messages**: `syncBodies` takes the newest `limit` (500) messages with `body_state = 'pending'` received in the

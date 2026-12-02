@@ -13,3 +13,17 @@ export {
   type ContactRank,
   type ContactStats,
 } from "./contacts.js";
+export {
+  MCP_PATH,
+  OAUTH_DEFAULT_SCOPES,
+  OAUTH_PATH,
+  OAUTH_SCOPES,
+  PROTECTED_RESOURCE_PATH,
+  authorizationServerMetadata,
+  isLoopbackHost,
+  isOauthScope,
+  mcpChallenge,
+  originFromHost,
+  protectedResourceMetadata,
+  type OauthScope,
+} from "./oauth.js";

@@ -58,6 +58,10 @@ export interface AssistantDone {
 export type PushSettings = Schemas["PushSettingsDto"];
 export type PushSettingsInput = Schemas["UpdatePushSettingsDto"];
 export type PushTarget = Schemas["PushTargetDto"];
+/** An AI client asking for access (TASK-042, consent page) and a granted one ("Povezane aplikacije"). */
+export type OauthRequest = Schemas["OauthRequestDto"];
+export type ConnectedApp = Schemas["ConnectedAppDto"];
+export type ConnectedApps = Schemas["ConnectedAppListDto"];
 export type PushSubscriptionInput = Schemas["SubscribeDto"];
 export type AddMailboxInput = Schemas["AddMailboxDto"];
 export type ManualServer = Schemas["ManualServerDto"];
@@ -68,6 +72,9 @@ export type MessageMeta = Schemas["MessageMetaDto"];
 export type MessageBody = Schemas["MessageBodyDto"];
 export type AttachmentMeta = Schemas["AttachmentMetaDto"];
 export type Identity = Schemas["IdentityDto"];
+/** A mailbox's signature and when the composer inserts it (TASK-041). */
+export type Signature = Schemas["SignatureDto"];
+export type SignatureInput = Schemas["PutSignatureDto"];
 export type Draft = Schemas["DraftDto"];
 export type DraftInput = Schemas["DraftInputDto"];
 export type Upload = Schemas["UploadDto"];
@@ -154,6 +161,10 @@ export interface MailApi {
    * `not_sign_in_server`, `sign_in_taken` (another account signs in with it); 404; 429; 503.
    */
   makePrimary(id: string, password: string): Promise<Mailbox>;
+  /** The mailbox's signature (TASK-041); 404 for a mailbox that is not the caller's. */
+  signature(mailboxId: string): Promise<Signature>;
+  /** Sets it: the api cleans the HTML and answers the stored version; 400 `html`/`too_large` over 10 240 bytes. */
+  setSignature(mailboxId: string, input: SignatureInput): Promise<Signature>;
   signIn(email: string, password: string): Promise<SignInResult>;
   signOut(): Promise<void>;
   threads(query: ThreadQuery): Promise<Page<ThreadSummary>>;
@@ -231,6 +242,14 @@ export interface MailApi {
   assistant(request: AssistantRequest, onText: (text: string) => void, onEvent: (e: AssistantEvent) => void, signal?: AbortSignal): Promise<AssistantDone>;
   /** The caller's stored summary of a thread (TASK-028b), null when there is none; reading costs no tokens. 404 foreign. */
   aiSummary(threadId: string): Promise<StoredSummary | null>;
+  /** An authorization request for the consent page (TASK-042); 404 when unknown, expired or opened by another user. */
+  oauthRequest(id: string): Promise<OauthRequest>;
+  /** Approve (with the chosen scopes) or deny; resolves with where to send the browser. Single use (then 404). */
+  decideOauthRequest(id: string, approve: boolean, scopes?: OauthRequest["scopes"]): Promise<string>;
+  /** The caller's connected AI apps and the connector URL. */
+  connectedApps(): Promise<ConnectedApps>;
+  /** Revokes a connected app at once; 404 when it is not the caller's. */
+  revokeConnectedApp(id: string): Promise<void>;
 }
 
 /** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */

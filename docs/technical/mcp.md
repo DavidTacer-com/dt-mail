@@ -1,0 +1,126 @@
+# MCP server and its authorization server
+
+Status: **Built** (TASK-042-1a: authorization server, consent and connected-apps API; 042-1b: consent page, settings
+section and well-known routes in the web app, its own PR). **Built** (042-2 … 042-4): the MCP endpoint `/api/mcp` with
+the read, draft and signature tools. Decisions: ADR-068 and its amendment. Spec: `docs/tasks/TASK-042-mcp-server.md`.
+
+## What it is
+A user connects an AI client (Claude custom connector, Claude Code, another MCP client) to their DT Mail. The client
+finds the authorization server from the MCP endpoint, registers itself (DCR) or is known by its metadata document (CIMD),
+sends the user's browser to DT Mail's consent page, and receives a short-lived access token and a rotating refresh token.
+The user sees and revokes every such grant in Settings → Povezane aplikacije.
+
+## Endpoints
+
+| Path | Served by | Auth | Notes |
+|---|---|---|---|
+| `/.well-known/oauth-protected-resource/api/mcp` (and without the suffix) | web (route handler) | public | RFC 9728; resource = `<origin>/api/mcp` |
+| `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` | web (route handler) | public | RFC 8414; issuer = `<origin>` |
+| `/api/v1/oauth/metadata/{protected-resource,authorization-server}` | api | public | the same documents (`@dt-mail/core` builds both) |
+| `POST /api/v1/oauth/register` | api | public | RFC 7591, public clients only, 10/h per IP, 200/day per tenant |
+| `GET /api/v1/oauth/authorize` | api | public | validates, stores a 10-min request, 302 → `/oauth/consent?r=…` |
+| `GET /api/v1/oauth/requests/:id`, `POST …/decision` | api | **cookie session** (+ CSRF) | the consent page; bound to the first user who opens it |
+| `POST /api/v1/oauth/token` | api | public | `authorization_code` (PKCE S256) and `refresh_token` (rotating); 30/min per IP + client |
+| `POST /api/v1/oauth/revoke` | api | public | RFC 7009; refresh token → whole grant |
+| `GET /api/v1/connected-apps`, `DELETE /api/v1/connected-apps/:id` | api | session or native token | list and revoke; also returns the connector URL |
+
+The origin is built from the request's `Host` (`originFromHost`: https, http only for loopback in development), never
+from `X-Forwarded-Host`. The tenant is resolved from the same host as for every other request. The OAuth protocol
+endpoints answer RFC errors (`{error, error_description}`), are excluded from OpenAPI, and send `Cache-Control: no-store`.
+An authorize request with an unknown client or an unregistered redirect URI shows a plain error page and never redirects.
+
+## Tables (migration 0041)
+`oauth_clients` (DCR rows and cached CIMD documents), `oauth_requests` (pending consents, id stored hashed),
+`oauth_grants` (connected apps), `oauth_codes` (60 s, single use), `oauth_tokens` (access 15 min, refresh 60 days idle
+and at most 180 days from consent). Every secret (request id, code, access and refresh token) is 32 random bytes,
+base64url, stored only as `sha256("dt-mail/mcp-<kind>/v1|" + value)`; the kinds can never be confused with each other
+or with cookie and native tokens (`sessions`). Cleanup of expired rows and unused DCR clients (24 h without a grant)
+runs from the register and authorize paths at most every 10 minutes per process.
+
+## Lifecycle rules
+- PKCE S256 only; `plain` or a missing challenge is refused before any code exists.
+- A code is redeemed once; a second redemption revokes the grant (`code_reuse`).
+- A refresh token rotates on every use. The rotated token still works for 30 s (lost response): a replay revokes the
+  pair issued at its first use (and anything issued from that pair) before one new pair is issued, so the grant never
+  has two live chains; after 30 s its use revokes the grant and every token of it (`token_reuse`). Scope may be narrowed on refresh, never widened.
+- `resource` (RFC 8707) must be `<origin>/api/mcp` when sent (case-insensitive scheme and host); tokens carry it, and
+  `verifyAccessToken` checks it, the tenant, the grant, the user's status and expiry on every call.
+- Revocation (connected apps, RFC 7009, suspended user) counts from the next request.
+
+## CIMD
+A `client_id` that is an https URL with a path is fetched by `fetchClientMetadata` through the image proxy's SSRF guard
+(`fetchRemoteImage`): public addresses only (every DNS answer checked and the connection pinned), port 443, no
+redirects, ≤ 5 KB, 5 s. The document must name its own URL as `client_id`, list 1–10 redirect URIs by our rules and be a
+public client. Cached by `Cache-Control: max-age`, clamped to 5 min – 24 h. A `web` client with loopback redirect URIs is
+refused (OIDC rule); a DCR client without `application_type` and with a loopback redirect is `native`.
+
+## Consent page (`apps/web/app/oauth/consent`)
+Signed-out users go through `/sign-in?next=/oauth/consent?r=…` (`safeNext` accepts exactly that shape). The page shows the
+self-declared name with "Ni preverjeno", the redirect host large, the registration date, a warning for loopback-only
+clients, the account and mailbox count, the scopes (mail.read fixed) and a privacy note. "Zavrni" is the primary button,
+has focus and is the form's default (Enter); Escape denies too. `next.config` sends `frame-ancestors 'none'` and
+`X-Frame-Options: DENY` for `/oauth/*`.
+
+## Logging and privacy
+Nothing here logs tokens, codes, client names, redirect URIs, addresses or IPs (DCR keeps only a SHA-256 of the IP).
+Mail a connected client reads goes to that client's provider by the user's choice; the privacy-policy text is in the
+task spec (§Privacy).
+
+## Tests
+`apps/api/src/oauth/oauth.int.test.ts` (flow over HTTP: DCR, authorize errors, consent binding and CSRF, token errors,
+code reuse, rotation and theft, hashing, tenant/resource binding, suspended user, connected apps, RFC 7009, CIMD
+caching), `cimd.test.ts` (SSRF: loopback, private, link-local, rebinding, redirect, size), `redirect.test.ts`,
+`packages/core/src/oauth.test.ts`, `apps/web/app/_lib/oauth/well-known.test.ts`, `apps/web/e2e/oauth-consent.spec.ts`.
+
+## MCP endpoint (`/api/mcp`, TASK-042-2)
+`apps/api/src/mcp`: `mcp.controller.ts` (HTTP front: tenant, Origin, bearer, scope challenge), `mcp.handler.ts` (the
+SDK's `createMcpHandler` with one low-level `Server` per request), `tools.ts` (tool definitions over the shared
+`apps/api/src/mail-tools/read.ts`, which `GET /threads` and the in-app assistant use too), `usage.ts` (`mcp_usage` and the
+per-grant limits). The route is excluded from the `/api/v1` prefix and from OpenAPI; its JSON body parser allows 256 KB.
+
+| Request | Answer |
+|---|---|
+| no / unknown / expired token, a cookie or a native token | 401, `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write"` (+ `error="invalid_token"` when a token was sent) |
+| `Origin` other than the tenant's origin | 403 |
+| `tools/call` of a tool outside the token's scopes | 403, `WWW-Authenticate: Bearer error="insufficient_scope", scope="…", resource_metadata="…"` |
+| body over 256 KB | 400 `validation_failed` (the app maps 413) |
+| 2025-era request (`initialize` …) | stateless legacy serving; GET/DELETE 405 |
+| 2026-07-28 request (envelope in `_meta`) | modern serving, `server/discover` |
+
+Tools (scope `mail.read`, read-only): `list_mailboxes`, `list_folders`, `list_threads` (inbox, sent, drafts, archive,
+starred, unread, trash, junk or a folder id; cursor pages), `search_mail` (the app's search operators), `get_thread`
+(6,000 characters per message, 30,000 per thread, oldest left out first; attachment names and sizes only). Results are
+`structuredContent` plus the same JSON as text, with a `notice` that mail content is untrusted; tool errors are
+`isError` results with a code (`not_found`, `validation_failed: field: issue`, `rate_limited: retry after N s`).
+Limits: 60 calls a minute and 1,000 an hour per grant (counted in `mcp_usage`, refused calls not counted).
+`mcp_usage` keeps tenant, user, grant, tool, outcome, result count and duration; rows older than 90 days are deleted by
+`deleteOldUsage` (to be scheduled with TASK-024's cleanups).
+
+### Test with a real client
+`apps/api/src/mcp/mcp.int.test.ts` uses `@modelcontextprotocol/client` 2.4.0: DCR, PKCE authorization, consent through
+the session API, token exchange and refresh with the library's helpers, then tools in the legacy and the 2026-07-28 era.
+`apps/web/e2e-stack/mcp.spec.ts` (stack E2E, `pnpm test:e2e:stack`) covers the whole path the way an AI app runs it: the
+client starts at `/api/mcp`, follows the 401 to `/.well-known/*` on the web container behind the one-origin proxy,
+registers (DCR), the browser signs in and allows on the consent page (loopback warning shown), the client finishes PKCE
+and calls tools, and the app is listed in Settings. The spec loads `@modelcontextprotocol/client` from `apps/api` (its
+approved dev dependency), so the web app has no new dependency.
+
+### Draft tools (TASK-042-3, scope `drafts.write`)
+`create_draft`, `update_draft`, `discard_draft`; `list_drafts` needs only `mail.read`. Drafts go through `DraftsService`
+(the normal path: Osnutki, IMAP APPEND by the worker) with `drafts.mcp_grant_id` set to the calling grant; nothing ever
+reaches the outbox or SMTP. `update_draft` and `discard_draft` find only drafts with the caller's own `mcp_grant_id`
+(drafts made in DT Mail or by another app are "not found"); a draft being sent answers `conflict`. The body is plain text
+turned into paragraphs (`textToHtml`), so no client HTML reaches a draft. Reply defaults, address rules and
+`newRecipients` (addresses the user never wrote to and that are not in the answered message) are shared with the in-app
+assistant (`apps/api/src/mail-tools/drafts.ts`). At most 30 drafts an hour per grant (`mcp_usage`, tool `create_draft`).
+
+### Signature tools (TASK-042-4, scope `settings.signature`)
+`get_signature` (all the user's mailboxes or one: stored HTML, plain text by `signatureText`, `onNew`, `onReply`) and
+`set_signature` (`html` or plain `text`, optional `onNew`/`onReply`; empty removes it). Both go through
+`SignaturesService` (TASK-041, ADR-067): own mailboxes only, `sanitizeSignatureHtml`, 10 KB after cleaning, audit and a
+`mailbox` change record so other devices refresh. The result says `cleaned: true` when the stored HTML differs from what
+was sent. At most 10 saves an hour per grant.
+**Drafts carry the signature** (ADR-067: paths other than the composer insert it themselves): `create_draft` adds the
+mailbox's signature below the body when the mailbox's option for that kind (new / reply) is on, HTML and text alike;
+`update_draft` with a new body adds it again. The in-app assistant's `prepare_draft` follows the same rule (shared
+`draftInput`, coordinator's request in 042-4).

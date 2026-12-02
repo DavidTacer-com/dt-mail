@@ -1,9 +1,10 @@
-import { purgeMailboxData, sql, type Database, type Kysely } from "@dt-mail/db";
+import { purgeMailboxData, purgeOrphanUploads, sql, type Database, type Kysely, type OrphanUploadOptions } from "@dt-mail/db";
 import type { Log } from "../worker.js";
 
 // Background deletion of cached mail data (TASK-023-2, ADR-046). The api marks a removed mailbox `removing` and drops
 // its lease and credential; this loop deletes its rows in batches (`purgeMailboxData`) and finally the row. Hourly it
-// also purges the cache of further mailboxes paused for 7 days (TASK-023-3, ADR-048). Log lines
+// also purges the cache of further mailboxes paused for 7 days (TASK-023-3, ADR-048) and removes orphan uploads
+// (TASK-044, ADR-066). Log lines
 // carry ids and counts only (DEVELOPMENT-RULES §17), never an address.
 
 /** How often removed mailboxes are looked for (default 10 s: the rows go within seconds of the removal). */
@@ -69,24 +70,53 @@ export async function purgePausedMailboxes(db: Kysely<Database>, log: Log, optio
   return done;
 }
 
+/** How often orphan uploads are looked for (TASK-044); the grace period is 24 h, so hourly is precise enough. */
+export const UPLOADS_EVERY_MS = 3_600_000;
+/** Passes of `purgeOrphanUploads` per run at most (each reads up to 500 candidates). */
+const UPLOAD_PASSES = 20;
+
+/**
+ * Deletes orphan uploads (TASK-044, ADR-066): older than the grace period and listed by no live draft, no draft deleted
+ * within it and no draft being sent. Repeats while a pass removes something. Logs user ids and counts only, never a
+ * file name. Returns how many uploads went.
+ */
+export async function purgeOrphanUploadsLogged(db: Kysely<Database>, log: Log, options: OrphanUploadOptions = {}): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < UPLOAD_PASSES; i++) {
+    const started = Date.now();
+    const pass = await purgeOrphanUploads(db, options);
+    for (const r of pass.removed) log({ msg: "orphan uploads removed", userId: r.userId, uploads: r.uploads, bytes: r.bytes, ms: Date.now() - started });
+    const n = pass.removed.reduce((sum, r) => sum + r.uploads, 0);
+    total += n;
+    if (n === 0) break;
+  }
+  return total;
+}
+
 export interface Maintenance {
   stop(): Promise<void>;
 }
 
 /** Runs the purges on a timer; never two passes at once; a failed pass is logged and the next one runs on time. */
-export function startMaintenance(deps: { db: Kysely<Database>; log: Log }, options: { removedEveryMs?: number; pausedEveryMs?: number } = {}): Maintenance {
+export function startMaintenance(deps: { db: Kysely<Database>; log: Log }, options: { removedEveryMs?: number; pausedEveryMs?: number; uploadsEveryMs?: number } = {}): Maintenance {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   let current: Promise<void> = Promise.resolve();
   const every = options.removedEveryMs ?? REMOVED_EVERY_MS;
   const pausedEvery = options.pausedEveryMs ?? PAUSED_EVERY_MS;
+  const uploadsEvery = options.uploadsEveryMs ?? UPLOADS_EVERY_MS;
   let pausedAt = 0;
+  let uploadsAt = 0;
   const pass = async () => {
     try {
       await purgeRemovedMailboxes(deps.db, deps.log);
       if (Date.now() - pausedAt >= pausedEvery) {
         pausedAt = Date.now();
         await purgePausedMailboxes(deps.db, deps.log);
+      }
+      if (Date.now() - uploadsAt >= uploadsEvery) {
+        uploadsAt = Date.now();
+        await purgeOrphanUploadsLogged(deps.db, deps.log);
       }
     } catch (error) {
       deps.log({ msg: "maintenance pass failed", errorClass: error instanceof Error ? error.name : "unknown" });

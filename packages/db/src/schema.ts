@@ -477,6 +477,12 @@ export interface MailboxesTable {
   display_name_seeded_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** New Inbox mail of this mailbox is pushed to the user's devices (TASK-022-2); on by default. */
   push_new_mail: Generated<boolean>;
+  /** Cleaned signature HTML (TASK-041, ADR-067); null = none. ≤ 10 240 UTF-8 bytes. */
+  signature_html: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The composer inserts the signature in new messages (default on). */
+  signature_on_new: Generated<boolean>;
+  /** The composer inserts the signature in replies and forwards, and the api in a forward draft (default on). */
+  signature_on_reply: Generated<boolean>;
 }
 
 export type PushTargetKind = "webpush" | "apns" | "fcm" | "expo";
@@ -581,6 +587,96 @@ export interface AiSummariesTable {
   created_at: Generated<Date>;
 }
 
+/** OAuth clients of the MCP endpoint (TASK-042, ADR-068): DCR registrations and Client ID Metadata Documents. */
+export interface OauthClientsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  /** Random for DCR; the document's https URL for CIMD. */
+  client_id: string;
+  kind: "dcr" | "cimd";
+  /** Self-declared by the client; shown as not verified. Null when it gave none. */
+  client_name: string | null;
+  application_type: Generated<"web" | "native">;
+  redirect_uris: string[];
+  /** SHA-256 of the registering IP (DCR rate limit); never the IP itself. */
+  registered_ip_hash: Buffer | null;
+  /** CIMD: until when the fetched document may be used without fetching it again. */
+  metadata_expires_at: Date | null;
+  created_at: Generated<Date>;
+  last_used_at: Date | null;
+}
+
+/** An authorisation waiting for consent (10 minutes). */
+export interface OauthRequestsTable {
+  id: Generated<string>;
+  id_hash: Buffer;
+  tenant_id: string;
+  client_id: string;
+  redirect_uri: string;
+  scopes: string[];
+  state: string | null;
+  code_challenge: string;
+  resource: string;
+  /** The first signed-in user who opened the consent page. */
+  user_id: string | null;
+  expires_at: Date;
+  created_at: Generated<Date>;
+}
+
+/** A connected app: a user's approval of a client with its scopes. */
+export interface OauthGrantsTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  client_id: string;
+  client_name: string | null;
+  redirect_host: string;
+  scopes: string[];
+  created_at: Generated<Date>;
+  last_used_at: Date | null;
+  revoked_at: Date | null;
+  revoked_reason: "user" | "token_reuse" | "code_reuse" | "user_disabled" | "expired" | null;
+}
+
+/** Authorization codes (60 s, single use). */
+export interface OauthCodesTable {
+  code_hash: Buffer;
+  tenant_id: string;
+  grant_id: string;
+  redirect_uri: string;
+  code_challenge: string;
+  resource: string;
+  expires_at: Date;
+  used_at: Date | null;
+}
+
+/** Access and refresh tokens of a grant, stored hashed. */
+export interface OauthTokensTable {
+  token_hash: Buffer;
+  tenant_id: string;
+  grant_id: string;
+  kind: "access" | "refresh";
+  scopes: string[];
+  resource: string;
+  expires_at: Date;
+  created_at: Generated<Date>;
+  rotated_at: Date | null;
+  revoked_at: Date | null;
+}
+
+/** One MCP tool call (TASK-042-2): ids and counts only; audit and rate limits. */
+export interface McpUsageTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  grant_id: string;
+  tool: string;
+  outcome: "ok" | "error" | "rate_limited" | "forbidden";
+  result_count: Generated<number>;
+  duration_ms: Generated<number>;
+  created_at: Generated<Date>;
+}
+
 /** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
 export interface ContactsTable {
   tenant_id: string;
@@ -667,6 +763,8 @@ export interface DraftsTable {
   deleted_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   created_at: CreatedAt;
   updated_at: Timestamp;
+  /** The connected app (MCP grant) that created it, TASK-042; null for drafts made in DT Mail. */
+  mcp_grant_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export type MailJobState = "queued" | "running" | "done" | "failed";
@@ -746,6 +844,12 @@ export interface Database {
   ai_settings: AiSettingsTable;
   ai_usage: AiUsageTable;
   ai_summaries: AiSummariesTable;
+  oauth_clients: OauthClientsTable;
+  oauth_requests: OauthRequestsTable;
+  oauth_grants: OauthGrantsTable;
+  oauth_codes: OauthCodesTable;
+  oauth_tokens: OauthTokensTable;
+  mcp_usage: McpUsageTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -877,6 +981,12 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   ai_settings: ["id", "tenant_id", "user_id", "mode", "provider", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens", "created_at", "updated_at"],
   ai_usage: ["id", "tenant_id", "user_id", "feature", "provider", "model", "mode", "input_tokens", "output_tokens", "outcome", "error_code", "created_at"],
   ai_summaries: ["id", "tenant_id", "user_id", "mailbox_id", "thread_id", "based_on_message_id", "language", "text", "omitted_blocks", "model", "created_at"],
+  oauth_clients: ["id", "tenant_id", "client_id", "kind", "client_name", "application_type", "redirect_uris", "registered_ip_hash", "metadata_expires_at", "created_at", "last_used_at"],
+  oauth_requests: ["id", "id_hash", "tenant_id", "client_id", "redirect_uri", "scopes", "state", "code_challenge", "resource", "user_id", "expires_at", "created_at"],
+  oauth_grants: ["id", "tenant_id", "user_id", "client_id", "client_name", "redirect_host", "scopes", "created_at", "last_used_at", "revoked_at", "revoked_reason"],
+  oauth_codes: ["code_hash", "tenant_id", "grant_id", "redirect_uri", "code_challenge", "resource", "expires_at", "used_at"],
+  mcp_usage: ["id", "tenant_id", "user_id", "grant_id", "tool", "outcome", "result_count", "duration_ms", "created_at"],
+  oauth_tokens: ["token_hash", "tenant_id", "grant_id", "kind", "scopes", "resource", "expires_at", "created_at", "rotated_at", "revoked_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
   threads: [
     "id",
@@ -977,6 +1087,9 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "display_name_seeded_at",
     "sign_in",
     "push_new_mail",
+    "signature_html",
+    "signature_on_new",
+    "signature_on_reply",
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],
@@ -1001,6 +1114,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
     "forwarded_html",
     "forwarded_text",
+    "mcp_grant_id",
   ],
   mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
   outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at"],

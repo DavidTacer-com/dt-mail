@@ -93,7 +93,7 @@ match `mx:mail.datavallis.com`, no domain list. Profiles hold no secret.
 ## Tables of `0009_accounts` (TASK-007)
 | Table | Columns | Rules |
 |---|---|---|
-| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at`, `manual`, `is_primary`, `paused_at`, `cache_purged_at`, `display_name_seeded_at`, `sign_in` | unique (`tenant_id`, `user_id`, `lower(address)`) (`0020`), (`tenant_id`, `lower(address)`) where `is_primary` (`0021`, ADR-037) and where `sign_in` (`0032`, ADR-052: one sign-in mailbox per address, any number of further ones), (`user_id`) where `is_primary` (`0032`); `is_primary` mirrors `users.primary_mailbox_id`; checks `not is_primary or sign_in`, `not (sign_in and manual)`; trigger `mailboxes_primary_signs_in` sets `sign_in` on a primary row; status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
+| `mailboxes` | `id`, `tenant_id`, `user_id`, `address`, `mail_server_id`, `username`, `credential_id`, `display_name`, `status`, `created_at`, `updated_at`, `manual`, `is_primary`, `paused_at`, `cache_purged_at`, `display_name_seeded_at`, `sign_in`, `signature_html`, `signature_on_new`, `signature_on_reply` | unique (`tenant_id`, `user_id`, `lower(address)`) (`0020`), (`tenant_id`, `lower(address)`) where `is_primary` (`0021`, ADR-037) and where `sign_in` (`0032`, ADR-052: one sign-in mailbox per address, any number of further ones), (`user_id`) where `is_primary` (`0032`); `is_primary` mirrors `users.primary_mailbox_id`; checks `not is_primary or sign_in`, `not (sign_in and manual)`; trigger `mailboxes_primary_signs_in` sets `sign_in` on a primary row; status `active`/`auth_failed`; FKs (tenant-scoped) to users (cascade), mail_servers and credentials (restrict); `address` is personal data, never logged |
 | `devices` | `id`, `tenant_id`, `user_id`, `name`, `platform`, `created_at`, `last_seen_at`, `revoked_at` | platform `web`/`ios`/`android`/`macos`/`windows`/`linux`/`other`; FK to users, cascade |
 | `auth_attempts` | `id`, `tenant_id`, `scope` (`address`/`ip`/`user`), `key_hash`, `at` | failed sign-ins and mailbox adds (`user` from `0020`); `key_hash` = SHA-256, never the address or IP |
 
@@ -237,7 +237,8 @@ name. Rows that had a name at migration time are marked; rows without one get th
 ## Tables of `0013_drafts` (TASK-018)
 - `uploads`: a user's uploaded files (filename cleaned, type/subtype only, ≤ 25 MB each, bytes in `content` for the
   beta like bodies, ADR-025). Per user at most 250 MB stored (checked under a per-user advisory lock). Orphans (never
-  attached, or their draft deleted/sent) are cleaned up by TASK-024.
+  attached, taken off a draft, or their draft deleted/sent) are deleted by the worker after 24 h (TASK-044, ADR-066,
+  `purgeOrphanUploads` in `upload-cleanup.ts`).
 - `drafts`: composer working copy, owned by user and mailbox; `version` for optimistic concurrency; recipients as
   jsonb `[{ name, address }]`; `html` sanitised before it is stored; `attachment_ids` = upload ids; `deleted_at` set by
   DELETE until the worker has removed the IMAP copy. Reply/forward references are set null when the message goes.
@@ -302,6 +303,23 @@ Table `contacts` (one row per mailbox and address: `name`, `name_key`, `name_at`
 default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index `threads_aggregate_rebuild (mailbox_id,
 aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
 Expand-only. Status: Built.
+
+## `0040_signatures` (TASK-041, ADR-067)
+`mailboxes.signature_html` (null = none; check `octet_length between 1 and 10240`), `signature_on_new` and
+`signature_on_reply` (boolean, not null, default true). Written only through `SignaturesService` (cleaned HTML).
+Expand-only; an older image ignores the columns. Applies after `0039_upload_cleanup`. Status: Built.
+
+## `0039_upload_cleanup` (TASK-044, ADR-066)
+Index `drafts_attachment_ids` (GIN on `drafts.attachment_ids`): the orphan upload cleanup asks which drafts list an upload
+(`attachment_ids && $ids`, `@> array[id]`) without scanning every draft (deleted drafts stay as rows). Expand-only.
+Status: Built.
+
+`purgeOrphanUploads(db, { graceMs?, batch? })` deletes an upload when it is older than the grace period (24 h) and no
+draft needs it: none live, none deleted (discarded or sent) within the grace period, none with a `scheduled` or
+`sending` outbox row. Per user: `uploads:<user>` advisory lock (the quota lock), candidate rows `for update skip locked`,
+then the references are read again in a new statement, then the delete. The api's draft create/update reads the uploads it
+is given `for key share` (`checkRefs`), so a save either holds the row (the cleanup skips it) or waits and finds it gone
+(`attachmentIds: unknown`). Returns user ids and counts only.
 
 ## `0038_ai_summaries` (TASK-028b, ADR-065)
 `ai_summaries` (`id`; `tenant_id`, `user_id` FK to `users` cascade; `mailbox_id` FK to `mailboxes` cascade; `thread_id` FK to

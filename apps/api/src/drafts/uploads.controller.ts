@@ -14,7 +14,7 @@ import { UploadDto } from "./drafts.dto.js";
 
 /** One file per request (multipart field `file`), at most 25 MB; larger → 413 `validation_failed`. */
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-/** All of a user's stored uploads together (orphans are cleaned up by TASK-024). */
+/** All of a user's stored uploads together; orphans leave it after 24 h (worker maintenance, TASK-044, ADR-066). */
 export const MAX_UPLOADS_TOTAL_BYTES = 250 * 1024 * 1024;
 
 interface MulterFile {

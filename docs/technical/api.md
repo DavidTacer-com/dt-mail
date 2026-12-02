@@ -159,7 +159,9 @@ All need a principal and filter by tenant and user (`apps/api/src/account/`).
 | `PATCH /api/v1/mailboxes/:id` | `{ displayName?, password? }` (at least one) → 200 `MailboxDto`; a password is checked by IMAP login + SMTP AUTH, stored, and resumes an `auth_failed` mailbox; 404 for another user's id; same 400/429/503 as above |
 | `GET /api/v1/folders?mailboxId=` | `{ items: [{ id, mailboxId, name, path, parentPath, specialUse, unreadCount, totalCount }] }`, selectable and present folders only; another user's `mailboxId` → 404 |
 | `GET /api/v1/views` | `{ items: [{ view: inbox \| starred \| drafts \| sent \| archive \| trash \| junk, unreadCount, totalCount }] }` over all the user's mailboxes |
-| `GET /api/v1/identities` | `{ items: [{ mailboxId, address, displayName, signatureHtml, isDefault }] }` (`signatureHtml` null until TASK-018) |
+| `GET /api/v1/identities` | `{ items: [{ mailboxId, address, displayName, signatureHtml, signatureOnNew, signatureOnReply, isDefault }] }`: the mailbox's cleaned signature (null = none) and whether the composer inserts it in new messages / in replies and forwards (TASK-041) |
+| `GET /api/v1/mailboxes/:id/signature` | TASK-041: `{ html, onNew, onReply }` (`html` null = no signature; both options default true); `Cache-Control: no-store`; another user's, a removed or an unknown id → 404 |
+| `PUT /api/v1/mailboxes/:id/signature` | TASK-041, ADR-067: `{ html: string \| null, onNew?, onReply? }` → 200 the stored `{ html, onNew, onReply }`. The HTML is cleaned by `sanitizeSignatureHtml` (@dt-mail/mail-html) and the cleaned version is returned; blank = null; options left out stay. Input over 50 000 characters → 400 `html`/`max_length`; over 10 240 UTF-8 bytes after cleaning → 400 `html`/`too_large` (nothing changes); 404 as GET. Audit `mailbox.signature_updated`, change record `mailbox`/`upsert` (devices refetch identities). Service `SignaturesService` (exported by `AccountModule` for TASK-042) |
 
 Counts are folder locations (a duplicate copy in one folder counts twice), not threads, until stream B's threads exist.
 `starred` = flagged messages with a location in a present folder outside Trash and Junk (as Gmail).
@@ -383,7 +385,9 @@ createdAt, updatedAt }`. `state` is `ready` for uploads; forwarded copies start 
 - Uploads: ≤ 25 MB (`details: [{ field: "file", issue: "too_large" }]`, also when the declared length is larger, before
   the body is read), one file, no other fields; at most 2 uploads per user and 8 in all at once in a process (multer
   buffers the file), beyond the queue 429; filename without path, control or bidi characters, raw UTF-8 names
-  re-decoded; type/subtype only; ≤ 250 MB stored per user (`issue: "quota"`). An `Idempotency-Key` on an upload does not
+  re-decoded; type/subtype only; ≤ 250 MB stored per user (`issue: "quota"`; an upload no draft lists any more leaves the
+  quota 24 h after it was made or its last draft was deleted, worker maintenance, TASK-044, ADR-066). A draft save whose
+  upload was removed meanwhile is 400 `attachmentIds: unknown`. An `Idempotency-Key` on an upload does not
   cover the file (the hash is taken before multer reads it): reuse a key only to retry the same file.
 - HTML is sanitised with the mail sanitiser (`@dt-mail/mail-html`, ADR-025) before it is stored; the user's own
   remote images stay in `src` (`remoteImages: "keep"`).
@@ -402,8 +406,8 @@ createdAt, updatedAt }`. `state` is `ready` for uploads; forwarded copies start 
   still `pending` → 409 `conflict` with `details: [{ field: "id", issue: "body_pending" }]` (and the body is requested,
   as `GET /messages/:id/body` does); a `failed` body forwards with the header block only.
 - The draft: the original's mailbox; `subject` `Fwd: …` (an existing `Fwd:`/`FW:`/`WG:`/`Posl.:` prefix stays as it is,
-  `Re:`-like prefixes give way); To/Cc/Bcc empty; `html` `<p></p>` (identities have no signature yet: `signatureHtml`
-  null); `forwardOfMessageId`; `forwardedHtml`/`forwardedText` = `---------- Posredovano sporočilo ----------` (English
+  `Re:`-like prefixes give way); To/Cc/Bcc empty; `html` `<p></p>` followed by the mailbox's signature when it has one and
+  `signature_on_reply` is on (TASK-041), `text` its readable version (`signatureText`), else `""`; `forwardOfMessageId`; `forwardedHtml`/`forwardedText` = `---------- Posredovano sporočilo ----------` (English
   users: `---------- Forwarded message ----------`) with Od/Datum/Zadeva/Za and Kp (only with Cc), the date in
   `timeZone` (IANA name, `[A-Za-z0-9_+-/]` ≤ 64, an unknown zone → `Europe/Ljubljana`), then the original: sanitised
   HTML as stored (remote images still blocked in `data-dt-src`), or the text escaped with `white-space: pre-wrap`.

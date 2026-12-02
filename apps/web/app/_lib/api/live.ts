@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Upload } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Signature, type Upload } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
 
@@ -103,6 +103,10 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     updateMailbox: (id, input) => send<Mailbox>("PATCH", `/api/v1/mailboxes/${encodeURIComponent(id)}`, input),
     removeMailbox: (id) => send<void>("DELETE", `/api/v1/mailboxes/${encodeURIComponent(id)}`),
     makePrimary: (id, password) => send<Mailbox>("POST", `/api/v1/mailboxes/${encodeURIComponent(id)}/primary`, { password }),
+    async signature(id) {
+      return unwrap(client.GET("/api/v1/mailboxes/{id}/signature", { params: { path: { id } } }));
+    },
+    setSignature: (id, input) => send<Signature>("PUT", `/api/v1/mailboxes/${encodeURIComponent(id)}/signature`, input),
     async signIn(email, password) {
       const result = await unwrap(client.POST("/api/v1/auth/sign-in", { body: { email, password } }));
       csrfToken = result.csrfToken;
@@ -204,6 +208,15 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     aiSettings: () => unwrap(client.GET("/api/v1/ai/settings")),
     updateAiSettings: (input) => send<AiSettings>("PUT", "/api/v1/ai/settings", input),
     testAiKey: (apiKey) => send<AiTestResult>("POST", "/api/v1/ai/test", apiKey === undefined ? {} : { apiKey }),
+    async oauthRequest(id) {
+      return unwrap(client.GET("/api/v1/oauth/requests/{id}", { params: { path: { id } } }));
+    },
+    async decideOauthRequest(id, approve, scopes) {
+      const r = await send<{ redirectTo: string }>("POST", `/api/v1/oauth/requests/${encodeURIComponent(id)}/decision`, { approve, ...(scopes ? { scopes } : {}) });
+      return r.redirectTo;
+    },
+    connectedApps: () => unwrap(client.GET("/api/v1/connected-apps")),
+    revokeConnectedApp: (id) => send<void>("DELETE", `/api/v1/connected-apps/${encodeURIComponent(id)}`),
     async aiSummary(threadId) {
       return (await unwrap(client.GET("/api/v1/ai/summary", { params: { query: { threadId } } }))).summary;
     },

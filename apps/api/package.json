@@ -19,6 +19,7 @@
     "@dt-mail/mail-servers": "workspace:*",
     "@dt-mail/push": "workspace:*",
     "@dt-mail/vault": "workspace:*",
+    "@modelcontextprotocol/server": "2.4.0",
     "@nestjs/common": "^12.6.1",
     "@nestjs/core": "^12.6.1",
     "@nestjs/platform-express": "^12.6.1",
@@ -30,7 +31,8 @@
     "rxjs": "^7.8.2"
   },
   "devDependencies": {
-    "@nestjs/testing": "^12.6.1",
-    "@dt-mail/test-mail": "workspace:*"
+    "@dt-mail/test-mail": "workspace:*",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@nestjs/testing": "^12.6.1"
   }
 }

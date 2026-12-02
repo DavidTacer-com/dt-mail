@@ -137,6 +137,8 @@ test("keyboard: the menu opens with Enter, Escape closes only the menu and retur
   await page.keyboard.press("Enter");
   await expect(nav.getByRole("button", { name: "Ime pošiljatelja" })).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(nav.getByRole("button", { name: "Podpis" })).toBeFocused(); // TASK-041
+  await page.keyboard.press("Tab");
   await expect(nav.getByRole("button", { name: "Nastavi kot glavni", exact: true })).toBeFocused(); // TASK-036
   await page.keyboard.press("Tab");
   await expect(nav.getByRole("button", { name: "Odstrani nabiralnik" })).toBeFocused();
@@ -146,6 +148,7 @@ test("keyboard: the menu opens with Enter, Escape closes only the menu and retur
   await expect(menu).toHaveAttribute("aria-expanded", "false");
   // Opening again and pressing Enter on Remove opens the confirm; Escape there closes only it.
   await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");

@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { rewriteMailImages } from "@dt-mail/core";
 import { enqueueMailJob, recordChange, sql, type Database, type Draft, type Kysely, type MailAddressInput, type Transaction } from "@dt-mail/db";
-import { sanitizeMailHtml } from "@dt-mail/mail-html";
+import { sanitizeMailHtml, signatureText } from "@dt-mail/mail-html";
 import type { Principal } from "../auth/principal.js";
 import { CapabilityUrls } from "../capability/capability-urls.js";
 import { ApiException } from "../common/errors.js";
@@ -21,6 +21,8 @@ export const DRAFT_REMOVE = "draft.remove";
 /** TASK-018d: fills a forward draft's pending attachment copies from IMAP (run on the original's mailbox). */
 export const FORWARD_FETCH = "forward.fetch";
 export const forwardJobKey = (draftId: string) => `forward:${draftId}`;
+/** A forward draft's own part: an empty line to write on, then the signature (already cleaned when it was stored). */
+export const forwardBody = (signatureHtml: string | null) => `<p></p>${signatureHtml ?? ""}`;
 export const draftJobKey = (id: string) => `draft:${id}`;
 
 const NOT_FOUND = () => new ApiException("not_found", "Draft not found");
@@ -94,7 +96,16 @@ export class DraftsService {
     }
     const ids = [...new Set(input.attachmentIds)];
     if (ids.length) {
-      const found = await db.selectFrom("uploads").select(["id", "size"]).where("id", "in", ids).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
+      // FOR KEY SHARE until the draft is written: the orphan cleanup (TASK-044, ADR-066) skips a row a save holds, and a
+      // save waiting on a row the cleanup holds finds it deleted (`unknown`), so a draft never lists a deleted upload.
+      const found = await db
+        .selectFrom("uploads")
+        .select(["id", "size"])
+        .where("id", "in", ids)
+        .where("tenant_id", "=", p.tenantId)
+        .where("user_id", "=", p.userId)
+        .forKeyShare()
+        .execute();
       if (found.length !== ids.length) throw invalid("attachmentIds", "unknown");
       // The whole message must stay APPENDable and sendable (servers commonly cap at 25–50 MB).
       const total = found.reduce((sum, u) => sum + u.size, 0);
@@ -133,13 +144,18 @@ export class DraftsService {
     return this.toDto(p, row);
   }
 
-  async create(p: Principal, input: DraftInputDto): Promise<DraftDto> {
+  /** `opts.mcpGrantId`: the connected app that created it (TASK-042-3); only that app may later change or discard it. */
+  async create(p: Principal, input: DraftInputDto, opts: { mcpGrantId?: string } = {}): Promise<DraftDto> {
     const row = await this.db.transaction().execute(async (trx) => {
       const ids = await this.checkRefs(trx, p, input);
       await sql`select pg_advisory_xact_lock(hashtextextended(${`drafts:${p.userId}`}, 0))`.execute(trx);
       const live = await trx.selectFrom("drafts").select(sql<string>`count(*)`.as("n")).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("deleted_at", "is", null).executeTakeFirstOrThrow();
       if (Number(live.n) >= MAX_DRAFTS) throw invalid("drafts", "quota");
-      const created = await trx.insertInto("drafts").values({ tenant_id: p.tenantId, user_id: p.userId, ...this.fields(input, ids) }).returningAll().executeTakeFirstOrThrow();
+      const created = await trx
+        .insertInto("drafts")
+        .values({ tenant_id: p.tenantId, user_id: p.userId, ...this.fields(input, ids), ...(opts.mcpGrantId ? { mcp_grant_id: opts.mcpGrantId } : {}) })
+        .returningAll()
+        .executeTakeFirstOrThrow();
       await this.queueAppend(trx, p, created);
       await this.recordDraft(trx, p, created.id, "upsert");
       return created;
@@ -193,7 +209,7 @@ export class DraftsService {
       .innerJoin("mailboxes as mb", "mb.id", "m.mailbox_id")
       .innerJoin("users as u", "u.id", "mb.user_id")
       .leftJoin("message_bodies as b", "b.message_id", "m.id")
-      .select(["m.id", "m.mailbox_id", "m.subject", "m.from_addrs", "m.to_addrs", "m.cc_addrs", "m.sent_at", "m.received_at", "m.body_state", "b.html_body", "b.text_body", "u.locale"])
+      .select(["m.id", "m.mailbox_id", "m.subject", "m.from_addrs", "m.to_addrs", "m.cc_addrs", "m.sent_at", "m.received_at", "m.body_state", "b.html_body", "b.text_body", "u.locale", "mb.signature_html", "mb.signature_on_reply"])
       .where("m.id", "=", messageId)
       .where("m.tenant_id", "=", p.tenantId)
       .where("mb.user_id", "=", p.userId)
@@ -223,6 +239,7 @@ export class DraftsService {
       timeZoneOr(timeZone),
     );
     if (forwarded.html.length > MAX_HTML_STORED) throw invalid("html", "max_length");
+    const signature = msg.signature_on_reply ? msg.signature_html : null;
     const row = await this.db.transaction().execute(async (trx) => {
       await sql`select pg_advisory_xact_lock(hashtextextended(${`drafts:${p.userId}`}, 0))`.execute(trx);
       const live = await trx.selectFrom("drafts").select(sql<string>`count(*)`.as("n")).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("deleted_at", "is", null).executeTakeFirstOrThrow();
@@ -261,9 +278,10 @@ export class DraftsService {
           mailbox_id: msg.mailbox_id,
           forward_of_message_id: msg.id,
           subject: headerSafe(forwardSubject(msg.subject)).slice(0, 998),
-          // Room to write above the forwarded part (signatures do not exist yet: identities have signatureHtml null).
-          html: "<p></p>",
-          text: "",
+          // Room to write above the forwarded part, then the mailbox's signature when it goes on forwards (TASK-041), in
+          // both parts: a forward sent without an edit is sent as stored.
+          html: forwardBody(signature),
+          text: signature ? signatureText(signature) : "",
           forwarded_html: forwarded.html,
           forwarded_text: forwarded.text.slice(0, 1_000_000),
           attachment_ids: ids,
