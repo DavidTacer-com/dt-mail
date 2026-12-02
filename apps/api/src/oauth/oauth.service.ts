@@ -283,9 +283,24 @@ export class OauthService {
       if (![...chosen].every((s) => requested.has(s))) throw new OauthError("invalid_scope", "scopes must be a subset of the requested ones");
       chosen.add("mail.read");
       const granted = OAUTH_SCOPES.filter((s) => chosen.has(s));
+      // One connection per app (Owner 2026-12-02): connecting the same app again (same name and redirect host, e.g.
+      // Claude's Disconnect + Connect, which registers a new client each time) replaces the user's earlier grants of it.
+      const redirectHost = new URL(row.redirect_uri).host;
+      const earlier = await trx
+        .selectFrom("oauth_grants")
+        .select("id")
+        .where("tenant_id", "=", tenantId)
+        .where("user_id", "=", userId)
+        .where("client_name", "=", row.client_name)
+        .where("redirect_host", "=", redirectHost)
+        .where("revoked_at", "is", null)
+        .orderBy("id")
+        .forUpdate()
+        .execute();
+      for (const g of earlier) await revokeGrant(trx, g.id, "user");
       const grant = await trx
         .insertInto("oauth_grants")
-        .values({ tenant_id: tenantId, user_id: userId, client_id: row.client_id, client_name: row.client_name, redirect_host: new URL(row.redirect_uri).host, scopes: granted })
+        .values({ tenant_id: tenantId, user_id: userId, client_id: row.client_id, client_name: row.client_name, redirect_host: redirectHost, scopes: granted })
         .returning("id")
         .executeTakeFirstOrThrow();
       const code = newOauthSecret();
