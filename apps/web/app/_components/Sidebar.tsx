@@ -17,7 +17,6 @@ import { relativeTime, useT } from "../_lib/i18n";
 import { Lockup } from "./BrandMark";
 import { Icon } from "./Icon";
 import { useOpenCompose } from "./Composer";
-import { Preferences } from "./Preferences";
 import { useSettings } from "./SettingsDialog";
 import { disablePush } from "../_lib/push";
 
@@ -315,37 +314,39 @@ export function Sidebar({ current, mailboxId, domain, onNavigate, searching = fa
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper text-ink">
-      {/* Navigation and mailboxes scroll on their own; the footer below stays in view at any height (TASK-038). */}
-      <div data-testid="sidebar-scroll" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3.5 pt-5 pb-4">
-      <div className="flex items-center justify-between gap-2 pl-2.5">
-        <Lockup />
-        <Tooltip label={t("shell.settings")}>
-          <button
-            type="button"
-            aria-label={t("shell.settings")}
-            onClick={() => {
-              onNavigate?.();
-              useSettings.getState().show();
-            }}
-            className="-my-2 -mr-1 grid size-11 shrink-0 place-items-center rounded-control text-ink hover:bg-hover md:size-9"
-          >
-            <Icon name="settings" />
-          </button>
-        </Tooltip>
+      {/* The top (logo, settings, "Novo sporočilo") stays fixed (TASK-046); only the folders and mailboxes below scroll,
+          and the footer stays in view at any height (TASK-038). */}
+      <div data-testid="sidebar-top" className="flex shrink-0 flex-col gap-4 px-3.5 pt-5 pb-3">
+        <div className="flex items-center justify-between gap-2 pl-2.5">
+          <Lockup />
+          <Tooltip label={t("shell.settings")}>
+            <button
+              type="button"
+              aria-label={t("shell.settings")}
+              onClick={() => {
+                onNavigate?.();
+                useSettings.getState().show();
+              }}
+              className="-my-2 -mr-1 grid size-11 shrink-0 place-items-center rounded-control text-ink hover:bg-hover md:size-9"
+            >
+              <Icon name="settings" />
+            </button>
+          </Tooltip>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            // From one mailbox, a new message starts from it; from All inboxes from the default identity.
+            openCompose(mailboxId ? { init: { mailboxId } } : {});
+            onNavigate?.();
+          }}
+          className="flex items-center gap-2.5 rounded-control bg-ink px-4 py-3 font-semibold text-inverse hover:opacity-90"
+        >
+          <Icon name="compose" />
+          {t("shell.compose")}
+        </button>
       </div>
-      <button
-        type="button"
-        onClick={() => {
-          // From one mailbox, a new message starts from it; from All inboxes from the default identity.
-          openCompose(mailboxId ? { init: { mailboxId } } : {});
-          onNavigate?.();
-        }}
-        className="flex items-center gap-2.5 rounded-control bg-ink px-4 py-3 font-semibold text-inverse hover:opacity-90"
-      >
-        <Icon name="compose" />
-        {t("shell.compose")}
-      </button>
-
+      <div data-testid="sidebar-scroll" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3.5 pt-1 pb-4">
       <nav aria-label={t("shell.folders")}>
         <ul className="flex flex-col gap-0.5">
           {views.map((v) => {
@@ -376,7 +377,6 @@ export function Sidebar({ current, mailboxId, domain, onNavigate, searching = fa
       </div>
       <div data-testid="sidebar-footer" className="flex shrink-0 flex-col gap-3 border-t border-line px-[26px] pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-sm text-muted">
         {mailboxes.data && <SyncStatus mailboxes={mailboxes.data} />}
-        <Preferences />
         <Account />
       </div>
     </div>

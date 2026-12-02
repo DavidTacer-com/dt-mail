@@ -506,6 +506,7 @@
   "pwa.update.reload": "Osveži",
   "settings.title": "Nastavitve",
   "settings.close": "Zapri nastavitve",
+  "settings.appearance": "Videz in jezik",
   "settings.app": "Aplikacija",
   "settings.app.installed": "DT Mail je nameščen v tej napravi.",
   "settings.app.install": "Namesti DT Mail",

@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { useT } from "../_lib/i18n";
 import { installState, promptInstall, usePwa } from "../_lib/pwa";
 import { Icon } from "./Icon";
+import { Preferences } from "./Preferences";
 import { Tooltip } from "./Tooltip";
 
 /** `show("ai")` opens the dialog at the section with that anchor (`SettingsSection anchor`), e.g. from the AI controls. */
@@ -29,6 +30,16 @@ export function SettingsSection({ title, anchor, children }: { title: string; an
       </h3>
       {children}
     </section>
+  );
+}
+
+/** Theme and language (moved here from the sidebar footer, TASK-046): the same controls, the same persistence. */
+function AppearanceSection() {
+  const { t } = useT();
+  return (
+    <SettingsSection title={t("settings.appearance")} anchor="appearance">
+      <Preferences />
+    </SettingsSection>
   );
 }
 
@@ -75,7 +86,7 @@ function AppSection() {
 
 /**
  * Settings (TASK-022): a native modal `<dialog>`, full screen below 768 px. The dialog itself is the scroller (plain block
- * layout, sticky header): its height is its content up to the max, with no flex or percentage chain to resolve (TASK-027b). Opened from the sidebar footer; Escape and
+ * layout, sticky header): its height is its content up to the max, with no flex or percentage chain to resolve (TASK-027b). Opened from the sidebar's settings button; Escape and
  * the close button close it, and the browser returns focus to the opener.
  */
 export function SettingsDialog({ children }: { children?: ReactNode }) {
@@ -127,6 +138,7 @@ export function SettingsDialog({ children }: { children?: ReactNode }) {
             </h2>
           </header>
           <div className="flex flex-col gap-4 px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-6">
+            <AppearanceSection />
             {children}
             <AppSection />
           </div>
