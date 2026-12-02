@@ -1,4 +1,4 @@
-import { expect, test as base } from "@playwright/test";
+import { expect, test as base, type Page } from "@playwright/test";
 import { mockApi, type MockState } from "./mock-api";
 
 /** Every test fails on console errors or uncaught page errors. */
@@ -16,6 +16,14 @@ const test = base.extend<{ errors: string[]; api: MockState }>({
     { auto: true },
   ],
 });
+
+/** Theme and language live in Settings, "Videz in jezik" (TASK-046). */
+async function openSettings(page: Page) {
+  await page.getByRole("button", { name: "Nastavitve" }).click();
+  const dialog = page.getByRole("dialog", { name: "Nastavitve" });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
 
 test.describe("desktop shell", () => {
   test.skip(({ isMobile }) => isMobile, "desktop layout");
@@ -45,7 +53,7 @@ test.describe("desktop shell", () => {
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto("/mail/inbox");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    await page.getByRole("radio", { name: "Svetla" }).click();
+    await (await openSettings(page)).getByRole("radio", { name: "Svetla" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -67,17 +75,19 @@ test.describe("desktop shell", () => {
       }).observe(document, { attributes: true, subtree: true, attributeOldValue: true, attributeFilter: ["data-theme"] });
     });
     await page.goto("/mail/inbox");
-    await expect(page.getByRole("radio", { name: "Svetla" })).toHaveAttribute("aria-checked", "true");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await expect((await openSettings(page)).getByRole("radio", { name: "Svetla" })).toHaveAttribute("aria-checked", "true");
     const themes = await page.evaluate(() => (window as unknown as { themes: string[] }).themes);
     expect(themes.filter((t) => t !== "light")).toEqual([]);
   });
 
   test("theme radios work with the arrow keys", async ({ page }) => {
     await page.goto("/mail/inbox");
-    const system = page.getByRole("radio", { name: "Kot sistem" });
+    const dialog = await openSettings(page);
+    const system = dialog.getByRole("radio", { name: "Kot sistem" });
     await system.focus();
     await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("radio", { name: "Svetla" })).toBeFocused();
+    await expect(dialog.getByRole("radio", { name: "Svetla" })).toBeFocused();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await expect(system).toHaveAttribute("tabindex", "-1");
   });
@@ -88,17 +98,19 @@ test.describe("desktop shell", () => {
     await page.goto("/mail/inbox");
     const brand = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--dt-color-brand").trim());
     const ink = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--dt-color-ink").trim());
-    await page.getByRole("radio", { name: "Svetla" }).click();
+    const dialog = await openSettings(page);
+    await dialog.getByRole("radio", { name: "Svetla" }).click();
     await expect.poll(brand).toBe("#FF6600");
     expect(await ink()).toBe("#102030");
-    await page.getByRole("radio", { name: "Temna" }).click();
+    await dialog.getByRole("radio", { name: "Temna" }).click();
     await expect.poll(brand).toBe("#FF6600");
     expect(await ink()).toBe("#ECE7DC");
   });
 
   test("language switch to English persists", async ({ page }) => {
     await page.goto("/mail/inbox");
-    await page.getByRole("radio", { name: "English" }).click();
+    await (await openSettings(page)).getByRole("radio", { name: "English" }).click();
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await page.reload();

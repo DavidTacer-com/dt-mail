@@ -506,6 +506,7 @@
   "pwa.update.reload": "Reload",
   "settings.title": "Settings",
   "settings.close": "Close settings",
+  "settings.appearance": "Appearance and language",
   "settings.app": "App",
   "settings.app.installed": "DT Mail is installed on this device.",
   "settings.app.install": "Install DT Mail",
