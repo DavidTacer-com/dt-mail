@@ -5,8 +5,12 @@
 /** Scopes a client can be granted. `mail.read` is part of every grant. */
 export const OAUTH_SCOPES = ["mail.read", "drafts.write", "settings.signature"] as const;
 export type OauthScope = (typeof OAUTH_SCOPES)[number];
-/** Asked for in the MCP 401 challenge (what a newly connected client gets by default). */
-export const OAUTH_DEFAULT_SCOPES: readonly OauthScope[] = ["mail.read", "drafts.write"];
+/**
+ * Asked for in the MCP 401 challenge and granted when a client asks for no scope: everything, so the consent page offers
+ * every permission and the user unticks what they do not want (Owner 2026-12-02: the signature tools were never offered,
+ * because Claude asks for exactly the challenge's scopes).
+ */
+export const OAUTH_DEFAULT_SCOPES: readonly OauthScope[] = ["mail.read", "drafts.write", "settings.signature"];
 
 export const MCP_PATH = "/api/mcp";
 export const OAUTH_PATH = "/api/v1/oauth";

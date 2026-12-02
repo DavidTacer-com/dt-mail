@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { sql, type Database, type Kysely, type Transaction } from "@dt-mail/db";
-import { isOauthScope, MCP_PATH, OAUTH_SCOPES, type OauthScope } from "@dt-mail/core";
+import { isOauthScope, MCP_PATH, OAUTH_DEFAULT_SCOPES, OAUTH_SCOPES, type OauthScope } from "@dt-mail/core";
 import { DB } from "../db/db.module.js";
 import { CIMD_FETCHER, CimdError, cleanClientName, isCimdClientId, type CimdFetcher } from "./cimd.js";
 import { parseRedirectUri, redirectUriMatches } from "./redirect.js";
@@ -90,9 +90,13 @@ const now = () => new Date();
 const plus = (ms: number) => new Date(Date.now() + ms);
 const isLoopbackUri = (u: string) => parseRedirectUri(u)?.protocol === "http:";
 
-/** Scope string → known scopes, always with `mail.read`, in canonical order. `offline_access` and unknown ones dropped. */
+/**
+ * Scope string → known scopes, always with `mail.read`, in canonical order. `offline_access` and unknown ones dropped. No
+ * scope at all (absent or only unknown values) = the defaults, as the 401 challenge asks for them.
+ */
 export function normaliseScopes(scope: unknown): OauthScope[] {
-  const asked = new Set(typeof scope === "string" ? scope.split(" ").filter(isOauthScope) : []);
+  const known = typeof scope === "string" ? scope.split(" ").filter(isOauthScope) : [];
+  const asked = new Set<OauthScope>(known.length ? known : OAUTH_DEFAULT_SCOPES);
   asked.add("mail.read");
   return OAUTH_SCOPES.filter((s) => asked.has(s));
 }

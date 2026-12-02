@@ -318,6 +318,24 @@ folder once the worker gave it its real UID); before the write-back this cancels
   started, of that mailbox or of all the caller's mailboxes, in transactions of 2000 locations; no undo. A foreign or
   unknown `mailboxId` → 404.
 
+### Actions on a whole view (TASK-045, ADR-069)
+| Endpoint | What |
+|---|---|
+| `GET /api/v1/threads/count` | the filters of `GET /threads` (`view`, `folderId`, `mailboxId` or `domain`, `unread`; no cursor/limit) → 200 `{ threads, unreadThreads, asOf }` |
+| `POST /api/v1/threads/actions/all` | `{ action: markRead\|markUnread, view, folderId?, mailboxId?, domain?, unread?, before? }` → 200 `{ threads, changed }` |
+- One resolver (`viewScope` in `mail.queries.ts`) gives the list, the count and the action their mailboxes and location
+  condition, so "all in the view" is exactly what the list pages through. Same 400/404 rules as `GET /threads`.
+- `before`: the cutoff, normally the `asOf` of the count the user saw (ISO 8601; later than now or absent = now). Only
+  locations with `created_at <= before` change; mail stored later stays as it is.
+- `markRead`: every unread copy of every message of each thread (threads with `unread_count > 0` only); `markUnread`:
+  the read copies of each thread's latest message. Copies in a missing folder are left alone.
+- The thread ids are read once, then changed in transactions of 500 (`VIEW_ACTION_BATCH`) under the mailbox's thread
+  lock, each with pending flags, one `writeback.flags` job per mailbox and change records. `threads`: threads in which
+  something changed; `changed`: message copies whose flag changed. No undo (no snapshot). Sending it again changes only
+  what still differs. One log line `{ msg: "view action", action, view, scope, threads, changed, ms }`.
+- Both queries are driven by the view's locations (folder primary key), not by an `EXISTS` per thread: on fresh
+  statistics after a big insert that was planned as a nested loop (3 s for 10 000 threads; measured in TASK-045).
+
 ## Image proxy and attachment content (TASK-030c)
 Both are `@Public()`: the capability token is the permission (`apps/api/src/media/`). Every token failure (bad
 signature, expired, other kind, a tenant other than the request host's, a user no longer active, a message or

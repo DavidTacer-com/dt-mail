@@ -1,6 +1,6 @@
-import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf } from "class-validator";
-import { DOMAIN, MessageMetaDto, THREAD_VIEWS, ThreadSummaryDto, type ThreadView } from "./mail.dto.js";
+import { ApiProperty, ApiPropertyOptional, OmitType } from "@nestjs/swagger";
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsBoolean, IsIn, IsISO8601, IsOptional, IsString, Matches, MaxLength, MinLength, ValidateIf } from "class-validator";
+import { DOMAIN, MessageMetaDto, THREAD_VIEWS, ThreadListQueryDto, ThreadSummaryDto, type ThreadView } from "./mail.dto.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -103,4 +103,61 @@ export class EmptyTrashBodyDto {
 
 export class EmptyTrashResponseDto {
   @ApiProperty({ type: Number, description: "Messages removed from Trash (locally at once; the worker expunges them on the server)" }) removed!: number;
+}
+
+/** The filters of a view without paging (`GET /threads/count`, TASK-045): the same as `GET /threads`. */
+export class ThreadCountQueryDto extends OmitType(ThreadListQueryDto, ["limit", "cursor"] as const) {}
+
+export class ThreadCountDto {
+  @ApiProperty({ type: "integer", description: "Threads the view lists (all pages)" }) threads!: number;
+  @ApiProperty({ type: "integer", description: "Of those, threads with unread mail" }) unreadThreads!: number;
+  @ApiProperty({ type: String, format: "date-time", description: "Server time of the count: send it as `before` of an action on the whole view, so mail that arrives later is not touched" }) asOf!: string;
+}
+
+/** Actions on every thread of a view (TASK-045, ADR-069). Only read and unread in v1. */
+export const VIEW_ACTIONS = ["markRead", "markUnread"] as const;
+export type ViewAction = (typeof VIEW_ACTIONS)[number];
+
+export class ViewActionBodyDto {
+  @ApiProperty({ type: String, enum: VIEW_ACTIONS, description: "markRead: every message of each thread; markUnread: the latest message of each thread (Gmail's rules, as for ids)" })
+  @IsIn(VIEW_ACTIONS)
+  action!: ViewAction;
+
+  @ApiProperty({ type: String, enum: THREAD_VIEWS, description: "The view whose threads are changed (with `folderId` for `folder`)" })
+  @IsIn(THREAD_VIEWS)
+  view!: ThreadView;
+
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "One of the caller's mailboxes; omitted = all of them (All inboxes)" })
+  @IsOptional()
+  @Matches(UUID)
+  mailboxId?: string;
+
+  @ApiPropertyOptional({ type: String, minLength: 1, maxLength: 253, description: "A domain group (ADR-049); not with mailboxId" })
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(253)
+  @Matches(DOMAIN)
+  domain?: string;
+
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "Required for view=folder, not allowed otherwise" })
+  @IsOptional()
+  @Matches(UUID)
+  folderId?: string;
+
+  @ApiPropertyOptional({ type: Boolean, description: "As on GET /threads: true = only threads with unread mail (the web's Unread view)" })
+  @IsOptional()
+  @IsBoolean()
+  unread?: boolean;
+
+  @ApiPropertyOptional({ type: String, format: "date-time", description: "Cutoff: only mail the cache had at this time is changed (the `asOf` of GET /threads/count). Later than now, or absent: now" })
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  @MaxLength(40)
+  before?: string;
+}
+
+export class ViewActionResponseDto {
+  @ApiProperty({ type: "integer", description: "Threads in which something changed" }) threads!: number;
+  @ApiProperty({ type: "integer", description: "Message copies (locations) whose flag changed; IMAP follows through the worker" }) changed!: number;
 }

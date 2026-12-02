@@ -229,6 +229,14 @@ export async function recordMailChanges(trx: Kysely<Database>, mailbox: MailboxR
 
 export type WritableFlag = "\\Seen" | "\\Flagged";
 
+/** Removes these pending flag rows in one statement (a revert of a "mark all as read" covers thousands, TASK-045). */
+export async function deletePending(trx: Kysely<Database>, rows: readonly { folderId: string; uid: string; flag: WritableFlag }[]): Promise<void> {
+  if (!rows.length) return;
+  await sql`delete from pending_flag_ops p
+    using unnest(${rows.map((r) => r.folderId)}::uuid[], ${rows.map((r) => r.uid)}::bigint[], ${rows.map((r) => r.flag)}::text[]) as v(folder_id, uid, flag)
+    where p.folder_id = v.folder_id and p.uid = v.uid and p.flag = v.flag`.execute(trx);
+}
+
 /** One flag of one location set to a value (`uid` as a decimal string, as pg returns bigint). */
 export interface FlagChange {
   folderId: string;
@@ -292,9 +300,7 @@ export async function applyLocalFlagChanges(
         ${applied.map((a) => a.value)}::boolean[], ${applied.map((a) => a.previous)}::boolean[])
       on conflict (folder_id, uid, flag) do update set value = excluded.value, created_at = now()`.execute(trx);
   } else {
-    for (const a of applied) {
-      await trx.deleteFrom("pending_flag_ops").where("folder_id", "=", a.folderId).where("uid", "=", a.uid).where("flag", "=", a.flag).execute();
-    }
+    await deletePending(trx, applied);
   }
   const messageIds = [...new Set(applied.map((a) => a.messageId))];
   await refreshDerivedFlags(trx, messageIds);
