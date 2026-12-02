@@ -314,6 +314,14 @@ describe("MCP over Streamable HTTP with a real client", () => {
         expect(clean.structuredContent).toMatchObject({ mode: "html", cleaned: false, html: '<table><tr><td style="color:#333">Ana</td></tr></table>' });
         const text = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, text: "Ana" } });
         expect(text.structuredContent).toMatchObject({ mode: "simple", html: "<p>Ana</p>" });
+        // From simple, HTML with a table and no mode (a client with an older tool list) is saved as HTML code, not flattened.
+        const auto = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, html: '<table><tr><td style="border-left:3px solid #7fd8b0">Ana</td></tr></table>' } });
+        expect(auto.structuredContent).toMatchObject({ mode: "html", html: '<table><tr><td style="border-left:3px solid #7fd8b0">Ana</td></tr></table>' });
+        // An explicit simple still simplifies; plain markup without mode keeps the stored mode.
+        const forced = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, html: '<table><tr><td>Ana</td></tr></table>', mode: "simple" } });
+        expect(forced.structuredContent).toMatchObject({ mode: "simple" });
+        const plain = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, html: "<p><b>Ana</b></p>" } });
+        expect(plain.structuredContent).toMatchObject({ mode: "simple", html: "<p><strong>Ana</strong></p>" });
         expect((await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, html: "<p>x</p>", mode: "fancy" } })).isError).toBe(true);
       }
     } finally {
