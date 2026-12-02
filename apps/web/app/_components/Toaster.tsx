@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
+import { useUi } from "../_lib/ui-store";
 import { Icon } from "./Icon";
 
 /** Whole seconds left until `until` (never below 0). */
@@ -25,6 +26,7 @@ export function Toaster() {
   const { t } = useT();
   const { toast, dismiss } = useToast();
   const [paused, setPaused] = useState(false);
+  const drawerOpen = useUi((s) => s.drawerOpen);
   const left = useSecondsLeft(toast?.until);
 
   useEffect(() => {
@@ -113,7 +115,9 @@ export function Toaster() {
   );
 
   // Two live regions, both always present: failures are announced at once (alert), the rest politely (status).
-  const region = "pointer-events-none fixed inset-x-4 bottom-[var(--dt-toast-bottom,calc(6rem_+_env(safe-area-inset-bottom)))] z-50 flex justify-center md:inset-x-auto md:bottom-6 md:left-[272px]";
+  // While the phone drawer is open the toast goes under it (the drawer is z-30): over it, the toast covered the drawer's
+  // lower rows (e.g. "Dodaj nabiralnik") and swallowed their taps.
+  const region = `pointer-events-none fixed inset-x-4 bottom-[var(--dt-toast-bottom,calc(6rem_+_env(safe-area-inset-bottom)))] ${drawerOpen ? "max-md:z-20" : ""} z-50 flex justify-center md:inset-x-auto md:bottom-6 md:left-[272px]`;
   return (
     <>
       <div role="status" aria-live="polite" className={region}>

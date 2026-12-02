@@ -43,3 +43,17 @@ Full e2e suite and stack e2e locally (left to CI).
 
 ## Suggested commit message
 feat(web): theme and language move to Settings; sidebar top stays fixed (TASK-046)
+
+## Follow-up: mobile regression after #176 (fix/TASK-046-mobile-remove)
+`remove-mailbox.spec.ts` "adding the address again right after says it is still being removed" failed on the mobile project
+(release PR #175, e2e 3/3). The spec passes 8/8 on 03467a4 and failed on 534be18.
+- Cause: with the footer compact, the drawer's "Dodaj nabiralnik" row sits lower on a phone, under the toast "je odstranjen"
+  (z-50, over the drawer's z-30). Playwright's call log: the toast "subtree intercepts pointer events"; the click waited out the
+  toast (5 s), longer than the fixture's 5 s removal window, so the add succeeded instead of answering 409. A real user could
+  not tap that row either while the toast showed.
+- Fix: `Toaster` goes under the drawer (`max-md:z-20`) while the drawer is open. Desktop and a closed drawer are unchanged.
+- Why #176 CI did not catch it: CI runs the mobile project for a feature PR only on the specs the PR touched.
+- Proof: the full suite locally, desktop + mobile, 956 tests: 680 passed, 275 skipped, 1 failed (below), then `remove-mailbox`,
+  `sidebar-tidy`, `shell`, `quick-actions` on both projects again with the fix: 65 passed.
+- Not mine: `signature.spec.ts:97` (mobile) fails 4/4 locally both on 534be18 and on 03467a4 (before #176): the signature
+  preview shows no `<strong>`; CI's shards pass it. Left as is.
