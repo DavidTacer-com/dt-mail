@@ -370,6 +370,28 @@ describe("connected apps and revocation", () => {
     expect((await http("GET", "/api/v1/connected-apps", { cookie: ana.cookie })).body.items).toEqual([]);
   });
 
+  it("connecting the same app again replaces the earlier connection; other apps and users keep theirs", async () => {
+    const ana = await webUser();
+    const bor = await webUser();
+    const first = await connect(ana);
+    const borApp = await connect(bor);
+    // Claude's Disconnect + Connect registers a new client each time: same name, same redirect host.
+    const second = await connect(ana);
+    expect(await verify(first.tokens.access_token)).toBeNull();
+    expect(await verify(second.tokens.access_token)).not.toBeNull();
+    expect(await verify(borApp.tokens.access_token)).not.toBeNull();
+    const items = (await http("GET", "/api/v1/connected-apps", { cookie: ana.cookie })).body.items as Json[];
+    expect(items).toHaveLength(1);
+    // Another app (another name) is a separate connection.
+    const otherId = await registerClient({ client_name: "Other AI" });
+    const { challenge, verifier } = pkce();
+    const code = await getCode(ana, otherId, challenge);
+    const tok = await http("POST", "/api/v1/oauth/token", { form: { grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: REDIRECT, client_id: otherId, resource: `${origin}/api/mcp` } });
+    expect(tok.status).toBe(200);
+    expect(await verify(second.tokens.access_token)).not.toBeNull();
+    expect(((await http("GET", "/api/v1/connected-apps", { cookie: ana.cookie })).body.items as Json[]).length).toBe(2);
+  });
+
   it("RFC 7009: revoking a refresh token ends the grant; an access token only itself; unknown tokens are fine", async () => {
     const ana = await webUser();
     const a = await connect(ana);
