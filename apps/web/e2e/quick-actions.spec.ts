@@ -213,6 +213,7 @@ test.describe("tooltips", () => {
 
   test("appear on keyboard focus and Escape closes them without closing anything else", async ({ page }) => {
     await page.goto("/mail/inbox");
+    await page.getByRole("button", { name: "Nastavitve" }).click();
     const theme = page.getByRole("radiogroup", { name: "Tema" }).getByRole("radio", { checked: true });
     await theme.focus(); // programmatic focus after a key press counts as keyboard focus
     await page.keyboard.press("ArrowRight");
@@ -225,9 +226,11 @@ test.describe("tooltips", () => {
 
   test("stay inside the viewport and show a shortcut where the action has one", async ({ page }) => {
     await page.goto("/mail/inbox");
-    // The rightmost hover action sits near the list's right edge; the sun/moon switch near the sidebar's bottom.
-    for (const target of [rows(page).first().locator("button[data-action]").last(), page.getByRole("radio", { name: "Temna" })]) {
-      await rows(page).first().hover();
+    // The rightmost hover action sits near the list's right edge; the sun/moon switch is in the Settings dialog.
+    for (const where of ["list", "settings"] as const) {
+      if (where === "settings") await page.getByRole("button", { name: "Nastavitve" }).click();
+      const target = where === "list" ? rows(page).first().locator("button[data-action]").last() : page.getByRole("radio", { name: "Temna" });
+      if (where === "list") await rows(page).first().hover();
       await target.hover();
       const box = (await page.getByRole("tooltip").boundingBox())!;
       const vp = page.viewportSize()!;
@@ -237,6 +240,9 @@ test.describe("tooltips", () => {
       expect(box.y + box.height).toBeLessThanOrEqual(vp.height);
       await page.mouse.move(5, 5);
     }
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape"); // the first closes the tooltip, the second the dialog
+    await expect(page.getByRole("dialog", { name: "Nastavitve" })).toHaveCount(0);
     await page.getByRole("button", { name: "Novo sporočilo" }).click();
     await page.getByRole("button", { name: "Krepko" }).hover();
     await expect(page.getByRole("tooltip")).toHaveText(/^Krepko(⌘B|Ctrl\+B)$/);
@@ -258,7 +264,8 @@ test("touch shows no tooltip", async ({ page, isMobile }) => {
   test.skip(!isMobile, "touch device only");
   await page.goto("/mail/inbox");
   await page.getByRole("button", { name: "Meni" }).tap();
-  await page.getByRole("dialog", { name: "Meni" }).getByRole("radio", { name: "Temna" }).tap();
+  await page.getByRole("dialog", { name: "Meni" }).getByRole("button", { name: "Nastavitve" }).tap();
+  await page.getByRole("dialog", { name: "Nastavitve" }).getByRole("radio", { name: "Temna" }).tap();
   await page.waitForTimeout(700); // longer than a long-press would take to show anything
   await expect(page.getByRole("tooltip")).toHaveCount(0);
 });
