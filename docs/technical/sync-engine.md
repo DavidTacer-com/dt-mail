@@ -231,8 +231,11 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
   queues one `writeback.flags` mail job per mailbox (debounced).
 - The job (`jobs/writeback.ts`, under the mailbox lock like every mail job of an owned mailbox) reads all pending flags
   of the mailbox, opens each folder read-write and sends `UID STORE +FLAGS` / `-FLAGS` per flag and value, at most
-  `STORE_CHUNK` (1000) UIDs per command. A row is removed only when it is unchanged since it was read (`created_at`
-  compared as exact text), so a click during the STORE stays pending for the next job. A folder that is missing, not
+  `STORE_CHUNK` (1000) UIDs per command (imapflow packs a UID list into ranges). A row is removed only when it is
+  unchanged since it was read (`created_at` compared as exact text), so a click during the STORE stays pending for the
+  next job; the rows of one STORE go in one `DELETE … USING unnest(…)` (TASK-045: "mark all as read" leaves thousands,
+  one statement each took seconds). Each chunk's rows go right after its STORE, so a job that dies midway resumes with
+  only what was not written. `deletePending` (`@dt-mail/db`) does the same for the revert. A folder that is missing, not
   selectable or has another UIDVALIDITY cannot be written: its changes are reverted (below) for that folder only. A NO
   answer (`false`) is a failure of that folder: the other folders are still written, then the job fails and is retried
   with backoff (a dead connection ends it at once).

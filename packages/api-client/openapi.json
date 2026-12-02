@@ -2463,6 +2463,29 @@
         ],
         "type": "object"
       },
+      "ThreadCountDto": {
+        "properties": {
+          "asOf": {
+            "description": "Server time of the count: send it as `before` of an action on the whole view, so mail that arrives later is not touched",
+            "format": "date-time",
+            "type": "string"
+          },
+          "threads": {
+            "description": "Threads the view lists (all pages)",
+            "type": "integer"
+          },
+          "unreadThreads": {
+            "description": "Of those, threads with unread mail",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "threads",
+          "unreadThreads",
+          "asOf"
+        ],
+        "type": "object"
+      },
       "ThreadDetailDto": {
         "properties": {
           "folderIds": {
@@ -2691,6 +2714,79 @@
           "filename",
           "mime",
           "size"
+        ],
+        "type": "object"
+      },
+      "ViewActionBodyDto": {
+        "properties": {
+          "action": {
+            "description": "markRead: every message of each thread; markUnread: the latest message of each thread (Gmail's rules, as for ids)",
+            "enum": [
+              "markRead",
+              "markUnread"
+            ],
+            "type": "string"
+          },
+          "before": {
+            "description": "Cutoff: only mail the cache had at this time is changed (the `asOf` of GET /threads/count). Later than now, or absent: now",
+            "format": "date-time",
+            "type": "string"
+          },
+          "domain": {
+            "description": "A domain group (ADR-049); not with mailboxId",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "folderId": {
+            "description": "Required for view=folder, not allowed otherwise",
+            "format": "uuid",
+            "type": "string"
+          },
+          "mailboxId": {
+            "description": "One of the caller's mailboxes; omitted = all of them (All inboxes)",
+            "format": "uuid",
+            "type": "string"
+          },
+          "unread": {
+            "description": "As on GET /threads: true = only threads with unread mail (the web's Unread view)",
+            "type": "boolean"
+          },
+          "view": {
+            "description": "The view whose threads are changed (with `folderId` for `folder`)",
+            "enum": [
+              "inbox",
+              "starred",
+              "drafts",
+              "sent",
+              "archive",
+              "trash",
+              "junk",
+              "folder"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "view"
+        ],
+        "type": "object"
+      },
+      "ViewActionResponseDto": {
+        "properties": {
+          "changed": {
+            "description": "Message copies (locations) whose flag changed; IMAP follows through the worker",
+            "type": "integer"
+          },
+          "threads": {
+            "description": "Threads in which something changed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "threads",
+          "changed"
         ],
         "type": "object"
       },
@@ -8315,6 +8411,257 @@
               }
             },
             "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/api/v1/threads/actions/all": {
+      "post": {
+        "operationId": "ThreadsController_actOnView",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewActionBodyDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewActionResponseDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "threads"
+        ]
+      }
+    },
+    "/api/v1/threads/count": {
+      "get": {
+        "operationId": "ThreadsController_count",
+        "parameters": [
+          {
+            "description": "`folder` needs `folderId`",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "inbox",
+              "enum": [
+                "inbox",
+                "starred",
+                "drafts",
+                "sent",
+                "archive",
+                "trash",
+                "junk",
+                "folder"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "One of the caller's mailboxes; omitted = all of them (unified)",
+            "in": "query",
+            "name": "mailboxId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A domain group (ADR-049): the caller's mailboxes whose address is in this domain (after the last @, case-insensitive). 404 when the caller has none there; not with mailboxId",
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "maxLength": 253,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required for view=folder, not allowed otherwise",
+            "in": "query",
+            "name": "folderId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: only threads with unread mail (view=inbox + unread=true is the web's Unread view, served by a partial index); false: only fully read threads",
+            "in": "query",
+            "name": "unread",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadCountDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
           },
           "500": {
             "content": {

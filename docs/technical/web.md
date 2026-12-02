@@ -139,6 +139,29 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   (`toggle`) on a row's link toggles that row; on a checkbox or button it keeps its native action.
 - Bulk bar and Backspace/Delete act on the selection as before, so on the whole range.
 
+## Select all and mark all as read (TASK-045, ADR-069)
+- A row above the list (`ListToolbar`, `data-list-toolbar`, sticky at the top of the list): the header checkbox
+  ("Izberi vse", aligned with the rows' checkboxes; ticked when every loaded row is selected, mixed when some are; a
+  click on an empty or mixed box selects every loaded row, on a ticked one clears) and, in views (not search results), "⋯" ("Več dejanj za seznam") with
+  "Označi vse kot prebrano". The bulk bar no longer has its own checkbox. Pure rules in `_lib/select-all.ts`
+  (`headerCheck`, `bannerState`, `worksOnView`, `needsConfirm`).
+- Banner (`SelectBanner`, `data-select-banner`, `role=status`) when every loaded row is selected and the view has more
+  pages: "Izbranih je 50 pogovorov na tej strani. Izberi vseh 100 pogovorov v »Prejeto«" (the number from
+  `GET /threads/count`, asked for once the banner shows; under the `threads` query key, so every change refreshes it).
+  Chosen: "Izbranih je vseh 100 pogovorov v »Prejeto«. Počisti izbor"; every loaded row (and every page loaded later)
+  shows selected. Any change of the selection (a row, the header box, clear, Escape) leaves "the whole view".
+- With the whole view the bulk bar says "100 izbranih" and offers both read states; every other action stays in
+  its place with `aria-disabled` and the reason in its tooltip and `aria-description` ("Za vse pogovore v pogledu sta na
+  voljo le …"); Backspace/Delete do nothing. Read/unread → confirm (more than 50 conversations) with the count and
+  "Tega ni mogoče razveljaviti", the plain (ink) button (`ConfirmDialog` `tone: "plain"`), then `useViewAction`.
+- "Označi vse kot prebrano": a fresh count (`staleTime: 0`), the confirm above 50 threads with unread mail, then the
+  same hook with that count's `asOf`.
+- `useViewAction` (`thread-actions.ts`): `POST /threads/actions/all` with the scope (`mailboxId`, `domain` or none;
+  Unread = `view: inbox, unread: true`) and `before` = the count's `asOf`; the loaded rows of that list change at once
+  (`markedAll`; in Unread they are kept, read, until the view is left, ADR-041); toast "N pogovorov je označenih kot
+  prebranih. Razveljavitev ni mogoča." (no undo); views, folders, threads and thread are refetched. Fake api and e2e
+  mock: `ThreadStore.count`, `markAll`; the mock records `countQueries` and `viewActions`.
+
 ## Delete forever and Empty Trash (TASK-023-1)
 - Trash only: the row's hover actions are Restore, "Trajno izbriši" (`deleteForever`, icon `trashForever`), read state;
   the bulk bar offers it between Restore and the read state (`actionsFor`, `quickActions`). Never offered in other views.

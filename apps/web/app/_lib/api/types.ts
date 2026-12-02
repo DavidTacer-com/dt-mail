@@ -84,6 +84,12 @@ export type SendResult = Schemas["SendResultDto"];
 export type Outbox = Schemas["OutboxDto"];
 export type Undo = Schemas["UndoDto"];
 export type EmptyTrashResult = Schemas["EmptyTrashResponseDto"];
+/** How many threads a view lists over all pages, and as of when (`GET /threads/count`, TASK-045). */
+export type ThreadCount = Schemas["ThreadCountDto"];
+/** What read/unread on a whole view changed (`POST /threads/actions/all`, TASK-045). */
+export type ViewActionResult = Schemas["ViewActionResponseDto"];
+/** The actions offered on a whole view (v1: read state only, ADR-069). */
+export type ViewAction = Schemas["ViewActionBodyDto"]["action"];
 export type Change = Schemas["ChangeDto"];
 export type SyncPage = Schemas["SyncResponseDto"];
 
@@ -176,6 +182,13 @@ export interface MailApi {
   threadAction(threadIds: string[], action: ThreadAction, view?: ApiView): Promise<ActionResult>;
   /** Moves threads to a folder of their mailbox (`move`, a proposal of the assistant, TASK-029); undo by the token. */
   moveThreads(threadIds: string[], folderId: string): Promise<ActionResult>;
+  /** How many threads the list of `query` has over all its pages (cursor and limit are ignored), with the server's time. */
+  threadCount(query: ThreadQuery): Promise<ThreadCount>;
+  /**
+   * Read or unread on every thread of a view (TASK-045): the list's filters instead of ids. `before`: the `asOf` of the
+   * count the user saw; later mail is not touched. No undo; 404 for a scope that is not the caller's.
+   */
+  viewAction(action: ViewAction, query: ThreadQuery, before?: string): Promise<ViewActionResult>;
   /** Undo of an earlier action by its token (ADR-031): once, within 10 minutes; 404 when used or expired. */
   restoreThreads(undoToken: string): Promise<ThreadSummary[]>;
   /**

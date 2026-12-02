@@ -1,6 +1,6 @@
 "use client";
 import { useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
-import { ApiError, applyAction, countView, staysInView, type Page, type TrashScope, type ThreadAction, type ThreadSummary, type View, type ViewCount } from "./api";
+import { ApiError, applyAction, countView, staysInView, type Page, type TrashScope, type ThreadAction, type ThreadSummary, type View, type ViewAction, type ViewCount } from "./api";
 import { useApi } from "./api-context";
 import { useT } from "./i18n";
 import type { MessageKey } from "@dt-mail/i18n";
@@ -244,4 +244,39 @@ export function useEmptyTrash() {
   });
   /** `mailboxIds`: the mailboxes whose rows go at once (undefined: all). */
   return (scope: TrashScope, mailboxIds: string[] | undefined) => mutation.mutate({ scope, mailboxIds });
+}
+
+/** The loaded rows after read/unread on the whole view (optimistic, TASK-045): every row gets the action's read state. */
+export function markedAll(data: ThreadPages, action: ViewAction): ThreadPages {
+  return { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.map((th) => applyAction(th, action)) })) };
+}
+
+/**
+ * Read or unread on every thread of a view (TASK-045, ADR-069), after the user confirmed or chose "all in view": the
+ * scope's list filters go to `POST /threads/actions/all` with the count's `asOf` as cutoff. Loaded rows change at once
+ * (in Unread they are kept, read, until the view is left, as any row read there); the toast says how many changed and
+ * that there is no undo; counts and lists are refetched.
+ */
+export function useViewAction(view: View, scope: { mailboxId: string | undefined; domain: string | undefined }) {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const { t, tn, locale } = useT();
+  const toast = useToast();
+  const key = ["threads", view, scope.mailboxId ?? (scope.domain ? `@${scope.domain}` : "all")];
+  const mutation = useMutation({
+    mutationFn: ({ action, before }: { action: ViewAction; before: string | undefined }) => api.viewAction(action, { view, mailboxId: scope.mailboxId, domain: scope.domain }, before),
+    onMutate: async ({ action }) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      if (view === "unread" && action === "markRead") {
+        const loaded = queryClient.getQueryData<ThreadPages>(key)?.pages.flatMap((p) => p.items) ?? [];
+        useKept.getState().keep(loaded.map((th) => applyAction(th, action)));
+      }
+      queryClient.setQueryData<ThreadPages>(key, (data) => data && markedAll(data, action));
+    },
+    onError: (error) => toast.show({ message: t(actionErrorKey(error)), error: true }),
+    onSuccess: ({ threads }, { action }) =>
+      toast.show({ message: threads ? tn(action === "markRead" ? "done.markAll.read" : "done.markAll.unread", threads, { n: threads.toLocaleString(locale) }) : t("done.markAll.none") }),
+    onSettled: () => refetchMail(queryClient),
+  });
+  return (action: ViewAction, before: string | undefined) => mutation.mutate({ action, before });
 }

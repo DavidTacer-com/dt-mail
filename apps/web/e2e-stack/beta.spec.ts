@@ -639,3 +639,55 @@ test("discard a reply draft from Osnutki (TASK-018h): the IMAP Drafts copy goes,
   await page.goto("/mail/inbox");
   await waitForThread(page, "Weekly notes");
 });
+
+/** Messages in an IMAP folder without `\Seen`, read by a second client. */
+async function imapUnseen(user: string, folder: string): Promise<number> {
+  const client = await connectImap(user);
+  try {
+    const lock = await client.getMailboxLock(folder);
+    try {
+      return ((await client.search({ seen: false }, { uid: true })) || []).length;
+    } finally {
+      lock.release();
+    }
+  } finally {
+    await client.logout();
+  }
+}
+
+test("“Označi vse kot prebrano” over 60 new unread messages in All inboxes: every INBOX message is \\Seen on the server (TASK-045)", async ({ page }) => {
+  await signIn(page);
+  // More than a page of unread conversations (the list loads 50), so the confirm shows the count.
+  const client = await connectImap(ALICE);
+  try {
+    for (let i = 0; i < 60; i++)
+      await client.append(
+        "INBOX",
+        [`From: Bob <${BOB}>`, `To: ${ALICE}`, `Subject: Bulk ${run} ${i}`, `Message-ID: <bulk-${run}-${i}@dt-mail.test>`, `Date: ${new Date(Date.now() - i * 1000).toUTCString()}`, "", `Synthetic message ${i}.`].join("\r\n"),
+        [],
+      );
+  } finally {
+    await client.logout();
+  }
+  expect(await imapUnseen(ALICE, "INBOX")).toBeGreaterThanOrEqual(60);
+  await waitForThread(page, `Bulk ${run} 0`);
+  // The newest is listed; wait until the sync stored all 60 (the count the confirm shows covers them).
+  await expect(async () => {
+    await page.reload();
+    await page.locator("[data-list-toolbar]").getByRole("button", { name: "Več dejanj za seznam" }).click();
+    await page.getByRole("button", { name: "Označi vse kot prebrano" }).click();
+    const title = (await page.getByRole("alertdialog").getByRole("heading").textContent({ timeout: 3_000 })) ?? "";
+    const n = Number(/Označiti (\d+)/.exec(title)?.[1] ?? 0);
+    if (n < 60) await page.getByRole("alertdialog").getByRole("button", { name: "Prekliči" }).click();
+    expect(n).toBeGreaterThanOrEqual(60);
+  }).toPass({ timeout: 60_000 });
+  await page.getByRole("alertdialog").getByRole("button", { name: "Označi kot prebrano" }).click();
+  await expect(toast(page)).toContainText(/pogovorov je označenih kot prebranih\. Razveljavitev ni mogoča\./);
+  await expect(list(page).locator("li[data-unread]")).toHaveCount(0);
+  // The worker's flag write-back: the server shows every message of both INBOXes read.
+  await expect.poll(async () => (await imapUnseen(ALICE, "INBOX")) + (await imapUnseen(BOB, "INBOX")), { timeout: 60_000 }).toBe(0);
+  // After the sync caught up, a reload still shows nothing unread.
+  await page.reload();
+  await expect(list(page).getByRole("link").first()).toBeVisible();
+  await expect(list(page).locator("li[data-unread]")).toHaveCount(0);
+});

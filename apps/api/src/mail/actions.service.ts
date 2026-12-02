@@ -28,9 +28,9 @@ import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
 import { DRAFT_REMOVE, draftJobKey } from "../drafts/drafts.service.js";
-import type { MessageAction, ThreadAction } from "./actions.dto.js";
+import type { MessageAction, ThreadAction, ViewAction } from "./actions.dto.js";
 import type { ThreadView } from "./mail.dto.js";
-import { notFound, scopeMailboxes, scopeOf } from "./mail.queries.js";
+import { notFound, scopeMailboxes, scopeOf, viewScope, type ViewQuery } from "./mail.queries.js";
 
 // Thread and message actions (TASK-013-1, ADR-031): the change is local at once (the response already shows it), the
 // IMAP write-back is a `writeback.flags` mail job of the mailbox (worker, same per-mailbox lock as the sync), and the
@@ -42,6 +42,11 @@ export const WRITEBACK_MOVES = "writeback.moves";
 export { WRITEBACK_EXPUNGE };
 /** Trash locations removed per transaction when a whole Trash is emptied (each commit is visible at once). */
 export const EMPTY_TRASH_BATCH = 2000;
+/** Threads changed per transaction by an action on a whole view (TASK-045): each commit is short and visible at once. */
+export const VIEW_ACTION_BATCH = 500;
+
+/** One line of JSON on stdout: ids and counts only, never mail content or addresses. */
+const log = (line: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(line)}\n`);
 
 type MoveAction = Exclude<ThreadAction, FlagAction | "restore" | "deleteForever" | "discardDrafts">;
 type Role = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive";
@@ -329,6 +334,55 @@ export class MailActions {
   }
 
   /**
+   * Read or unread on every thread of a view (TASK-045, ADR-069): the list's filters (view, folder, one mailbox, a domain
+   * group or all, unread) instead of ids. Only mail the cache had at `before` (the count's `asOf`; at most now) is changed:
+   * a location's `created_at` is when the sync or a move gave it to us, so mail that arrives during the action stays as it
+   * is. The view's thread ids are read once (a snapshot: a thread that moves in the list meanwhile is neither missed nor
+   * taken twice), then changed in transactions of `VIEW_ACTION_BATCH` threads under the mailbox's thread lock, each with
+   * its pending flags, write-back job and change records, as for ids. Running it again finishes what an interrupted run
+   * left (idempotent). No undo.
+   */
+  async onView(p: Principal, action: ViewAction, q: ViewQuery, before: string | undefined): Promise<{ threads: number; changed: number }> {
+    const started = Date.now();
+    const resolved = await viewScope(this.db, p, q);
+    const now = (await sql<{ now: Date }>`select now() as now`.execute(this.db)).rows[0]!.now;
+    const cutoff = before && new Date(before) < now ? new Date(before) : now;
+    let threads = 0;
+    let changed = 0;
+    if (resolved) {
+      const { mailboxIds, inView } = resolved;
+      for (const m of [...mailboxIds].sort()) {
+        // Driven by the view's locations (its folders' primary key), not a per-thread EXISTS: with fresh statistics after a
+        // big sync the planner ran that one as a nested loop (3 s for 10 000 threads).
+        const unread = q.unread === true || action === "markRead" ? sql`and t.unread_count > 0` : q.unread === false ? sql`and t.unread_count = 0` : sql``;
+        const all = (
+          await sql<{ id: string }>`
+            select distinct t.id from message_locations l
+              join messages m on m.id = l.message_id
+              join threads t on t.id = m.thread_id and t.mailbox_id = m.mailbox_id
+            where m.tenant_id = ${p.tenantId} and m.mailbox_id = ${m} and t.last_message_at is not null
+              and ${inView} and l.created_at <= ${cutoff} ${unread}
+            order by t.id`.execute(this.db)
+        ).rows.map((r) => r.id);
+        for (let i = 0; i < all.length; i += VIEW_ACTION_BATCH) {
+          const batch = all.slice(i, i + VIEW_ACTION_BATCH);
+          const done = await this.db.transaction().execute(async (trx) => {
+            await lockThreads(trx, m);
+            const changes = await viewActionChanges(trx, p.tenantId, m, batch, action, cutoff);
+            const result = await applyLocalFlagChanges(trx, p.tenantId, changes);
+            await this.enqueue(trx, p, result.applied.map((a) => a.mailboxId));
+            return { threads: result.threadIds.length, changed: result.applied.length };
+          });
+          threads += done.threads;
+          changed += done.changed;
+        }
+      }
+    }
+    log({ msg: "view action", action, view: q.view, scope: q.mailboxId ? "mailbox" : q.domain !== undefined ? "domain" : "all", threads, changed, ms: Date.now() - started });
+    return { threads, changed };
+  }
+
+  /**
    * Empties Trash of one of the caller's mailboxes or of all of them (TASK-023-1): every location that is in Trash now
    * goes as with delete forever, in transactions of `EMPTY_TRASH_BATCH` locations (a big Trash never holds the locks for
    * long). Mail that arrives in Trash after the request is left. Returns the number of locations removed.
@@ -517,4 +571,27 @@ function latestPerThread(targets: Target[]): Target[] {
     if (!b || t.receivedAt > b.receivedAt || (t.receivedAt.getTime() === b.receivedAt.getTime() && t.messageId > b.messageId)) best.set(t.threadId, t);
   }
   return [...best.values()];
+}
+
+/**
+ * The flag changes of a view action on these threads of one mailbox: read = every unread copy of every message the cache
+ * had at the cutoff; unread = every read copy of each thread's latest such message (Gmail, as `onThreads`). Copies in a
+ * missing folder are left alone (as for ids).
+ */
+async function viewActionChanges(trx: Kysely<Database>, tenantId: string, mailboxId: string, threadIds: string[], action: ViewAction, cutoff: Date): Promise<FlagChange[]> {
+  const value = action === "markRead";
+  const rows = await sql<{ folder_id: string; uid: string }>`
+    with mine as (
+      select m.id, m.thread_id, m.received_at from messages m
+      where m.tenant_id = ${tenantId} and m.mailbox_id = ${mailboxId} and m.thread_id = any(${threadIds}::uuid[])
+        and exists (select 1 from message_locations l0 where l0.message_id = m.id and l0.created_at <= ${cutoff})
+    ), chosen as (
+      ${value ? sql`select id from mine` : sql`select distinct on (thread_id) id from mine order by thread_id, received_at desc, id desc`}
+    )
+    select l.folder_id, l.uid::text as uid
+    from chosen c join message_locations l on l.message_id = c.id join folders f on f.id = l.folder_id
+    where l.tenant_id = ${tenantId} and f.mailbox_id = ${mailboxId} and f.missing_since is null
+      and l.created_at <= ${cutoff} and l.seen is distinct from ${value}
+    order by l.folder_id, l.uid`.execute(trx);
+  return rows.rows.map((r) => ({ folderId: r.folder_id, uid: r.uid, flag: "\\Seen" as const, value }));
 }

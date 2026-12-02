@@ -1,18 +1,20 @@
 "use client";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { keepPreviousData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listDate } from "@dt-mail/core";
-import { ApiError, isFinal, staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View } from "../_lib/api";
+import { ApiError, isFinal, staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View, type ViewAction } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
-import { actionsFor, canStar, deleteAction, quickActions, useEmptyTrash, useThreadAction } from "../_lib/thread-actions";
+import { actionsFor, canStar, deleteAction, quickActions, useEmptyTrash, useThreadAction, useViewAction } from "../_lib/thread-actions";
+import { bannerState, headerCheck, needsConfirm, worksOnView } from "../_lib/select-all";
 import { browserTimeZone, listHref, markMatches, matchWords } from "../_lib/search";
 import { reconcile, SETTLE_AFTER_HIDDEN_MS, settleUnread, useKept, withKept } from "../_lib/unread-view";
 import { useMailboxes, useScopeCounts, useScopeMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
 import { useConfirm } from "./ConfirmDialog";
+import { useToast } from "../_lib/toast";
 import { Icon, type IconName } from "./Icon";
 import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
@@ -254,57 +256,176 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
   );
 }
 
-function BulkBar({ view, items, selected, setSelected, act, stays, onRemove }: { view: View; items: ThreadSummary[]; selected: Set<string>; setSelected: (s: Set<string>) => void; act: Act; stays: (action: ThreadAction) => boolean; onRemove: OnRemove }) {
+/** The whole view chosen in the banner (TASK-045): how many threads, and the count's server time (the cutoff). */
+interface AllInView {
+  total: number;
+  asOf: string;
+}
+
+/**
+ * The bar over the list header while a selection exists: how many, the view's actions, clear. With the whole view
+ * selected (TASK-045) only read and unread work (ADR-069); the others stay in their place, disabled, and say why.
+ */
+function BulkBar({ view, items, selected, setSelected, act, stays, onRemove, allInView, onViewAction }: { view: View; items: ThreadSummary[]; selected: Set<string>; setSelected: (s: Set<string>) => void; act: Act; stays: (action: ThreadAction) => boolean; onRemove: OnRemove; allInView: AllInView | null; onViewAction: (action: ViewAction) => void }) {
   const { t, tn } = useT();
   const confirmFinal = useConfirmFinal();
   const chosen = items.filter((th) => selected.has(th.id));
-  const all = chosen.length === items.length;
-  const actions = actionsFor(view, chosen.some((th) => th.unreadCount > 0), chosen.every((th) => th.flagged));
+  const base = actionsFor(view, allInView !== null || chosen.some((th) => th.unreadCount > 0), !allInView && chosen.every((th) => th.flagged));
+  // The whole view: both read states are offered (its rows are not all loaded, so neither can be inferred).
+  const actions = allInView ? base.flatMap((a): ThreadAction[] => (a === "markRead" ? ["markRead", "markUnread"] : [a])) : base;
   return (
-    <div role="toolbar" aria-label={t("list.actions")} className="flex h-full items-center gap-0.5 bg-surface pr-2 md:pr-3">
-      <span className="flex w-10 shrink-0 justify-center">
-        <input
-          type="checkbox"
-          checked={all}
-          ref={(el) => {
-            if (el) el.indeterminate = !all && chosen.length > 0;
-          }}
-          onChange={() => setSelected(all ? new Set() : new Set(items.map((th) => th.id)))}
-          aria-label={t("list.selectAll")}
-          className="dt-check"
-        />
-      </span>
+    <div role="toolbar" aria-label={t("list.actions")} className="flex h-full items-center gap-0.5 bg-surface pr-2 pl-4 md:pr-3 md:pl-5">
       <span className="mr-auto truncate text-sm font-semibold" aria-live="polite">
-        {tn("list.selected", chosen.length)}
+        {tn("list.selected", allInView ? allInView.total : chosen.length)}
       </span>
-      {actions.map((a) => (
-        <Tooltip key={a} label={t(`action.${a}`)} shortcut={onDeleteKey(a) ? TRASH_KEY : undefined}>
-        <button
-          type="button"
-          aria-label={t(`action.${a}`)}
-          aria-keyshortcuts={onDeleteKey(a) ? TRASH_ARIA : undefined}
-          onClick={() => {
-            const ids = [...selected];
-            const run = () => {
-              const advanced = !stays(a) && onRemove(ids);
-              act(ids, a, { undoable: !isFinal(a) });
-              setSelected(new Set());
-              if (!advanced) requestAnimationFrame(() => document.getElementById("list-title")?.focus());
-            };
-            if (isFinal(a)) confirmFinal(a, chosen, run);
-            else run();
-          }}
-          className={`grid size-10 place-items-center rounded-control hover:bg-hover ${dangerOnHover(a)} ${a === "unstar" ? "text-star" : ""}`}
-        >
-          <Icon name={ACTION_ICON[a]} size={19} filled={a === "unstar"} />
-        </button>
-        </Tooltip>
-      ))}
+      {actions.map((a) => {
+        const off = allInView !== null && !worksOnView(a);
+        return (
+          <Tooltip key={a} label={off ? `${t(`action.${a}`)}: ${t("list.onlyReadForAll")}` : t(`action.${a}`)} shortcut={off ? undefined : onDeleteKey(a) ? TRASH_KEY : undefined}>
+          <button
+            type="button"
+            data-action={a}
+            aria-label={t(`action.${a}`)}
+            aria-disabled={off || undefined}
+            aria-description={off ? t("list.onlyReadForAll") : undefined}
+            aria-keyshortcuts={!off && onDeleteKey(a) ? TRASH_ARIA : undefined}
+            onClick={() => {
+              if (off) return;
+              if (allInView) {
+                onViewAction(a as ViewAction);
+                return;
+              }
+              const ids = [...selected];
+              const run = () => {
+                const advanced = !stays(a) && onRemove(ids);
+                act(ids, a, { undoable: !isFinal(a) });
+                setSelected(new Set());
+                if (!advanced) requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+              };
+              if (isFinal(a)) confirmFinal(a, chosen, run);
+              else run();
+            }}
+            className={`grid size-10 place-items-center rounded-control ${off ? "cursor-not-allowed opacity-35" : `hover:bg-hover ${dangerOnHover(a)}`} ${a === "unstar" ? "text-star" : ""}`}
+          >
+            <Icon name={ACTION_ICON[a]} size={19} filled={a === "unstar"} />
+          </button>
+          </Tooltip>
+        );
+      })}
       <Tooltip label={t("list.clearSelection")}>
       <button type="button" aria-label={t("list.clearSelection")} onClick={() => setSelected(new Set())} className="ml-1 grid size-10 place-items-center rounded-control hover:bg-hover">
         <Icon name="close" size={18} />
       </button>
       </Tooltip>
+    </div>
+  );
+}
+
+/**
+ * The row above the list (TASK-045): the header checkbox, aligned with the rows' checkboxes (all loaded rows, mixed when
+ * some are selected), and in views a "⋯" menu with "Mark all as read". Stays at the top while the list scrolls.
+ */
+function ListToolbar({ check, onCheck, onMarkAllRead }: { check: { checked: boolean; indeterminate: boolean }; onCheck: () => void; onMarkAllRead: (() => void) | null }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  useEffect(() => {
+    if (!open) return;
+    panel.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    const outside = (e: PointerEvent) => {
+      if (!button.current?.parentElement?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [open]);
+  return (
+    <div data-list-toolbar className="sticky top-0 z-[5] flex h-11 items-center border-t border-line bg-surface pr-2 md:pr-3">
+      {/* The whole 40 px slot is the hit area, like a row's (≥ 44 px tall). */}
+      <label className="flex h-full w-10 shrink-0 cursor-pointer items-center justify-center">
+        <input
+          type="checkbox"
+          checked={check.checked}
+          ref={(el) => {
+            if (el) el.indeterminate = check.indeterminate;
+          }}
+          onChange={onCheck}
+          aria-label={t("list.selectAll")}
+          className="dt-check"
+        />
+      </label>
+      {onMarkAllRead && (
+        <div
+          className="relative ml-auto"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && open) {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+              button.current?.focus();
+            }
+          }}
+          onBlur={(e) => {
+            if (open && !e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false);
+          }}
+        >
+          <Tooltip label={t("list.more")}>
+            <button
+              ref={button}
+              type="button"
+              aria-label={t("list.more")}
+              aria-expanded={open}
+              aria-controls={open ? panelId : undefined}
+              onClick={() => setOpen((v) => !v)}
+              className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink aria-expanded:bg-selected aria-expanded:text-ink"
+            >
+              <Icon name="more" size={18} />
+            </button>
+          </Tooltip>
+          {open && (
+            <div ref={panel} id={panelId} data-list-menu className="absolute top-11 right-0 z-20 min-w-56 rounded-control border border-line bg-surface p-1 text-sm shadow-lg">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  button.current?.focus();
+                  onMarkAllRead();
+                }}
+                className="flex min-h-11 w-full items-center gap-2.5 rounded-[4px] px-3 text-left hover:bg-hover"
+              >
+                <Icon name="opened" size={18} />
+                {t("list.markAllRead")}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Under the toolbar when every loaded row is selected and the view has more (Gmail): offer the whole view, or say it is chosen. */
+function SelectBanner({ state, loaded, total, viewName, onAll, onClear }: { state: "page" | "view"; loaded: number; total: number | undefined; viewName: string; onAll: () => void; onClear: () => void }) {
+  const { t, tn, locale } = useT();
+  const n = (x: number) => x.toLocaleString(locale);
+  return (
+    <div role="status" data-select-banner className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 border-t border-line bg-notice px-4 py-1.5 text-center text-sm md:px-5">
+      {state === "page" ? (
+        <>
+          <span className="text-muted">{tn("list.pageSelected", loaded, { n: n(loaded) })}</span>
+          <button type="button" onClick={onAll} className="-my-1 min-h-11 font-semibold underline underline-offset-4">
+            {total === undefined ? t("list.selectAllInViewPending", { view: viewName }) : tn("list.selectAllInView", total, { n: n(total), view: viewName })}
+          </button>
+        </>
+      ) : (
+        <>
+          <span>{tn("list.allSelected", total ?? 0, { n: n(total ?? 0), view: viewName })}</span>
+          <button type="button" onClick={onClear} className="-my-1 min-h-11 font-semibold underline underline-offset-4">
+            {t("list.clearSelection")}
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -361,9 +482,16 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
   const hrefFor = (id: string) => listHref({ view, mailboxId, domain, q: search, thread: id });
   // The scope's cache key: one mailbox, a domain group (`@domain`, TASK-035-2) or all.
   const scopeKey = mailboxId ?? (domain ? `@${domain}` : "all");
-  const { t } = useT();
+  const { t, tn, locale } = useT();
   const api = useApi();
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Every thread of the view, chosen in the banner (TASK-045): the rows show selected, only read/unread act (by scope).
+  const [allInView, setAllInView] = useState<AllInView | null>(null);
+  /** Any change of the selection by the user leaves "the whole view". */
+  const choose = (s: Set<string>) => {
+    setAllInView(null);
+    setSelected(s);
+  };
   // The last row clicked, ticked or moved to without Shift: Shift-click and Shift+↑/↓ select from it (TASK-015c). A new
   // scope remounts the list (see MailShell's key), so it starts empty with the selection.
   const anchor = useRef<string | null>(null);
@@ -432,7 +560,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
     const visible = new Set(items.map((th) => th.id));
     setSelected((prev) => ([...prev].every((id) => visible.has(id)) ? prev : new Set([...prev].filter((id) => visible.has(id)))));
   }, [items]);
-  const current = selected;
+  const current = useMemo(() => (allInView ? new Set(items.map((th) => th.id)) : selected), [allInView, items, selected]);
 
   // The order the shell's advance reads (TASK-035-1): the rows as shown, top to bottom; nothing once the list is gone.
   const setOrder = useListOrder((s) => s.setIds);
@@ -469,8 +597,8 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
   const router = useRouter();
   // The keys read the current render's values through a ref, so the listener is added once.
   const confirmFinal = useConfirmFinal();
-  const keys = useRef({ items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected, confirmFinal });
-  keys.current = { items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected, confirmFinal };
+  const keys = useRef({ items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView });
+  keys.current = { items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView };
   useEffect(() => {
     // TASK-021b: ↑/↓ Home/End move through the rows (side by side the reading pane follows), Backspace/Delete move to
     // Trash (the selection, else the focused row, else the open thread), Escape closes the conversation in a single pane.
@@ -496,7 +624,9 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
         // In Trash, Delete forever stays behind its button and confirmation. In Drafts the keys discard the drafts
         // (TASK-018h), after the same kind of confirmation.
         const action = deleteAction(k.actionView);
-        if (action === "deleteForever" || k.stays(action)) return;
+        // The whole view selected (TASK-045): only read and unread act on it; the keys do nothing rather than trash the
+        // loaded rows alone.
+        if (action === "deleteForever" || k.stays(action) || k.allInView) return;
         const final = isFinal(action);
         e.preventDefault();
         if (k.selected.size) {
@@ -583,6 +713,42 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+  // Select all (TASK-045): the header checkbox, the banner, the whole view's count (asked for once the banner offers it,
+  // and by "Mark all as read"; under "threads", so every change to mail refreshes it) and the scope action.
+  const check = headerCheck(items.map((th) => th.id), current, allInView !== null);
+  const banner = bannerState({ loaded: items.length, selected: items.filter((th) => current.has(th.id)).length, hasMore: !!hasNextPage, allInView: allInView !== null, searching });
+  const countKey = ["threads", "count", view, scopeKey];
+  const countView = () => api.threadCount({ view, mailboxId, domain });
+  const viewCount = useQuery({ queryKey: countKey, queryFn: countView, enabled: banner === "page" });
+  const runView = useViewAction(view, { mailboxId, domain });
+  const ask = useConfirm((s) => s.ask);
+  const toast = useToast();
+  const viewName = t(`view.${view}`);
+  /** Read/unread on the whole view, after a confirm that shows the count when it is more than a page. */
+  const confirmView = (action: ViewAction, n: number, asOf: string, done?: () => void) => {
+    const go = () => {
+      runView(action, asOf);
+      done?.();
+    };
+    if (!needsConfirm(n)) return go();
+    const kind = action === "markRead" ? "read" : "unread";
+    ask({ title: tn(`markAll.${kind}.title`, n, { n: n.toLocaleString(locale), view: viewName }), body: t(`markAll.${kind}.body`), confirmLabel: t(`action.${action}`), tone: "plain", onConfirm: go });
+  };
+  const markAllRead = () =>
+    void queryClient
+      .fetchQuery({ queryKey: countKey, queryFn: countView, staleTime: 0 })
+      .then((c) => confirmView("markRead", c.unreadThreads, c.asOf))
+      .catch(() => toast.show({ message: t("toast.failed"), error: true }));
+  const onViewAction = (action: ViewAction) => {
+    if (!allInView) return;
+    confirmView(action, allInView.total, allInView.asOf, () => {
+      choose(new Set());
+      requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+    });
+  };
+  // As before TASK-045 and as a native checkbox: a mixed box selects every loaded row; a ticked one clears.
+  const onCheck = () => choose(check.checked ? new Set() : new Set(items.map((th) => th.id)));
+
   useEffect(() => {
     const el = sentinel.current;
     if (!el || !hasNextPage || isFetchNextPageError) return; // after a failed page, only the retry button loads more
@@ -634,18 +800,34 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
 
   const pick = (id: string, kind: "toggle" | "range") => {
     if (kind === "toggle") {
-      setSelected(toggleOne(current, id));
+      choose(toggleOne(current, id));
       anchor.current = id;
       return;
     }
     const r = rangeSelect(current, items.map((th) => th.id), anchor.current, id);
-    setSelected(r.selected);
+    choose(r.selected);
     anchor.current = r.anchor;
     window.getSelection()?.removeAllRanges();
   };
   return (
     <div className="min-h-0 flex-1 overflow-y-auto pb-[calc(7rem+var(--dt-hint-space,0px))] md:pb-[calc(1.5rem+var(--dt-hint-space,0px))]">
-      {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={setSelected} act={act} stays={stays} onRemove={onRemove} />, barSlot)}
+      {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={choose} act={act} stays={stays} onRemove={onRemove} allInView={allInView} onViewAction={onViewAction} />, barSlot)}
+      <ListToolbar check={check} onCheck={onCheck} onMarkAllRead={searching ? null : markAllRead} />
+      {banner !== "none" && (
+        <SelectBanner
+          state={banner}
+          loaded={items.length}
+          total={allInView?.total ?? viewCount.data?.threads}
+          viewName={viewName}
+          onAll={() => {
+            // Until the count is in, the click asks for it (the banner's number follows).
+            const pick = (c: { threads: number; asOf: string }) => setAllInView({ total: c.threads, asOf: c.asOf });
+            if (viewCount.data) pick(viewCount.data);
+            else void viewCount.refetch().then((r) => r.data && pick(r.data));
+          }}
+          onClear={() => choose(new Set())}
+        />
+      )}
       {view === "trash" && !searching && <EmptyTrashBar mailboxId={mailboxId} domain={domain} address={mailboxId ? byId.get(mailboxId)?.address : undefined} several={mailboxes.length > 1} onEmptied={() => onRemove(items.map((th) => th.id))} />}
       <ul ref={listEl} onFocus={(e) => setActive((e.target as HTMLElement).closest<HTMLElement>("li[data-thread-id]")?.dataset.threadId ?? null)} aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
         {items.map((th) => (

@@ -155,3 +155,99 @@ describe("thread actions × views (TASK-018h)", () => {
         expect({ A: await Promise.all(a.messages.map(where)), B: await Promise.all(b.messages.map(where)), C: await Promise.all(c.messages.map(where)) }).toEqual(want);
       });
 });
+
+// TASK-045: read/unread on a whole view (`POST /threads/actions/all`) × every view and scope of the web. Each cell builds
+// the same mail twice, for two fresh users: one marks the whole view, the other lists the view (every page) and sends
+// those ids to `POST /threads/actions`. Every message's read state must end the same — the scope selects exactly what
+// the list shows, and the Gmail rules (read: all messages, unread: the latest) are the same — and the expected threads
+// must have changed.
+
+const seenOf = async (messageId: string) =>
+  (await t.t.db.selectFrom("message_locations").select("seen").where("message_id", "=", messageId).orderBy("folder_id").execute()).map((r) => (r.seen ? "r" : "u")).join("");
+
+async function world(run: string, twoMailboxes: boolean, sameDomain: boolean, seen: boolean) {
+  const first = await mailbox(`w-${run}@one.test`);
+  const p: Principal = { tenantId: DEFAULT_TENANT_ID, userId: (await t.t.db.selectFrom("mailboxes").select("user_id").where("id", "=", first).executeTakeFirstOrThrow()).user_id };
+  const boxes = twoMailboxes ? [first, await mailbox(`x-${run}@${sameDomain ? "one" : "two"}.test`, p.userId)] : [first];
+  const shapes = { A: await thread(boxes[0]!, "A"), B: await thread(boxes.at(-1)!, "B"), C: await thread(boxes[0]!, "C") };
+  if (!seen) {
+    const ids = Object.values(shapes).flatMap((s) => s.messages);
+    await t.t.db.updateTable("message_locations").set({ seen: false }).where("message_id", "in", ids).execute();
+    await t.t.db.updateTable("messages").set({ seen: false }).where("id", "in", ids).execute();
+    for (const s of Object.values(shapes)) await t.t.db.updateTable("threads").set({ unread_count: SHAPES_LEN(s) }).where("id", "=", s.id).execute();
+  }
+  return { p, boxes, shapes };
+}
+const SHAPES_LEN = (s: { messages: string[] }) => s.messages.length;
+
+const BULK_VIEWS = [
+  { name: "inbox", q: { view: "inbox" }, mailboxes: 1 },
+  { name: "unread", q: { view: "inbox", unread: true }, mailboxes: 1 },
+  { name: "sent", q: { view: "sent" }, mailboxes: 1 },
+  { name: "drafts", q: { view: "drafts" }, mailboxes: 1 },
+  { name: "trash", q: { view: "trash" }, mailboxes: 1 },
+  { name: "junk", q: { view: "junk" }, mailboxes: 1 },
+  { name: "archive", q: { view: "archive" }, mailboxes: 1 },
+  { name: "starred", q: { view: "starred" }, mailboxes: 1 },
+  { name: "folder (Sent by id)", q: { view: "folder", folder: "Sent" }, mailboxes: 1 },
+  { name: "one mailbox of two", q: { view: "inbox", one: true }, mailboxes: 2, sameDomain: false },
+  { name: "domain group", q: { view: "inbox", domain: "one.test" }, mailboxes: 2, sameDomain: true },
+  { name: "All inboxes", q: { view: "inbox" }, mailboxes: 2, sameDomain: false },
+] as const;
+
+/** Threads (by shape) each view lists with this fixture: these must change, the others must not. */
+const IN_VIEW: Record<(typeof BULK_VIEWS)[number]["name"], string> = {
+  inbox: "AB", unread: "AB", sent: "AC", drafts: "A", trash: "B", junk: "C", archive: "", starred: "", "folder (Sent by id)": "AC",
+  // The first mailbox holds A and C, the second B: one mailbox's Inbox is A only.
+  "one mailbox of two": "A", "domain group": "AB", "All inboxes": "AB",
+};
+
+describe("read/unread on a whole view × views (TASK-045)", () => {
+  for (const v of BULK_VIEWS)
+    for (const action of ["markRead", "markUnread"] as const)
+      it(`${action} all in ${v.name}`, async () => {
+        const run = randomUUID().slice(0, 8);
+        const seen = action === "markUnread";
+        const bulk = await world(`${run}a`, v.mailboxes === 2, "sameDomain" in v && v.sameDomain, seen);
+        const byIds = await world(`${run}b`, v.mailboxes === 2, "sameDomain" in v && v.sameDomain, seen);
+        const query = (w: typeof bulk) => {
+          const q: Record<string, unknown> = { view: v.q.view };
+          if ("unread" in v.q) q.unread = v.q.unread;
+          if ("folder" in v.q) q.folderId = folders.get(w.boxes[0]!)![v.q.folder];
+          if ("one" in v.q) q.mailboxId = w.boxes[0];
+          if ("domain" in v.q) q.domain = v.q.domain;
+          return q;
+        };
+        const post = (p: Principal, path: string, body: unknown) =>
+          fetch(`${t.url}/api/v1${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...asPrincipal(p) }, body: JSON.stringify(body) });
+
+        const res = await post(bulk.p, "/threads/actions/all", { action, ...query(bulk) });
+        expect(res.status).toBe(200);
+        const out = (await res.json()) as { threads: number; changed: number };
+
+        // The same through the list: every page's ids, then the id action (only when the view lists any).
+        const listed: string[] = [];
+        let cursor: string | null = null;
+        do {
+          const params = new URLSearchParams(Object.entries({ ...query(byIds), limit: 1, ...(cursor ? { cursor } : {}) }).map(([k, x]): [string, string] => [k, String(x)]));
+          const page = (await (await fetch(`${t.url}/api/v1/threads?${params}`, { headers: asPrincipal(byIds.p) })).json()) as { items: { id: string }[]; nextCursor: string | null };
+          listed.push(...page.items.map((i) => i.id));
+          cursor = page.nextCursor;
+        } while (cursor);
+        if (listed.length) expect((await post(byIds.p, "/threads/actions", { threadIds: listed, action, view: v.q.view })).status).toBe(200);
+
+        const state = async (w: typeof bulk) =>
+          Object.fromEntries(await Promise.all((["A", "B", "C"] as const).map(async (k) => [k, (await Promise.all(w.shapes[k].messages.map(seenOf))).join(" ")] as const)));
+        const before = seen ? "r" : "u";
+        const after = await state(bulk);
+        expect(after).toEqual(await state(byIds));
+        // Unread lists only threads with unread mail: marking them unread finds nothing to change.
+        const expected = v.name === "unread" && action === "markUnread" ? "" : IN_VIEW[v.name];
+        for (const k of ["A", "B", "C"] as const) {
+          const untouched = bulk.shapes[k].messages.map(() => before).join(" ");
+          if (expected.includes(k)) expect(after[k], `${k} changes`).not.toBe(untouched);
+          else expect(after[k], `${k} stays`).toBe(untouched);
+        }
+        expect(out.threads).toBe(expected.length);
+      });
+});

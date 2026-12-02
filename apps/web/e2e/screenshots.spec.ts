@@ -730,3 +730,35 @@ test.describe("assistant", () => {
     });
   }
 });
+
+// TASK-045: the header checkbox with the banner, the whole view selected, the confirm, the toast after it.
+for (const scheme of ["light", "dark"] as const) {
+  test(`select all ${scheme}`, async ({ page }, info) => {
+    const dir = `../../docs/tasks/TASK-045/${info.project.name === "mobile" ? "phone" : "desktop"}-${scheme}`;
+    await page.emulateMedia({ colorScheme: scheme });
+    await mockApi(page);
+    await page.goto("/mail/inbox");
+    const header = page.locator("[data-list-toolbar]").getByRole("checkbox", { name: "Izberi vse" });
+    await header.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: `${dir}-toolbar.png` });
+    await header.check();
+    await page.getByRole("button", { name: /Izberi vseh 100 pogovorov/ }).waitFor();
+    await page.screenshot({ path: `${dir}-page-selected.png` });
+    await page.getByRole("button", { name: /Izberi vseh 100 pogovorov/ }).click();
+    await page.getByText(/Izbranih je vseh 100/).waitFor();
+    if (info.project.name === "desktop") await page.getByRole("toolbar", { name: "Dejanja" }).getByRole("button", { name: "Arhiviraj", exact: true }).hover();
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: `${dir}-all-selected.png` });
+    await page.getByRole("toolbar", { name: "Dejanja" }).getByRole("button", { name: "Označi kot prebrano", exact: true }).click();
+    await page.getByRole("alertdialog").waitFor();
+    await page.screenshot({ path: `${dir}-confirm.png` });
+    await page.getByRole("alertdialog").getByRole("button", { name: "Označi kot prebrano" }).click();
+    await page.getByText(/Razveljavitev ni mogoča/).waitFor();
+    await page.screenshot({ path: `${dir}-done.png` });
+    // The list menu.
+    await page.locator("[data-list-toolbar]").getByRole("button", { name: "Več dejanj za seznam" }).click();
+    await page.locator("[data-list-menu]").waitFor();
+    await page.screenshot({ path: `${dir}-menu.png` });
+  });
+}

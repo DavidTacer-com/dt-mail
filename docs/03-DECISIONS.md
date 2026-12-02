@@ -1790,3 +1790,38 @@ This replaces the ADR's "own code, no MCP library at runtime" for the MCP side; 
   app's mapping of 413). Inside the server: `tools/list` filtered by scope in a fixed order, the per-grant rate limit, and
   `mcp_usage` rows (ids, tool, outcome, count, duration). No SDK auth helpers are used: ours already bind tokens to tenant,
   resource and grant.
+
+## ADR-069 — Select all: a view scope instead of ids for read/unread, a server cutoff, short batches, no undo
+Date: 2026-12-02 · Status: Accepted (agent; the Owner's request relayed by the coordinator, TASK-045) · Refines: ADR-031
+(actions), ADR-041 (Unread), ADR-049 (domain scope)
+
+Context: The Owner has about 3 777 unread conversations in one mailbox and wants them all read at once ("manjka mi opcija
+označi vse, da lahko dam vseh 3000 mailov na prebrano"). `POST /threads/actions` takes at most 500 ids, and the client
+only knows the loaded pages (50 rows each). Gmail's answer is "select all conversations in this view".
+Decision:
+- **Scope, not ids**: `POST /threads/actions/all` `{ action: markRead|markUnread, view, folderId?, mailboxId?|domain?,
+  unread?, before? }` takes the same filters as `GET /threads` (one resolver, `viewScope`, serves the list, the count and
+  the action), so it selects exactly what the list shows; only the caller's own mailboxes (a foreign mailbox, domain or
+  folder is 404). v1 offers only read and unread: they are flags (no folder creation, no draft rows, no expunge), Gmail's
+  rules are the same as for ids (read: every message; unread: the latest), and an accidental "all" is recoverable by
+  the inverse. Moves, star and delete on a whole view stay with the loaded rows until there is a reason.
+- **Cutoff**: `GET /threads/count` answers `{ threads, unreadThreads, asOf }` (server time); the client sends `asOf` as
+  `before` (later than now, or absent: now). Only locations whose `created_at` is at or before the cutoff change — when
+  the sync or a move gave us that copy — so mail that arrives after the user saw the count stays unread, in old threads
+  and new ones. The server clock decides, never the client's.
+- **Batches**: the view's thread ids are read once (a snapshot: a thread that moves in the list meanwhile is neither
+  missed nor taken twice), then changed in transactions of 500 threads, each under the mailbox's thread lock, with
+  `applyLocalFlagChanges` as for ids (pending flags, derived flags, thread aggregates, change records → realtime). Each
+  commit is visible at once; the sync waits at most one batch. The request runs to the end even if the client leaves;
+  sending it again finishes what an interrupted run left (it changes only what still differs).
+- **Write-back** is the existing `writeback.flags` job (one per mailbox): `UID STORE +FLAGS (\Seen)` in UID sets of at
+  most 1000 per command (imapflow packs them as ranges), a pending row removed only when unchanged; its deletes are now
+  one statement per chunk (they were one per row: thousands of round trips).
+- **No undo**: no snapshot is stored (it would hold thousands of entries); the confirm and the toast say so. Above one
+  page (50) of conversations the web confirms with the count.
+- Logs: one line per action with action, view, scope kind, counts and duration — never ids of mail, subjects or addresses.
+Consequences: A request over a very large view can take several seconds (10 000 threads ≈ 2.3 s locally); it holds no
+long transaction. The count is a separate query, so the banner's number can lag a change by one refetch. A view's
+change records grow with the number of threads (two per thread); a client more than 20 pages behind refetches instead of
+replaying (ADR-042). A revert after the write-back is given up reverts the whole batch of pending rows of that mailbox,
+as for any action (ADR-031).
