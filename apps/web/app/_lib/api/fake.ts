@@ -146,6 +146,16 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     moveThreads: () => respond<never>(() => {
       throw new ApiError(404, "not_found");
     }),
+    threadCount: (query) =>
+      respond(() => {
+        knownScope(query);
+        return store.count(query, now());
+      }),
+    viewAction: (action, query) =>
+      respond(() => {
+        knownScope(query);
+        return store.markAll(action, query);
+      }),
     restoreThreads: (token) => respond(() => check(store.restore(token))),
     emptyTrash: (scope = {}) =>
       respond(() => {

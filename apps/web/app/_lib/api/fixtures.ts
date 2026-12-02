@@ -210,6 +210,20 @@ export class ThreadStore {
   emptyTrash(scope: { mailboxId?: string | undefined; domain?: string | undefined } = {}): { removed: number } {
     return { removed: this.remove((t) => t.location === "trash" && this.inScope(t, scope)) };
   }
+  /** `GET /threads/count` (TASK-045): the list's threads over all pages, those with unread mail, and the time. */
+  count(query: ThreadQuery, now = Date.now()): { threads: number; unreadThreads: number; asOf: string } {
+    const all = this.inList(query);
+    return { threads: all.length, unreadThreads: all.filter((t) => t.unreadCount > 0).length, asOf: new Date(now).toISOString() };
+  }
+  /** `POST /threads/actions/all` (TASK-045): read or unread on every thread the list has; answers what changed. */
+  markAll(action: "markRead" | "markUnread", query: ThreadQuery): { threads: number; changed: number } {
+    const hit = this.inList(query).filter((t) => (action === "markRead" ? t.unreadCount > 0 : t.unreadCount === 0));
+    for (const t of hit) Object.assign(t, applyAction(t, action));
+    return { threads: hit.length, changed: hit.length };
+  }
+  private inList({ view, mailboxId, domain, unread }: ThreadQuery): StoredThread[] {
+    return this.threads.filter((t) => inView(view, t) && this.inScope(t, { mailboxId, domain }) && (!unread || t.unreadCount > 0));
+  }
   /** A removed mailbox's threads go with it (the api hides them at once; the worker purges them). */
   removeMailbox(mailboxId: string): number {
     return this.remove((t) => t.mailboxId === mailboxId);

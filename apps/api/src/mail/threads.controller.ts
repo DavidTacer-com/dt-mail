@@ -8,9 +8,9 @@ import { ApiPage, type Page } from "../common/page.js";
 import { CapabilityUrls } from "../capability/capability-urls.js";
 import { DB } from "../db/db.module.js";
 import { IdParam, ThreadDetailDto, ThreadListQueryDto, ThreadSummaryDto } from "./mail.dto.js";
-import { ThreadActionsBodyDto, ThreadActionsResponseDto } from "./actions.dto.js";
+import { ThreadActionsBodyDto, ThreadActionsResponseDto, ThreadCountDto, ThreadCountQueryDto, ViewActionBodyDto, ViewActionResponseDto } from "./actions.dto.js";
 import { MailActions } from "./actions.service.js";
-import { listThreads, messageMetas, scopeOf, summariesByIds, threadExtras, threadOf } from "./mail.queries.js";
+import { countThreads, listThreads, messageMetas, scopeOf, summariesByIds, threadExtras, threadOf } from "./mail.queries.js";
 
 
 /** Thread list and thread view (TASK-031), over the sync engine's cache (ADR-002). */
@@ -40,6 +40,32 @@ export class ThreadsController {
     const outcome = await this.actions.onThreads(p, body.action, body.threadIds, body.undoToken, body.folderId, body.view);
     const scope = await scopeOf(this.db, p);
     return { items: await summariesByIds(this.db, p, scope, outcome.threadIds), undo: outcome.undo };
+  }
+
+  /**
+   * Read or unread on every thread of a view (TASK-045, ADR-069): the filters of `GET /threads` (view, `folderId`,
+   * `mailboxId` or `domain` or all, `unread`) instead of ids, for "select all" and "mark all as read". Only mail the cache
+   * had at `before` (the `asOf` of `GET /threads/count`, at most now) changes; later mail stays as it is. Done in short
+   * transactions of 500 threads, each visible at once (change records, realtime); IMAP follows through the worker's
+   * flag write-back. Only the caller's own mailboxes; a foreign mailbox, domain or folder is 404. Sending it again
+   * finishes an interrupted run. No undo.
+   */
+  @Post("actions/all")
+  @HttpCode(200)
+  @ApiOkResponse({ type: ViewActionResponseDto })
+  @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found")
+  async actOnView(@CurrentPrincipal() p: Principal, @Body() body: ViewActionBodyDto): Promise<ViewActionResponseDto> {
+    const { action, before, ...q } = body;
+    return this.actions.onView(p, action, q, before);
+  }
+
+  /** How many threads `GET /threads` lists with these filters (all pages), how many have unread mail, and as of when. */
+  @Get("count")
+  @Header("Cache-Control", "no-store")
+  @ApiOkResponse({ type: ThreadCountDto })
+  @ApiErrors("validation_failed", "unauthenticated", "not_found")
+  async count(@CurrentPrincipal() p: Principal, @Query() q: ThreadCountQueryDto): Promise<ThreadCountDto> {
+    return countThreads(this.db, p, q);
   }
 
   /**

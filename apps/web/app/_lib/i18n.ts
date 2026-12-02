@@ -15,7 +15,7 @@ export function useLocale(): Locale {
 export function useT() {
   const locale = useLocale();
   const t = useCallback((key: MessageKey, params?: Params) => translate(locale, key, params), [locale]);
-  const tn = useCallback((key: PluralKey, count: number) => translatePlural(locale, key, count), [locale]);
+  const tn = useCallback((key: PluralKey, count: number, params?: Params) => translatePlural(locale, key, count, params), [locale]);
   return { locale, t, tn };
 }
 

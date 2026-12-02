@@ -132,6 +132,10 @@ export interface MockState {
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
   actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string; csrf: string | null }[];
+  /** Bodies of POST /threads/actions/all (TASK-045), with their CSRF header. */
+  viewActions: { body: Record<string, unknown>; csrf: string | null }[];
+  /** Query strings of GET /threads/count, in order. */
+  countQueries: URLSearchParams[];
   /** Bodies of POST /views/trash/empty, with their CSRF header. */
   trashEmpties: { body: { mailboxId?: string; domain?: string }; csrf: string | null }[];
   drafts: DraftStore;
@@ -222,7 +226,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     signedIn: options.signedIn ?? true, signOutCsrf: [],
     ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [], summaries: new Map() },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
-    threads: new ThreadStore(Date.now()), listQueries: [], searchQueries: [], suggestQueries: [], folderQueries: [],
+    threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
@@ -553,6 +557,19 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (override && body.html) body.html = typeof override === "string" ? override : override(images, new URL(req.url()).origin);
       if (options.textOverride !== undefined) Object.assign(body, { html: null, text: options.textOverride, remoteImages: 0 });
       return route.fulfill({ json: body });
+    }
+    if (path === "/api/v1/threads/count" && req.method() === "GET") {
+      const q = new URL(req.url()).searchParams;
+      state.countQueries.push(q);
+      if (!knownScope(q.get("mailboxId"), q.get("domain"))) return error(route, 404, "not_found");
+      return route.fulfill({ json: state.threads.count({ view: q.get("view") as never, mailboxId: q.get("mailboxId") ?? undefined, domain: q.get("domain") ?? undefined, unread: q.get("unread") === "true" }) });
+    }
+    if (path === "/api/v1/threads/actions/all" && req.method() === "POST") {
+      const body = req.postDataJSON() as { action: "markRead" | "markUnread"; view: string; mailboxId?: string; domain?: string; unread?: boolean; before?: string };
+      state.viewActions.push({ body, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (options.actionsFail) return error(route, 500, "internal");
+      if (!knownScope(body.mailboxId ?? null, body.domain ?? null)) return error(route, 404, "not_found");
+      return route.fulfill({ json: state.threads.markAll(body.action, { view: body.view as never, mailboxId: body.mailboxId, domain: body.domain, unread: body.unread === true }) });
     }
     if (path === "/api/v1/threads/actions" && req.method() === "POST") {
       const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string };

@@ -13,6 +13,8 @@ export interface Confirm {
   subject?: string;
   /** The destructive button's text (the action, e.g. "Trajno izbriši"). */
   confirmLabel: string;
+  /** "plain" for an action that is large but not destructive (mark a whole view as read, TASK-045): ink, not danger. */
+  tone?: "danger" | "plain";
   onConfirm: () => void;
 }
 
@@ -124,7 +126,7 @@ export function ConfirmDialog() {
             <button ref={cancel} type="button" onClick={() => ref.current?.close()} className={`${button} border border-line px-4 hover:bg-hover`}>
               {t("confirm.cancel")}
             </button>
-            <button type="button" data-danger onClick={confirm} className={`${button} bg-danger px-5 text-surface hover:opacity-90`}>
+            <button type="button" data-danger={open.tone === "plain" ? undefined : ""} onClick={confirm} className={`${button} ${open.tone === "plain" ? "bg-ink text-inverse" : "bg-danger text-surface"} px-5 hover:opacity-90`}>
               {open.confirmLabel}
             </button>
           </div>

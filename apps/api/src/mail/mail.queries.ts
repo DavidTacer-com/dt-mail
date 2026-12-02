@@ -293,33 +293,70 @@ export async function summariesByIds(db: Kysely<Database>, p: Principal, scope: 
 
 const THREAD_CURSOR = { lastMessageAt: cursorField.timestamp, id: cursorField.uuid } as const;
 
+/** What selects a view's threads: the list's filters without paging (`GET /threads`, its count, actions on a whole view). */
+export type ViewQuery = Pick<ThreadListQueryDto, "view" | "mailboxId" | "domain" | "folderId" | "unread">;
+
+/**
+ * The caller's mailboxes a view covers and its location condition (`viewCondition`), as `GET /threads` resolves them;
+ * null when the view is empty for them. 400 for folderId without view=folder or the reverse; 404 for a mailbox, domain
+ * or folder that is not the caller's.
+ */
+export async function viewScope(db: Kysely<Database>, p: Principal, q: ViewQuery): Promise<{ scope: Scope; mailboxIds: string[]; inView: NonNullable<Awaited<ReturnType<typeof viewCondition>>> } | null> {
+  if (q.view === "folder" && !q.folderId) throw new ApiException("validation_failed", "folderId is required for view=folder", [{ field: "folderId", issue: "required" }]);
+  if (q.view !== "folder" && q.folderId) throw new ApiException("validation_failed", "folderId is only allowed with view=folder", [{ field: "folderId", issue: "not_allowed" }]);
+  const scope = await scopeOf(db, p);
+  let mailboxIds = scopeMailboxes(scope, q);
+  if (q.folderId) {
+    const folder = mailboxIds.length
+      ? await db
+          .selectFrom("folders")
+          .select("mailbox_id")
+          .where("id", "=", q.folderId)
+          .where("tenant_id", "=", p.tenantId)
+          .where("mailbox_id", "in", mailboxIds)
+          .where("missing_since", "is", null)
+          .executeTakeFirst()
+      : undefined;
+    if (!folder) throw notFound("Folder");
+    mailboxIds = [folder.mailbox_id];
+  }
+  if (!mailboxIds.length) return null;
+  const inView = await viewCondition(db, p.tenantId, mailboxIds, q.view, q.folderId);
+  return inView ? { scope, mailboxIds, inView } : null;
+}
+
+/**
+ * How many threads a view lists (`GET /threads/count`, TASK-045): all of them and those with unread mail, over the same
+ * filters as the list. `asOf` is the server's time of the count, the cutoff a later action on the whole view takes.
+ */
+export async function countThreads(db: Kysely<Database>, p: Principal, q: ViewQuery): Promise<{ threads: number; unreadThreads: number; asOf: string }> {
+  const asOf = (await sql<{ now: string }>`select to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as now`.execute(db)).rows[0]!.now;
+  const resolved = await viewScope(db, p, q);
+  if (!resolved) return { threads: 0, unreadThreads: 0, asOf };
+  const { mailboxIds, inView } = resolved;
+  // Driven by the view's locations like the action on the whole view (a per-thread EXISTS planned as a nested loop on
+  // fresh statistics took seconds for 10 000 threads).
+  const unread = q.unread === true ? sql`and t.unread_count > 0` : q.unread === false ? sql`and t.unread_count = 0` : sql``;
+  const row = (
+    await sql<{ threads: number; unread: number }>`
+      select count(*)::int as threads, (count(*) filter (where t.unread_count > 0))::int as unread from threads t
+      where t.id in (
+        select m.thread_id from message_locations l join messages m on m.id = l.message_id
+        where m.tenant_id = ${p.tenantId} and m.mailbox_id = any(${mailboxIds}::uuid[]) and ${inView}
+      ) and t.tenant_id = ${p.tenantId} and t.mailbox_id = any(${mailboxIds}::uuid[]) and t.last_message_at is not null ${unread}`.execute(db)
+  ).rows[0]!;
+  return { threads: row.threads, unreadThreads: row.unread, asOf };
+}
+
 /**
  * One page of the caller's threads in a view (`GET /threads`, and the MCP tool `list_threads`, TASK-042). Scoped to the
  * caller's mailboxes; a foreign mailbox or folder is 404.
  */
 export async function listThreads(db: Kysely<Database>, p: Principal, q: ThreadListQueryDto): Promise<Page<ThreadSummaryDto>> {
-    if (q.view === "folder" && !q.folderId) throw new ApiException("validation_failed", "folderId is required for view=folder", [{ field: "folderId", issue: "required" }]);
-    if (q.view !== "folder" && q.folderId) throw new ApiException("validation_failed", "folderId is only allowed with view=folder", [{ field: "folderId", issue: "not_allowed" }]);
     const after = q.cursor === undefined ? null : decodeCursor(q.cursor, THREAD_CURSOR);
-    const scope = await scopeOf(db, p);
-    let mailboxIds = scopeMailboxes(scope, q);
-    if (q.folderId) {
-      const folder = mailboxIds.length
-        ? await db
-            .selectFrom("folders")
-            .select("mailbox_id")
-            .where("id", "=", q.folderId)
-            .where("tenant_id", "=", p.tenantId)
-            .where("mailbox_id", "in", mailboxIds)
-            .where("missing_since", "is", null)
-            .executeTakeFirst()
-        : undefined;
-      if (!folder) throw notFound("Folder");
-      mailboxIds = [folder.mailbox_id];
-    }
-    if (!mailboxIds.length) return { items: [], nextCursor: null };
-    const inView = await viewCondition(db, p.tenantId, mailboxIds, q.view, q.folderId);
-    if (!inView) return { items: [], nextCursor: null };
+    const resolved = await viewScope(db, p, q);
+    if (!resolved) return { items: [], nextCursor: null };
+    const { scope, mailboxIds, inView } = resolved;
 
     // Sort time (ADR-063): the newest non-draft message (`last_message_at`); in Drafts the newest draft, so a draft saved
     // just now is on top there while the folder views keep the thread where its mail is.

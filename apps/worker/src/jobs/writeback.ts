@@ -1,4 +1,4 @@
-import { applyLocalFlagChanges, isLocalUid, lockThreads, sql, type Database, type Kysely, type WritableFlag } from "@dt-mail/db";
+import { applyLocalFlagChanges, deletePending, isLocalUid, lockThreads, sql, type Database, type Kysely, type WritableFlag } from "@dt-mail/db";
 import type { ImapFlow } from "imapflow";
 import type { MailboxAccount } from "../mailbox/account.js";
 import type { ClaimedJob } from "./queue.js";
@@ -45,13 +45,20 @@ export async function runFlagWriteback(db: Kysely<Database>, client: ImapFlow, a
   // location its real UID and queues this job again (TASK-013-2).
   for (let i = ops.length - 1; i >= 0; i--) if (isLocalUid(ops[i]!.uid)) ops.splice(i, 1);
   const done = async (list: Op[]) => {
-    // Only rows unchanged since they were read: a newer change of the same flag waits for the next job.
-    for (const o of list) {
-      await db.deleteFrom("pending_flag_ops").where("folder_id", "=", o.folder_id).where("uid", "=", o.uid).where("flag", "=", o.flag).where("value", "=", o.value).where(sql<boolean>`created_at = ${o.version}::timestamptz`).execute();
-    }
+    // Only rows unchanged since they were read: a newer change of the same flag waits for the next job. One statement
+    // per STORE chunk (TASK-045: "mark all as read" leaves thousands of rows; one delete each took seconds).
+    if (!list.length) return;
+    await sql`delete from pending_flag_ops p
+      using unnest(${list.map((o) => o.folder_id)}::uuid[], ${list.map((o) => o.uid)}::bigint[], ${list.map((o) => o.flag)}::text[],
+                   ${list.map((o) => o.value)}::boolean[], ${list.map((o) => o.version)}::timestamptz[]) as v(folder_id, uid, flag, value, version)
+      where p.folder_id = v.folder_id and p.uid = v.uid and p.flag = v.flag and p.value = v.value and p.created_at = v.version`.execute(db);
   };
   const byFolder = new Map<string, Op[]>();
-  for (const o of ops) byFolder.set(o.folder_id, [...(byFolder.get(o.folder_id) ?? []), o]);
+  for (const o of ops) {
+    const list = byFolder.get(o.folder_id);
+    if (list) list.push(o);
+    else byFolder.set(o.folder_id, [o]);
+  }
   // One folder that fails does not hold back the others (review round 1); the job fails at the end and retries the rest.
   let failure: unknown = null;
   for (const [folderId, list] of byFolder) {
@@ -119,7 +126,7 @@ export async function revertPendingFlags(db: Kysely<Database>, tenantId: string,
       { pending: false },
     );
     // Rows whose location already had the previous value (nothing to change) are removed too: exactly the rows read.
-    for (const o of ops) await trx.deleteFrom("pending_flag_ops").where("folder_id", "=", o.folder_id).where("uid", "=", o.uid).where("flag", "=", o.flag).execute();
+    await deletePending(trx, ops.map((o) => ({ folderId: o.folder_id, uid: String(o.uid), flag: o.flag })));
     await trx
       .updateTable("folders")
       .set({ full_diff_requested_at: sql<Date>`clock_timestamp()`, updated_at: sql<Date>`now()` })

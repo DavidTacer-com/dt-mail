@@ -725,6 +725,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/threads/actions/all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["ThreadsController_actOnView"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/threads/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ThreadsController_count"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/threads/{id}": {
         parameters: {
             query?: never;
@@ -1582,6 +1614,17 @@ export interface components {
             /** @description null when nothing changed, and for `restore` */
             undo: components["schemas"]["UndoDto"] | null;
         };
+        ThreadCountDto: {
+            /**
+             * Format: date-time
+             * @description Server time of the count: send it as `before` of an action on the whole view, so mail that arrives later is not touched
+             */
+            asOf: string;
+            /** @description Threads the view lists (all pages) */
+            threads: number;
+            /** @description Of those, threads with unread mail */
+            unreadThreads: number;
+        };
         ThreadDetailDto: {
             folderIds: string[];
             /** Format: uuid */
@@ -1656,6 +1699,43 @@ export interface components {
             id: string;
             mime: string;
             size: number;
+        };
+        ViewActionBodyDto: {
+            /**
+             * @description markRead: every message of each thread; markUnread: the latest message of each thread (Gmail's rules, as for ids)
+             * @enum {string}
+             */
+            action: "markRead" | "markUnread";
+            /**
+             * Format: date-time
+             * @description Cutoff: only mail the cache had at this time is changed (the `asOf` of GET /threads/count). Later than now, or absent: now
+             */
+            before?: string;
+            /** @description A domain group (ADR-049); not with mailboxId */
+            domain?: string;
+            /**
+             * Format: uuid
+             * @description Required for view=folder, not allowed otherwise
+             */
+            folderId?: string;
+            /**
+             * Format: uuid
+             * @description One of the caller's mailboxes; omitted = all of them (All inboxes)
+             */
+            mailboxId?: string;
+            /** @description As on GET /threads: true = only threads with unread mail (the web's Unread view) */
+            unread?: boolean;
+            /**
+             * @description The view whose threads are changed (with `folderId` for `folder`)
+             * @enum {string}
+             */
+            view: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "folder";
+        };
+        ViewActionResponseDto: {
+            /** @description Message copies (locations) whose flag changed; IMAP follows through the worker */
+            changed: number;
+            /** @description Threads in which something changed */
+            threads: number;
         };
         ViewDto: {
             totalCount: number;
@@ -5744,6 +5824,161 @@ export interface operations {
             };
             /** @description idempotency_key_reuse */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    ThreadsController_actOnView: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ViewActionBodyDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ViewActionResponseDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    ThreadsController_count: {
+        parameters: {
+            query?: {
+                /** @description `folder` needs `folderId` */
+                view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "folder";
+                /** @description One of the caller's mailboxes; omitted = all of them (unified) */
+                mailboxId?: string;
+                /** @description A domain group (ADR-049): the caller's mailboxes whose address is in this domain (after the last @, case-insensitive). 404 when the caller has none there; not with mailboxId */
+                domain?: string;
+                /** @description Required for view=folder, not allowed otherwise */
+                folderId?: string;
+                /** @description true: only threads with unread mail (view=inbox + unread=true is the web's Unread view, served by a partial index); false: only fully read threads */
+                unread?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadCountDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
