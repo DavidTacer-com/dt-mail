@@ -36,6 +36,8 @@ export interface ToolContext {
 /** Drafts one grant may create per hour, signature saves per hour (ADR-068). */
 export const DRAFTS_PER_HOUR = 30;
 export const SIGNATURE_SAVES_PER_HOUR = 10;
+/** Markup only HTML code mode keeps (ADR-070): with it and no `mode`, set_signature saves in that mode. */
+const NEEDS_HTML_MODE = /<\s*(table|tr|td|th|hr|h[1-6]|font|center)\b|<\s*(div|span)\b[^>]*\sstyle\s*=/i;
 
 export interface McpTool {
   name: string;
@@ -322,14 +324,14 @@ export const MCP_TOOLS: McpTool[] = [
     name: "set_signature",
     title: "Save a signature",
     description:
-      "Save the signature of one of the user's mailboxes; it is added to messages the user writes in DT Mail. Give html or plain text, and optionally whether it goes on new messages and on replies. mode \"simple\" keeps paragraphs, line breaks, bold, italic, underline, lists, https/mailto links and https images with alt (max 10 KB after cleaning); mode \"html\" is for a designed signature's HTML code and also keeps tables, divs, spans, headings, rules, tel: links and inline styles from a safe list (max 32 KB after cleaning); scripts, event handlers, forms, frames, url() in CSS, positioning and non-https images are always removed. Without mode the stored mode stays; text is always simple. Empty html or text removes it. Returns the signature as stored and whether something was removed. Confirm the wording with the user before saving.",
+      "Save the signature of one of the user's mailboxes; it is added to messages the user writes in DT Mail. Give html or plain text, and optionally whether it goes on new messages and on replies. mode \"simple\" keeps paragraphs, line breaks, bold, italic, underline, lists, https/mailto links and https images with alt (max 10 KB after cleaning); mode \"html\" is for a designed signature's HTML code and also keeps tables, divs, spans, headings, rules, tel: links and inline styles from a safe list (max 32 KB after cleaning); scripts, event handlers, forms, frames, url() in CSS, positioning and non-https images are always removed. Without mode: HTML with tables, headings, rules or styled divs/spans is saved in mode \"html\", other HTML keeps the stored mode; text is always simple. Empty html or text removes it. Returns the signature as stored and whether something was removed. Confirm the wording with the user before saving.",
     scope: "settings.signature",
     inputSchema: {
       type: "object",
       properties: {
         mailboxId: { ...uuidSchema, description: "From list_mailboxes" },
         html: { type: "string", maxLength: SIGNATURE_INPUT_MAX },
-        mode: { type: "string", enum: ["simple", "html"], description: "How html is cleaned; left out: the stored mode" },
+        mode: { type: "string", enum: ["simple", "html"], description: "How html is cleaned; left out: html when the code has tables, headings, rules or styled divs/spans, else the stored mode" },
         text: { type: "string", maxLength: 10_000, description: "Plain text instead of html; lines kept (mode simple)" },
         onNew: { type: "boolean" },
         onReply: { type: "boolean" },
@@ -363,6 +365,9 @@ export const MCP_TOOLS: McpTool[] = [
         mode = "simple";
       }
       if (typeof html === "string" && html.trim() === "") html = null;
+      // No mode and markup only the code mode keeps: a client with an older tool list must not have a designed signature
+      // flattened silently (Owner 2026-12-02); an explicit mode "simple" still simplifies.
+      if (mode === undefined && typeof html === "string" && NEEDS_HTML_MODE.test(html)) mode = "html";
       const current = html === undefined ? await signatures.get(p, mailboxId) : null;
       const saved = await signatures.set(p, mailboxId, { html: html === undefined ? current!.html : html, mode, onNew: bool(a.onNew, "onNew"), onReply: bool(a.onReply, "onReply") });
       const norm = (h: string | null | undefined) => (h ?? "").replace(/\s+/g, " ").trim();
