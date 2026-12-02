@@ -101,6 +101,7 @@ test("settings: HTML code with a live preview and a note on what was removed; sa
   for (const name of ["<script>", "class", "onclick", "position:", "1 slika (samo https)"]) await expect(removed).toContainText(name);
   // The preview is the api's own cleaning (the request carried the code and the mode).
   expect(api.signaturePreviews.at(-1)).toMatchObject({ id: THIRD, body: { mode: "html" }, csrf: "fixture-csrf-token" });
+  await removed.scrollIntoViewIfNeeded();
   await shot(page, "settings-html", info.project.name);
 
   await dialog.getByRole("button", { name: "Shrani podpis" }).click();
