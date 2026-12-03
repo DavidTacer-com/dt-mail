@@ -14,12 +14,15 @@ function Tracked({ send }: { send: TrackedSend }) {
   const queryClient = useQueryClient();
   const show = useToast((s) => s.show);
   const remove = useSends((s) => s.remove);
+  const forget = useSends((s) => s.forget);
   const reopen = useReopen();
 
   // The handlers change identity with the locale; the poll loop below must not restart for that.
   const onOutcome = useCallback(
     (row: Outbox) => {
       remove(send.outboxId);
+      // Not sent after all: the draft is (or comes back) in Drafts.
+      if (row.state !== "sent") forget(send.draftId);
       if (row.state === "cancelled") return; // undone in another tab
       void queryClient.invalidateQueries({ queryKey: ["views"] });
       void queryClient.invalidateQueries({ queryKey: ["folders"] });
@@ -32,7 +35,7 @@ function Tracked({ send }: { send: TrackedSend }) {
         show({ title: t(row.errorCode === "smtp_unknown" ? "send.failed.unknownTitle" : "send.failed.title"), message: t(failureKey(row.errorCode)), error: true, sticky: true, action: { label: t("send.openDraft"), run: () => void reopen(send) } });
       }
     },
-    [queryClient, remove, reopen, send, show, t],
+    [forget, queryClient, remove, reopen, send, show, t],
   );
 
   const outcomeRef = useRef(onOutcome);

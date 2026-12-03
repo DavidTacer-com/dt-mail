@@ -384,6 +384,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const items = state.threads.viewCounts().map((v) => ({ ...v, unreadCount: v.view === "drafts" ? 0 : state.threads.list({ view: v.view, unread: true, limit: 1000 }).items.length }));
       return route.fulfill({ json: { items } });
     }
+    // TASK-047: a draft-only conversation (a new message) goes with its draft once that is sent or discarded.
+    if (path.startsWith("/api/v1/threads")) state.threads.dropDraftThreads((id) => state.drafts.get(id) !== "not_found");
     if (path === "/api/v1/threads" && req.method() === "GET") {
       const q = new URL(req.url()).searchParams;
       state.listQueries.push(q);

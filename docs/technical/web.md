@@ -269,6 +269,11 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   row is marked. Opening an unread conversation sends `markRead` silently (`useThreadAction` option `silent`).
 - `ThreadView.tsx`: `["thread", id]` (`GET /threads/:id`); toolbar: move out of the view, delete, mark unread,
   star/unstar (moves and mark unread close the conversation). Thread queries are invalidated after every action.
+  Load failures (TASK-047): a 404 is "Pogovor ni več na voljo" (calm `role=status`, "Nazaj na seznam"); any other failure is
+  the red `role=alert` "Pogovora ni bilo mogoče naložiti." with "Poskusi znova". `useSends.accepted` holds the drafts this
+  tab sent (until undo or failure); when the open conversation holds only such a draft, or answers 404 after it, the view
+  closes to its list (`onClose`, as Gmail: the list of Osnutki, the empty reading pane beside it on wide screens).
+  A reply sent from a conversation that still exists (Inbox) stays open.
 - `MessageCard.tsx`: the latest and unread messages open, older read ones collapsed to one line; header with initials,
   sender, recipients, date; body `["body", id, images]` (`GET /messages/:id/body`), polled every 4 s while `pending`
   (until the sync feed, TASK-017); failed and truncated states; non-inline attachments as download links (signed `downloadUrl`, 1 h), image
