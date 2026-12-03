@@ -29,13 +29,16 @@ from `X-Forwarded-Host`. The tenant is resolved from the same host as for every 
 endpoints answer RFC errors (`{error, error_description}`), are excluded from OpenAPI, and send `Cache-Control: no-store`.
 An authorize request with an unknown client or an unregistered redirect URI shows a plain error page and never redirects.
 
-## Tables (migration 0041)
+## Tables (migrations 0041, 0044)
 `oauth_clients` (DCR rows and cached CIMD documents), `oauth_requests` (pending consents, id stored hashed),
 `oauth_grants` (connected apps), `oauth_codes` (60 s, single use), `oauth_tokens` (access 15 min, refresh 60 days idle
 and at most 180 days from consent). Every secret (request id, code, access and refresh token) is 32 random bytes,
 base64url, stored only as `sha256("dt-mail/mcp-<kind>/v1|" + value)`; the kinds can never be confused with each other
 or with cookie and native tokens (`sessions`). Cleanup of expired rows and unused DCR clients (24 h without a grant)
 runs from the register and authorize paths at most every 10 minutes per process.
+Migration 0044 (TASK-042b, ADR-071) adds `oauth_clients.token_endpoint_auth_method` (`none` | `private_key_jwt`),
+`jwks_uri` and `token_endpoint_auth_signing_alg`, and `oauth_assertion_jtis` (the SHA-256 of each accepted client
+assertion's `jti`, `sha256("dt-mail/oauth-jti/v1|" + jti)`, kept until the assertion's `exp` + 30 s; same cleanup).
 
 ## Lifecycle rules
 - PKCE S256 only; `plain` or a missing challenge is refused before any code exists.
@@ -50,9 +53,41 @@ runs from the register and authorize paths at most every 10 minutes per process.
 ## CIMD
 A `client_id` that is an https URL with a path is fetched by `fetchClientMetadata` through the image proxy's SSRF guard
 (`fetchRemoteImage`): public addresses only (every DNS answer checked and the connection pinned), port 443, no
-redirects, ≤ 5 KB, 5 s. The document must name its own URL as `client_id`, list 1–10 redirect URIs by our rules and be a
-public client. Cached by `Cache-Control: max-age`, clamped to 5 min – 24 h. A `web` client with loopback redirect URIs is
+redirects, ≤ 16 KB (TASK-042b; ChatGPT's is ~0.7 KB), 5 s. The document must name its own URL as `client_id`, list 1–10
+redirect URIs by our rules, contain no `client_secret`, and name `token_endpoint_auth_method` `none` (or omit it) or
+`private_key_jwt` (below); `client_secret_*` and other methods are refused. `grant_types` must include
+`authorization_code`; other grants it names (ChatGPT's `urn:ietf:params:oauth:grant-type:jwt-bearer`) are ignored and
+never served. Cached by `Cache-Control: max-age`, clamped to 5 min – 24 h. A `web` client with loopback redirect URIs is
 refused (OIDC rule); a DCR client without `application_type` and with a loopback redirect is `native`.
+
+**Why a document is refused** — the authorize error page says `invalid_client: the client metadata document could not be
+used (<reason>)` and the api logs `{"event":"oauth_cimd_refused","tenant":…,"client_id":<URL>,"reason":…}` — ids and
+the reason only, never document contents: `fetch_blocked` (SSRF guard: non-public address, other port),
+`fetch_timeout`, `fetch_redirect`, `fetch_http_3xx|4xx|5xx` (status class), `fetch_failed`, `too_large`, `not_json`,
+`client_id_mismatch`, `redirect_uris`, `client_secret`, `unsupported_auth_method`, `jwks_uri`, `signing_alg`,
+`grant_types`, `web_loopback_redirect`.
+
+## private_key_jwt clients (TASK-042b, ADR-071)
+A CIMD document with `token_endpoint_auth_method: "private_key_jwt"` (ChatGPT) must give a `jwks_uri` that is https on
+exactly the `client_id`'s host (default port, no userinfo, query or fragment), and may give
+`token_endpoint_auth_signing_alg` `RS256` or `ES256`. Authorize and consent are unchanged (PKCE S256 still required). At
+the token endpoint (`authorization_code` and `refresh_token`), `OauthService.authenticatedClient` requires
+`client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a `client_assertion` (compact JWS,
+≤ 8 KB) and checks, in order (`client-auth.ts`): alg RS256 | ES256 (never `none`/HS*; equal to the document's alg when
+it names one; `crit` refused; `jku`/`jwk`/`x5u` ignored) → `iss` = `sub` = client_id → `aud` the token endpoint URL or
+the issuer (string, or an array of only those) → `exp` in the future (30 s skew) and ≤ 5 min away, `exp − iat` ≤ 5 min,
+`iat`/`nbf` not in the future → `jti` present → key from the client's JWK Set (by `kid`; without a kid only when one key
+fits) → signature (`node:crypto`; ES256 as R‖S) → `jti` stored (a second use is refused). Keys: RSA ≥ 2048 bits or EC
+P-256, `use` absent or `sig`. Any failure is 401 `invalid_client` with `client authentication failed (<check>)`, logged
+as `oauth_client_auth_failed` with tenant, client_id and the check. Client authentication runs before the code or
+refresh token is touched, so a refused request does not use up a code. Without `client_id` in the body, the assertion's
+`sub` names the client. A public client (`none`, every DCR client) that sends an assertion is refused.
+
+JWK Sets are fetched through the same SSRF guard (443, public addresses, no redirects, ≤ 32 KB, 5 s), cached in the api
+process for 5 min (a failed fetch for 30 s); an unknown `kid` forces one refetch (key rotation), at most 6 forced
+refetches a minute per URI; concurrent fetches share one request. The AS metadata advertises
+`token_endpoint_auth_methods_supported: ["none", "private_key_jwt"]` and
+`token_endpoint_auth_signing_alg_values_supported: ["RS256", "ES256"]`. The `jwt-bearer` grant is not served.
 
 ## Consent page (`apps/web/app/oauth/consent`)
 Signed-out users go through `/sign-in?next=/oauth/consent?r=…` (`safeNext` accepts exactly that shape). The page shows the
@@ -62,14 +97,19 @@ has focus and is the form's default (Enter); Escape denies too. `next.config` se
 `X-Frame-Options: DENY` for `/oauth/*`.
 
 ## Logging and privacy
-Nothing here logs tokens, codes, client names, redirect URIs, addresses or IPs (DCR keeps only a SHA-256 of the IP).
+Nothing here logs tokens, codes, client assertions, document contents, client names, redirect URIs, addresses or IPs (DCR
+keeps only a SHA-256 of the IP). Refusals of a client are logged with tenant id, the CIMD client_id URL and the failed
+check only (TASK-042b).
 Mail a connected client reads goes to that client's provider by the user's choice; the privacy-policy text is in the
 task spec (§Privacy).
 
 ## Tests
 `apps/api/src/oauth/oauth.int.test.ts` (flow over HTTP: DCR, authorize errors, consent binding and CSRF, token errors,
 code reuse, rotation and theft, hashing, tenant/resource binding, suspended user, connected apps, RFC 7009, CIMD
-caching), `cimd.test.ts` (SSRF: loopback, private, link-local, rebinding, redirect, size), `redirect.test.ts`,
+caching), `private-key-jwt.int.test.ts` (ChatGPT's document: happy path with a local RSA key and a stand-in JWKS,
+every assertion refusal, jti replay, kid rotation, refused documents and their reasons, jwt-bearer grant, one connection
+per app), `client-auth.test.ts` (parse, keys, claims, cache), `cimd.test.ts` (SSRF: loopback, private, link-local,
+rebinding, redirect, size, status class; document rules incl. ChatGPT's), `redirect.test.ts`,
 `packages/core/src/oauth.test.ts`, `apps/web/app/_lib/oauth/well-known.test.ts`, `apps/web/e2e/oauth-consent.spec.ts`.
 
 ## MCP endpoint (`/api/mcp`, TASK-042-2)

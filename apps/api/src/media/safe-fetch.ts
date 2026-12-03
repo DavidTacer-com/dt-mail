@@ -15,7 +15,11 @@ export const MAX_REDIRECTS = 3;
 export type FetchFailure = "blocked" | "redirects" | "upstream" | "too_large" | "timeout";
 
 export class ImageFetchError extends Error {
-  constructor(readonly reason: FetchFailure) {
+  /** `status`: the upstream HTTP status when `reason` is "upstream" because of a non-200 answer (TASK-042b diagnostics). */
+  constructor(
+    readonly reason: FetchFailure,
+    readonly status?: number,
+  ) {
     super(`image fetch failed: ${reason}`);
     this.name = "ImageFetchError";
   }
@@ -156,7 +160,7 @@ export async function fetchRemoteImage(href: string, policy: FetchPolicy, limits
       }
       if (status !== 200) {
         res.destroy();
-        throw new ImageFetchError("upstream");
+        throw new ImageFetchError("upstream", status);
       }
       const contentType = res.headers["content-type"];
       return { body: await readCapped(res, maxBytes), contentType, cacheControl: res.headers["cache-control"] };

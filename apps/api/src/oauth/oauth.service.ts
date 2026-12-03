@@ -1,9 +1,10 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { sql, type Database, type Kysely, type Transaction } from "@dt-mail/db";
-import { isOauthScope, MCP_PATH, OAUTH_DEFAULT_SCOPES, OAUTH_SCOPES, type OauthScope } from "@dt-mail/core";
+import { authorizationServerMetadata, isOauthScope, MCP_PATH, OAUTH_DEFAULT_SCOPES, OAUTH_SCOPES, type OauthScope } from "@dt-mail/core";
 import { DB } from "../db/db.module.js";
-import { CIMD_FETCHER, CimdError, cleanClientName, isCimdClientId, type CimdFetcher } from "./cimd.js";
+import { CIMD_FETCHER, CimdError, cleanClientName, isCimdClientId, JWKS_FETCHER, type CimdFetcher, type JwksFetcher } from "./cimd.js";
+import { ASSERTION_TYPE, checkClaims, CLOCK_SKEW_S, ClientAuthError, JwksCache, parseAssertion, signatureValid, unverifiedSubject } from "./client-auth.js";
 import { parseRedirectUri, redirectUriMatches } from "./redirect.js";
 import {
   ACCESS_TTL_S,
@@ -20,8 +21,10 @@ import {
   s256,
 } from "./tokens.js";
 
-// The authorization server of the MCP endpoint (TASK-042-1, ADR-068). Public clients, authorization code + PKCE S256,
-// rotating refresh tokens, grants a user can list and revoke. Nothing of a request, token or client is logged here.
+// The authorization server of the MCP endpoint (TASK-042-1, ADR-068). Public clients and, for metadata documents that
+// name it, private_key_jwt clients (TASK-042b, ADR-071); authorization code + PKCE S256 always, rotating refresh tokens,
+// grants a user can list and revoke. Logged: only refusals of a client (tenant id, client_id URL of a CIMD client, which
+// check failed) — never a token, assertion, document content, name or redirect URI.
 
 /** An OAuth protocol error (RFC 6749 §5.2 / §4.1.2.1, RFC 7591 §3.2.2). */
 export class OauthError extends Error {
@@ -48,6 +51,16 @@ export interface ClientRow {
   client_name: string | null;
   redirect_uris: string[];
   created_at: Date;
+  token_endpoint_auth_method: "none" | "private_key_jwt";
+  jwks_uri: string | null;
+  token_endpoint_auth_signing_alg: "RS256" | "ES256" | null;
+}
+
+const CLIENT_COLUMNS = ["id", "client_id", "kind", "client_name", "redirect_uris", "created_at", "token_endpoint_auth_method", "jwks_uri", "token_endpoint_auth_signing_alg"] as const;
+
+/** One JSON line per refused client: ids and the failed check only. */
+function logRefusal(event: string, tenantId: string, clientId: string | null, reason: string): void {
+  console.warn(JSON.stringify({ level: "warn", event, tenant: tenantId, ...(clientId ? { client_id: clientId.slice(0, 300) } : {}), reason }));
 }
 
 export interface IssuedTokens {
@@ -119,7 +132,12 @@ export class OauthService {
   constructor(
     @Inject(DB) private readonly db: Kysely<Database>,
     @Inject(CIMD_FETCHER) private readonly fetchCimd: CimdFetcher,
-  ) {}
+    @Inject(JWKS_FETCHER) fetchJwks: JwksFetcher,
+  ) {
+    this.jwks = new JwksCache(fetchJwks);
+  }
+
+  private readonly jwks: JwksCache;
 
   // ---------------------------------------------------------------- clients
 
@@ -165,7 +183,7 @@ export class OauthService {
       return trx
         .insertInto("oauth_clients")
         .values({ tenant_id: tenantId, client_id: newOauthSecret(), kind: "dcr", client_name: cleanClientName(b.client_name), application_type: applicationType, redirect_uris: redirectUris, registered_ip_hash: hash })
-        .returning(["id", "client_id", "kind", "client_name", "redirect_uris", "created_at", "application_type"])
+        .returning([...CLIENT_COLUMNS, "application_type"])
         .executeTakeFirstOrThrow();
     });
   }
@@ -175,7 +193,7 @@ export class OauthService {
     if (typeof clientId !== "string" || !clientId || clientId.length > 2000) throw new OauthError("invalid_client", "unknown client", 401);
     const row = await this.db
       .selectFrom("oauth_clients")
-      .select(["id", "client_id", "kind", "client_name", "redirect_uris", "created_at", "metadata_expires_at"])
+      .select([...CLIENT_COLUMNS, "metadata_expires_at"])
       .where("tenant_id", "=", tenantId)
       .where("client_id", "=", clientId)
       .executeTakeFirst();
@@ -185,17 +203,67 @@ export class OauthService {
     try {
       meta = await this.fetchCimd(clientId);
     } catch (error) {
-      if (error instanceof CimdError) throw new OauthError("invalid_client", "the client metadata document could not be used", 401);
+      if (error instanceof CimdError) {
+        logRefusal("oauth_cimd_refused", tenantId, clientId, error.reason);
+        throw new OauthError("invalid_client", `the client metadata document could not be used (${error.reason})`, 401);
+      }
       throw error;
     }
-    if (meta.applicationType === "web" && meta.redirectUris.some(isLoopbackUri)) throw new OauthError("invalid_client", "a web client cannot use loopback redirect URIs", 401);
-    const values = { client_name: meta.clientName, application_type: meta.applicationType, redirect_uris: meta.redirectUris, metadata_expires_at: plus(meta.maxAge * 1000) };
+    if (meta.applicationType === "web" && meta.redirectUris.some(isLoopbackUri)) {
+      logRefusal("oauth_cimd_refused", tenantId, clientId, "web_loopback_redirect");
+      throw new OauthError("invalid_client", "a web client cannot use loopback redirect URIs", 401);
+    }
+    const auth =
+      meta.auth.method === "private_key_jwt"
+        ? { token_endpoint_auth_method: "private_key_jwt" as const, jwks_uri: meta.auth.jwksUri, token_endpoint_auth_signing_alg: meta.auth.signingAlg }
+        : { token_endpoint_auth_method: "none" as const, jwks_uri: null, token_endpoint_auth_signing_alg: null };
+    const values = { client_name: meta.clientName, application_type: meta.applicationType, redirect_uris: meta.redirectUris, metadata_expires_at: plus(meta.maxAge * 1000), ...auth };
     return this.db
       .insertInto("oauth_clients")
       .values({ tenant_id: tenantId, client_id: clientId, kind: "cimd", ...values })
       .onConflict((oc) => oc.columns(["tenant_id", "client_id"]).doUpdateSet(values))
-      .returning(["id", "client_id", "kind", "client_name", "redirect_uris", "created_at"])
+      .returning([...CLIENT_COLUMNS])
       .executeTakeFirstOrThrow();
+  }
+
+  /**
+   * The client of a token request, authenticated by its registered method (ADR-071). `none`: public, no assertion allowed.
+   * `private_key_jwt`: a jwt-bearer client assertion (RFC 7523 §2.2) signed with a key of its jwks_uri, its claims checked,
+   * its jti used once. Any failure is `invalid_client` naming the failed check only. When the request has no client_id,
+   * the assertion's subject names the client (RFC 7523 §3); a given client_id must match it.
+   */
+  async authenticatedClient(tenantId: string, origin: string, body: Record<string, unknown>): Promise<ClientRow> {
+    const hasAssertion = body.client_assertion !== undefined || body.client_assertion_type !== undefined;
+    const clientId = body.client_id === undefined && hasAssertion ? unverifiedSubject(body.client_assertion) : body.client_id;
+    const client = await this.client(tenantId, clientId);
+    if (client.token_endpoint_auth_method === "none") {
+      if (hasAssertion) throw new OauthError("invalid_client", "client authentication failed (public client: no client_assertion expected)", 401);
+      return client;
+    }
+    const logId = client.kind === "cimd" ? client.client_id : null;
+    try {
+      if (body.client_assertion_type !== ASSERTION_TYPE) throw new ClientAuthError(body.client_assertion === undefined ? "assertion_missing" : "assertion_type");
+      const a = parseAssertion(body.client_assertion);
+      if (client.token_endpoint_auth_signing_alg && a.alg !== client.token_endpoint_auth_signing_alg) throw new ClientAuthError("alg");
+      const meta = authorizationServerMetadata(origin);
+      const { jti, exp } = checkClaims(a.claims, client.client_id, [meta.token_endpoint, meta.issuer]);
+      const key = await this.jwks.keyFor(client.jwks_uri!, a);
+      if (!signatureValid(a, key)) throw new ClientAuthError("signature");
+      // Single use: the jti is kept until the assertion could no longer pass the exp check.
+      const ins = await this.db
+        .insertInto("oauth_assertion_jtis")
+        .values({ tenant_id: tenantId, client_id: client.id, jti_hash: createHash("sha256").update(`dt-mail/oauth-jti/v1|${jti}`, "utf8").digest(), expires_at: new Date((exp + CLOCK_SKEW_S) * 1000) })
+        .onConflict((oc) => oc.columns(["client_id", "jti_hash"]).doNothing())
+        .returning("client_id")
+        .executeTakeFirst();
+      if (!ins) throw new ClientAuthError("jti_replayed");
+      return client;
+    } catch (e) {
+      if (!(e instanceof ClientAuthError)) throw e;
+      const reason = e.detail ? `${e.failure}:${e.detail}` : e.failure;
+      logRefusal("oauth_client_auth_failed", tenantId, logId, reason);
+      throw new OauthError("invalid_client", `client authentication failed (${reason})`, 401);
+    }
   }
 
   // ---------------------------------------------------------------- authorize and consent
@@ -318,16 +386,17 @@ export class OauthService {
   async token(tenantId: string, origin: string, body: Record<string, unknown>): Promise<IssuedTokens> {
     const resource = `${origin}${MCP_PATH}`;
     if (body.resource !== undefined && (typeof body.resource !== "string" || !sameResource(body.resource, resource))) throw new OauthError("invalid_target", "resource must be the MCP endpoint");
-    if (body.grant_type === "authorization_code") return this.redeemCode(tenantId, resource, body);
-    if (body.grant_type === "refresh_token") return this.refresh(tenantId, resource, body);
+    // Only these two grants; urn:ietf:params:oauth:grant-type:jwt-bearer (in ChatGPT's document) is never served (ADR-071).
+    if (body.grant_type === "authorization_code") return this.redeemCode(tenantId, origin, resource, body);
+    if (body.grant_type === "refresh_token") return this.refresh(tenantId, origin, resource, body);
     throw new OauthError("unsupported_grant_type", "authorization_code or refresh_token");
   }
 
-  private async redeemCode(tenantId: string, resource: string, body: Record<string, unknown>): Promise<IssuedTokens> {
+  private async redeemCode(tenantId: string, origin: string, resource: string, body: Record<string, unknown>): Promise<IssuedTokens> {
     const { code, code_verifier: verifier, redirect_uri: redirectUri } = body;
     if (typeof code !== "string" || !OAUTH_SECRET.test(code)) throw new OauthError("invalid_grant", "invalid code");
     if (typeof verifier !== "string" || !PKCE_VERIFIER.test(verifier)) throw new OauthError("invalid_request", "code_verifier required (43–128 characters)");
-    const client = await this.client(tenantId, body.client_id);
+    const client = await this.authenticatedClient(tenantId, origin, body);
     // Errors are returned, not thrown, so the code's use and a reuse revocation commit (thrown errors roll back).
     const outcome = await this.db.transaction().execute(async (trx): Promise<IssuedTokens | OauthError> => {
       const row = await trx
@@ -357,10 +426,10 @@ export class OauthService {
     return outcome;
   }
 
-  private async refresh(tenantId: string, resource: string, body: Record<string, unknown>): Promise<IssuedTokens> {
+  private async refresh(tenantId: string, origin: string, resource: string, body: Record<string, unknown>): Promise<IssuedTokens> {
     const token = body.refresh_token;
     if (typeof token !== "string" || !OAUTH_SECRET.test(token)) throw new OauthError("invalid_grant", "invalid refresh token");
-    const client = await this.client(tenantId, body.client_id);
+    const client = await this.authenticatedClient(tenantId, origin, body);
     // The grant is revoked inside the transaction; the error is thrown after it commits, so the revocation stays.
     const outcome = await this.db.transaction().execute(async (trx): Promise<IssuedTokens | OauthError> => {
       const row = await trx
@@ -476,6 +545,7 @@ export class OauthService {
     await this.db.deleteFrom("oauth_requests").where("expires_at", "<", sql<Date>`now()`).execute();
     await this.db.deleteFrom("oauth_codes").where("expires_at", "<", sql<Date>`now() - interval '1 hour'`).execute();
     await this.db.deleteFrom("oauth_tokens").where("expires_at", "<", sql<Date>`now() - interval '1 day'`).execute();
+    await this.db.deleteFrom("oauth_assertion_jtis").where("expires_at", "<", sql<Date>`now()`).execute();
     await this.db
       .deleteFrom("oauth_clients as c")
       .where("c.kind", "=", "dcr")

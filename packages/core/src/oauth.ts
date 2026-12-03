@@ -49,7 +49,10 @@ export function protectedResourceMetadata(origin: string) {
   };
 }
 
-/** RFC 8414 authorization server metadata; issuer = the origin. Public clients, PKCE S256 only. */
+/**
+ * RFC 8414 authorization server metadata; issuer = the origin. PKCE S256 only. Public clients, and private_key_jwt for
+ * clients whose metadata document names it (ADR-071); never a client secret.
+ */
 export function authorizationServerMetadata(origin: string) {
   return {
     issuer: origin,
@@ -62,7 +65,8 @@ export function authorizationServerMetadata(origin: string) {
     response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: ["none"],
+    token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+    token_endpoint_auth_signing_alg_values_supported: ["RS256", "ES256"],
     revocation_endpoint_auth_methods_supported: ["none"],
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
