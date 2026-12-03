@@ -72,17 +72,27 @@ export interface TrackedSend {
 
 interface SendsState {
   sends: TrackedSend[];
+  /**
+   * Drafts this tab sent (the api accepted the send) and that did not come back: a conversation open on one of them may
+   * be gone when the send finishes, which is not an error (TASK-047). Kept after the outcome; `forget` on undo or failure.
+   */
+  accepted: string[];
   add(s: TrackedSend): void;
   remove(outboxId: string): void;
+  forget(draftId: string): void;
 }
 
 export const useSends = create<SendsState>((set) => ({
   sends: [],
+  accepted: [],
   add(s) {
-    set(({ sends }) => ({ sends: [...sends.filter((x) => x.outboxId !== s.outboxId), s] }));
+    set(({ sends, accepted }) => ({ sends: [...sends.filter((x) => x.outboxId !== s.outboxId), s], accepted: accepted.includes(s.draftId) ? accepted : [...accepted, s.draftId] }));
   },
   remove(outboxId) {
     set(({ sends }) => ({ sends: sends.filter((x) => x.outboxId !== outboxId) }));
+  },
+  forget(draftId) {
+    set(({ accepted }) => ({ accepted: accepted.filter((id) => id !== draftId) }));
   },
 }));
 
@@ -161,6 +171,7 @@ function useUndoSend() {
   const { t } = useT();
   const show = useToast((s) => s.show);
   const remove = useSends((s) => s.remove);
+  const forget = useSends((s) => s.forget);
   const reopen = useReopen();
   const undo = useCallback(
     async (s: TrackedSend): Promise<void> => {
@@ -181,9 +192,10 @@ function useUndoSend() {
         return;
       }
       remove(s.outboxId);
+      forget(s.draftId);
       show({ message: reopen(s) ? t("send.undone") : t("send.undoneInDrafts") });
     },
-    [api, remove, reopen, show, t],
+    [api, forget, remove, reopen, show, t],
   );
   return undo;
 }

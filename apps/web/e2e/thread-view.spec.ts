@@ -132,8 +132,9 @@ test("on phones the conversation replaces the list and Back returns", async ({ p
   await expect(page).not.toHaveURL(/thread=/);
 });
 
-test("an unknown conversation says so", async ({ page, errors }) => {
+test("an unknown conversation says so, calmly (TASK-047)", async ({ page, errors }) => {
   await page.goto("/mail/inbox?thread=00000000-0000-4000-8000-00000000ffff");
-  await expect(reader(page).getByRole("alert")).toContainText("Pogovora ni bilo mogoče najti.");
+  await expect(reader(page).getByRole("status")).toContainText("Pogovor ni več na voljo");
+  await expect(reader(page).getByRole("alert")).toHaveCount(0);
   errors.length = 0; // the browser logs the 404
 });
