@@ -38,6 +38,8 @@ export const LONG_THREAD = 98;
 interface StoredThread extends ThreadSummary {
   location: Location;
   sent: boolean;
+  /** The one draft of a draft-only thread (a new message), as the api makes it (TASK-047); fixture threads use the fixture draft. */
+  draftId?: string;
 }
 
 const SAMPLES: [name: string, address: string, subject: string, snippet: string][] = [
@@ -199,6 +201,23 @@ export class ThreadStore {
       return strip(t);
     });
   }
+  /**
+   * A new message's draft is a conversation of its own (only that draft in it), listed in Drafts. `dropDraftThreads`
+   * takes it away again once the draft is gone (sent or discarded): the api then answers 404 for that conversation.
+   */
+  addDraftThread(draft: { id: string; mailboxId: string; subject: string }, now = Date.now()): StoredThread {
+    const thread: StoredThread = {
+      id: `00000000-0000-4000-8000-${String(900_000 + this.threads.length).padStart(12, "0")}`,
+      mailboxId: draft.mailboxId, subject: draft.subject || null, snippet: "", lastMessageAt: new Date(now).toISOString(), messageCount: 1, unreadCount: 0,
+      draftCount: 1, flagged: false, hasAttachments: false, participants: [{ name: "Eva Zgled", address: "info@zgled-studio.si", isSelf: true }],
+      folderIds: [], location: "inbox", sent: false, draftId: draft.id,
+    };
+    this.threads.push(thread);
+    return thread;
+  }
+  dropDraftThreads(exists: (draftId: string) => boolean): number {
+    return this.remove((t) => !!t.draftId && !exists(t.draftId));
+  }
   /** Messages in Trash (one mailbox's or all), the count the api gives as Trash's `totalCount` (TASK-023-1). */
   trashMessages(mailboxId?: string): number {
     return this.threads.filter((t) => t.location === "trash" && (!mailboxId || t.mailboxId === mailboxId)).reduce((n, t) => n + t.messageCount, 0);
@@ -288,7 +307,7 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
       flagged: last && t.flagged,
       answered: false,
       draft,
-      draftId: draft ? FIXTURE_DRAFT_ID : null,
+      draftId: draft ? (t.draftId ?? FIXTURE_DRAFT_ID) : null,
       isSelf: self,
       snippet: draft ? "Hvala za zapisnik. Dodala bi še …" : last ? t.snippet : self ? "Hvala, se slišimo." : "Pošiljam še nekaj podrobnosti.",
       bodyState: "fetched",

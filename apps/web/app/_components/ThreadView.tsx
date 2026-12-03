@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { isFinal, isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type View } from "../_lib/api";
+import { ApiError, isFinal, isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { deleteAction, quickMove, useThreadAction } from "../_lib/thread-actions";
@@ -13,6 +13,7 @@ import { SummaryPanel } from "./SummaryPanel";
 import { useAiReady } from "../_lib/use-ai";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { useListOrder } from "../_lib/open-next";
+import { useSends } from "../_lib/send";
 import type { OnRemove } from "./MailShell";
 import { SEARCH_LIST, TRASH_ARIA, TRASH_KEY, useConfirmFinal } from "./ThreadList";
 
@@ -100,6 +101,21 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   // Focus the subject once it is there, so keyboard and screen-reader users land in the conversation.
   const loaded = thread.isSuccess;
   const failed = thread.isError;
+  // TASK-047: a conversation that is gone (404) is not an error. When its draft was just sent from here, Gmail-like, the
+  // view goes back to its list (the shell's empty reading state beside it); otherwise a calm note says it is gone.
+  const gone = thread.error instanceof ApiError && thread.error.status === 404;
+  const drafts = useRef(new Set<string>());
+  for (const m of thread.data?.messages ?? []) if (m.draftId) drafts.current.add(m.draftId);
+  const accepted = useSends((s) => s.accepted);
+  const sentHere = accepted.some((draftId) => drafts.current.has(draftId));
+  // Only drafts in it: once sent, it is no longer in Drafts and is a different conversation (the sent message).
+  const draftsOnly = !!thread.data && thread.data.messages.every((m) => m.draft);
+  const backToList = sentHere && (draftsOnly || gone);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (backToList) closeRef.current();
+  }, [backToList]);
   // Opened by an advance (the previous one left the list) or by the list's arrows, focus stays on its row in the list
   // (TASK-035-1, TASK-021b). A view that loads while the shell already moves on to another thread (arrows pressed
   // quickly) does not take focus either.
@@ -111,13 +127,29 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   }, [id, loaded, failed]);
 
   if (thread.isPending) return <p className="p-8 text-muted">{t("read.loading")}</p>;
+  if (backToList) return null;
+  if (gone)
+    return (
+      <div role="status" className="p-8">
+        <h2 className="font-read text-xl font-semibold">{t("read.gone.title")}</h2>
+        <p className="mt-1 text-muted">{t("read.gone.body")}</p>
+        <button type="button" onClick={onClose} className="mt-3 font-semibold underline underline-offset-4">
+          {t("read.back")}
+        </button>
+      </div>
+    );
   if (thread.isError)
     return (
       <div role="alert" className="p-8">
-        <p className="text-danger">{t("read.notFound")}</p>
-        <button type="button" onClick={onClose} className="mt-2 font-semibold underline underline-offset-4">
-          {t("read.back")}
-        </button>
+        <p className="text-danger">{t("read.loadError")}</p>
+        <div className="mt-2 flex gap-4">
+          <button type="button" onClick={() => void thread.refetch()} className="font-semibold underline underline-offset-4">
+            {t("shell.retry")}
+          </button>
+          <button type="button" onClick={onClose} className="font-semibold underline underline-offset-4">
+            {t("read.back")}
+          </button>
+        </div>
       </div>
     );
 
