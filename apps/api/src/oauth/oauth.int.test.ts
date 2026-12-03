@@ -16,7 +16,7 @@ let cimdFetches = 0;
 const fetcher: CimdFetcher = async (id) => {
   cimdFetches += 1;
   const doc = cimdDocs.get(id);
-  if (!doc || doc === "fail") throw new CimdError("fetch");
+  if (!doc || doc === "fail") throw new CimdError("fetch_http_4xx");
   return doc;
 };
 
@@ -408,7 +408,7 @@ describe("connected apps and revocation", () => {
 describe("client ID metadata documents", () => {
   it("uses the document's redirect URIs, caches it, and refuses a document that cannot be fetched", async () => {
     const ana = await webUser();
-    cimdDocs.set(CIMD_URL, { clientName: "Claude Code", redirectUris: ["http://localhost/callback", "http://127.0.0.1/callback"], applicationType: "native", maxAge: 3600 });
+    cimdDocs.set(CIMD_URL, { clientName: "Claude Code", redirectUris: ["http://localhost/callback", "http://127.0.0.1/callback"], applicationType: "native", maxAge: 3600, auth: { method: "none" } });
     const { verifier, challenge } = pkce();
     const q = new URLSearchParams({ response_type: "code", client_id: CIMD_URL, redirect_uri: "http://localhost:49152/callback", code_challenge: challenge, code_challenge_method: "S256" });
     const before = cimdFetches;
