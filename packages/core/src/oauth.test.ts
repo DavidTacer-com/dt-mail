@@ -22,7 +22,8 @@ describe("documents", () => {
     expect(as).toMatchObject({
       issuer: "https://h.example",
       code_challenge_methods_supported: ["S256"],
-      token_endpoint_auth_methods_supported: ["none"],
+      token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+      token_endpoint_auth_signing_alg_values_supported: ["RS256", "ES256"],
       client_id_metadata_document_supported: true,
       authorization_response_iss_parameter_supported: true,
     });

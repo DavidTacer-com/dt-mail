@@ -609,6 +609,18 @@ export interface OauthClientsTable {
   metadata_expires_at: Date | null;
   created_at: Generated<Date>;
   last_used_at: Date | null;
+  /** `private_key_jwt` only for CIMD clients whose document names it, with `jwks_uri` (TASK-042b, ADR-071). */
+  token_endpoint_auth_method: Generated<"none" | "private_key_jwt">;
+  jwks_uri: string | null;
+  token_endpoint_auth_signing_alg: "RS256" | "ES256" | null;
+}
+
+/** `jti` of accepted client assertions (hashed), kept until the assertion expires: single use (ADR-071). */
+export interface OauthAssertionJtisTable {
+  tenant_id: string;
+  client_id: string;
+  jti_hash: Buffer;
+  expires_at: Date;
 }
 
 /** An authorisation waiting for consent (10 minutes). */
@@ -854,6 +866,7 @@ export interface Database {
   oauth_grants: OauthGrantsTable;
   oauth_codes: OauthCodesTable;
   oauth_tokens: OauthTokensTable;
+  oauth_assertion_jtis: OauthAssertionJtisTable;
   mcp_usage: McpUsageTable;
 }
 
@@ -986,12 +999,13 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   ai_settings: ["id", "tenant_id", "user_id", "mode", "provider", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens", "created_at", "updated_at"],
   ai_usage: ["id", "tenant_id", "user_id", "feature", "provider", "model", "mode", "input_tokens", "output_tokens", "outcome", "error_code", "created_at"],
   ai_summaries: ["id", "tenant_id", "user_id", "mailbox_id", "thread_id", "based_on_message_id", "language", "text", "omitted_blocks", "model", "created_at"],
-  oauth_clients: ["id", "tenant_id", "client_id", "kind", "client_name", "application_type", "redirect_uris", "registered_ip_hash", "metadata_expires_at", "created_at", "last_used_at"],
+  oauth_clients: ["id", "tenant_id", "client_id", "kind", "client_name", "application_type", "redirect_uris", "registered_ip_hash", "metadata_expires_at", "created_at", "last_used_at", "token_endpoint_auth_method", "jwks_uri", "token_endpoint_auth_signing_alg"],
   oauth_requests: ["id", "id_hash", "tenant_id", "client_id", "redirect_uri", "scopes", "state", "code_challenge", "resource", "user_id", "expires_at", "created_at"],
   oauth_grants: ["id", "tenant_id", "user_id", "client_id", "client_name", "redirect_host", "scopes", "created_at", "last_used_at", "revoked_at", "revoked_reason"],
   oauth_codes: ["code_hash", "tenant_id", "grant_id", "redirect_uri", "code_challenge", "resource", "expires_at", "used_at"],
   mcp_usage: ["id", "tenant_id", "user_id", "grant_id", "tool", "outcome", "result_count", "duration_ms", "created_at"],
   oauth_tokens: ["token_hash", "tenant_id", "grant_id", "kind", "scopes", "resource", "expires_at", "created_at", "rotated_at", "revoked_at"],
+  oauth_assertion_jtis: ["tenant_id", "client_id", "jti_hash", "expires_at"],
   attachments: ["id", "tenant_id", "message_id", "part_id", "filename", "mime", "size", "content_id", "inline", "storage_key"],
   threads: [
     "id",

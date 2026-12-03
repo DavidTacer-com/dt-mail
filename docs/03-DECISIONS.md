@@ -1870,3 +1870,51 @@ Consequences: Sent mail carries the signature's own HTML (and a harmless `data-d
 signature cannot be edited inside a message, only removed or replaced by "Od"; it is edited in the settings' code field.
 Switching an HTML signature to the simple editor keeps only what the editor holds. Remote images in the user's own
 signature load from their host in the settings preview and the composer, as in ADR-067.
+
+## ADR-071 — private_key_jwt client authentication for metadata-document clients (ChatGPT)
+Date: 2026-12-03 · Status: Accepted (coordinator's brief for TASK-042b, the Owner's report relayed) · Amends: ADR-068
+
+Context: The Owner added `https://dtmail.davidtacer.com/api/mcp` as a custom MCP connector in ChatGPT. ChatGPT registers
+by Client ID Metadata Document (`https://chatgpt.com/oauth/client.json`) and declares
+`token_endpoint_auth_method: "private_key_jwt"` with `jwks_uri: "https://chatgpt.com/oauth/jwks.json"` and
+`token_endpoint_auth_signing_alg: "RS256"`. ADR-068 accepted public clients only ("no client secrets anywhere"), so
+authorize answered `invalid_client: the client metadata document could not be used` without saying why. private_key_jwt
+holds no shared secret on our side: the client proves possession of a private key whose public half it publishes on its
+own host, which is stronger than a public client, and is the method OpenID Connect Core §9 and RFC 7523 §2.2 define.
+Decision:
+- **Methods**: a CIMD document may name `none` (or omit the field) or `private_key_jwt`. `client_secret_*`, `tls_client_auth`
+  and anything else are refused, as is any document containing `client_secret` (a public document holds no secret). DCR
+  stays public-only (`none`). The client's method, `jwks_uri` and alg are stored on `oauth_clients` (migration 0044) and
+  refreshed with the cached document.
+- **jwks_uri** must be https on exactly the `client_id`'s host (default port, no userinfo, query or fragment): the
+  document's own host vouches for its keys; a key set elsewhere would let a document point at keys its host does not
+  control. A client with keys on another host is refused (`jwks_uri`); if a real client needs that, it is a new decision.
+  Inline `jwks` in the document is not used.
+- **Token endpoint** (`authorization_code` and `refresh_token` only): for a `private_key_jwt` client, a jwt-bearer client
+  assertion is required. alg RS256 or ES256 only (never `none` or HMAC; equal to the document's alg when given); keys RSA
+  ≥ 2048 bits or EC P-256 from the client's JWK Set, chosen by `kid` (no kid: only when exactly one key fits); signature
+  by `node:crypto` (no new dependency); `iss` = `sub` = client_id; `aud` = our token endpoint URL or our issuer, as a
+  string or an array containing only those (no foreign audience alongside — the 2025 audience-injection lesson); `exp` in
+  the future and at most 5 minutes away (`exp − iat` ≤ 5 min), `iat`/`nbf` not in the future, 30 s clock skew; `jti`
+  required and single use (`oauth_assertion_jtis`, hashed, kept until `exp` + 30 s). PKCE S256 stays mandatory; client
+  authentication runs before the code or refresh token is used, so a failed assertion does not burn a code. A public
+  client that sends an assertion is refused. Without `client_id` in the body, the assertion's `sub` names the client.
+- **JWK Set fetch** through the image proxy's SSRF guard, like the document: https, port 443, public addresses (every DNS
+  answer checked and pinned), no redirects, ≤ 32 KB, 5 s. Cached per api process for 5 minutes (a failed fetch 30 s); an
+  unknown `kid` forces one refetch, at most 6 per minute per URI, so random kids cannot turn us into a fetch amplifier.
+- **The jwt-bearer grant** (`urn:ietf:params:oauth:grant-type:jwt-bearer`, also in ChatGPT's `grant_types`) is not served:
+  it would mint tokens without a user's consent. Unknown grants in a document are ignored.
+- **Diagnostics**: a refused document is reported on the authorize error page and in the log by the failed check only
+  (`fetch_http_4xx`, `too_large`, `client_id_mismatch`, `unsupported_auth_method`, `jwks_uri`, `redirect_uris`, …); a
+  failed assertion as `invalid_client` naming the check (`signature`, `aud`, `jti_replayed`, `kid_unknown`, …). Logs
+  hold tenant id, the CIMD client_id URL and the reason; never document contents, assertions or tokens.
+- **Limits**: the CIMD document cap rises from 5 KB to 16 KB (ChatGPT's is ~0.7 KB; room for ten long redirect URIs and
+  a long name, still small).
+- The AS metadata advertises `token_endpoint_auth_methods_supported: ["none", "private_key_jwt"]` and
+  `token_endpoint_auth_signing_alg_values_supported: ["RS256", "ES256"]`. Revocation stays unauthenticated (`none`):
+  holding a token is enough to revoke it.
+Consequences: ChatGPT (and any CIMD client using private_key_jwt with keys on its own host) can connect; consent, grants,
+scopes and the one-connection-per-app rule (by name + redirect host, "ChatGPT" / `chatgpt.com`) are unchanged. The
+token endpoint now makes an outbound fetch to a client's host on a cache miss (bounded as above). A document that later
+switches its method takes effect with the next fetch of the document (≤ 24 h cache). Migration 0044. Owner step: none on
+the server; the privacy-policy text of ADR-068 covers any connected AI client, OpenAI included.

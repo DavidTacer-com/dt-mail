@@ -53,7 +53,8 @@ the app's error format, and are outside OpenAPI; the consent API is in OpenAPI):
   resource_name: "DT Mail" }`. Reached at `/.well-known/oauth-protected-resource/api/mcp` (and without the path suffix).
 - `GET /api/v1/oauth/metadata/authorization-server` (public) — `issuer` = origin, endpoints, `response_types_supported:
   ["code"]`, `grant_types_supported: ["authorization_code", "refresh_token"]`, `code_challenge_methods_supported:
-  ["S256"]`, `token_endpoint_auth_methods_supported: ["none"]`, `client_id_metadata_document_supported: true`,
+  ["S256"]`, `token_endpoint_auth_methods_supported: ["none", "private_key_jwt"]` (042b),
+  `token_endpoint_auth_signing_alg_values_supported: ["RS256", "ES256"]` (042b), `client_id_metadata_document_supported: true`,
   `registration_endpoint`, `revocation_endpoint`, `scopes_supported` (+ `offline_access`),
   `authorization_response_iss_parameter_supported: true`. Reached at `/.well-known/oauth-authorization-server` and
   `/.well-known/openid-configuration` (the latter only for clients that try OIDC discovery; no id tokens are issued).
@@ -164,6 +165,18 @@ only the origin and constants, so the web app serves them itself with route hand
 `app/.well-known/openid-configuration/route.ts`) built from one shared module (`@dt-mail/core`, `oauth.ts`) that the api's `/api/v1/oauth/metadata/*` routes use too, with the origin from the request `Host`
 (never `X-Forwarded-Host`). A proxying rewrite was rejected: Next's proxy may replace `Host`, and the api would then
 resolve the wrong tenant. A test asserts both servers return identical documents for the same host.
+
+### 4b. ChatGPT: private_key_jwt for CIMD clients (042b) — migration 0044, ADR-071
+The Owner added `https://dtmail.davidtacer.com/api/mcp` as a custom MCP connector in ChatGPT (2026-12-03); authorize
+answered `invalid_client: the client metadata document could not be used`, because ChatGPT's document
+(`https://chatgpt.com/oauth/client.json`) names `token_endpoint_auth_method: private_key_jwt` with
+`jwks_uri: https://chatgpt.com/oauth/jwks.json`, alg RS256, and v1 accepted public clients only. Scope (coordinator's
+brief): accept `private_key_jwt` for CIMD clients (store method, jwks_uri, alg); at the token endpoint require a
+jwt-bearer client assertion (RS256/ES256, signature against the client's JWKS fetched through the SSRF guard and cached
+with a short TTL, refetched once on an unknown kid; iss = sub = client_id; aud = token endpoint or issuer; exp ≤ 5 min;
+jti single use); PKCE stays mandatory; jwks_uri on the client_id's host; documents with `client_secret` or
+`client_secret_*` refused; the jwt-bearer grant not served; the authorize page and logs name the failed check; CIMD cap
+raised to 16 KB; ChatGPT section in the guide. Details: `docs/technical/mcp.md` §private_key_jwt clients.
 
 ### 5. Docs (with each PR)
 `docs/technical/mcp.md` (flows, tables, limits, how to test with the SDK client), `docs/guides/connect-claude.md` (sl,
