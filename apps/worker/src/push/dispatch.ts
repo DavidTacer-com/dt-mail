@@ -1,5 +1,5 @@
 import { sql, type Database, type Kysely, type Locale } from "@dt-mail/db";
-import { allowedEndpoint, backoffMs, extraHosts, MAX_FAILURES, newMailPayload, sendWebPush, testPayload, type NewMail, type NotificationPayload, type Outcome, type SendOptions, type VapidKey } from "@dt-mail/push";
+import { allowedEndpoint, backoffMs, extraHosts, MAX_FAILURES, newMailPayloads, sendWebPush, testPayload, type NewMail, type NotificationPayload, type Outcome, type SendOptions, type VapidKey } from "@dt-mail/push";
 import type { Log } from "../worker.js";
 
 /**
@@ -52,16 +52,21 @@ async function claim(db: Kysely<Database>, tenantId: string, userId: string, o: 
       .selectFrom("push_events as e")
       .leftJoin("messages as msg", "msg.id", "e.message_id")
       .leftJoin("mailboxes as mb", "mb.id", "e.mailbox_id")
+      .leftJoin("message_bodies as bd", "bd.message_id", "e.message_id")
       .select([
         "e.id",
         "e.kind",
         "e.created_at",
         "e.mailbox_id",
+        "e.message_id",
         "mb.address",
         "mb.push_new_mail",
         "msg.thread_id",
         "msg.subject",
+        "msg.snippet",
         "msg.seen",
+        "msg.received_at",
+        sql<boolean>`bd.message_id is null`.as("body_pending"),
         sql<string | null>`msg.from_addrs -> 0 ->> 'name'`.as("from_name"),
         sql<string | null>`msg.from_addrs -> 0 ->> 'address'`.as("from_address"),
         sql<number>`extract(epoch from (now() - e.created_at)) * 1000`.as("age_ms"),
@@ -70,6 +75,7 @@ async function claim(db: Kysely<Database>, tenantId: string, userId: string, o: 
       .where("e.user_id", "=", userId)
       .where("e.sent_at", "is", null)
       .orderBy("e.created_at")
+      .orderBy("msg.received_at")
       .forUpdate("e")
       .skipLocked()
       .execute();
@@ -79,7 +85,9 @@ async function claim(db: Kysely<Database>, tenantId: string, userId: string, o: 
     const oldest = Math.max(...ages);
     // New mail waits for its thread (assigned right after the batch) so a click opens the conversation.
     const unthreaded = events.some((e) => e.kind === "mail" && e.thread_id === null);
-    const ready = oldest >= o.maxWaitMs || (newest >= o.settleMs && !unthreaded) || events.every((e) => e.kind === "test");
+    // ...and for its text (the snippet exists once the body is fetched), but never longer than `maxWaitMs`.
+    const unfetched = events.some((e) => e.kind === "mail" && e.body_pending && e.snippet === null);
+    const ready = oldest >= o.maxWaitMs || (newest >= o.settleMs && !unthreaded && !unfetched) || events.every((e) => e.kind === "test");
     if (!ready) return null;
     await trx.updateTable("push_events").set({ sent_at: sql`now()` }).where("id", "in", events.map((e) => e.id)).execute();
     const user = await trx.selectFrom("users").select(["locale", "push_hide_content", "status"]).where("tenant_id", "=", tenantId).where("id", "=", userId).executeTakeFirstOrThrow();
@@ -94,7 +102,7 @@ async function claim(db: Kysely<Database>, tenantId: string, userId: string, o: 
       // Read meanwhile on another device, or the mailbox switched off since: no notification.
       mail: fresh
         .filter((e) => e.kind === "mail" && e.seen === false && e.push_new_mail === true && e.address)
-        .map((e) => ({ mailboxId: e.mailbox_id!, mailboxAddress: e.address!, threadId: e.thread_id, fromName: e.from_name, fromAddress: e.from_address, subject: e.subject })),
+        .map((e) => ({ messageId: e.message_id!, mailboxId: e.mailbox_id!, mailboxAddress: e.address!, threadId: e.thread_id, fromName: e.from_name, fromAddress: e.from_address, subject: e.subject, snippet: e.snippet })),
     };
   });
 }
@@ -160,12 +168,13 @@ export async function dispatchPush(db: Kysely<Database>, key: VapidKey | null, l
     const badge = await unreadInbox(db, c.tenantId, c.userId);
     const sends: { kind: string; payload: NotificationPayload; ttl: number }[] = [];
     if (c.tests > 0) sends.push({ kind: "test", payload: testPayload(c.locale, badge), ttl: 600 });
-    if (c.mail.length > 0) sends.push({ kind: "mail", payload: newMailPayload({ locale: c.locale, hideContent: c.hideContent, items: c.mail, badge }), ttl: 6 * 3600 });
+    // One notification per message (up to 3) plus a summary for the rest; hidden content stays one (TASK-048).
+    if (c.mail.length > 0) for (const payload of newMailPayloads({ locale: c.locale, hideContent: c.hideContent, items: c.mail, badge })) sends.push({ kind: "mail", payload, ttl: 6 * 3600 });
     for (const s of sends) {
       const counts = await deliver(db, key, c, s.payload, s.ttl, o.send);
       notified++;
       // Ids and counts only (DEVELOPMENT-RULES §17): never the payload, an endpoint or an address.
-      log({ msg: "push sent", kind: s.kind, userId: c.userId, messages: s.kind === "mail" ? c.mail.length : 0, ...counts, ms: Date.now() - started });
+      log({ msg: "push sent", kind: s.kind, userId: c.userId, messages: s.kind === "mail" ? s.payload.count : 0, ...counts, ms: Date.now() - started });
     }
   }
   return notified;
