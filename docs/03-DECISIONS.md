@@ -1409,6 +1409,14 @@ the device). A lock screen shows sender and subject unless the user hides conten
 notification (never a duplicate). The worker needs outbound HTTPS to the push services (documented in SERVER.md). Expo/APNs
 later add a sender per `kind`; the queue, the rules and the text stay.
 
+**Amendment 2026-12-04 (TASK-048, Owner: "iste informacije kot vidiš pri Gmail") — notification content like Gmail's.**
+Applies only while "Skrij vsebino v obvestilih" is off; hidden mode is unchanged (one count / "Novo sporočilo v …" notification, no text of the mail).
+- **Body** = subject on the first line, the message's list snippet under it (`messages.snippet`: plain text, quoted history and signature already left out by the snippet builder), whitespace collapsed, one line break. The subject takes at most 80 characters, the snippet the rest, so the body stays ≤ 160 characters; title stays the sender's name (or address), ≤ 80. The limit is **not** raised: iOS shows about four lines of body on the lock screen and cuts the rest itself, a longer body adds only cost; the payload stays far under 3 kB. (Not checked on a device from the cloud session; the Owner confirms on his iPhone.)
+- **One notification per message**, up to 3 (the newest three, sent oldest first so the newest ends on top), each with its own tag `message-<id>` so they stack, also several from one thread. More than 3: one summary "še N novih sporočil" (tag `more-mail`, sent first, so it sits underneath) for the older rest. Hidden content: still one count notification.
+- **Snippet readiness**: the snippet exists once the body is fetched, after the incremental pass. A burst therefore also waits for the bodies of its mail, never longer than the existing 15 s cap; a message whose snippet is still missing then goes out with the subject only.
+- **Unchanged**: at-most-once claim (events marked sent in the claiming transaction), `push_events` dedupe, settle 3 s / cap 15 s, TTL, urgency, outcomes and backoff (a device that fails on the first notification of a burst is skipped for the rest of it), the badge count in every payload, SSRF guard, API rate limits (up to 4 sends per device per burst). Payloads, endpoints, addresses and text are never logged (ids and counts only).
+Consequences: a burst of N ≤ 3 is N pushes to the push services instead of one; the lock screen shows more of the mail than before, which is the Owner's request and what the existing hide switch is for.
+
 ## ADR-059 — AI gateway: Anthropic over plain fetch, model classes from config, opt-in per user, platform key in a file
 Date: 2026-11-30 · Status: Accepted (Owner: provider and opt-in; agent: the rest, within ADR-014) · Refines: ADR-014
 

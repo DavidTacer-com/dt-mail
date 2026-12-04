@@ -177,13 +177,13 @@ describe("sending (dispatcher)", () => {
     logs.length = 0;
     expect(await dispatchPush(t.db, key, log, now)).toBe(1);
     expect(received).toHaveLength(1);
-    const msg = await t.db.selectFrom("messages").select(["thread_id"]).where("message_id_hdr", "=", "s1-a@example.test").executeTakeFirstOrThrow();
+    const msg = await t.db.selectFrom("messages").select(["id", "thread_id"]).where("message_id_hdr", "=", "s1-a@example.test").executeTakeFirstOrThrow();
     expect(d!.open(received[0]!.body)).toEqual({
       v: 1,
       kind: "mail",
       title: "Bor Kos",
       body: "Ponudba za oktober",
-      tag: `thread-${msg.thread_id}`,
+      tag: `message-${msg.id}`,
       url: `/mail/inbox?mailbox=${account.mailboxId}&thread=${msg.thread_id}`,
       badge: 3,
       count: 1,
@@ -203,23 +203,56 @@ describe("sending (dispatcher)", () => {
     expect(logs).toEqual([expect.objectContaining({ msg: "push sent", kind: "mail", messages: 1, ok: 1, gone: 0 })]);
   });
 
-  it("several at once: one notification with the count; hidden content leaves out sender and subject", async () => {
+  it("several at once: one notification per message with subject and snippet; hidden content stays one count", async () => {
     const { user, account, userId, device: d } = await setup("s2");
     await onServer(user, async (c) => {
       for (const id of ["a", "b", "c"]) await c.append("INBOX", raw(`s2-${id}`, { subject: `Skrivnost ${id}` }));
     });
     await syncMailboxIncremental(deps(account), account.mailboxId);
+    // The list's snippet (written when the body is fetched).
+    for (const id of ["a", "b", "c"]) await t.db.updateTable("messages").set({ snippet: `Začetek sporočila ${id}` }).where("message_id_hdr", "=", `s2-${id}@example.test`).execute();
+    logs.length = 0;
     await dispatchPush(t.db, key, log, now);
-    expect(received).toHaveLength(1);
-    expect(d!.open(received[0]!.body)).toMatchObject({ kind: "mail", title: user, body: "3 nova sporočila", count: 3, threadId: null, url: `/mail/inbox?mailbox=${account.mailboxId}` });
+    expect(received).toHaveLength(3);
+    const got = received.map((r) => d!.open(r.body));
+    expect(got.map((p) => p.body).sort()).toEqual(["Skrivnost a\nZačetek sporočila a", "Skrivnost b\nZačetek sporočila b", "Skrivnost c\nZačetek sporočila c"]);
+    expect(got.every((p) => p.title === "Bor Kos" && p.count === 1 && p.badge === 5)).toBe(true);
+    expect(new Set(got.map((p) => p.tag)).size).toBe(3);
+    expect(logs.filter((l) => l.msg === "push sent")).toHaveLength(3);
+    expect(JSON.stringify(logs)).not.toMatch(/Skrivnost|Začetek|Bor|example\.test/);
+    // Nothing pending afterwards (at most once).
+    expect(await dispatchPush(t.db, key, log, now)).toBe(0);
+    expect(received).toHaveLength(3);
 
     await t.db.updateTable("users").set({ push_hide_content: true }).where("id", "=", userId).execute();
-    await onServer(user, (c) => c.append("INBOX", raw("s2-d", { subject: "Skrivnost d" })));
+    await onServer(user, async (c) => {
+      for (const id of ["d", "e"]) await c.append("INBOX", raw(`s2-${id}`, { subject: `Skrivnost ${id}` }));
+    });
     await syncMailboxIncremental(deps(account), account.mailboxId);
+    await t.db.updateTable("messages").set({ snippet: "Geslo je 1234" }).where("message_id_hdr", "in", ["s2-d@example.test", "s2-e@example.test"]).execute();
     await dispatchPush(t.db, key, log, now);
-    const hidden = d!.open(received[1]!.body);
-    expect([hidden.title, hidden.body]).toEqual(["DT Mail", `Novo sporočilo v ${user}`]);
-    expect(JSON.stringify(hidden)).not.toMatch(/Skrivnost|Bor|bor@/);
+    expect(received).toHaveLength(4);
+    const hidden = d!.open(received[3]!.body);
+    expect([hidden.title, hidden.body]).toEqual([user, "2 novi sporočili"]);
+    expect(JSON.stringify(hidden)).not.toMatch(/Skrivnost|Geslo|Bor|bor@/);
+  });
+
+  it("more than three: the newest three each get a notification, the rest one summary; repeats never duplicate", async () => {
+    const { user, account, device: d } = await setup("s2b");
+    await onServer(user, async (c) => {
+      for (const id of ["a", "b", "c", "d", "e"]) await c.append("INBOX", raw(`s2b-${id}`, { subject: `Tema ${id}` }));
+    });
+    await syncMailboxIncremental(deps(account), account.mailboxId);
+    await syncMailboxIncremental(deps(account), account.mailboxId);
+    // Arrival order is the message's own time ("newest" must not depend on insert order).
+    for (const [i, id] of ["a", "b", "c", "d", "e"].entries()) await t.db.updateTable("messages").set({ received_at: new Date(Date.now() - (5 - i) * 60_000) }).where("message_id_hdr", "=", `s2b-${id}@example.test`).execute();
+    await dispatchPush(t.db, key, log, now);
+    expect(received).toHaveLength(4);
+    const got = received.map((r) => d!.open(r.body));
+    expect(got[0]).toMatchObject({ body: "še 2 novi sporočili", tag: "more-mail", count: 2, threadId: null });
+    expect(got.slice(1).map((p) => p.body.split("\n")[0])).toEqual(["Tema c", "Tema d", "Tema e"]);
+    expect(await dispatchPush(t.db, key, log, now)).toBe(0);
+    expect(received).toHaveLength(4);
   });
 
   it("a burst waits until it settles; mail read meanwhile is not notified", async () => {
