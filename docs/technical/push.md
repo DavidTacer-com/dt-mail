@@ -54,8 +54,11 @@ Any `HTTP/1.1 …` line (e.g. 404/405) means the host is reachable; `bad address
 ## Rules (summary of ADR-058)
 - Only new Inbox mail from the incremental pass; never backfill/resync, Junk/Trash/Sent, \Seen, drafts, own addresses,
   INTERNALDATE > 24 h, mailbox switched off, user without devices. Dedupe: `push_events.message_id` unique.
-- One notification per burst per user (settle 3 s, at most 15 s); "N novih sporočil" for several; hidden content shows
-  "Novo sporočilo v <naslov>"; payload ≤ 3 kB, title ≤ 80 and body ≤ 160 characters; badge = unread Inbox messages.
+- A burst per user settles 3 s (at most 15 s; it also waits for the bodies, whose snippets the text uses). Content shown
+  (TASK-048, ADR-058 amendment): one notification per message, the newest 3 (oldest first), title = sender, body = subject
+  + line break + list snippet, ≤ 160 characters in all (subject ≤ 80), tag `message-<id>`; older ones one summary "še N
+  novih sporočil" (tag `more-mail`, sent first). Hidden content: one count notification / "Novo sporočilo v <naslov>", no
+  mail text. Payload ≤ 3 kB, title ≤ 80, badge = unread Inbox messages. Text: `@dt-mail/i18n` (`push.*`, `push.more.*`).
 - 2xx ok · 404/410 delete · 429/5xx/network backoff 1 min × 2^(n−1) ≤ 6 h (Retry-After if longer) · other 4xx failure ·
   20 failures in a row delete. Endpoints only on the push services above (checked on subscribe and before each send).
 - Logs: `push sent` with kind, user id, message count, outcome counts, ms. Never payloads, endpoints or addresses.
@@ -63,12 +66,11 @@ Any `HTTP/1.1 …` line (e.g. 404/405) means the host is reachable; `bad address
 ## Tests
 Unit (`packages/push/src/push.test.ts`): RFC 8291 Appendix A vector byte for byte (encrypt and decrypt), round trip, tamper
 and wrong-secret refusals, record size limit, key validation without echo, VAPID JWT verified with the public key, subject
-and key-type checks, key file loading, endpoint guard, outcomes and backoff, notification text (plurals, hidden content,
-clipping).
+and key-type checks, key file loading, endpoint guard, outcomes and backoff, notification text (subject + snippet, clipping within the body limit, the 3 + summary split, hidden content unchanged, plurals).
 Integration (`apps/worker/src/push/push.int.test.ts`, Dovecot + a local fake push service that decrypts like a browser):
 initial backfill and UIDVALIDITY resync queue nothing; new Inbox mail queued once however often the pass repeats; never Junk,
 \Seen, drafts, own address, old mail, a switched-off mailbox or a user without devices; one message → decrypted payload with
-sender, subject, mailbox, thread, badge and a VAPID header; several → one "3 nova sporočila"; hidden content; a burst waits;
+sender, subject, mailbox, thread, badge and a VAPID header; several → one notification each with subject and snippet (own tags, at most once); more than three → newest three + one "še N …" summary, repeats never duplicate; hidden content stays one count; a burst waits;
 read meanwhile → nothing; 410 deletes, 500 backs off, 429 honours Retry-After, recovery resets; user isolation; stale key and
 foreign host skipped; no key → dropped; purge. Api (`apps/api/src/push/push.int.test.ts`): settings, switches (another
 user's mailbox 404, nothing changes), no key → 503, subscribe/refresh, endpoint and key validation, B never sees/removes/tests

@@ -7,6 +7,7 @@ import {
   allowedEndpoint,
   backoffMs,
   b64url,
+  BODY_MAX,
   classify,
   clip,
   decryptPayload,
@@ -16,6 +17,7 @@ import {
   loadVapidKey,
   MAX_PLAINTEXT,
   newMailPayload,
+  newMailPayloads,
   parseVapidKey,
   PushKeyError,
   sendWebPush,
@@ -203,14 +205,32 @@ describe("send outcome and backoff", () => {
 });
 
 describe("notification text", () => {
-  const m = (over: Partial<NewMail> = {}): NewMail => ({ mailboxId: "mb1", mailboxAddress: "ana@example.test", threadId: "th1", fromName: "Bor Kos", fromAddress: "bor@example.test", subject: "Ponudba", ...over });
+  const m = (over: Partial<NewMail> = {}): NewMail => ({ messageId: "msg1", snippet: null, mailboxId: "mb1", mailboxAddress: "ana@example.test", threadId: "th1", fromName: "Bor Kos", fromAddress: "bor@example.test", subject: "Ponudba", ...over });
 
   it("one message: sender and subject, opens its thread", () => {
     expect(newMailPayload({ locale: "sl", hideContent: false, items: [m()], badge: 3 })).toEqual({
-      v: 1, kind: "mail", title: "Bor Kos", body: "Ponudba", tag: "thread-th1", url: "/mail/inbox?mailbox=mb1&thread=th1", badge: 3, count: 1, mailboxId: "mb1", threadId: "th1",
+      v: 1, kind: "mail", title: "Bor Kos", body: "Ponudba", tag: "message-msg1", url: "/mail/inbox?mailbox=mb1&thread=th1", badge: 3, count: 1, mailboxId: "mb1", threadId: "th1",
     });
     expect(newMailPayload({ locale: "sl", hideContent: false, items: [m({ fromName: null, subject: "  " })], badge: null })).toMatchObject({ title: "bor@example.test", body: "(brez zadeve)" });
-    expect(newMailPayload({ locale: "en", hideContent: false, items: [m({ fromName: null, fromAddress: null, threadId: null })], badge: null })).toMatchObject({ title: "Unknown sender", tag: "mailbox-mb1", url: "/mail/inbox?mailbox=mb1" });
+    expect(newMailPayload({ locale: "en", hideContent: false, items: [m({ fromName: null, fromAddress: null, threadId: null })], badge: null })).toMatchObject({ title: "Unknown sender", tag: "message-msg1", url: "/mail/inbox?mailbox=mb1" });
+  });
+
+  it("shows the start of the message under the subject, plain text, one line break", () => {
+    const p = newMailPayload({ locale: "sl", hideContent: false, items: [m({ snippet: "Pozdravljeni,\n\n  v priponki  je ponudba." })], badge: 1 });
+    expect(p.body).toBe("Ponudba\nPozdravljeni, v priponki je ponudba.");
+    expect(newMailPayload({ locale: "sl", hideContent: false, items: [m({ snippet: "   " })], badge: 1 }).body).toBe("Ponudba");
+  });
+
+  it("subject + snippet always fit the body limit; a long subject leaves the snippet what remains", () => {
+    const long = newMailPayload({ locale: "sl", hideContent: false, items: [m({ subject: "s".repeat(500), snippet: "t".repeat(500) })], badge: 1 });
+    expect(Array.from(long.body).length).toBeLessThanOrEqual(BODY_MAX);
+    const [first, second] = long.body.split("\n");
+    expect(Array.from(first!)).toHaveLength(80);
+    expect(second!.endsWith("…")).toBe(true);
+    expect(Array.from(long.body)).toHaveLength(BODY_MAX);
+    expect(new TextEncoder().encode(JSON.stringify(long)).length).toBeLessThan(3000);
+    // emoji count as one character each
+    expect(Array.from(newMailPayload({ locale: "sl", hideContent: false, items: [m({ snippet: "🚀".repeat(400) })], badge: 1 }).body).length).toBeLessThanOrEqual(BODY_MAX);
   });
 
   it("hidden content: neither sender nor subject anywhere in the payload", () => {
@@ -230,12 +250,39 @@ describe("notification text", () => {
     expect(() => newMailPayload({ locale: "sl", hideContent: false, items: [], badge: 0 })).toThrow(RangeError);
   });
 
+  it("several with content: one notification per message (newest 3, own tags), a summary for the rest, sent first", () => {
+    const list = (n: number, mailboxes = 1) => Array.from({ length: n }, (_, i) => m({ messageId: `m${i}`, mailboxId: `mb${(i % mailboxes) + 1}`, threadId: "th1", subject: `Tema ${i}`, snippet: `Besedilo ${i}` }));
+    const three = newMailPayloads({ locale: "sl", hideContent: false, items: list(3), badge: 3 });
+    expect(three.map((p) => p.body)).toEqual(["Tema 0\nBesedilo 0", "Tema 1\nBesedilo 1", "Tema 2\nBesedilo 2"]);
+    // two messages of one thread still get their own notification
+    expect(new Set(three.map((p) => p.tag)).size).toBe(3);
+    expect(three.every((p) => p.title === "Bor Kos" && p.count === 1 && p.badge === 3)).toBe(true);
+
+    const seven = newMailPayloads({ locale: "sl", hideContent: false, items: list(7), badge: 7 });
+    expect(seven).toHaveLength(4);
+    expect(seven[0]).toMatchObject({ title: "ana@example.test", body: "še 4 nova sporočila", tag: "more-mail", count: 4, threadId: null, url: "/mail/inbox?mailbox=mb1" });
+    expect(seven.slice(1).map((p) => p.body.split("\n")[0])).toEqual(["Tema 4", "Tema 5", "Tema 6"]);
+    expect(newMailPayloads({ locale: "sl", hideContent: false, items: list(4), badge: 4 })[0]!.body).toBe("še 1 novo sporočilo");
+    expect(newMailPayloads({ locale: "en", hideContent: false, items: list(5, 2), badge: 5 })[0]).toMatchObject({ title: "DT Mail", body: "2 more new messages", url: "/mail/inbox", mailboxId: null });
+    expect(() => newMailPayloads({ locale: "sl", hideContent: false, items: [], badge: 0 })).toThrow(RangeError);
+  });
+
+  it("several with hidden content: still the single count notification, no text of the mail", () => {
+    const items = Array.from({ length: 6 }, (_, i) => m({ messageId: `m${i}`, subject: "Skrivnost", snippet: "Geslo je 1234" }));
+    const out = newMailPayloads({ locale: "sl", hideContent: true, items, badge: 6 });
+    expect(out).toEqual([newMailPayload({ locale: "sl", hideContent: true, items, badge: 6 })]);
+    expect(JSON.stringify(out)).not.toMatch(/Skrivnost|Geslo|Bor|bor@/);
+    const one = newMailPayloads({ locale: "sl", hideContent: true, items: [items[0]!], badge: 1 });
+    expect(one).toHaveLength(1);
+    expect(JSON.stringify(one)).not.toMatch(/Skrivnost|Geslo|Bor|bor@/);
+  });
+
   it("clips long or odd text to a few lines, by characters", () => {
     expect(clip("a\u0000b\nc", 10)).toBe("a b c");
     expect(clip("🚀".repeat(100), 10)).toBe(`${"🚀".repeat(9)}…`);
     const p = newMailPayload({ locale: "sl", hideContent: false, items: [m({ fromName: "x".repeat(500), subject: "y".repeat(5000) })], badge: 1 });
     expect(Array.from(p.title)).toHaveLength(80);
-    expect(Array.from(p.body)).toHaveLength(160);
+    expect(Array.from(p.body)).toHaveLength(80);
     expect(testPayload("sl", null)).toMatchObject({ kind: "test", title: "DT Mail – testno obvestilo", tag: "test" });
   });
 });
