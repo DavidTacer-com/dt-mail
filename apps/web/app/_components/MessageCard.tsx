@@ -89,7 +89,9 @@ function TextBody({ text }: { text: string }) {
 function Body({ meta, original, onColours }: { meta: MessageMeta; original: boolean; onColours: (own: boolean) => void }) {
   const { t } = useT();
   const api = useApi();
-  const [images, setImages] = useState<"blocked" | "shown">("blocked");
+  // The user's own mail (From is one of their mailbox addresses, or a draft) shows its remote images at once: it is their
+  // own content, no tracking concern (ADR-028 amendment, TASK-050). Received mail stays blocked until "Prikaži slike".
+  const [images, setImages] = useState<"blocked" | "shown">(meta.isSelf || meta.draft ? "shown" : "blocked");
   const queryClient = useQueryClient();
   const body = useQuery({
     queryKey: ["body", meta.id, images],

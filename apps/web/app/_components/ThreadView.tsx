@@ -206,7 +206,7 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
         <ActionButton action="markUnread" onClick={() => run("markUnread")} />
         <ActionButton action={flagged ? "unstar" : "star"} pressed={flagged} onClick={() => run(flagged ? "unstar" : "star")} />
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-28 md:px-10 md:pb-0">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-6 pb-28 md:px-10 md:pb-0">
         {/* h2: the list title is the page's h1 (both are visible on wide screens). */}
         <h2 ref={heading} tabIndex={-1} className="font-read text-[26px] leading-tight font-semibold outline-none md:text-[28px]">
           {d.subject?.trim() || t("list.noSubject")}
