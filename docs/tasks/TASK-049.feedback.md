@@ -31,3 +31,8 @@ unstarred look the same at narrow/tablet/phone; after: the starred one is the fi
 ## Test results (this session)
 - Deliberate break: `filled={pressed === true}` → `filled={false}`, rebuilt: `toolbar-state.spec.ts` fails on wide, narrow
   and tablet (`Expected: not "none"` for the icon's fill); restored and rebuilt, passes.
+- `pnpm lint` and `pnpm typecheck`: pass. Local e2e of `toolbar-state.spec.ts` + `signature-html.spec.ts`: 19 passed, 5 skipped
+  (mobile-only/desktop-only cases).
+- The full local run (998 tests, 2 workers) was stopped at about 540 tests on the coordinator's instruction: CI runs the whole
+  desktop + mobile suite in 3 shards. One failure before that, `signature-html.spec.ts:156` (composer, 7.7 s under load); it
+  passes in isolation on this branch, so it is a load flake, not caused by this change (the file is untouched).
