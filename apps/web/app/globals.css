@@ -28,6 +28,13 @@
 html {
   font-size: 100%;
 }
+/* The app shell is exactly the window (TASK-050): the document never scrolls, only the panes inside it do. */
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
 body {
   font-size: var(--dt-size-ui);
   line-height: 1.45;

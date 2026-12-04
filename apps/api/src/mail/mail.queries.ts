@@ -207,6 +207,9 @@ export async function messageMetas(
       "m.body_state",
       "m.draft_id",
       "b.remote_images",
+      // Own by location, never by header (TASK-050): a copy in this mailbox's Sent or Drafts folder. The From address is
+      // whatever the sender wrote, so a received message that merely claims an own address is not "own".
+      sql<boolean>`exists (select 1 from message_locations l join folders f on f.id = l.folder_id where l.message_id = m.id and f.special_use in ('sent', 'drafts'))`.as("own_copy"),
     ])
     .where("m.tenant_id", "=", p.tenantId)
     .where("m.mailbox_id", "in", scope.mailboxIds)
@@ -262,6 +265,7 @@ export async function messageMetas(
       draft: m.draft,
       draftId: m.draft_id,
       isSelf: from ? scope.self.has(from.address.toLowerCase()) : false,
+      ownCopy: m.own_copy === true,
       snippet: m.snippet,
       bodyState: m.body_state,
       hasRemoteImages: (m.remote_images ?? 0) > 0,

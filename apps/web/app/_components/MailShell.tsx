@@ -350,7 +350,7 @@ export function MailShell({ view }: { view: View }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-ink focus:px-4 focus:py-2 focus:text-inverse">
         {t("shell.skip")}
       </a>
-      <div inert={drawerOpen || covered} className={`grid h-dvh grid-rows-[auto_1fr] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:grid-cols-[248px_1fr] md:grid-rows-1 ${assistantOpen ? "md:pr-[400px]" : ""}`}>
+      <div inert={drawerOpen || covered} className={`relative grid h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] md:grid-cols-[248px_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] ${assistantOpen ? "md:pr-[400px]" : ""}`}>
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-surface px-4 py-3 md:hidden">
           <Tooltip label={t("shell.menu")}><button type="button" aria-label={t("shell.menu")} onClick={() => setDrawerOpen(true)} className="-m-2 p-2">
             <Icon name="menu" />
@@ -359,11 +359,11 @@ export function MailShell({ view }: { view: View }) {
           <AssistantButton className="-mx-1.5" />
           <DtMark />
         </header>
-        <aside className="hidden min-h-0 md:block">
+        <aside className="hidden min-h-0 overflow-hidden md:block">
           <Sidebar current={view} mailboxId={mailboxId} domain={domain} searching={search !== null} />
         </aside>
         {/* The list's keys (TASK-021b) work in both panes: `data-list-keys` marks where they apply. */}
-        <main id="main" tabIndex={-1} data-list-keys className="grid min-h-0 outline-none xl:grid-cols-[minmax(360px,440px)_1fr]">
+        <main id="main" tabIndex={-1} data-list-keys className="grid min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden outline-none xl:grid-cols-[minmax(360px,440px)_minmax(0,1fr)]">
           <ListPane view={view} mailboxId={mailboxId} domain={domain} openId={openId} scopePending={scopePending} search={search} onRemove={advance} onClose={closeThread} />
           <ReadingPane view={view} openId={openId} onClose={closeThread} onRemove={advance} searching={search !== null} />
         </main>

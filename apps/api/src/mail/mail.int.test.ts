@@ -408,6 +408,7 @@ describe("GET /api/v1/threads/:id", () => {
       draft: false,
       draftId: null,
       isSelf: false,
+      ownCopy: false,
       bodyState: "pending",
       hasRemoteImages: true,
     });
@@ -420,7 +421,9 @@ describe("GET /api/v1/threads/:id", () => {
     expect(caps().verify(token(png!.previewUrl!), "att")).toMatchObject({ attachmentId: png!.id, disposition: "inline" });
     expect(caps().verify(token(pdf!.downloadUrl), "att")).toMatchObject({ attachmentId: pdf!.id, disposition: "attachment" });
     expect(pdf!.previewUrl).toBeNull();
-    expect(second).toMatchObject({ isSelf: true, hasRemoteImages: false, attachments: [] });
+    expect(second).toMatchObject({ isSelf: true, ownCopy: true, hasRemoteImages: false, attachments: [] }); // in the Sent folder
+    // Own by location, not by header: the draft sits in Drafts (own), the received ones are not.
+    expect(body.messages.map((m) => m.ownCopy)).toEqual([false, true, false, false, true]);
     expect(third).toMatchObject({ seen: false, from: { name: null, address: "bea@example.test" } });
     // draftId from messages.draft_id (TASK-031-3); null for the others.
     expect(body.messages.map((m) => m.draftId)).toEqual([null, null, null, null, draftId]);
