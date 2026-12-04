@@ -71,16 +71,25 @@ web app's Playwright tests against the production build (run `pnpm build` first;
 
 | Job | Runs when | What |
 |---|---|---|
-| `changes` | always | `infra/ci/changes.mjs` reads the PR diff and the workspace graph, writes the plan to the job summary |
+| `changes` | always | `infra/ci/changes.mjs` reads the PR diff and the workspace graph, writes the plan to the job summary; on a release PR also `infra/ci/find-tested.sh` (below) |
 | `verify` | any non-docs change (and `docs/SERVER.md`) | install → lint → typecheck → test → `test:sh` (shell and `infra/ci` tests) → build → `api:check` |
 | `integration (1/2)`, `(2/2)` | api/worker closure, `docker-compose.yml`, `infra/local`, release PR, root/workflow change | `env:up` → `env:seed` → `test:int --shard` → logs on failure → `env:down` |
 | `e2e (1/3)`…`(3/3)` | web closure, release PR, root/workflow change | build web → Playwright browsers (cached) → `infra/ci/e2e-run.sh` |
 | `images` | Dockerfile, any `package.json`, lockfile, `tsconfig*`, `next.config`, `infra/prod/compose.yml`, workflows, release PR | builds the three images, no push; on a release PR also `docker save` → artifact `dt-mail-images-<tree>` |
-| `ci-ok` | always (`if: always()`) | red if any job failed or was cancelled; skipped counts as green. **Require this one check.** |
+| `ci-ok` | always (`if: always()`) | red if any job failed or was cancelled; skipped counts as green. **Require this one check.** When green and the run ran its own tests, uploads the claim `ci-tested-<tree>` (below) |
 
 `verify`, `integration` and `e2e` start together. E2E: release PRs (and root/workflow changes) run desktop + mobile in full;
 other PRs run desktop in full and mobile for `shell threads thread-view compose small-fixes mail-body` plus the specs the PR
 changed (list in `infra/ci/e2e-run.sh`; `E2E_MOBILE_SPECS` narrows the mobile project in `playwright.config.ts`).
+**Release PR skip (TASK-040b, ADR-072).** On a PR to `main`, `changes` runs `infra/ci/find-tested.sh <repo> <tree>` with the
+tree of the merge commit. It looks for an artifact `ci-tested-<tree>` (written by `ci-ok` of an earlier green run: `base=` and
+`head=` of the merge that run checked out) and accepts it only if the API says the run is this repository's `ci.yml` on
+`pull_request`, not from a fork, `completed`/`success`, the claimed head is the run's head, the claimed base is on `dev` or
+`main`, and `git merge-tree` of the two, computed in this job (blobless fetch of `dev`/`main`, about 2 s), is exactly the tree.
+Then `verify`, `integration` and `e2e` are skipped (the job summary links the run that tested the tree); `images` and
+`rehearse-reuse` still run, and `ci-ok` still requires them. No match, or any error: everything runs. Tests:
+`infra/ci/find-tested.test.sh` (stub `gh`, real git against a local bare repository; in `pnpm test:sh`).
+
 `cache-warm.yml` writes the pnpm and Playwright caches on `dev` (push touching the lockfile, `apps/web/package.json` or
 `.nvmrc`, and Mondays/Thursdays) because a PR's own caches are invisible to other PRs. Every action is pinned to a commit SHA
 (the tag is in a comment); to bump one, look the SHA up and change both.
