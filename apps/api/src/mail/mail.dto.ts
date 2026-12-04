@@ -117,6 +117,7 @@ export class MessageMetaDto {
   @ApiProperty({ type: Boolean }) draft!: boolean;
   @ApiProperty({ type: String, format: "uuid", nullable: true, description: "The editable draft this IMAP copy belongs to (header X-DT-Draft-Id, linked only to an existing draft of the mailbox)" }) draftId!: string | null;
   @ApiProperty({ type: Boolean, description: "Sent from one of the caller's own addresses" }) isSelf!: boolean;
+  @ApiProperty({ type: Boolean, description: "The user's own copy: it sits in this mailbox's Sent or Drafts folder (by location, not by the From header, which anyone can forge). Clients show its remote images without asking." }) ownCopy!: boolean;
   @ApiProperty({ type: String, nullable: true }) snippet!: string | null;
   @ApiProperty({ type: String, enum: BODY_STATES }) bodyState!: (typeof BODY_STATES)[number];
   @ApiProperty({ type: Boolean }) hasRemoteImages!: boolean;

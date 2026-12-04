@@ -176,7 +176,9 @@ shards) and `images` run in parallel, `ci-ok` is the single check to require. De
 `monorepo.md` §CI; reasons: ADR-056; measurements: `docs/tasks/TASK-040-ci-speed.md`. `images` builds the three targets
 with `docker/build-push-action` without pushing and **without the GitHub layer cache** (it held only the dependency layer, which
 took as long to download as to fetch). `verify` also runs `pnpm test:sh` (guard, deploy-hook, find-prebuilt and
-reuse-images tests, `infra/ci` tests).
+reuse-images tests, `infra/ci` tests). A release PR whose merge tree an earlier green PR run already tested skips `verify`,
+`integration` and `e2e` and only builds the images (+ `rehearse-reuse`); its run still ends `success`, so the reuse below is
+unchanged (TASK-040b, ADR-072, `monorepo.md` §CI).
 
 ### Reusing the release PR's images (TASK-040)
 On a PR to `main`, `images` builds from the PR **head** commit, labels the images `dev.dt-mail.source-tree=<tree>` and uploads them

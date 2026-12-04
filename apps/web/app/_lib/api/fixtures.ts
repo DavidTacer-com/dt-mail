@@ -309,6 +309,7 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
       draft,
       draftId: draft ? (t.draftId ?? FIXTURE_DRAFT_ID) : null,
       isSelf: self,
+      ownCopy: self,
       snippet: draft ? "Hvala za zapisnik. Dodala bi še …" : last ? t.snippet : self ? "Hvala, se slišimo." : "Pošiljam še nekaj podrobnosti.",
       bodyState: "fetched",
       hasRemoteImages: last && t.id.endsWith("1000"),

@@ -478,6 +478,17 @@ Details:
 Consequences: Our web fonts are not available inside the frame (HTML mail without its own fonts shows Georgia). A future
 need for scripts in mail (none planned) would require a separate origin instead.
 
+**Amendment (TASK-050, 2026-12-04): the user's own copy shows its remote images.** The remote-image block exists so a
+third party cannot learn that, when and where a message was read. A message the user wrote is their own content, so it
+loads its remote images without asking (a signature logo shows). "Own" is decided by location, never by header: the From
+address is whatever the sender wrote, so a received message that forges one of the user's addresses must stay blocked
+(found in review). The API sets `ownCopy` on the message meta when the message has a location in a folder of its mailbox whose
+`special_use` is `sent` or `drafts`; a delivery lands in the Inbox, so a forged From cannot reach it. `isSelf` (the From
+address matches one of the caller's addresses) stays what it was: a display flag (participants, reply all), not a trust flag.
+The client asks `GET /messages/:id/body?images=shown` at once for `ownCopy` messages (the existing per-message choice; same
+proxy, CSP and layers of this ADR; no new setting). Everything else keeps today's block and "Prikaži slike", in the same
+conversation too.
+
 ## ADR-029 — Mailbox ownership by a Postgres lease, not a Redis lock
 Date: 2026-11-27 · Status: Accepted (agent) · Refines: architecture §4.1 ("Redis lock with heartbeat")
 
@@ -1926,3 +1937,41 @@ scopes and the one-connection-per-app rule (by name + redirect host, "ChatGPT" /
 token endpoint now makes an outbound fetch to a client's host on a cache miss (bounded as above). A document that later
 switches its method takes effect with the next fetch of the document (≤ 24 h cache). Migration 0044. Owner step: none on
 the server; the privacy-policy text of ADR-068 covers any connected AI client, OpenAI included.
+
+## ADR-072 — A release PR whose merge tree was already tested green skips the tests and only builds the images
+Date: 2026-12-04 · Status: Accepted (Owner: "Če si že poganjal teste, zakaj jih ponovno?", skip approved; agent, stream B14,
+TASK-040b) · Amends: ADR-056 ("release PR (base `main`) → everything")
+
+Context: A feature PR into `dev` is green and squash-merged; the release PR `dev → main` then ran verify, integration ×2 and
+e2e ×3 again on the identical tree (wall 6–13 min, 31–47 billed minutes over the last five releases). The squash commit's tree
+equals the merge the feature PR's CI tested whenever `dev` did not move in between, and a merge of `dev` into `main` has the
+`dev` tree whenever `main` holds nothing `dev` lacks: replaying #175–#185 gave the same tree every time.
+Decision:
+- **Claim.** Every run that ran its own tests and ended with `ci-ok` green uploads a tiny artifact `ci-tested-<tree>`
+  (`tested.txt`: `base=<HEAD^1>`, `head=<HEAD^2>` of the PR merge commit it checked out; 30 days). A run that skipped its
+  tests because of this ADR writes none. The upload cannot fail `ci-ok` (a lost claim only costs a full release run).
+- **Lookup** (`infra/ci/find-tested.sh`, in the `changes` job, release PRs only, `actions: read`): for each unexpired
+  `ci-tested-<T>` artifact, where T is the tree of the release PR's merge commit, the run must be — as the API reports it,
+  never the artifact — this repository's `.github/workflows/ci.yml` on `pull_request`, head repository this repository (no
+  fork), `completed`/`success`, not the current run; the artifact ≤ 4 KB; the claimed head equals the run's `head_sha`; the
+  claimed base is an ancestor of `dev` or `main`; and `git merge-tree --write-tree base head`, **computed in the release run**
+  over a blobless fetch of `dev`/`main`, merges cleanly to exactly T. Then verify, integration and e2e report skipped (green);
+  `images` and `rehearse-reuse` always run on release PRs; `ci-ok` stays the single required check and still fails if they fail.
+  Anything else — no claim, a failed API call or fetch, a mismatch, a conflict — runs everything as before.
+- **Why it cannot be spoofed.** The claim is a hint only (which base the run merged with); the tree is recomputed from
+  commits fetched from the repository, so a wrong claim can only cause a mismatch (full run). Run identity, workflow, event,
+  conclusion, head commit and head repository come from the API with the workflow's read-only token; a fork's run never
+  qualifies. A base must be on `dev` or `main` (protected, merged by review), so no crafted commit can be the base. A PR can
+  change `ci.yml` and so make its own run "green" without testing; but its run only counts if merging it into a `dev`/`main`
+  commit gives exactly the release tree, and then the release tree contains that same `ci.yml` change — content that is being
+  released and that would control the release run's own workflow anyway. Nothing a fork or an unmerged change can write moves
+  the decision. No secrets, no write permission; `actions: read` on one job, as `rehearse-reuse` already had.
+- Feature PRs into `dev` choose their jobs exactly as before (they only upload the claim at the end).
+Consequences: A release PR after a clean squash merge takes about 3 minutes (changes → images → rehearse-reuse → ci-ok) and
+about 6 billed minutes instead of 6–13 minutes and 31–47. When `dev` moved between two merges (two PRs tested against the same
+older `dev`), after a hotfix on `main`, or when a claim expired, the trees differ and the release runs everything. What was
+lost: the release PR no longer re-runs jobs the last feature PR skipped by its diff (ADR-056's rule, now trusted up to
+production), and **the full mobile e2e matrix** (all specs on the phone project) now runs only on release PRs that are not
+skipped and on PRs that change root or workflow files; ADR-056's "a mobile-only regression in another spec is caught on the
+release PR" no longer holds for a skipped release. *Deploy prod* is unchanged: it reuses the images of the release run, whose
+conclusion is still `success`.

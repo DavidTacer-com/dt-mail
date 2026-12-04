@@ -44,7 +44,7 @@ describe("subjects", () => {
 
 const meta = (over: Partial<MessageMeta>): MessageMeta => ({
   id: "m1", threadId: "t1", from: { name: "Ana", address: "ana@primer.si" }, to: [{ name: "Jaz", address: "jaz@zgled.si" }], cc: [], bcc: [], replyTo: [],
-  sentAt: null, receivedAt: "2026-11-27T10:00:00Z", seen: true, flagged: false, answered: false, draft: false, draftId: null, isSelf: false,
+  sentAt: null, receivedAt: "2026-11-27T10:00:00Z", seen: true, flagged: false, answered: false, draft: false, draftId: null, isSelf: false, ownCopy: false,
   snippet: null, bodyState: "fetched", hasRemoteImages: false, attachments: [], ...over,
 });
 const quote = { header: "Ana je napisala:", body: { state: "fetched" as const, html: null, text: "Prva <vrstica>\nDruga\n\nNov odstavek", remoteImages: 0, truncated: false } };

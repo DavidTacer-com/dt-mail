@@ -810,7 +810,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
     window.getSelection()?.removeAllRanges();
   };
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto pb-[calc(7rem+var(--dt-hint-space,0px))] md:pb-[calc(1.5rem+var(--dt-hint-space,0px))]">
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(7rem+var(--dt-hint-space,0px))] md:pb-[calc(1.5rem+var(--dt-hint-space,0px))]">
       {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={choose} act={act} stays={stays} onRemove={onRemove} allInView={allInView} onViewAction={onViewAction} />, barSlot)}
       <ListToolbar check={check} onCheck={onCheck} onMarkAllRead={searching ? null : markAllRead} />
       {banner !== "none" && (

@@ -89,7 +89,10 @@ function TextBody({ text }: { text: string }) {
 function Body({ meta, original, onColours }: { meta: MessageMeta; original: boolean; onColours: (own: boolean) => void }) {
   const { t } = useT();
   const api = useApi();
-  const [images, setImages] = useState<"blocked" | "shown">("blocked");
+  // The user's own copy (it sits in this mailbox's Sent or Drafts folder: `ownCopy`, decided by the API from the location)
+  // shows its remote images at once: it is their own content, no tracking concern (ADR-028 amendment, TASK-050). Never
+  // by the From header, which anyone can forge: received mail, spoofed own From included, stays blocked until "Prikaži slike".
+  const [images, setImages] = useState<"blocked" | "shown">(meta.ownCopy ? "shown" : "blocked");
   const queryClient = useQueryClient();
   const body = useQuery({
     queryKey: ["body", meta.id, images],
