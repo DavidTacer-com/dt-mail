@@ -478,15 +478,16 @@ Details:
 Consequences: Our web fonts are not available inside the frame (HTML mail without its own fonts shows Georgia). A future
 need for scripts in mail (none planned) would require a separate origin instead.
 
-**Amendment (TASK-050, 2026-12-04): the user's own mail shows its remote images.** The remote-image block exists so a
-third party cannot learn that, when and where a message was read. A message the user wrote is their own content: a
-message whose From is one of the caller's own mailbox addresses (`isSelf`, e.g. the Sent copy in a conversation) and a
-draft load their remote images without asking, so a signature logo shows. Received mail keeps today's block and the
-"Prikaži slike" button, also in the same conversation. How: the client asks `GET /messages/:id/body?images=shown` at once
-for those messages (the existing per-message choice; the proxy still serves every image, ADR-028 layers unchanged, no
-server change, no new setting). Reading one's own mail still goes through the same-origin image proxy, so the CSP does not
-change. A forged From does not matter: `isSelf` is computed by the API from the stored From against the caller's own
-addresses, and what a forged own-address message can do is what "Prikaži slike" already allows after one click.
+**Amendment (TASK-050, 2026-12-04): the user's own copy shows its remote images.** The remote-image block exists so a
+third party cannot learn that, when and where a message was read. A message the user wrote is their own content, so it
+loads its remote images without asking (a signature logo shows). "Own" is decided by location, never by header: the From
+address is whatever the sender wrote, so a received message that forges one of the user's addresses must stay blocked
+(found in review). The API sets `ownCopy` on the message meta when the message has a location in a folder of its mailbox whose
+`special_use` is `sent` or `drafts`; a delivery lands in the Inbox, so a forged From cannot reach it. `isSelf` (the From
+address matches one of the caller's addresses) stays what it was: a display flag (participants, reply all), not a trust flag.
+The client asks `GET /messages/:id/body?images=shown` at once for `ownCopy` messages (the existing per-message choice; same
+proxy, CSP and layers of this ADR; no new setting). Everything else keeps today's block and "Prikaži slike", in the same
+conversation too.
 
 ## ADR-029 — Mailbox ownership by a Postgres lease, not a Redis lock
 Date: 2026-11-27 · Status: Accepted (agent) · Refines: architecture §4.1 ("Redis lock with heartbeat")

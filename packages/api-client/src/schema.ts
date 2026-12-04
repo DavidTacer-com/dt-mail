@@ -1362,6 +1362,8 @@ export interface components {
             id: string;
             /** @description Sent from one of the caller's own addresses */
             isSelf: boolean;
+            /** @description The user's own copy: it sits in this mailbox's Sent or Drafts folder (by location, not by the From header, which anyone can forge). Clients show its remote images without asking. */
+            ownCopy: boolean;
             /** Format: date-time */
             receivedAt: string;
             replyTo: components["schemas"]["AddrDto"][];

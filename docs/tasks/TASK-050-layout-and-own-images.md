@@ -16,11 +16,12 @@ Owner (2026-12-04, screen recording, desktop, DT Mail installed from Chrome on m
    (dvh follows iOS Safari's address bar, the installed app and standalone mode; the safe-area paddings are unchanged).
    `main` and the sidebar `aside` get the same bounded rows and `overflow-hidden`. The thread list and the reading pane get
    `overscroll-behavior: contain` (the sidebar already had it), so momentum scrolling past a pane's end changes nothing else.
-2. Own mail: `Body` starts with `images = "shown"` when the message `isSelf` (From is one of the user's own mailbox
-   addresses) or is a draft; received mail starts `"blocked"` as before. ADR-028 amended.
+2. Own mail: the API adds `ownCopy` to the message meta (a location in the mailbox's Sent or Drafts folder; by location, not by
+   the forgeable From header). `Body` starts with `images = "shown"` when `ownCopy`; everything else, a received message with a
+   forged own From included, starts `"blocked"`. ADR-028 amended.
 
 ## Decisions already made
-- Client-only: the API already honours `images=shown` per message and computes `isSelf` from the caller's own addresses.
+- Small API change (additive field, OpenAPI regenerated); `images=shown` is already honoured per message.
 - Phone: list and thread stay full screen in the same bounded grid; the floating compose button (fixed) and TASK-046's sticky
   "Novo sporočilo" (inside the sidebar's non-scrolling top block) are untouched.
 
@@ -29,11 +30,12 @@ Owner (2026-12-04, screen recording, desktop, DT Mail installed from Chrome on m
   sidebar to their end and wheels past it; the document's `scrollTop` stays 0, its scroll height equals the window, the shell
   is exactly the window height, the compose button stays in the viewport; root `overscroll-behavior: none` /
   `overflow: hidden`, each pane `overscroll-behavior: contain`.
-- `own-images.spec.ts`: a thread with an own message and a received one that both carry remote images: the received one keeps the
-  banner and loads nothing; opening the own one loads its image through the proxy at once, no extra banner.
+- `own-images.spec.ts`: an own copy and a received message with a forged own From, both with remote images: the forged one keeps
+  the banner and loads nothing; opening the own copy loads its image through the proxy at once, no extra banner.
+- `mail.int.test.ts`: `ownCopy` is true for the Sent and Drafts copies, false for received ones.
 
 ## Must not touch
-API, worker, migrations, HANDOFF, the task index.
+worker, migrations, HANDOFF, the task index.
 
 ## Acceptance criteria
 - The document never scrolls at any width; only the sidebar list, thread list and reading pane scroll, and not past their end.
