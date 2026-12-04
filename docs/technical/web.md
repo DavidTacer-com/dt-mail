@@ -269,6 +269,10 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   row is marked. Opening an unread conversation sends `markRead` silently (`useThreadAction` option `silent`).
 - `ThreadView.tsx`: `["thread", id]` (`GET /threads/:id`); toolbar: move out of the view, delete, mark unread,
   star/unstar (moves and mark unread close the conversation). Thread queries are invalidated after every action.
+  The star is the one state toggle (TASK-049): starred it has `aria-pressed="true"`, a filled icon in the list's star colour
+  (`text-star`) and the label/tooltip "Odstrani zvezdico"; unstarred `aria-pressed="false"`, an outline icon, "Dodaj zvezdico".
+  Below `xl` the label is `sr-only` (icon only), so the icon itself must show the state. Mark unread is an action
+  (the conversation closes), so it has no `aria-pressed`; the AI summary button already had its own.
   Load failures (TASK-047): a 404 is "Pogovor ni več na voljo" (calm `role=status`, "Nazaj na seznam"); any other failure is
   the red `role=alert` "Pogovora ni bilo mogoče naložiti." with "Poskusi znova". `useSends.accepted` holds the drafts this
   tab sent (until undo or failure); when the open conversation holds only such a draft, or answers 404 after it, the view
