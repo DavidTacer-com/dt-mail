@@ -22,7 +22,11 @@ const ICON: Partial<Record<ThreadAction, IconName>> = {
   discardDrafts: "trash",
 };
 
-function ActionButton({ action, onClick }: { action: ThreadAction; onClick: () => void }) {
+/**
+ * `pressed`: a state toggle (the star, TASK-049). It says its state on its own, also as an icon only: aria-pressed, the
+ * filled icon in the list's star colour, and the label of what a click does ("Odstrani zvezdico" while starred).
+ */
+function ActionButton({ action, onClick, pressed }: { action: ThreadAction; onClick: () => void; pressed?: boolean }) {
   const { t } = useT();
   const trash = action === "trash" || action === "discardDrafts";
   // Labels as on the approved tile on wide screens; icons with the same accessible name and a tooltip below. Delete
@@ -33,9 +37,11 @@ function ActionButton({ action, onClick }: { action: ThreadAction; onClick: () =
         type="button"
         onClick={onClick}
         aria-keyshortcuts={trash ? TRASH_ARIA : undefined}
-        className="flex min-h-10 items-center gap-2 rounded-control px-2.5 text-muted hover:bg-hover hover:text-ink"
+        aria-pressed={pressed}
+        data-toolbar-action={action}
+        className={`flex min-h-10 items-center gap-2 rounded-control px-2.5 hover:bg-hover ${pressed ? "text-star" : "text-muted hover:text-ink"}`}
       >
-        <Icon name={ICON[action] ?? "archive"} size={19} />
+        <Icon name={ICON[action] ?? "archive"} size={19} filled={pressed === true} />
         <span className="max-xl:sr-only">{t(`action.${action}`)}</span>
       </button>
     </Tooltip>
@@ -198,7 +204,7 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
         )}
         <span className="flex-1" />
         <ActionButton action="markUnread" onClick={() => run("markUnread")} />
-        <ActionButton action={flagged ? "unstar" : "star"} onClick={() => run(flagged ? "unstar" : "star")} />
+        <ActionButton action={flagged ? "unstar" : "star"} pressed={flagged} onClick={() => run(flagged ? "unstar" : "star")} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-28 md:px-10 md:pb-0">
         {/* h2: the list title is the page's h1 (both are visible on wide screens). */}
