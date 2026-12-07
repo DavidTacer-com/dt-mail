@@ -57,6 +57,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     if (result === "sending" || result === "sent") throw new ApiError(409, "conflict", [{ field: "id", issue: result as string }]);
     return result;
   };
+  const announcementsClosed = new Set<string>();
   // Web Push (TASK-022): no server key in the fake, so the settings say push is not set up.
   const push = {
     hideContent: false,
@@ -219,6 +220,11 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         const i = oauth.apps.findIndex((a) => a.id === id);
         if (i < 0) throw new ApiError(404, "not_found");
         oauth.apps.splice(i, 1);
+      }),
+    dismissedAnnouncements: () => respond(() => [...announcementsClosed]),
+    dismissAnnouncement: (id) =>
+      respond(() => {
+        announcementsClosed.add(id);
       }),
     pushSettings: () => respond(() => push.settings()),
     updatePushSettings: (input) =>

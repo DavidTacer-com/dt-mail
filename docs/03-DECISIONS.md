@@ -1975,3 +1975,29 @@ production), and **the full mobile e2e matrix** (all specs on the phone project)
 skipped and on PRs that change root or workflow files; ADR-056's "a mobile-only regression in another spec is caught on the
 release PR" no longer holds for a skipped release. *Deploy prod* is unchanged: it reuses the images of the release run, whose
 conclusion is still `success`.
+
+## ADR-073 — Announcements: defined in web code, closed per user in `announcement_dismissals`, preview only in development builds
+Date: 2026-12-07 · Status: Accepted (agent, stream C35, TASK-052; Owner's request: a Christmas and New Year greeting for all users on given dates)
+
+Context: The Owner wants a greeting dialog shown to every DT Mail user inside a date window, once per user, and the same
+mechanism reusable for later notices.
+Decision:
+- **Definition in code, no admin UI (v1).** `apps/web/app/_lib/announcements.ts`: id (slug), `from`/`to` as Europe/Ljubljana
+  wall-clock minutes (converted with Intl, DST-safe; `to` is the last minute shown, the window ends at the next minute),
+  i18n keys for title, text and signature (`announcement.<id>.*`, so the Owner can change the wording in the catalogues),
+  and an artwork component key.
+- **Closed per user, server-side.** Table `announcement_dismissals (tenant_id, user_id, announcement_id, dismissed_at)`,
+  primary key `(user_id, announcement_id)`, cascade with the user (migration 0045, expand-only). `GET
+  /api/v1/announcements/dismissed` lists the caller's ids; `PUT /api/v1/announcements/:id/dismissal` is idempotent (204,
+  the first time stays). The api does not know the catalogue: the id is validated by shape (`^[a-z0-9][a-z0-9-]{0,63}$`)
+  and capped at 200 rows per user (400 `too_many`). Same-origin check on the write; no mail data stored.
+- **Never nag.** The dialog needs a successful answer from the api; on any error nothing is shown. It is mounted by the mail
+  shell only (never on sign-in), waits while any composer window is open, and is shown at most once per browser session
+  (sessionStorage mirror, so a failed dismissal write does not bring it back on reload in the same tab).
+- **Preview.** `?announce=<id>` shows an announcement outside its dates and stores nothing, only when
+  `process.env.NODE_ENV !== "production"`. Next inlines `NODE_ENV`, so the shipped build does not read the parameter (checked
+  in the TASK-052 feedback: the string is absent from the production bundle). e2e runs the production build, so it sets the
+  browser clock (`page.clock.setFixedTime`) instead.
+Consequences: Time is the browser's clock against the Owner's calendar window; a wrong device clock shows or hides it at the
+wrong time, which is acceptable for a greeting. A new announcement needs a code change and a release; an old id must never be
+reused for different text.
