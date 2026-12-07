@@ -12,7 +12,7 @@ import { Tooltip } from "./Tooltip";
 import { SummaryPanel } from "./SummaryPanel";
 import { useAiReady } from "../_lib/use-ai";
 import { useMailboxes } from "../_lib/use-mailboxes";
-import { useListOrder } from "../_lib/open-next";
+import { closeFocus, useListOrder } from "../_lib/open-next";
 import { useSends } from "../_lib/send";
 import type { OnRemove } from "./MailShell";
 import { SEARCH_LIST, TRASH_ARIA, TRASH_KEY, useConfirmFinal } from "./ThreadList";
@@ -53,7 +53,7 @@ function ActionButton({ action, onClick, pressed }: { action: ThreadAction; onCl
  * action that takes it out of the list hands over to the shell (`onRemove`: the next thread, TASK-035-1). Opened from
  * search results (`searching`), its actions are the results' (the Inbox's, ADR-043), as on their rows.
  */
-export function ThreadView({ id, view, onClose, onRemove = () => false, searching = false }: { id: string; view: View; onClose: () => void; onRemove?: OnRemove; searching?: boolean }) {
+export function ThreadView({ id, messageId, view, onClose, onRemove = () => false, searching = false }: { id: string; /** One message of the conversation (a sub-row of the list, TASK-051): only it is shown, with a way to the whole. */ messageId?: string | undefined; view: View; onClose: () => void; onRemove?: OnRemove; searching?: boolean }) {
   const { t, tn } = useT();
   const api = useApi();
   const actionView: View = searching ? "inbox" : view;
@@ -66,6 +66,9 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1, enabled: !leaving });
   const heading = useRef<HTMLHeadingElement>(null);
   const [expandAll, setExpandAll] = useState(false);
+  // "Prikaži cel pogovor" after opening one message: the whole conversation, scrolled to that message (state of this view,
+  // which the shell remounts for another conversation or message).
+  const [whole, setWhole] = useState(false);
   // The AI summary of this thread (TASK-028): the toolbar asks by bumping `nonce`; gone with another thread. A stored
   // summary (TASK-028b) shows when the thread opens, without asking the model; "Zapri" hides it until the thread is
   // opened again or "Povzetek" is pressed.
@@ -96,8 +99,11 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
     openAtStart.current = new Set(msgs.filter((m, i) => i === msgs.length - 1 || !m.seen).map((m) => m.id));
   }
 
-  // Opening an unread conversation marks it read (silently: no toast, no undo).
-  const unread = thread.data?.messages.some((m) => !m.seen) ?? false;
+  // Opening an unread conversation marks it read (silently: no toast, no undo). One message of it (TASK-051) marks the
+  // conversation read only when that message is unread (the api reads and unreads whole conversations): opening a read
+  // one leaves the others' unread marks in the list.
+  const only = messageId ? thread.data?.messages.find((m) => m.id === messageId) : undefined;
+  const unread = only ? !only.seen : (thread.data?.messages.some((m) => !m.seen) ?? false);
   const actRef = useRef(act);
   actRef.current = act;
   useEffect(() => {
@@ -125,6 +131,11 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   // Opened by an advance (the previous one left the list) or by the list's arrows, focus stays on its row in the list
   // (TASK-035-1, TASK-021b). A view that loads while the shell already moves on to another thread (arrows pressed
   // quickly) does not take focus either.
+  useEffect(() => {
+    if (!whole || !messageId) return;
+    const el = document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
+    el?.scrollIntoView({ block: "start" });
+  }, [whole, messageId]);
   useEffect(() => {
     if (!loaded && !failed) return;
     const order = useListOrder.getState();
@@ -163,6 +174,13 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
   // With several mailboxes, say which one the conversation (and so the reply's sender) belongs to.
   const mailbox = mailboxes.length > 1 ? byId.get(d.mailboxId) : undefined;
   const replyTo = [...d.messages].reverse().find((m) => !m.draft)?.id;
+  // One message shown (TASK-051): a message that is no longer in the conversation shows the whole of it.
+  const single = !whole && messageId ? d.messages.find((m) => m.id === messageId) : undefined;
+  const closeAndFocus = () => {
+    // Back in the list the row keeps keyboard focus (and the list its scroll position: it stays mounted).
+    useListOrder.getState().setFocus(closeFocus(id, single?.id));
+    onClose();
+  };
   const flagged = d.messages.some((m) => m.flagged);
   const move = quickMove(actionView);
   const run = (a: ThreadAction) => {
@@ -205,6 +223,20 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
         <span className="flex-1" />
         <ActionButton action="markUnread" onClick={() => run("markUnread")} />
         <ActionButton action={flagged ? "unstar" : "star"} pressed={flagged} onClick={() => run(flagged ? "unstar" : "star")} />
+        {/* Side by side the list stays on screen, so the conversation needs its own way out (TASK-051); narrower, "Nazaj"
+            above does it. Escape does the same (the list's keys). */}
+        <Tooltip label={t("read.close")} shortcut={["Esc"]}>
+          <button
+            type="button"
+            data-close-thread
+            aria-label={t("read.close")}
+            aria-keyshortcuts="Escape"
+            onClick={closeAndFocus}
+            className="ml-1 grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink max-xl:hidden"
+          >
+            <Icon name="close" size={19} />
+          </button>
+        </Tooltip>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-6 pb-28 md:px-10 md:pb-0">
         {/* h2: the list title is the page's h1 (both are visible on wide screens). */}
@@ -213,7 +245,15 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
         </h2>
         <p className="mt-1.5 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
           <span>{tn("read.messages", d.messages.length)}</span>
-          {!expandAll && (openAtStart.current?.size ?? 0) < d.messages.length && (
+          {single && (
+            <>
+              <span>{t("read.single.note")}</span>
+              <button type="button" data-show-whole onClick={() => setWhole(true)} className="font-semibold text-ink underline underline-offset-4">
+                {t("read.single.all")}
+              </button>
+            </>
+          )}
+          {!single && !expandAll && (openAtStart.current?.size ?? 0) < d.messages.length && (
             <button type="button" onClick={() => setExpandAll(true)} className="font-semibold text-ink underline underline-offset-4">
               {t("read.expandAll")}
             </button>
@@ -237,13 +277,13 @@ export function ThreadView({ id, view, onClose, onRemove = () => false, searchin
             }}
           />
         )}
-        {d.messages.map((m) => (
+        {(single ? [single] : d.messages).map((m) => (
           <MessageCard
             key={m.id}
             meta={m}
-            open={(openAtStart.current?.has(m.id) ?? false) || m.id === replyTo}
+            open={single ? true : (openAtStart.current?.has(m.id) ?? false) || m.id === replyTo || m.id === messageId}
             thread={{ subject: d.subject, mailboxId: d.mailboxId }}
-            last={m.id === replyTo}
+            last={single ? !m.draft : m.id === replyTo}
             expandAll={expandAll}
           />
         ))}

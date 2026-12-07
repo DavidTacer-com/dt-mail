@@ -44,6 +44,8 @@ describe("listKey", () => {
   it("maps the seven keys in the scope and on the page", () => {
     for (const where of ["scope", "page"] as const) {
       expect(listKey(key("ArrowUp"), where, false)).toBe("up");
+      expect(listKey(key("ArrowRight"), where, false)).toBe("expand");
+      expect(listKey(key("ArrowLeft"), where, false)).toBe("collapse");
       expect(listKey(key("ArrowDown"), where, false)).toBe("down");
       expect(listKey(key("Home"), where, false)).toBe("first");
       expect(listKey(key("End"), where, false)).toBe("last");
@@ -65,7 +67,7 @@ describe("listKey", () => {
   });
 
   it("ignores every other key", () => {
-    for (const k of ["Enter", "a", "z", "#", "ArrowLeft", "ArrowRight", "PageDown", "Tab"]) expect(listKey(key(k), "scope", false)).toBeNull();
+    for (const k of ["Enter", "a", "z", "#", "PageDown", "Tab"]) expect(listKey(key(k), "scope", false)).toBeNull();
   });
 
   it("never acts while typing, in a dialog or composer, or outside the panes", () => {

@@ -1,11 +1,11 @@
 "use client";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listDate } from "@dt-mail/core";
-import { ApiError, isFinal, staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View, type ViewAction } from "../_lib/api";
+import { ApiError, isFinal, isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View, type ViewAction } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { actionsFor, canStar, deleteAction, quickActions, useEmptyTrash, useThreadAction, useViewAction } from "../_lib/thread-actions";
@@ -18,7 +18,8 @@ import { useToast } from "../_lib/toast";
 import { Icon, type IconName } from "./Icon";
 import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
-import { SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
+import { closeFocus, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
+import { expandable, subRows, useExpanded } from "../_lib/sub-rows";
 import { listKey, moveTo, nearEnd, whereIs } from "../_lib/list-keys";
 import { extendSelect, rangeSelect, toggleOne } from "../_lib/range-select";
 import { localPartOf } from "../_lib/mailboxes";
@@ -67,7 +68,13 @@ const dangerOnHover = (a: ThreadAction) => (isFinal(a) ? "hover:text-danger focu
 
 /** After a row leaves the list, keyboard focus goes to its neighbour (or the list title), never to <body>. */
 function focusAfterRemoval(li: HTMLElement | null) {
-  const next = (li?.nextElementSibling ?? li?.previousElementSibling) as HTMLElement | null;
+  // The neighbouring conversation's row: the messages listed under a conversation (TASK-051) are not rows to land on.
+  const neighbour = (dir: "nextElementSibling" | "previousElementSibling") => {
+    let n = li?.[dir] ?? null;
+    while (n && !n.matches("li[data-thread-id]")) n = n[dir];
+    return n as HTMLElement | null;
+  };
+  const next = neighbour("nextElementSibling") ?? neighbour("previousElementSibling");
   requestAnimationFrame(() => (next?.querySelector<HTMLElement>("input") ?? document.getElementById("list-title"))?.focus());
 }
 
@@ -96,8 +103,11 @@ function SearchState({ title, children, live = false }: { title: string; childre
   );
 }
 
-function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, stays, onRemove, words = [], roving }: {
+function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, stays, onRemove, words = [], roving, expanded, onToggle }: {
   onRemove: OnRemove;
+  /** A conversation with several messages lists them under its row (TASK-051): `onToggle` is its chevron, absent for one message. */
+  expanded: boolean;
+  onToggle: (() => void) | undefined;
   /** The one row whose link is in the Tab order (roving tabindex, TASK-021b); the arrows move between the links. */
   roving: boolean;
   /** Searched words, marked in the subject and snippet. */
@@ -133,6 +143,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
       data-unread={unread || undefined}
       data-thread-id={th.id}
       data-open={open || undefined}
+      data-expanded={onToggle ? expanded : undefined}
       // A Shift-click would extend the browser's text selection over the rows: it never starts (TASK-015c). The clicked
       // checkbox or link still takes focus, so Shift+↑/↓ go on from this row.
       onMouseDown={(e) => {
@@ -160,6 +171,25 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
           />
         )}
       </label>
+      {onToggle && (
+        // Under the checkbox slot, over the row's label (outside the link): a click neither opens the conversation nor
+        // touches the selection. →/← do the same from the keyboard; it is in the Tab order with the row's link.
+        <Tooltip label={t(expanded ? "list.collapseThread" : "list.expandThread")}>
+          <button
+            type="button"
+            data-expand
+            tabIndex={roving ? 0 : -1}
+            aria-expanded={expanded}
+            aria-label={`${t(expanded ? "list.collapseThread" : "list.expandThread")}: ${subjectOf(th, t)}`}
+            onClick={onToggle}
+            className="absolute bottom-0.5 left-0 z-10 grid h-10 w-10 place-items-center text-muted hover:text-ink"
+          >
+            <span aria-hidden className={`grid transition-transform ${expanded ? "" : "-rotate-90"}`}>
+              <Icon name="chevron" size={17} />
+            </span>
+          </button>
+        </Tooltip>
+      )}
       {/* The text opens the conversation (?thread=); the checkbox slot and quick actions stay separate controls. Its
           keyboard focus is drawn as an inset ring around the whole row (above), clear of the text (TASK-021b). */}
       <Link
@@ -253,6 +283,71 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
         </div>
       </div>
     </li>
+  );
+}
+
+/**
+ * The messages of an expanded conversation, newest first (TASK-051), as rows under its row: sender, first line, time, a
+ * Sent or Draft badge, bold while unread. A row opens that one message in the reading pane. They come from the
+ * conversation's own detail (`GET /threads/{id}`, scoped to the caller), the same cache the reading pane uses.
+ */
+function SubRows({ th, hrefFor, openMessageId, openThread, activeSub }: { th: ThreadSummary; hrefFor: (id: string, message?: string) => string; openMessageId: string | undefined; openThread: boolean; activeSub: string | null }) {
+  const { t, locale } = useT();
+  const api = useApi();
+  const detail = useQuery({ queryKey: ["thread", th.id], queryFn: () => api.thread(th.id), staleTime: 10_000, retry: (n, e) => !isUnauthenticated(e) && n < 1 });
+  const rows = useMemo(() => subRows(detail.data?.messages ?? []), [detail.data]);
+  const shell = "grid grid-cols-[40px_1fr] pr-4 md:pr-5";
+  if (!detail.data)
+    return detail.isError ? (
+      <li data-sub-status role="alert" className={`${shell} text-sm`}>
+        <span />
+        <span className="py-2 pl-3">
+          <span className="text-danger">{t("list.subFailed")}</span>{" "}
+          <button type="button" onClick={() => void detail.refetch()} className="font-semibold underline underline-offset-4">
+            {t("list.subRetry")}
+          </button>
+        </span>
+      </li>
+    ) : (
+      <li data-sub-status className={`${shell} text-sm text-muted`}>
+        <span />
+        <span className="py-2 pl-3">{t("list.subLoading")}</span>
+      </li>
+    );
+  return (
+    <>
+      {rows.map((r) => {
+        const open = openThread && r.id === openMessageId;
+        const badge = r.badge ? t(r.badge === "draft" ? "list.badge.draft" : "list.badge.sent") : null;
+        return (
+          <li
+            key={r.id}
+            data-sub-row
+            data-parent-thread={th.id}
+            data-message-id={r.id}
+            data-unread={r.unread || undefined}
+            data-open={open || undefined}
+            className={`group relative ${shell} hover:bg-hover has-[>a:focus-visible]:bg-hover has-[>a:focus-visible]:[outline:2px_solid_var(--dt-color-ink)] has-[>a:focus-visible]:[outline-offset:-2px] data-open:bg-selected data-open:shadow-[inset_3px_0_0_var(--dt-color-ink)]`}
+          >
+            <span />
+            <Link href={hrefFor(th.id, r.id)} aria-current={open || undefined} tabIndex={activeSub === r.id ? 0 : -1} className="min-w-0 py-1.5 pl-3 leading-snug focus-visible:outline-none">
+              <p className="flex items-baseline gap-2">
+                <span className={`min-w-0 truncate ${r.unread ? "font-bold" : ""}`}>
+                  {r.unread && <span className="sr-only">{t("list.unreadMark")}: </span>}
+                  {r.who ?? t("read.me")}
+                </span>
+                {badge && <span data-badge={r.badge} className="shrink-0 self-center rounded-[3px] border border-line px-1.5 text-[11.5px] leading-[1.5] font-semibold text-muted">{badge}</span>}
+                <span className="flex-1" />
+                <time dateTime={r.at} className={`shrink-0 text-[13px] tabular-nums ${r.unread ? "font-bold text-ink" : "text-muted"}`}>
+                  {listDate(r.at, new Date(), locale)}
+                </time>
+              </p>
+              <p className="truncate text-[14.5px] text-muted">{r.snippet}</p>
+            </Link>
+          </li>
+        );
+      })}
+    </>
   );
 }
 
@@ -477,9 +572,9 @@ export const SEARCH_LIST = { key: SEARCH_KEY, stays: staysInSearch, counts: fals
  * `barSlot`: where the bulk bar renders (over the list header), so selecting never moves the rows. `search` (not
  * null): the list shows the results of this query instead of the view; rows offer the Inbox's actions.
  */
-export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = null, onRemove = () => false, onClose = () => undefined }: { view: View; mailboxId: string | undefined; domain?: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; search?: string | null; onRemove?: OnRemove; onClose?: () => void }) {
+export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessageId, search = null, onRemove = () => false, onClose = () => undefined }: { view: View; mailboxId: string | undefined; domain?: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; openMessageId?: string | undefined; search?: string | null; onRemove?: OnRemove; onClose?: () => void }) {
   const searching = search !== null;
-  const hrefFor = (id: string) => listHref({ view, mailboxId, domain, q: search, thread: id });
+  const hrefFor = (id: string, message?: string) => listHref({ view, mailboxId, domain, q: search, thread: id, message });
   // The scope's cache key: one mailbox, a domain group (`@domain`, TASK-035-2) or all.
   const scopeKey = mailboxId ?? (domain ? `@${domain}` : "all");
   const { t, tn, locale } = useT();
@@ -495,6 +590,15 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
   // The last row clicked, ticked or moved to without Shift: Shift-click and Shift+↑/↓ select from it (TASK-015c). A new
   // scope remounts the list (see MailShell's key), so it starts empty with the selection.
   const anchor = useRef<string | null>(null);
+  // Conversations expanded into their messages (TASK-051), remembered for the session; the message whose sub-row link is
+  // the list's Tab stop (like a row's link, `active` below).
+  const expandedIds = useExpanded((s) => s.ids);
+  const [activeSub, setActiveSub] = useState<string | null>(null);
+  useEffect(() => useExpanded.getState().hydrate(), []);
+  // A message opened by its address (reload, a shared link, Back) shows under its conversation.
+  useEffect(() => {
+    if (openId && openMessageId) useExpanded.getState().set(openId, true);
+  }, [openId, openMessageId]);
   const blank = searching && !search.trim();
   const query = useInfiniteQuery({
     queryKey: searching ? [...SEARCH_KEY, scopeKey, search] : ["threads", view, scopeKey],
@@ -572,7 +676,14 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
   const setFocus = useListOrder((s) => s.setFocus);
   useEffect(() => {
     if (!focus) return;
-    const el = focus === "title" ? document.getElementById("list-title") : document.querySelector<HTMLElement>(`li[data-thread-id="${CSS.escape(focus)}"] input`);
+    // `msg:<thread>:<message>` (closing a conversation that shows one message): its sub-row, else the thread's row.
+    const [, tid = "", mid = ""] = focus.startsWith("msg:") ? focus.split(":") : [];
+    const el =
+      focus === "title"
+        ? document.getElementById("list-title")
+        : tid
+          ? (document.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(mid)}"] > a`) ?? document.querySelector<HTMLElement>(`li[data-thread-id="${CSS.escape(tid)}"] input`))
+          : document.querySelector<HTMLElement>(`li[data-thread-id="${CSS.escape(focus)}"] input`);
     if (!el || !el.getClientRects().length) return;
     el.focus();
     setFocus(null);
@@ -585,6 +696,15 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
   const [active, setActive] = useState<string | null>(null);
   const roving = (active && items.some((th) => th.id === active) ? active : undefined) ?? (openId && items.some((th) => th.id === openId) ? openId : items[0]?.id);
   const listEl = useRef<HTMLUListElement>(null);
+  // A sub-row that left the list (collapsed, or the message is gone) is no Tab stop any more.
+  useEffect(() => {
+    if (activeSub && !listEl.current?.querySelector(`li[data-message-id="${CSS.escape(activeSub)}"]`)) setActiveSub(null);
+  });
+  const toggleExpanded = (id: string) => {
+    const open = !useExpanded.getState().ids.has(id);
+    useExpanded.getState().set(id, open);
+    if (!open && listEl.current?.querySelector(`li[data-parent-thread="${CSS.escape(id)}"][data-message-id="${CSS.escape(activeSub ?? "")}"]`)) setActiveSub(null);
+  };
   // Rows loaded when the keys reached the end of the list: the next page is asked for until more rows are there (a
   // refetch after an action may be running at that moment, and the sentinel may sit just below the scrolled row).
   const [wantMore, setWantMore] = useState(0);
@@ -597,27 +717,78 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
   const router = useRouter();
   // The keys read the current render's values through a ref, so the listener is added once.
   const confirmFinal = useConfirmFinal();
-  const keys = useRef({ items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView });
-  keys.current = { items, openId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView };
+  const keys = useRef({ items, openId, openMessageId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView });
+  keys.current = { items, openId, openMessageId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView };
   useEffect(() => {
     // TASK-021b: ↑/↓ Home/End move through the rows (side by side the reading pane follows), Backspace/Delete move to
-    // Trash (the selection, else the focused row, else the open thread), Escape closes the conversation in a single pane.
+    // Trash (the selection, else the focused row, else the open thread), Escape closes the open conversation (TASK-051),
+    // →/← expand and collapse a conversation into its messages (↑/↓ step through them).
     const onKey = (e: KeyboardEvent) => {
       const k = keys.current;
       const modal = !!document.querySelector("dialog[open], [aria-modal=true]");
       const focused = document.activeElement as HTMLElement | null;
       const where = whereIs(focused);
-      const key = listKey(e, where, modal);
-      if (!key) return;
       const sideBySide = window.matchMedia(SIDE_BY_SIDE).matches;
+      // Side by side the conversation closes from anywhere that is not typing, a dialog or the composer, also from the
+      // sidebar or the header (`elsewhere` for the other keys); a menu or field that uses Escape has handled it already.
+      const key = listKey(e, where === "elsewhere" && sideBySide && e.key === "Escape" ? "scope" : where, modal);
+      if (!key) return;
       const rowOf = (id: string) => listEl.current?.querySelector<HTMLElement>(`li[data-thread-id="${CSS.escape(id)}"]`) ?? null;
-      const focusedRow = (focused && listEl.current?.contains(focused) ? focused.closest<HTMLElement>("li[data-thread-id]") : null)?.dataset.threadId;
+      // The row of the focused control: a conversation's row or one of its messages' sub-rows (TASK-051).
+      const focusedLi = focused && listEl.current?.contains(focused) ? focused.closest<HTMLElement>("li[data-thread-id], li[data-sub-row]") : null;
+      const focusedSub = focusedLi?.matches("li[data-sub-row]") ? focusedLi : null;
+      const focusedRow = focusedLi?.dataset.threadId ?? focusedLi?.dataset.parentThread;
+      /** Focus a row's link and, side by side, let the reading pane follow (it shows that conversation or message). */
+      const goTo = (li: HTMLElement) => {
+        const link = li.querySelector<HTMLElement>(":scope > a");
+        if (!link || !link.getClientRects().length) return false;
+        const id = li.dataset.threadId ?? li.dataset.parentThread!;
+        const message = li.dataset.messageId;
+        setActive(id);
+        setActiveSub(message ?? null);
+        anchor.current = id;
+        link.focus({ preventScroll: true });
+        li.scrollIntoView({ block: "nearest" });
+        if (sideBySide && !(id === k.openId && message === k.openMessageId)) {
+          // Like Outlook: the reading pane follows; focus stays on the row (the view does not take it), and Back leaves
+          // the list instead of stepping through every thread passed.
+          useListOrder.getState().setAdvanced(id);
+          k.router.replace(k.hrefFor(id, message));
+        }
+        return true;
+      };
       if (key === "close") {
-        // Side by side Escape has nothing to close (the list stays); the list's own Escape handlers ran first.
-        if (sideBySide || !k.openId) return;
+        // The list stays; the row of the closed conversation (or message) keeps focus. The list's own Escape handlers ran first.
+        if (!k.openId) return;
         e.preventDefault();
-        useListOrder.getState().setFocus(k.openId);
+        useListOrder.getState().setFocus(closeFocus(k.openId, k.openMessageId));
         k.onClose();
+        return;
+      }
+      if (key === "expand" || key === "collapse") {
+        if (!focusedLi || !focusedRow) return;
+        const th = k.items.find((x) => x.id === focusedRow);
+        if (!th) return;
+        const isExpanded = useExpanded.getState().ids.has(focusedRow);
+        if (key === "expand") {
+          if (focusedSub || !expandable(th.messageCount)) return;
+          e.preventDefault();
+          if (!isExpanded) useExpanded.getState().set(focusedRow, true);
+          else {
+            // Already open: on into its first (newest) message.
+            const first = listEl.current?.querySelector<HTMLElement>(`li[data-sub-row][data-parent-thread="${CSS.escape(focusedRow)}"]`);
+            if (first) goTo(first);
+          }
+          return;
+        }
+        if (focusedSub) {
+          // From a message back to its conversation's row.
+          const parent = rowOf(focusedRow);
+          if (parent && goTo(parent)) e.preventDefault();
+        } else if (isExpanded) {
+          e.preventDefault();
+          useExpanded.getState().set(focusedRow, false);
+        }
         return;
       }
       if (key === "trash") {
@@ -679,8 +850,24 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
       // Shift+arrows work from the list or <body>, not from the reading pane's own controls.
       if (extend && !focusedRow && where !== "page") return;
       const ids = k.items.map((th) => th.id);
+      if (!extend) {
+        // ↑/↓ Home/End walk the rows as shown, an expanded conversation's messages included (TASK-051).
+        const flat = [...(listEl.current?.querySelectorAll<HTMLElement>("li[data-thread-id], li[data-sub-row]") ?? [])];
+        const current =
+          focusedLi ??
+          (k.openMessageId ? flat.find((li) => li.dataset.messageId === k.openMessageId) : undefined) ??
+          (k.openId ? flat.find((li) => li.dataset.threadId === k.openId) : undefined);
+        const to = moveTo(key as "up" | "down" | "first" | "last", current ? flat.indexOf(current) : -1, flat.length);
+        const li = to === null ? undefined : flat[to];
+        if (!li || !li.querySelector(":scope > a")?.getClientRects().length) return;
+        e.preventDefault();
+        goTo(li);
+        const at = ids.indexOf(li.dataset.threadId ?? li.dataset.parentThread ?? "");
+        if (nearEnd(at, ids.length) && k.hasNextPage) setWantMore(ids.length);
+        return;
+      }
       const from = ids.indexOf(focusedRow ?? k.openId ?? "");
-      const at = moveTo(key === "extendUp" ? "up" : key === "extendDown" ? "down" : key, from, ids.length);
+      const at = moveTo(key === "extendUp" ? "up" : "down", from, ids.length);
       if (at === null) return;
       const id = ids[at]!;
       const li = rowOf(id);
@@ -688,26 +875,14 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
       if (!li || !link || !link.getClientRects().length) return;
       e.preventDefault();
       setActive(id);
-      if (extend) {
-        // Shift+↑/↓: the selection follows focus from the anchor; the reading pane stays on its thread (Outlook).
-        const start = ids[from] ?? id;
-        const base = anchor.current !== null && ids.includes(anchor.current) ? anchor.current : start;
-        anchor.current = base;
-        k.setSelected(extendSelect(k.selected, ids, base, start, id));
-        link.focus({ preventScroll: true });
-        li.scrollIntoView({ block: "nearest" });
-        if (nearEnd(at, ids.length) && k.hasNextPage) setWantMore(ids.length);
-        return;
-      }
-      anchor.current = id;
+      setActiveSub(null);
+      // Shift+↑/↓: the selection follows focus from the anchor; the reading pane stays on its thread (Outlook).
+      const start = ids[from] ?? id;
+      const base = anchor.current !== null && ids.includes(anchor.current) ? anchor.current : start;
+      anchor.current = base;
+      k.setSelected(extendSelect(k.selected, ids, base, start, id));
       link.focus({ preventScroll: true });
       li.scrollIntoView({ block: "nearest" });
-      if (sideBySide && id !== k.openId) {
-        // Like Outlook: the reading pane follows; focus stays on the row (the view does not take it), and Back leaves
-        // the list instead of stepping through every thread passed.
-        useListOrder.getState().setAdvanced(id);
-        k.router.replace(k.hrefFor(id));
-      }
       if (nearEnd(at, ids.length) && k.hasNextPage) setWantMore(ids.length);
     };
     document.addEventListener("keydown", onKey);
@@ -829,10 +1004,23 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, search = 
         />
       )}
       {view === "trash" && !searching && <EmptyTrashBar mailboxId={mailboxId} domain={domain} address={mailboxId ? byId.get(mailboxId)?.address : undefined} several={mailboxes.length > 1} onEmptied={() => onRemove(items.map((th) => th.id))} />}
-      <ul ref={listEl} onFocus={(e) => setActive((e.target as HTMLElement).closest<HTMLElement>("li[data-thread-id]")?.dataset.threadId ?? null)} aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
-        {items.map((th) => (
-          <Row key={th.id} roving={th.id === roving} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} />
-        ))}
+      <ul ref={listEl} onFocus={(e) => {
+        const li = (e.target as HTMLElement).closest<HTMLElement>("li[data-thread-id], li[data-sub-row]");
+        setActive(li?.dataset.threadId ?? li?.dataset.parentThread ?? null);
+        setActiveSub(li?.dataset.messageId ?? null);
+      }} aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
+        {items.map((th) => {
+          const canExpand = expandable(th.messageCount);
+          const expanded = canExpand && expandedIds.has(th.id);
+          // One message of the open conversation shown under its row: that sub-row carries the mark, not the row.
+          const messageOpen = expanded && th.id === openId && !!openMessageId;
+          return (
+            <Fragment key={th.id}>
+              <Row roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} />
+              {expanded && <SubRows th={th} hrefFor={hrefFor} openMessageId={openMessageId} openThread={th.id === openId} activeSub={activeSub} />}
+            </Fragment>
+          );
+        })}
       </ul>
       <div ref={sentinel} />
       {isFetchNextPageError && (

@@ -325,6 +325,7 @@ export function MessageCard({ meta, open, thread, last = false, expandAll = fals
     return (
       <button
         type="button"
+        data-message-id={meta.id}
         aria-expanded={false}
         onClick={() => setExpanded(true)}
         className="flex w-full items-baseline gap-3 border-b border-line py-3.5 text-left hover:bg-hover"
@@ -337,7 +338,7 @@ export function MessageCard({ meta, open, thread, last = false, expandAll = fals
 
   const recipients = [...meta.to, ...meta.cc].map((a) => who(a)).join(", ");
   return (
-    <article aria-labelledby={nameId} className="border-b border-line py-5 last:border-b-0">
+    <article aria-labelledby={nameId} data-message-id={meta.id} className="border-b border-line py-5 last:border-b-0">
       <header className="mb-4 flex items-start gap-3">
         <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-control bg-chip font-bold text-chip-ink">
           {initials(sender)}
