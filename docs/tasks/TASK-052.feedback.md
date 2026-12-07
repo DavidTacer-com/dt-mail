@@ -16,6 +16,10 @@ unit + integration + e2e tests, docs (ADR-073, technical database/api/web).
 Tree: ink blocks in the logo grid (6×5, 1 px seams), four ornaments in muted ink, the green block as the star (slow twinkle,
 off under reduced motion; the shots freeze it).
 
+## Review round 1 (Owner, via coordinator)
+Logo moved to the top-left corner (1.5x the logo grid, about 70% of the earlier size, level with the X, 20 px in from the
+edge); the tree stays centred. Screenshots refreshed.
+
 ## Proof (this session)
 - `pnpm vitest run --config vitest.int.config.ts apps/api/src/announcements`: 8 passed (local Postgres 16; Docker Hub was rate-limited).
 - `pnpm vitest run packages/i18n apps/web/app/_lib/announcements.test.ts apps/web/app/_lib/api apps/api/src/openapi.test.ts`: 41 passed.

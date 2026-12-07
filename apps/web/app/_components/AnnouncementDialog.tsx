@@ -68,10 +68,12 @@ export function AnnouncementDialog({ announcement, onClose }: { announcement: An
         <button type="button" onClick={() => ref.current?.close()} aria-label={t("announcement.close")} className="absolute top-2 right-2 grid size-11 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
           <Icon name="close" size={20} />
         </button>
-        <div className="text-ink">
-          <DtMark scale={2} />
+        {/* The logo sits in the top-left corner, level with the X on the right (the X's 20 px icon is centred in a 44 px
+            button 8 px from the edge, so both start 20 px in); the tree is the picture. */}
+        <div className="absolute top-[11px] left-5 text-ink">
+          <DtMark scale={1.5} />
         </div>
-        <div className="mt-6 text-ink md:mt-8">
+        <div className="mt-4 text-ink md:mt-6">
           <Art scale={4} />
         </div>
         <h2 id={titleId} className="mt-7 font-read text-[28px] leading-tight font-semibold">
