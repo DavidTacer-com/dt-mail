@@ -62,7 +62,7 @@ export function AnnouncementDialog({ announcement, onClose }: { announcement: An
       onKeyDown={trapTab}
       // Escape closes the native dialog (a `cancel` then a `close` event): both land here.
       onClose={finish}
-      className="m-auto w-[min(440px,calc(100vw-2rem))] rounded-control border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-[rgb(30_28_23/0.45)] dark:backdrop:bg-black/60"
+      className="dt-greeting m-auto w-[min(440px,calc(100vw-2rem))] rounded-control border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-[rgb(30_28_23/0.45)] dark:backdrop:bg-black/60"
     >
       <div className="relative flex flex-col items-center px-6 pt-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-center md:px-10 md:pt-10 md:pb-9">
         <button type="button" onClick={() => ref.current?.close()} aria-label={t("announcement.close")} className="absolute top-2 right-2 grid size-11 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
@@ -74,7 +74,7 @@ export function AnnouncementDialog({ announcement, onClose }: { announcement: An
           <DtMark scale={1.5} />
         </div>
         <div className="mt-4 text-ink md:mt-6">
-          <Art scale={4} />
+          <Art />
         </div>
         <h2 id={titleId} className="mt-7 font-read text-[28px] leading-tight font-semibold">
           {t(announcement.title)}

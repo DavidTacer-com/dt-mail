@@ -684,7 +684,7 @@ Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.a
 Catalogue and date logic: `app/_lib/announcements.ts` (`ANNOUNCEMENTS`, `zonedInstant`, `pickAnnouncement`,
 `previewAnnouncement`). Host: `_components/AnnouncementHost.tsx`, mounted in `MailShell` (so never on the sign-in page);
 dialog: `AnnouncementDialog.tsx` (native modal `<dialog>`, Tab wrapped, Escape/X/button all close); art:
-`HolidayTree.tsx` (pixel grid of the logo, token colours, star = brand block, twinkle off under reduced motion).
+`HolidayTree.tsx` (9×12 grid of square cells, `--dt-greet-*` colour tokens in `globals.css`, gold star with a glow, gentle twinkle off under reduced motion).
 Rules: needs `GET /announcements/dismissed` to succeed; waits while a composer is open; once per browser session; closing
 calls `PUT /announcements/:id/dismissal` (failure ignored). Texts: `announcement.<id>.title|text|signature` in
 `packages/i18n`. To add one: a catalogue entry, three i18n keys in sl and en, an art component if new. Preview in

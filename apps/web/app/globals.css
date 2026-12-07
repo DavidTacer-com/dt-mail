@@ -157,3 +157,23 @@ body {
 .dt-twinkle-late {
   animation-delay: 1.6s;
 }
+
+/* Greeting tree colours (TASK-052): the star, the red ornaments and the dark/light greens and trunk. */
+.dt-greeting {
+  --dt-greet-star: #f2c94c;
+  --dt-greet-green: #2a7d45;
+  --dt-greet-red: #e5383b;
+  --dt-greet-trunk: #6b5d4b;
+  --dt-greet-cell: 16px;
+  --dt-greet-gap: 2px;
+}
+:root[data-theme="dark"] .dt-greeting {
+  --dt-greet-green: #2f8f4e;
+  --dt-greet-trunk: #8a7d6b;
+}
+@media (min-width: 768px) {
+  .dt-greeting {
+    --dt-greet-cell: 22px;
+    --dt-greet-gap: 3px;
+  }
+}
