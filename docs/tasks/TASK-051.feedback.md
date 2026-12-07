@@ -11,6 +11,13 @@ Lead only (no subagents).
   DOM order, Shift+arrows unchanged), focus after close (`closeFocus`), `focusAfterRemoval` skips sub-rows.
 - `MailShell`: `?message=` plumbing, view keyed by thread+message. `_lib`: `sub-rows.ts` (rows, session store), `search.ts`, `list-keys.ts`, `open-next.ts`. i18n sl/en.
 
+## Follow-up (Owner correction relayed by the coordinator)
+Point 1 meant collapsing a single message in the open conversation, not closing the conversation. Added: header click and
+Enter/Space on the sender button collapse an open message, `aria-expanded` on each toggle, "Razširi vse" <-> "Strni vse"
+(keeps the newest open); `MessageCard` is now controlled by `ThreadView`. The conversation × / Esc stays as a small extra.
+Tests: new case in `threads-in-list.spec.ts` (desktop + mobile, 17 passed / 9 skipped); with `message-actions`, `thread-view`,
+`mail-body`, `mail-dark`, `send`, `forward`: all green except the case then fixed in the test itself (Escape in a composer).
+
 ## Deviations
 - No new endpoint and no ADR (the decisions are in the task file); a later ADR number is better taken at merge.
 - Escape from the sidebar/header (an "elsewhere" focus) closes the conversation side by side; the spec only excluded inputs, composer and dialogs.

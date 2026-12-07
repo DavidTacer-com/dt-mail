@@ -65,7 +65,9 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
   const leaving = useListOrder((s) => s.leaving === id);
   const thread = useQuery({ queryKey: ["thread", id], queryFn: () => api.thread(id), retry: (n, e) => !isUnauthenticated(e) && n < 1, enabled: !leaving });
   const heading = useRef<HTMLHeadingElement>(null);
-  const [expandAll, setExpandAll] = useState(false);
+  // Which messages are open: decided once when the conversation arrives (the latest and unread ones, or the one asked for),
+  // then by the reader: a message toggles by its header, "Razširi vse" / "Strni vse" act on all (TASK-051).
+  const [chosen, setChosen] = useState<Set<string> | null>(null);
   // "Prikaži cel pogovor" after opening one message: the whole conversation, scrolled to that message (state of this view,
   // which the shell remounts for another conversation or message).
   const [whole, setWhole] = useState(false);
@@ -174,6 +176,11 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
   // With several mailboxes, say which one the conversation (and so the reply's sender) belongs to.
   const mailbox = mailboxes.length > 1 ? byId.get(d.mailboxId) : undefined;
   const replyTo = [...d.messages].reverse().find((m) => !m.draft)?.id;
+  const initiallyOpen = new Set([...(openAtStart.current ?? []), ...(replyTo ? [replyTo] : []), ...(messageId ? [messageId] : [])]);
+  const openIds = chosen ?? initiallyOpen;
+  const allOpen = d.messages.every((m) => openIds.has(m.id));
+  /** "Strni vse" keeps the newest message open. */
+  const newest = d.messages.at(-1)?.id;
   // One message shown (TASK-051): a message that is no longer in the conversation shows the whole of it.
   const single = !whole && messageId ? d.messages.find((m) => m.id === messageId) : undefined;
   const closeAndFocus = () => {
@@ -253,9 +260,9 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
               </button>
             </>
           )}
-          {!single && !expandAll && (openAtStart.current?.size ?? 0) < d.messages.length && (
-            <button type="button" onClick={() => setExpandAll(true)} className="font-semibold text-ink underline underline-offset-4">
-              {t("read.expandAll")}
+          {!single && d.messages.length > 1 && (
+            <button type="button" data-expand-all aria-pressed={allOpen} onClick={() => setChosen(allOpen ? new Set(newest ? [newest] : []) : new Set(d.messages.map((m) => m.id)))} className="font-semibold text-ink underline underline-offset-4">
+              {t(allOpen ? "read.collapseAll" : "read.expandAll")}
             </button>
           )}
           {mailbox && (
@@ -281,10 +288,15 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
           <MessageCard
             key={m.id}
             meta={m}
-            open={single ? true : (openAtStart.current?.has(m.id) ?? false) || m.id === replyTo || m.id === messageId}
+            expanded={openIds.has(m.id)}
+            onToggle={(expand) => setChosen((prev) => {
+              const next = new Set(prev ?? openIds);
+              if (expand) next.add(m.id);
+              else next.delete(m.id);
+              return next;
+            })}
             thread={{ subject: d.subject, mailboxId: d.mailboxId }}
             last={single ? !m.draft : m.id === replyTo}
-            expandAll={expandAll}
           />
         ))}
       </div>

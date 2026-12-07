@@ -315,3 +315,51 @@ test.describe("phone", () => {
     await expect(subs(page, THREE)).toHaveCount(3);
   });
 });
+
+test.describe("collapse a message (TASK-051)", () => {
+  test("an open message collapses by its header or by keyboard; Razširi vse becomes Strni vse", async ({ page }) => {
+    await page.goto(`/mail/inbox?thread=${THREE}`);
+    const articles = reader(page).locator("article");
+    const lines = reader(page).locator("button[data-message-id]");
+    await expect(articles).toHaveCount(1); // the unread newest one is open, the others are one line
+    await expect(lines).toHaveCount(2);
+    await expect(lines.first()).toHaveAttribute("aria-expanded", "false");
+    await expect(articles.first().getByRole("button", { expanded: true }).first()).toBeVisible();
+
+    await reader(page).getByRole("button", { name: "Razširi vse" }).click();
+    await expect(articles).toHaveCount(3);
+    await expect(reader(page).getByRole("button", { name: "Razširi vse" })).toHaveCount(0);
+
+    // Mouse: the header's own space (the avatar) collapses that message.
+    const first = articles.first();
+    const id = (await first.getAttribute("data-message-id"))!;
+    await first.locator("header > span").first().click();
+    await expect(articles).toHaveCount(2);
+    await expect(reader(page).locator(`button[data-message-id="${id}"]`)).toHaveAttribute("aria-expanded", "false");
+    // A button inside the header (the actions menu) does not collapse.
+    await articles.first().getByRole("button", { name: /^Več dejanj/ }).click();
+    await expect(articles).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    await expect(articles).toHaveCount(2);
+
+    // Keyboard: Enter on the one-line button expands, Enter on the sender button collapses, focus stays on the message.
+    const line = reader(page).locator(`button[data-message-id="${id}"]`);
+    await line.focus();
+    await page.keyboard.press("Enter");
+    await expect(articles).toHaveCount(3);
+    const sender = reader(page).locator(`article[data-message-id="${id}"] button[data-toggle]`);
+    await expect(sender).toBeFocused();
+    await expect(sender).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Space");
+    await expect(articles).toHaveCount(2);
+    await expect(reader(page).locator(`button[data-message-id="${id}"]`)).toBeFocused();
+
+    // All open again, then "Strni vse" keeps only the newest.
+    await page.keyboard.press("Enter");
+    await expect(articles).toHaveCount(3);
+    await reader(page).getByRole("button", { name: "Strni vse" }).click();
+    await expect(articles).toHaveCount(1);
+    await expect(articles.first()).toHaveAttribute("data-message-id", /0002$/);
+    await expect(reader(page).getByRole("button", { name: "Razširi vse" })).toBeVisible();
+  });
+});

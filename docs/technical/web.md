@@ -669,3 +669,9 @@ Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.a
 - Keys: → expands (on an expanded row: into its newest message), ← collapses (on a message: back to its row), ↑/↓/Home/End
   walk the visible rows including sub-rows (side by side the reading pane follows). Shift+arrows select conversations only.
 - Phone: tap the chevron to expand, tap a message to open it full screen; "Nazaj na seznam" returns.
+
+## Collapse a message (TASK-051)
+- `ThreadView` owns which messages are open (`chosen`; initially the latest, unread and asked-for ones). `MessageCard` is
+  controlled (`expanded`, `onToggle`). A click on an open message's header (not on links, buttons, inputs) or Enter/Space on
+  its sender button (`button[data-toggle][aria-expanded]`) collapses it to the one-line button; keyboard focus stays on the
+  message's toggle. "Razširi vse" becomes "Strni vse" once every message is open (it keeps only the newest open).

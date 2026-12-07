@@ -296,19 +296,28 @@ function MessageActions({ actions, name }: { actions: Actions; name: string }) {
 }
 
 /**
- * `open` is read once: a message the user saw open stays open when it becomes read (mark-read refetches the thread).
+ * `expanded` is the thread view's state (it decides once which messages open, so marking read does not fold them, and
+ * "Razširi vse" / "Strni vse" act on all of them); `onToggle` expands or collapses this one: a click on an open message's
+ * header (not on its links and buttons) or Enter/Space on its sender button collapses it back to one line (TASK-051).
  * Every open message has its own reply, reply all and forward (TASK-016g); `last` (the latest one that is not a
- * draft) also gets the reply buttons under its body. `expandAll`: "Razširi vse" in the thread header.
+ * draft) also gets the reply buttons under its body.
  */
-export function MessageCard({ meta, open, thread, last = false, expandAll = false }: { meta: MessageMeta; open: boolean; thread: ThreadInfo; last?: boolean; expandAll?: boolean }) {
+export function MessageCard({ meta, expanded, onToggle, thread, last = false }: { meta: MessageMeta; expanded: boolean; onToggle: (expand: boolean) => void; thread: ThreadInfo; last?: boolean }) {
   const { t, locale } = useT();
   const openCompose = useOpenCompose();
   const nameId = useId();
   const who = (a: { name: string | null; address: string }) => a.name ?? a.address;
   const sender = meta.isSelf ? t("read.me") : meta.from ? who(meta.from) : t("read.noSender");
   const when = meta.sentAt ?? meta.receivedAt;
-  const [expandedOwn, setExpanded] = useState(open);
-  const expanded = expandedOwn || expandAll;
+  /** Toggles, and keeps keyboard focus on the message's toggle (the one-line button or the sender button replaces it). */
+  const toggle = (expand: boolean, focus: boolean) => {
+    onToggle(expand);
+    if (!focus) return;
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(meta.id)}"]`);
+      (el?.matches("button") ? el : el?.querySelector<HTMLElement>("button[data-toggle]"))?.focus({ preventScroll: true });
+    });
+  };
   const actions = useMessageActions(meta, thread);
   // TASK-016c: mail with its own colours is adapted to the dark theme; the reader can ask for the original colours per
   // message, remembered per sender (best effort).
@@ -327,7 +336,7 @@ export function MessageCard({ meta, open, thread, last = false, expandAll = fals
         type="button"
         data-message-id={meta.id}
         aria-expanded={false}
-        onClick={() => setExpanded(true)}
+        onClick={(e) => toggle(true, e.detail === 0)}
         className="flex w-full items-baseline gap-3 border-b border-line py-3.5 text-left hover:bg-hover"
       >
         <span className={`shrink-0 ${meta.seen ? "font-semibold" : "font-bold"}`}>{sender}</span>
@@ -339,14 +348,22 @@ export function MessageCard({ meta, open, thread, last = false, expandAll = fals
   const recipients = [...meta.to, ...meta.cc].map((a) => who(a)).join(", ");
   return (
     <article aria-labelledby={nameId} data-message-id={meta.id} className="border-b border-line py-5 last:border-b-0">
-      <header className="mb-4 flex items-start gap-3">
+      <header
+        className="mb-4 flex cursor-pointer items-start gap-3"
+        // The header's own space collapses the message; its links and buttons (reply, more, colours) keep their jobs.
+        onClick={(e) => {
+          if (!(e.target as HTMLElement).closest("a, button, input, select, textarea")) toggle(false, false);
+        }}
+      >
         <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-control bg-chip font-bold text-chip-ink">
           {initials(sender)}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-3">
             <h3 id={nameId} className="min-w-0 flex-1 truncate font-semibold">
-              {sender}
+              <button type="button" data-toggle aria-expanded onClick={(e) => toggle(false, e.detail === 0)} className="max-w-full truncate rounded-[3px] text-left font-semibold">
+                {sender}
+              </button>
             </h3>
             {/* Wide: "ned., 29. nov., 09:12 (pred 1 dnevom)" as Gmail shows it; a phone keeps the short date. */}
             <time dateTime={when} className="shrink-0 text-[13px] text-muted">
