@@ -15,15 +15,18 @@ export interface ListLocation {
   /** null = not searching. */
   q: string | null;
   thread?: string | undefined;
+  /** One message of `thread` (TASK-051): the conversation shows just that message; a sub-row of the list opens it. */
+  message?: string | undefined;
 }
 
-/** The page URL of a list location; parameter order is fixed (mailbox or domain, q, thread). */
-export function listHref({ view, mailboxId, domain, q, thread }: ListLocation): string {
+/** The page URL of a list location; parameter order is fixed (mailbox or domain, q, thread, message). */
+export function listHref({ view, mailboxId, domain, q, thread, message }: ListLocation): string {
   const params = new URLSearchParams();
   if (mailboxId) params.set("mailbox", mailboxId);
   else if (domain) params.set("domain", domain);
   if (q !== null) params.set("q", q);
   if (thread) params.set("thread", thread);
+  if (thread && message) params.set("message", message);
   const qs = params.toString();
   return `/mail/${view}${qs ? `?${qs}` : ""}`;
 }

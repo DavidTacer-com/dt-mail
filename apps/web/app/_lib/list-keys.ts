@@ -1,9 +1,9 @@
 // The thread list's few keys (TASK-021b; rules in docs/tasks/TASK-021b-list-keys.md): ↑/↓ and Home/End move through
-// the list, Backspace/Delete move the thread to Trash, "s" stars or unstars it (TASK-034c), Escape closes the conversation in a single pane. Pure, so the
+// the list (and the expanded conversations' messages, TASK-051), →/← expand and collapse a conversation, Backspace/Delete move the thread to Trash, "s" stars or unstars it (TASK-034c), Escape closes the conversation in a single pane. Pure, so the
 // guards are unit tested: a key typed into a field, the composer, a dialog or an IME composition never reaches the list.
 
 /** What a key does in the list, or null when it must be left alone. */
-export type ListKey = "up" | "down" | "first" | "last" | "trash" | "close" | "extendUp" | "extendDown" | "toggle" | "star";
+export type ListKey = "up" | "down" | "first" | "last" | "trash" | "close" | "extendUp" | "extendDown" | "toggle" | "star" | "expand" | "collapse";
 
 /** The parts of a `KeyboardEvent` the decision reads. */
 export interface KeyInput {
@@ -44,6 +44,8 @@ export function whereIs(el: Target | null): Where {
 const KEYS: Readonly<Record<string, ListKey>> = {
   ArrowUp: "up",
   ArrowDown: "down",
+  ArrowRight: "expand",
+  ArrowLeft: "collapse",
   Home: "first",
   End: "last",
   Backspace: "trash",

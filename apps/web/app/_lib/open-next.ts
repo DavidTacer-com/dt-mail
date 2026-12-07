@@ -67,3 +67,9 @@ export function advancePlan(order: readonly string[], openId: string | undefined
   if (next === undefined) return null;
   return { open: sideBySide ? next : null, focus: next ?? "title" };
 }
+
+/**
+ * The focus target after the open conversation closes (TASK-051): its row, or the sub-row of the open message
+ * (`msg:<thread>:<message>`; the list falls back to the thread's row when that sub-row is not shown).
+ */
+export const closeFocus = (threadId: string, messageId?: string | undefined) => (messageId ? `msg:${threadId}:${messageId}` : threadId);

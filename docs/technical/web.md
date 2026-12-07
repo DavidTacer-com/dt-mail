@@ -120,7 +120,9 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 - Backspace/Delete: `trash` on the selection (bulk bar behaviour), else the focused row (hover action behaviour), else
   the open thread, through `onRemove` (TASK-035-1 advance) and the undo toast. Nothing in Trash. In Drafts the keys
   discard the drafts after the confirm dialog (TASK-018h, below).
-- Escape below 1280 px closes the open conversation; focus returns to its row.
+- Escape closes the open conversation at every width (TASK-051; before, only below 1280 px) unless focus is in text entry, a
+  dialog or the composer; side by side it also works from the sidebar or header. Focus returns to the row (or the open
+  message's sub-row) and the list keeps its scroll. Side by side the reading pane toolbar has a × ("Zapri pogovor").
 - The focused row: inset 2px ink ring on the `<li>` (`:has(>a:focus-visible)`) and the hover background; the link's own
   outline is off. "Izbriši" tooltips show "⌫" (`TRASH_KEY`), buttons carry `aria-keyshortcuts="Backspace Delete"`.
 
@@ -654,3 +656,22 @@ Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.a
 - Tests: `_lib/assistant.test.ts` (events → state, state → request), `e2e/assistant.spec.ts` (mocked stream: ask, steps,
   answer, citation, follow-up, draft opens in the composer, confirm and cancel with undo, off, quota, phone sheet).
   Screenshots: `docs/tasks/TASK-029/` (`SCREENSHOTS=1`).
+
+## Conversations in the list (TASK-051) — Built
+- A thread row with `messageCount > 1` has a chevron (`[data-expand]`, under the checkbox slot). Expanding lists its messages
+  as `li[data-sub-row]` under the row, newest first: sender, first line, time, `Poslano` / `Osnutek` badge, bold while unread.
+  Rows come from `GET /threads/{id}` (the reading pane's cache `["thread", id]`, scoped to the caller); no new endpoint.
+- Expanded ids: `useExpanded` (`_lib/sub-rows.ts`), kept in `sessionStorage` (`dt.expanded`), so views, reloads and the
+  session remember them; a `?message=` in the address expands its conversation.
+- `?thread=<id>&message=<id>` shows that one message (`ThreadView` `messageId`, with "Prikaži cel pogovor" which shows the
+  whole conversation scrolled to it). The shell remounts the view per thread+message. Opening a message marks the
+  conversation read only when that message is unread (the api reads/unreads whole conversations).
+- Keys: → expands (on an expanded row: into its newest message), ← collapses (on a message: back to its row), ↑/↓/Home/End
+  walk the visible rows including sub-rows (side by side the reading pane follows). Shift+arrows select conversations only.
+- Phone: tap the chevron to expand, tap a message to open it full screen; "Nazaj na seznam" returns.
+
+## Collapse a message (TASK-051)
+- `ThreadView` owns which messages are open (`chosen`; initially the latest, unread and asked-for ones). `MessageCard` is
+  controlled (`expanded`, `onToggle`). A click on an open message's header (not on links, buttons, inputs) or Enter/Space on
+  its sender button (`button[data-toggle][aria-expanded]`) collapses it to the one-line button; keyboard focus stays on the
+  message's toggle. "Razširi vse" becomes "Strni vse" once every message is open (it keeps only the newest open).
