@@ -230,6 +230,10 @@ export interface MailApi {
   outbox(id: string): Promise<Outbox>;
   /** Undo a scheduled send; 409 `conflict` with issue `expired`, `sending`, `sent`, `failed` or `cancelled`. */
   cancelSend(id: string): Promise<void>;
+  /** Announcements (TASK-052): ids of the ones this user closed (any device). */
+  dismissedAnnouncements(): Promise<string[]>;
+  /** Idempotent; the first closing time stays. 400 `validation_failed` for a bad id or after 200 of them. */
+  dismissAnnouncement(id: string): Promise<void>;
   /** Web Push (TASK-022): server key (null = not set up), hide content, per-mailbox switches. */
   pushSettings(): Promise<PushSettings>;
   /** 404 for a mailbox that is not the caller's (nothing changes then). */

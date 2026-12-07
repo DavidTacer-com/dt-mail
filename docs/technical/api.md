@@ -530,6 +530,11 @@ sent to (`AUTOMATED_LOCAL_PARTS` in `@dt-mail/core`). Scoped by tenant, user and
 being removed is out). Neither `q` nor the result is logged. Tests: `contacts.int.test.ts`, `pnpm test:load:contacts`
 (worst p95 25 ms on 50k messages). Status: Built.
 
+## Announcements (TASK-052, ADR-073)
+`GET /api/v1/announcements/dismissed` → `{ ids: string[] }` (the caller's closed announcements, oldest first, `no-store`).
+`PUT /api/v1/announcements/:id/dismissal` → 204, idempotent (the first closing time stays); `id` matches
+`^[a-z0-9][a-z0-9-]{0,63}$` (else 400), at most 200 per user (400 `too_many`), cross-site write 403. Status: Built.
+
 ## Web Push (TASK-022-4, ADR-058)
 `apps/api/src/push`, all `Cache-Control: no-store`, the caller's own data only (another user's device or mailbox → 404),
 mutations with CSRF (cookies) and same-origin checks:

@@ -16,6 +16,7 @@ import { ComposeDock, useComposerCoversPage, useOpenCompose } from "./Composer";
 import { Sidebar } from "./Sidebar";
 import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { MailboxDialog } from "./MailboxDialog";
+import { AnnouncementHost } from "./AnnouncementHost";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SettingsDialog } from "./SettingsDialog";
 import { AiSection } from "./AiSection";
@@ -373,6 +374,7 @@ export function MailShell({ view }: { view: View }) {
       <Drawer view={view} mailboxId={mailboxId} domain={domain} />
       <MailboxDialog />
       <ConfirmDialog />
+      <AnnouncementHost />
       <SettingsDialog>
         <NotificationsSection />
         <AiSection />
