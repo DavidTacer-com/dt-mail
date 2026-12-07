@@ -273,6 +273,10 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   star/unstar (moves and mark unread close the conversation). Thread queries are invalidated after every action.
   The star is the one state toggle (TASK-049): starred it has `aria-pressed="true"`, a filled icon in the list's star colour
   (`text-star`) and the label/tooltip "Odstrani zvezdico"; unstarred `aria-pressed="false"`, an outline icon, "Dodaj zvezdico".
+  TASK-049b: only the star *icon* is star-coloured; labels keep the toolbar text colour. Every button is one tight
+  icon+label group (`whitespace-nowrap`, `shrink-0`). Labels drop to icon-only by the toolbar's own width (container
+  query `@container` on `[data-thread-toolbar]`, not the window): below 780px the low-priority ones (Označi kot
+  neprebrano, star), below 560px Povzetek, below 520px Arhiviraj/Izbriši too. Tooltips name every button at any width.
   Below `xl` the label is `sr-only` (icon only), so the icon itself must show the state. Mark unread is an action
   (the conversation closes), so it has no `aria-pressed`; the AI summary button already had its own.
   Load failures (TASK-047): a 404 is "Pogovor ni več na voljo" (calm `role=status`, "Nazaj na seznam"); any other failure is

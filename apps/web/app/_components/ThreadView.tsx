@@ -26,23 +26,25 @@ const ICON: Partial<Record<ThreadAction, IconName>> = {
  * `pressed`: a state toggle (the star, TASK-049). It says its state on its own, also as an icon only: aria-pressed, the
  * filled icon in the list's star colour, and the label of what a click does ("Odstrani zvezdico" while starred).
  */
-function ActionButton({ action, onClick, pressed }: { action: ThreadAction; onClick: () => void; pressed?: boolean }) {
+function ActionButton({ action, onClick, pressed, low = false }: { action: ThreadAction; onClick: () => void; pressed?: boolean; /** Lower priority: its label goes first when the toolbar is too narrow (TASK-049b). */ low?: boolean }) {
   const { t } = useT();
   const trash = action === "trash" || action === "discardDrafts";
-  // Labels as on the approved tile on wide screens; icons with the same accessible name and a tooltip below. Delete
-  // names its key (TASK-021b), so its tooltip shows on wide screens too.
+  // The label fits or goes by the toolbar's own width (container query, TASK-049b), never by the window's: low-priority
+  // buttons lose it first. The tooltip names the action either way; Delete also names its key (TASK-021b).
   return (
-    <Tooltip label={t(`action.${action}`)} shortcut={trash ? TRASH_KEY : undefined} className={trash ? "" : "xl:hidden"}>
+    <Tooltip label={t(`action.${action}`)} shortcut={trash ? TRASH_KEY : undefined}>
       <button
         type="button"
         onClick={onClick}
         aria-keyshortcuts={trash ? TRASH_ARIA : undefined}
         aria-pressed={pressed}
         data-toolbar-action={action}
-        className={`flex min-h-10 items-center gap-2 rounded-control px-2.5 hover:bg-hover ${pressed ? "text-star" : "text-muted hover:text-ink"}`}
+        className="flex min-h-10 shrink-0 items-center justify-start gap-2 rounded-control px-2.5 whitespace-nowrap text-muted hover:bg-hover hover:text-ink"
       >
-        <Icon name={ICON[action] ?? "archive"} size={19} filled={pressed === true} />
-        <span className="max-xl:sr-only">{t(`action.${action}`)}</span>
+        <span className={`flex ${pressed ? "text-star" : ""}`} data-toolbar-icon>
+          <Icon name={ICON[action] ?? "archive"} size={19} filled={pressed === true} />
+        </span>
+        <span className={low ? "@max-[780px]:sr-only" : "@max-[520px]:sr-only"}>{t(`action.${action}`)}</span>
       </button>
     </Tooltip>
   );
@@ -206,8 +208,8 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-1 border-b border-line px-3 py-2 md:px-5">
-        <button type="button" onClick={onClose} className="flex min-h-10 items-center gap-2 rounded-control px-2.5 font-semibold text-ink hover:bg-hover xl:hidden">
+      <div data-thread-toolbar className="@container flex items-center gap-1 border-b border-line px-3 py-2 md:px-5">
+        <button type="button" onClick={onClose} className="flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-control px-2.5 font-semibold text-ink hover:bg-hover xl:hidden">
           <Icon name="back" size={18} />
           <span className="max-sm:sr-only">{t("read.back")}</span>
         </button>
@@ -219,17 +221,17 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
               type="button"
               aria-pressed={summaryShown}
               onClick={toggleSummary}
-              className={`flex min-h-10 items-center gap-2 rounded-control px-2.5 hover:bg-hover hover:text-ink ${summaryShown ? "bg-selected text-ink" : "text-muted"}`}
+              className={`flex min-h-10 shrink-0 items-center gap-2 rounded-control px-2.5 whitespace-nowrap hover:bg-hover hover:text-ink ${summaryShown ? "bg-selected text-ink" : "text-muted"}`}
             >
               <Icon name="sparkle" size={19} />
-              {/* Labelled at every width: a new feature is not recognised from an icon alone. */}
-              <span>{t("assist.summary")}</span>
+              {/* Labelled as long as there is room: a new feature is not recognised from an icon alone. */}
+              <span className="@max-[560px]:sr-only">{t("assist.summary")}</span>
             </button>
           </Tooltip>
         )}
         <span className="flex-1" />
-        <ActionButton action="markUnread" onClick={() => run("markUnread")} />
-        <ActionButton action={flagged ? "unstar" : "star"} pressed={flagged} onClick={() => run(flagged ? "unstar" : "star")} />
+        <ActionButton low action="markUnread" onClick={() => run("markUnread")} />
+        <ActionButton low action={flagged ? "unstar" : "star"} pressed={flagged} onClick={() => run(flagged ? "unstar" : "star")} />
         {/* Side by side the list stays on screen, so the conversation needs its own way out (TASK-051); narrower, "Nazaj"
             above does it. Escape does the same (the list's keys). */}
         <Tooltip label={t("read.close")} shortcut={["Esc"]}>
@@ -239,7 +241,7 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
             aria-label={t("read.close")}
             aria-keyshortcuts="Escape"
             onClick={closeAndFocus}
-            className="ml-1 grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink max-xl:hidden"
+            className="ml-1 grid size-10 shrink-0 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink max-xl:hidden"
           >
             <Icon name="close" size={19} />
           </button>

@@ -25,7 +25,8 @@ const WIDTHS = { wide: { width: 1440, height: 800 }, narrow: { width: 1000, heig
 const starButton = (page: Page, name: "Dodaj zvezdico" | "Odstrani zvezdico") =>
   page.locator("button[data-toolbar-action]:not([data-action])").filter({ has: page.locator("svg") }).and(page.getByRole("button", { name, exact: true }));
 const iconFill = (button: Locator) => button.locator("svg").first().evaluate((el) => getComputedStyle(el).fill);
-const colour = (button: Locator) => button.evaluate((el) => getComputedStyle(el).color);
+// TASK-049b: only the icon is star-coloured; the label keeps the toolbar text colour (toolbar-polish.spec.ts).
+const colour = (button: Locator) => button.locator("[data-toolbar-icon]").evaluate((el) => getComputedStyle(el).color);
 
 async function open(page: Page, api: MockState, flagged: boolean) {
   await page.locator("li[data-thread-id]").first().waitFor();
