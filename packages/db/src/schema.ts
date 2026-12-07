@@ -694,6 +694,14 @@ export interface McpUsageTable {
   created_at: Generated<Date>;
 }
 
+/** A closed announcement (TASK-052, ADR-073): shown once per user, whatever the device. */
+export interface AnnouncementDismissalsTable {
+  tenant_id: string;
+  user_id: string;
+  announcement_id: string;
+  dismissed_at: Generated<Date>;
+}
+
 /** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
 export interface ContactsTable {
   tenant_id: string;
@@ -868,6 +876,7 @@ export interface Database {
   oauth_tokens: OauthTokensTable;
   oauth_assertion_jtis: OauthAssertionJtisTable;
   mcp_usage: McpUsageTable;
+  announcement_dismissals: AnnouncementDismissalsTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -1003,6 +1012,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   oauth_requests: ["id", "id_hash", "tenant_id", "client_id", "redirect_uri", "scopes", "state", "code_challenge", "resource", "user_id", "expires_at", "created_at"],
   oauth_grants: ["id", "tenant_id", "user_id", "client_id", "client_name", "redirect_host", "scopes", "created_at", "last_used_at", "revoked_at", "revoked_reason"],
   oauth_codes: ["code_hash", "tenant_id", "grant_id", "redirect_uri", "code_challenge", "resource", "expires_at", "used_at"],
+  announcement_dismissals: ["tenant_id", "user_id", "announcement_id", "dismissed_at"],
   mcp_usage: ["id", "tenant_id", "user_id", "grant_id", "tool", "outcome", "result_count", "duration_ms", "created_at"],
   oauth_tokens: ["token_hash", "tenant_id", "grant_id", "kind", "scopes", "resource", "expires_at", "created_at", "rotated_at", "revoked_at"],
   oauth_assertion_jtis: ["tenant_id", "client_id", "jti_hash", "expires_at"],

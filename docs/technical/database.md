@@ -304,6 +304,11 @@ default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index
 aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
 Expand-only. Status: Built.
 
+## `0045_announcement_dismissals` (TASK-052, ADR-073)
+`announcement_dismissals (tenant_id, user_id, announcement_id text, dismissed_at timestamptz default now())`, primary key
+`(user_id, announcement_id)`, check on the id slug, foreign key `(tenant_id, user_id)` to `users` on delete cascade. One row
+per announcement a user closed. Expand-only (new table). Status: Built.
+
 ## `0043_signature_mode` (TASK-041b, ADR-070)
 `mailboxes.signature_mode` (text, not null, default `simple`, check `in ('simple', 'html')`); the signature size check
 `mailboxes_signature_html_check` is recreated as `octet_length between 1 and 32768` (the api keeps 10 240 for a simple

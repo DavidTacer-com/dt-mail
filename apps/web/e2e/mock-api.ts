@@ -69,6 +69,12 @@ export interface MockOptions {
    * the last connection; each answer ends, so the browser reconnects after 300 ms. Off: 204 (no live stream).
    */
   live?: boolean;
+  /** Announcements (TASK-052): ids already closed by this user. */
+  dismissed?: string[];
+  /** GET /announcements/dismissed answers 500 (the dialog must then stay away). */
+  announcementsFail?: boolean;
+  /** GET /announcements/dismissed answers after this many milliseconds (to open a composer before the dialog is due). */
+  announcementsDelayMs?: number;
   /** Web Push (TASK-022-5): the server key `GET /push/settings` serves; null = push not set up. Default: a key. */
   pushKey?: string | null;
   /** AI settings (TASK-027): the managed plan is allowed and available, with this month's tokens used and the quota. Default: not allowed. */
@@ -102,6 +108,8 @@ export interface MockState {
     /** Stored summaries by thread id (TASK-028b): written by a finished summarize, read by GET /ai/summary; tests may set them. */
     summaries: Map<string, { text: string; createdAt: string; language: "sl" | "en"; basedOnMessageId: string; omittedBlocks: number; newMessages: number }>;
   };
+  /** Closed announcements and the calls that touched them (TASK-052). */
+  announcements: { dismissed: Set<string>; reads: number; puts: { id: string; csrf: string | null }[] };
   /** Web Push state and the calls that changed it (TASK-022-5). */
   push: {
     hideContent: boolean;
@@ -236,6 +244,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [],
     ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [], summaries: new Map() },
+    announcements: { dismissed: new Set(options.dismissed ?? []), reads: 0, puts: [] },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], signaturePreviews: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
@@ -527,6 +536,21 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         p.tests++;
         return route.fulfill({ status: 202, body: "" });
       }
+    }
+    // Announcements (TASK-052).
+    if (path === "/api/v1/announcements/dismissed" && req.method() === "GET") {
+      state.announcements.reads++;
+      if (options.announcementsDelayMs) await new Promise((r) => setTimeout(r, options.announcementsDelayMs));
+      if (options.announcementsFail) return error(route, 500, "internal_error");
+      return route.fulfill({ json: { ids: [...state.announcements.dismissed] } });
+    }
+    const dismissal = /^\/api\/v1\/announcements\/([a-z0-9-]+)\/dismissal$/.exec(path);
+    if (dismissal && req.method() === "PUT") {
+      const csrf = req.headers()["x-csrf-token"] ?? null;
+      if (csrf !== fixtureMe.csrfToken) return error(route, 403, "forbidden");
+      state.announcements.puts.push({ id: dismissal[1]!, csrf });
+      state.announcements.dismissed.add(dismissal[1]!);
+      return route.fulfill({ status: 204, body: "" });
     }
     // Settings → Povezane aplikacije (TASK-042): none connected. Specs that need apps route this path themselves.
     if (path === "/api/v1/connected-apps" && req.method() === "GET") return route.fulfill({ json: { items: [], connectorUrl: "http://127.0.0.1:3100/api/mcp" } });

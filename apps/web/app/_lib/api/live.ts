@@ -214,6 +214,10 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       return unwrap(client.GET("/api/v1/outbox/{id}", { params: { path: { id } } }));
     },
     cancelSend: (id) => send<void>("DELETE", `/api/v1/outbox/${encodeURIComponent(id)}`),
+    async dismissedAnnouncements() {
+      return (await unwrap(client.GET("/api/v1/announcements/dismissed"))).ids;
+    },
+    dismissAnnouncement: (id) => send<void>("PUT", `/api/v1/announcements/${encodeURIComponent(id)}/dismissal`),
     pushSettings: () => unwrap(client.GET("/api/v1/push/settings")),
     updatePushSettings: (input) => send<PushSettings>("PATCH", "/api/v1/push/settings", input),
     async pushTargets() {

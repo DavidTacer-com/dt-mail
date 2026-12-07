@@ -140,3 +140,20 @@ body {
   outline: 2px solid var(--dt-color-ink);
   outline-offset: 2px;
 }
+
+/* Announcement artwork (TASK-052): the star's slow twinkle. The reduced-motion rule above stops it. */
+@keyframes dt-twinkle {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+.dt-twinkle {
+  animation: dt-twinkle 3.2s ease-in-out infinite;
+}
+.dt-twinkle-late {
+  animation-delay: 1.6s;
+}

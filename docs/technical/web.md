@@ -679,3 +679,13 @@ Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.a
   controlled (`expanded`, `onToggle`). A click on an open message's header (not on links, buttons, inputs) or Enter/Space on
   its sender button (`button[data-toggle][aria-expanded]`) collapses it to the one-line button; keyboard focus stays on the
   message's toggle. "Razširi vse" becomes "Strni vse" once every message is open (it keeps only the newest open).
+
+## Announcements (TASK-052, ADR-073) — Built
+Catalogue and date logic: `app/_lib/announcements.ts` (`ANNOUNCEMENTS`, `zonedInstant`, `pickAnnouncement`,
+`previewAnnouncement`). Host: `_components/AnnouncementHost.tsx`, mounted in `MailShell` (so never on the sign-in page);
+dialog: `AnnouncementDialog.tsx` (native modal `<dialog>`, Tab wrapped, Escape/X/button all close); art:
+`HolidayTree.tsx` (pixel grid of the logo, token colours, star = brand block, twinkle off under reduced motion).
+Rules: needs `GET /announcements/dismissed` to succeed; waits while a composer is open; once per browser session; closing
+calls `PUT /announcements/:id/dismissal` (failure ignored). Texts: `announcement.<id>.title|text|signature` in
+`packages/i18n`. To add one: a catalogue entry, three i18n keys in sl and en, an art component if new. Preview in
+development: `?announce=holiday-2026` (stores nothing); not available in a production build. API: see `api.md`.
