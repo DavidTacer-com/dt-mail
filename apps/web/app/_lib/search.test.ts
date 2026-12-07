@@ -4,6 +4,10 @@ import { listHref, searchNavigation } from "./search";
 describe("listHref", () => {
   it("keeps mailbox, q and thread in a fixed order and drops what is absent", () => {
     expect(listHref({ view: "inbox", q: null })).toBe("/mail/inbox");
+    // One message of a conversation (TASK-051): only together with its thread.
+    expect(listHref({ view: "inbox", q: null, thread: "t1", message: "m1" })).toBe("/mail/inbox?thread=t1&message=m1");
+    expect(listHref({ view: "inbox", mailboxId: "mb", q: "x", thread: "t1", message: "m1" })).toBe("/mail/inbox?mailbox=mb&q=x&thread=t1&message=m1");
+    expect(listHref({ view: "inbox", q: null, message: "m1" })).toBe("/mail/inbox");
     expect(listHref({ view: "inbox", q: "" })).toBe("/mail/inbox?q=");
     expect(listHref({ view: "sent", mailboxId: "m1", q: "pošta from:ana", thread: "t1" })).toBe("/mail/sent?mailbox=m1&q=po%C5%A1ta+from%3Aana&thread=t1");
     expect(listHref({ view: "archive", mailboxId: "m1", q: null, thread: "t1" })).toBe("/mail/archive?mailbox=m1&thread=t1");

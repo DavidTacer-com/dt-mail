@@ -144,7 +144,7 @@ function Drawer({ view, mailboxId, domain }: { view: View; mailboxId: string | u
  * `scopePending`: a mailbox is asked for but the mailbox list is not loaded yet (it may not be the user's). `search`
  * (not null): the list shows search results with their own header and a way out.
  */
-function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRemove, onClose }: { view: View; mailboxId: string | undefined; domain: string | undefined; openId: string | undefined; scopePending: boolean; search: string | null; onRemove: OnRemove; onClose: () => void }) {
+function ListPane({ view, mailboxId, domain, openId, openMessageId, scopePending, search, onRemove, onClose }: { view: View; mailboxId: string | undefined; domain: string | undefined; openId: string | undefined; openMessageId: string | undefined; scopePending: boolean; search: string | null; onRemove: OnRemove; onClose: () => void }) {
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
@@ -244,18 +244,18 @@ function ListPane({ view, mailboxId, domain, openId, scopePending, search, onRem
       {scopePending ? (
         <p className="border-t border-line px-5 py-6 text-muted">{t("list.loading")}</p>
       ) : (
-        <ThreadList key={`${view}-${mailboxId ?? (domain ? `@${domain}` : "all")}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} domain={domain} barSlot={barSlot} openId={openId} search={search} onRemove={onRemove} onClose={onClose} />
+        <ThreadList key={`${view}-${mailboxId ?? (domain ? `@${domain}` : "all")}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} domain={domain} barSlot={barSlot} openId={openId} openMessageId={openMessageId} search={search} onRemove={onRemove} onClose={onClose} />
       )}
     </section>
   );
 }
 
-function ReadingPane({ view, openId, onClose, onRemove, searching }: { view: View; openId: string | undefined; onClose: () => void; onRemove: OnRemove; searching: boolean }) {
+function ReadingPane({ view, openId, openMessageId, onClose, onRemove, searching }: { view: View; openId: string | undefined; openMessageId: string | undefined; onClose: () => void; onRemove: OnRemove; searching: boolean }) {
   const { t } = useT();
   if (openId)
     return (
       <section aria-label={t("read.region")} className="flex min-h-0 min-w-0 flex-col bg-surface">
-        <ThreadView key={openId} id={openId} view={view} onClose={onClose} onRemove={onRemove} searching={searching} />
+        <ThreadView key={`${openId}:${openMessageId ?? ""}`} id={openId} messageId={openMessageId} view={view} onClose={onClose} onRemove={onRemove} searching={searching} />
       </section>
     );
   return (
@@ -320,6 +320,8 @@ export function MailShell({ view }: { view: View }) {
   // A domain group (TASK-035-2, `?domain=`); a mailbox in the URL wins. Domains compare lower case.
   const askedDomain = asked ? undefined : params.get("domain")?.trim().toLowerCase() || undefined;
   const openId = params.get("thread") ?? undefined;
+  // One message of the open conversation (TASK-051): chosen in the list's expanded conversation.
+  const openMessageId = openId ? (params.get("message") ?? undefined) : undefined;
   const search = params.get("q");
   const router = useRouter();
   const { query: mailboxes } = useMailboxes();
@@ -334,8 +336,8 @@ export function MailShell({ view }: { view: View }) {
   const mailboxId = unknownMailbox ? undefined : asked;
   const domain = unknownMailbox ? undefined : askedDomain;
   useEffect(() => {
-    if (unknownMailbox) router.replace(listHref({ view, q: search, thread: openId }));
-  }, [unknownMailbox, router, view, openId, search]);
+    if (unknownMailbox) router.replace(listHref({ view, q: search, thread: openId, message: openMessageId }));
+  }, [unknownMailbox, router, view, openId, openMessageId, search]);
   // Replace, not push: browser Back after closing must not reopen the conversation. Search results stay.
   const closeThread = () => router.replace(listHref({ view, mailboxId, domain, q: search }));
   const advance = useAdvance({ view, mailboxId, domain, q: search, openId });
@@ -364,8 +366,8 @@ export function MailShell({ view }: { view: View }) {
         </aside>
         {/* The list's keys (TASK-021b) work in both panes: `data-list-keys` marks where they apply. */}
         <main id="main" tabIndex={-1} data-list-keys className="grid min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden outline-none xl:grid-cols-[minmax(360px,440px)_minmax(0,1fr)]">
-          <ListPane view={view} mailboxId={mailboxId} domain={domain} openId={openId} scopePending={scopePending} search={search} onRemove={advance} onClose={closeThread} />
-          <ReadingPane view={view} openId={openId} onClose={closeThread} onRemove={advance} searching={search !== null} />
+          <ListPane view={view} mailboxId={mailboxId} domain={domain} openId={openId} openMessageId={openMessageId} scopePending={scopePending} search={search} onRemove={advance} onClose={closeThread} />
+          <ReadingPane view={view} openId={openId} openMessageId={openMessageId} onClose={closeThread} onRemove={advance} searching={search !== null} />
         </main>
       </div>
       <Drawer view={view} mailboxId={mailboxId} domain={domain} />
