@@ -175,6 +175,9 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
       {onToggle && (
         // Under the checkbox slot, over the row's label (outside the link): a click neither opens the conversation nor
         // touches the selection. →/← do the same from the keyboard; it is in the Tab order with the row's link.
+        // Only the bottom 24 px of the slot: on a phone a row is ~80 px tall and a tap on the block lands in the slot's
+        // middle, where the browser's touch adjustment would snap it to a button within ~15 px. The middle stays the
+        // checkbox's.
         <Tooltip label={t(expanded ? "list.collapseThread" : "list.expandThread")}>
           <button
             type="button"
@@ -183,7 +186,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
             aria-expanded={expanded}
             aria-label={`${t(expanded ? "list.collapseThread" : "list.expandThread")}: ${subjectOf(th, t)}`}
             onClick={onToggle}
-            className="absolute bottom-0.5 left-0 z-10 grid h-10 w-10 place-items-center text-muted hover:text-ink"
+            className="absolute bottom-0 left-0 z-10 grid h-6 w-10 place-items-center text-muted hover:text-ink"
           >
             <span aria-hidden className={`grid transition-transform ${expanded ? "" : "-rotate-90"}`}>
               <Icon name="chevron" size={17} />

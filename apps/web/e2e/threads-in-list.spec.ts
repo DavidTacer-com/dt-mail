@@ -254,15 +254,22 @@ test.describe("keys in the list (side by side)", () => {
     // Focus stays in the list (the reading pane does not take it).
     await expect(page.locator(`li[data-message-id="${ids[1]}"] a`)).toBeFocused();
 
+    // Each key replaces the URL (the reading pane follows): wait for it before the next key, so slow navigations cannot
+    // resolve out of order and leave a stale message in the address.
     await page.keyboard.press("ArrowDown");
+    await expect(page).toHaveURL(new RegExp(`message=${ids[2]}$`));
     await page.keyboard.press("ArrowDown"); // past the last message: the next conversation's row
     const next = (await page.locator("li[data-thread-id]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.threadId)))[3]!;
     await expect(row(page, next).getByRole("link")).toBeFocused();
+    await expect(page).toHaveURL(new RegExp(`thread=${next}$`));
     await page.keyboard.press("ArrowUp");
     await expect(page.locator(`li[data-message-id="${ids[2]}"] a`)).toBeFocused();
+    await expect(page).toHaveURL(new RegExp(`message=${ids[2]}$`));
     await page.keyboard.press("ArrowUp");
+    await expect(page).toHaveURL(new RegExp(`message=${ids[1]}$`));
     await page.keyboard.press("ArrowUp");
     await expect(page.locator(`li[data-message-id="${ids[0]}"] a`)).toBeFocused();
+    await expect(page).toHaveURL(new RegExp(`message=${ids[0]}$`));
 
     // ← from a message: its conversation's row (whole conversation); ← again collapses.
     await page.keyboard.press("ArrowLeft");
