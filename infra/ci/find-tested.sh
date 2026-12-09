@@ -1,14 +1,15 @@
 #!/bin/sh
 # Finds an earlier, green CI run that tested exactly <tree> (TASK-040b, ADR-072). A release PR (dev -> main) whose merge
 # tree was already tested skips verify, integration and e2e; images and rehearse-reuse still run.
-# Usage: find-tested.sh <owner/repo> <tree-sha>
+# Usage: find-tested.sh <owner/repo> <tree-sha>   -> prints "<run id> <full>" (full=1: that run ran the whole e2e matrix)
 #   env: GH_TOKEN (actions: read); run inside a clone whose remote `origin` is the repository (shallow is fine: the script
 #   fetches the history of dev and main without file contents).
-# Prints the run id and exits 0 only when, for an artifact `ci-tested-<tree>`:
+# Prints the run id and `full` (1 or 0) and exits 0 only when, for an artifact `ci-tested-<tree>`:
 #   - the artifact is not expired and is small (a claim file, nothing else);
 #   - its run, as the API reports it, is this repository's `.github/workflows/ci.yml` on `pull_request`, from this repository
 #     (never a fork), completed with conclusion `success`, and not the current run;
-#   - the claim names a base and a head commit; the head equals the run's head commit as the API reports it;
+#   - the claim names a base and a head commit (and `full=1` when the run executed the whole desktop + mobile e2e matrix,
+#     TASK-040c; absent or anything else = 0: the caller then still runs e2e); the head equals the run's head commit as the API reports it;
 #   - the base is a commit of `dev` or `main` (ancestor of the branch tip);
 #   - `git merge-tree` of base and head, computed here, merges cleanly into exactly <tree>.
 # The claim only says which base the run merged with; it is never believed for the tree. Anything else (no artifact, a
@@ -57,6 +58,8 @@ while read -r aid rid size <&3; do
   unzip -p "$work/claim.zip" tested.txt 2>/dev/null | head -c 512 > "$work/claim" || continue
   base=$(sed -n 's/^base=//p' "$work/claim" | head -n 1)
   head=$(sed -n 's/^head=//p' "$work/claim" | head -n 1)
+  full=$(sed -n 's/^full=//p' "$work/claim" | head -n 1)
+  [ "$full" = 1 ] || full=0
   hex40 "$base" && hex40 "$head" || continue
   [ "$head" = "$run_head" ] || { echo "find-tested: run $rid: claimed head is not the run's head" >&2; continue; }
 
@@ -70,7 +73,7 @@ while read -r aid rid size <&3; do
   merged=$(git merge-tree --write-tree "$base" "$head" 2>/dev/null) || { echo "find-tested: run $rid: merge has conflicts" >&2; continue; }
   merged=$(printf '%s\n' "$merged" | head -n 1)
   [ "$merged" = "$tree" ] || { echo "find-tested: run $rid tested tree $merged, not $tree" >&2; continue; }
-  echo "$rid"
+  echo "$rid $full"
   exit 0
 done 3< "$work/list"
 echo "find-tested: no green run tested tree $tree" >&2

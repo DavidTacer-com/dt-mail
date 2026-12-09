@@ -2,8 +2,8 @@
 # One shard of the web e2e suite (TASK-040, ADR-056). Run from apps/web:  sh ../../infra/ci/e2e-run.sh <shard> <of>
 # Env: E2E_FULL=true  whole desktop + mobile matrix (release PRs, root or workflow changes).
 #      otherwise      desktop project in full; mobile project only for the smoke specs below plus the specs this PR
-#                     changed. A release PR (dev -> main) runs the full matrix unless its tree was already tested green
-#                     (TASK-040b, ADR-072): then e2e is skipped there and a mobile-only regression in another spec is not caught.
+#                     changed. A release PR (dev -> main) runs the full matrix unless its tree was already tested green by a run
+#                     that itself ran the full matrix (TASK-040b/040c, ADR-072): only then is e2e skipped there.
 set -eu
 shard=${1:?shard} of=${2:?of}
 # Layout-critical specs: shell and drawer, thread list, reading pane, composer, message body, the small-fixes layout checks.

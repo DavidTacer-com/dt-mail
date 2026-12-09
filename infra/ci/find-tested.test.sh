@@ -39,11 +39,16 @@ cd "$here" || exit 1
 # The clone CI has: shallow, depth 1, only the merge commit's branch.
 git clone -q --depth 1 --no-tags -b dev "file://$tmp/origin.git" "$tmp/clone" 2>/dev/null
 
-claim() { # claim <name> <base> <head> -> $tmp/<name>.zip
-  mkdir -p "$tmp/c/$1"; printf 'base=%s\nhead=%s\n' "$2" "$3" > "$tmp/c/$1/tested.txt"
+claim() { # claim <name> <base> <head> [<extra line>] -> $tmp/<name>.zip
+  mkdir -p "$tmp/c/$1"; printf 'base=%s\nhead=%s\n%s' "$2" "$3" "${4:+$4
+}" > "$tmp/c/$1/tested.txt"
   (cd "$tmp/c/$1" && zip -q "$tmp/$1.zip" tested.txt)
 }
 claim good "$D2" "$F1"
+claim full "$D2" "$F1" full=1
+claim notfull "$D2" "$F1" full=0
+claim fullgarbage "$D2" "$F1" "full=yes"
+claim oldfull "$D1" "$F1" full=1
 claim wronghead "$D2" "$D1"
 claim offbranch "$X1" "$F1"
 claim oldbase "$D1" "$F1"
@@ -77,7 +82,11 @@ expect() {
 L1="7 101 180
 "
 
-STUB_LIST=$L1 STUB_RUN_101=$GOOD STUB_ZIP_7=good expect 0 "green run of this repo tested exactly this tree" 101
+STUB_LIST=$L1 STUB_RUN_101=$GOOD STUB_ZIP_7=good expect 0 "green run of this repo tested exactly this tree (claim without full: e2e must still run)" "101 0"
+STUB_LIST=$L1 STUB_RUN_101=$GOOD STUB_ZIP_7=full expect 0 "claim full=1: the run executed the whole e2e matrix" "101 1"
+STUB_LIST=$L1 STUB_RUN_101=$GOOD STUB_ZIP_7=notfull expect 0 "claim full=0" "101 0"
+STUB_LIST=$L1 STUB_RUN_101=$GOOD STUB_ZIP_7=fullgarbage expect 0 "full=<anything but 1> counts as 0" "101 0"
+STUB_LIST=$L1 STUB_RUN_101=$GOOD STUB_ZIP_7=oldfull expect 1 "full=1 does not make a wrong tree acceptable"
 STUB_LIST="" expect 1 "no artifact"
 STUB_LIST=$L1 STUB_API_FAIL=artifacts STUB_RUN_101=$GOOD STUB_ZIP_7=good expect 1 "artifact lookup fails -> run the tests"
 STUB_LIST=$L1 STUB_RUN_101="completed${TAB}failure${TAB}pull_request${TAB}.github/workflows/ci.yml${TAB}$R${TAB}$F1" STUB_ZIP_7=good expect 1 "run failed"
@@ -100,9 +109,9 @@ STUB_LIST="abc 101 1
 " STUB_RUN_101=$GOOD STUB_ZIP_7=good expect 1 "non-numeric ids are ignored"
 STUB_LIST="8 102 180
 7 101 180
-" STUB_RUN_102=$(good_run "$F1") STUB_ZIP_8=oldbase STUB_RUN_101=$GOOD STUB_ZIP_7=good expect 0 "first candidate fails, second is used" 101
+" STUB_RUN_102=$(good_run "$F1") STUB_ZIP_8=oldbase STUB_RUN_101=$GOOD STUB_ZIP_7=good expect 0 "first candidate fails, second is used" "101 0"
 ARG_TREE=$OLD_TREE STUB_LIST="7 101 180
-" STUB_RUN_101=$GOOD STUB_ZIP_7=oldbase expect 0 "older base on dev, tree matches the older merge" 101
+" STUB_RUN_101=$GOOD STUB_ZIP_7=oldbase expect 0 "older base on dev, tree matches the older merge" "101 0"
 
 ARG_TREE=0123 expect 2 "short tree"
 ARG_TREE=0123456789ABCDEF0123456789ABCDEF01234567 expect 2 "upper-case tree"

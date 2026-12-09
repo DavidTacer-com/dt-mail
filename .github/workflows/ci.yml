@@ -5,8 +5,8 @@ name: CI
 # TASK-040 / ADR-056: a `changes` job decides which jobs the diff can break; skipped jobs report as skipped (green), and
 # `ci-ok` is the single check to require. No secrets and no write permission anywhere in this workflow: it also runs for
 # pull requests from forks.
-# TASK-040b / ADR-072: a release PR (base main) whose merge tree an earlier green run already tested skips verify,
-# integration and e2e; images and rehearse-reuse still run. `changes` gets actions: read (read-only) for that lookup.
+# TASK-040b / ADR-072: a release PR (base main) whose merge tree an earlier green run already tested skips verify and
+# integration, and e2e only if that run executed the full desktop + mobile matrix (TASK-040c); images and rehearse-reuse run. `changes` gets actions: read (read-only) for that lookup.
 on:
   pull_request:
     branches: [dev, main]
@@ -71,11 +71,21 @@ jobs:
           # Release PR: if an earlier green run of this repository already tested exactly this tree, the tests are not run
           # again; images and rehearse-reuse still run (the deploy needs the images of this tree). The lookup trusts only
           # the GitHub API and a merge recomputed here (infra/ci/find-tested.sh); any doubt runs everything.
-          if [ "$BASE" = main ] && run_id=$(sh infra/ci/find-tested.sh "$GITHUB_REPOSITORY" "$tree"); then
-            sed -i -e 's/^verify=.*/verify=false/' -e 's/^integration=.*/integration=false/' -e 's/^e2e=.*/e2e=false/' "$RUNNER_TEMP/plan"
+          # A hit skips verify and integration. It skips e2e only when that run also executed the whole desktop + mobile
+          # matrix (claim `full=1`, TASK-040c): a feature PR runs mobile only for some specs, so otherwise e2e runs in full.
+          if [ "$BASE" = main ] && hit=$(sh infra/ci/find-tested.sh "$GITHUB_REPOSITORY" "$tree"); then
+            set -- $hit
+            run_id=$1 tested_full=$2
+            sed -i -e 's/^verify=.*/verify=false/' -e 's/^integration=.*/integration=false/' "$RUNNER_TEMP/plan"
             echo "tested_by=$run_id" >> "$GITHUB_OUTPUT"
-            printf '\n**Tree %s was already tested green by run [%s](%s/%s/actions/runs/%s):** verify, integration and e2e are skipped; images and rehearse-reuse run (ADR-072).\n' \
-              "$tree" "$run_id" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run_id" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$tested_full" = 1 ]; then
+              sed -i -e 's/^e2e=.*/e2e=false/' "$RUNNER_TEMP/plan"
+              what='verify, integration and e2e are skipped'
+            else
+              what='verify and integration are skipped; e2e runs in full because that run did not execute the whole mobile matrix (ADR-072, TASK-040c)'
+            fi
+            printf '\n**Tree %s was already tested green by run [%s](%s/%s/actions/runs/%s):** %s; images and rehearse-reuse run.\n' \
+              "$tree" "$run_id" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run_id" "$what" >> "$GITHUB_STEP_SUMMARY"
           fi
           cat "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
 
@@ -325,12 +335,14 @@ jobs:
       # The claim a later release PR looks up (infra/ci/find-tested.sh, ADR-072): which base and head this run merged. It
       # is never believed for the tree (the lookup recomputes the merge) and is only written by a run that ran its own
       # tests (not by a release run that skipped them). Losing it only costs a full release run, so it cannot fail ci-ok.
+      # `full=1` only when e2e ran every shard with the whole desktop + mobile matrix (TASK-040c).
       - name: Record the tested merge (base and head)
         if: needs.changes.outputs.tested_by == ''
         env:
           BASE_SHA: ${{ needs.changes.outputs.base }}
           HEAD_SHA: ${{ needs.changes.outputs.head }}
-        run: printf 'base=%s\nhead=%s\n' "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/tested.txt" && cat "$RUNNER_TEMP/tested.txt"
+          FULL: ${{ needs.changes.outputs.full == 'true' && needs.e2e.result == 'success' && '1' || '0' }}
+        run: printf 'base=%s\nhead=%s\nfull=%s\n' "$BASE_SHA" "$HEAD_SHA" "$FULL" > "$RUNNER_TEMP/tested.txt" && cat "$RUNNER_TEMP/tested.txt"
       - if: needs.changes.outputs.tested_by == ''
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
