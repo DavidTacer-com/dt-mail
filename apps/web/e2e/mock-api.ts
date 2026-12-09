@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { DraftStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
-import type { ContactSuggestion, DraftInput, Identity, Mailbox } from "../app/_lib/api/types";
+import type { AttachmentMeta, ContactSuggestion, DraftInput, Identity, Mailbox } from "../app/_lib/api/types";
 import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
 import { sanitizeHtmlSignature } from "@dt-mail/mail-html";
 import type { SignatureCleaner } from "../app/_lib/api/fixtures";
@@ -69,6 +69,8 @@ export interface MockOptions {
    * the last connection; each answer ends, so the browser reconnects after 300 ms. Off: 204 (no live stream).
    */
   live?: boolean;
+  /** Attachment preview (TASK-053): more attachments on the last message of a thread (e.g. a text file, a failing image). */
+  extraAttachments?: (threadId: string) => AttachmentMeta[];
   /** Announcements (TASK-052): ids already closed by this user. */
   dismissed?: string[];
   /** GET /announcements/dismissed answers 500 (the dialog must then stay away). */
@@ -571,6 +573,14 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const page = state.threads.search({ q: q.get("q") ?? "", mailboxId: q.get("mailboxId") ?? undefined, domain: q.get("domain") ?? undefined, cursor: q.get("cursor"), limit: Number(q.get("limit") ?? 50) });
       return route.fulfill({ json: page });
     }
+    // Attachment preview (TASK-053): the fixture PDF (ids 20000000-…) and image (30000000-…); specs route other ids.
+    if (path.startsWith("/api/v1/attachments/") && path.endsWith("/preview")) {
+      state.imageLoads.push(path);
+      const lock = { "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox; frame-ancestors 'self'", "cache-control": "private, no-store" };
+      if (path.startsWith("/api/v1/attachments/20000000")) return route.fulfill({ status: 200, contentType: "application/pdf", headers: lock, body: syntheticPdf("Ponudba (vzorec)") });
+      if (path.startsWith("/api/v1/attachments/30000000")) return route.fulfill({ status: 200, contentType: "image/png", headers: lock, body: Buffer.from(PIXEL_PNG_BASE64, "base64") });
+      return error(route, 404, "not_found");
+    }
     if (path.startsWith("/api/v1/attachments/") && path.endsWith("/content") && new URL(req.url()).searchParams.get("disposition") === "inline") {
       state.imageLoads.push(path);
       return route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(PIXEL_PNG_BASE64, "base64") });
@@ -586,6 +596,9 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     const threadMatch = path.match(/^\/api\/v1\/threads\/([0-9a-f-]{36})$/);
     if (threadMatch && req.method() === "GET") {
       const detail = state.threads.detail(threadMatch[1]!);
+      const extra = detail ? (options.extraAttachments?.(detail.id) ?? []) : [];
+      const last = detail?.messages.at(-1);
+      if (detail && last && extra.length) detail.messages[detail.messages.length - 1] = { ...last, attachments: [...last.attachments, ...extra] };
       return detail ? route.fulfill({ json: detail }) : error(route, 404, "not_found");
     }
     const bodyMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/body$/);
@@ -748,4 +761,27 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     return error(route, 404, "not_found");
   });
   return state;
+}
+
+/** A minimal one-page PDF with one line of Helvetica text, made here (no real document in fixtures). */
+export function syntheticPdf(text: string): Buffer {
+  const line = text.replace(/[()\\]/g, "");
+  const stream = `BT /F1 28 Tf 60 700 Td (${line}) Tj ET`;
+  const objs = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objs.forEach((o, i) => {
+    offsets.push(out.length);
+    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
 }

@@ -318,12 +318,14 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
             id: `20000000-0000-4000-8000-${t.id.slice(-12)}`, filename: "Ponudba_v2.pdf", mime: "application/pdf", size: 254_000, inline: false, contentId: null,
             downloadUrl: `/api/v1/attachments/20000000-0000-4000-8000-${t.id.slice(-12)}/content?disposition=attachment&t=fixture-token`,
             previewUrl: null,
+            previewKind: "pdf" as const,
           },
           ...(t.flagged
             ? [{
                 id: `30000000-0000-4000-8000-${t.id.slice(-12)}`, filename: "Tloris.png", mime: "image/png", size: 48_200, inline: false, contentId: null,
                 downloadUrl: `/api/v1/attachments/30000000-0000-4000-8000-${t.id.slice(-12)}/content?disposition=attachment&t=fixture-token`,
                 previewUrl: `/api/v1/attachments/30000000-0000-4000-8000-${t.id.slice(-12)}/content?disposition=inline&t=fixture-token`,
+                previewKind: "image" as const,
               }]
             : [])]
         : [],

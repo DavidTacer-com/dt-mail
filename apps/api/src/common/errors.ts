@@ -24,6 +24,11 @@ export const ERROR_CODES = {
   ai_quota_exceeded: 429,
   /** The provider failed (`details[0].issue`: rate_limited, overloaded, unavailable, timeout, network, permission, bad_request). */
   ai_provider_error: 502,
+  // Attachment preview (TASK-053, ADR-074).
+  /** The attachment's type has no preview, or its bytes do not prove the type it claims: download it instead. */
+  preview_unavailable: 415,
+  /** The attachment is larger than a preview of its kind serves: download it instead. */
+  preview_too_large: 413,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

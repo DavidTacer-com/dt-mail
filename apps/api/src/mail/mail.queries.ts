@@ -2,6 +2,7 @@ import { sql, type Database, type Kysely, type MailAddress } from "@dt-mail/db";
 import type { Principal } from "../auth/principal.js";
 import type { CapabilityUrls } from "../capability/capability-urls.js";
 import { INLINE_SAFE, safeMime } from "../media/attachments.controller.js";
+import { declaredPreviewKind } from "../media/preview-type.js";
 import { ApiException } from "../common/errors.js";
 import type { AddrDto, AttachmentMetaDto, MessageMetaDto, ParticipantDto, ThreadListQueryDto, ThreadSummaryDto, ThreadView } from "./mail.dto.js";
 import { cursorField, decodeCursor } from "../common/cursor.js";
@@ -243,6 +244,7 @@ export async function messageMetas(
         downloadUrl: sign(a.id, "attachment"),
         // Same predicate as the content endpoint, which serves anything else as a download.
         previewUrl: INLINE_SAFE.has(safeMime(a.mime)) ? sign(a.id, "inline") : null,
+        previewKind: declaredPreviewKind(safeMime(a.mime), a.filename, Number(a.size)),
       });
       attachments.set(a.message_id, list);
     }

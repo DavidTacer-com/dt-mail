@@ -16,7 +16,14 @@ export interface PartRef {
 
 export interface PartStream {
   content: Readable;
+  /** The part's declared charset (its MIME header), when it has one. */
+  charset?: string | null;
   close(): Promise<void>;
+}
+
+export interface PartOptions {
+  /** Stop after this many decoded bytes (the preview's caps, TASK-053); unset: the whole part. */
+  maxBytes?: number;
 }
 
 export class ImapUnavailableError extends Error {
@@ -25,9 +32,9 @@ export class ImapUnavailableError extends Error {
 
 /** Injection token; tests may replace it. Resolves null when the message or part is not on the server (any more). */
 export const OPEN_PART = Symbol("OPEN_PART");
-export type OpenPart = (endpoint: Endpoint, username: string, password: string, ref: PartRef) => Promise<PartStream | null>;
+export type OpenPart = (endpoint: Endpoint, username: string, password: string, ref: PartRef, options?: PartOptions) => Promise<PartStream | null>;
 
-export const openImapPart: OpenPart = async (endpoint, username, password, ref) => {
+export const openImapPart: OpenPart = async (endpoint, username, password, ref, options = {}) => {
   if (endpoint.tls === "none" && process.env.NODE_ENV === "production") throw new ImapUnavailableError("plain IMAP refused in production");
   const client = new ImapFlow({
     host: endpoint.host,
@@ -64,12 +71,12 @@ export const openImapPart: OpenPart = async (endpoint, username, password, ref) 
       return null;
     }
     // decodeText false: a text attachment keeps its own bytes and charset (only the transfer encoding is removed).
-    const download = await client.download(ref.uid, ref.partId, { uid: true, decodeText: false });
+    const download = await client.download(ref.uid, ref.partId, { uid: true, decodeText: false, ...(options.maxBytes ? { maxBytes: options.maxBytes } : {}) });
     if (!download.content) {
       await close();
       return null;
     }
-    return { content: download.content, close };
+    return { content: download.content, charset: download.meta?.charset ?? null, close };
   } catch {
     await close();
     throw new ImapUnavailableError("IMAP download failed");

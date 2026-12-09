@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform, Type } from "class-transformer";
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from "class-validator";
 import { CURSOR_MAX_LENGTH } from "../common/cursor.js";
+import { PREVIEW_KINDS, type PreviewKind } from "../media/preview-type.js";
 import { PAGE_LIMIT_DEFAULT, PAGE_LIMIT_MAX } from "../common/page.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -99,6 +100,13 @@ export class AttachmentMetaDto {
   downloadUrl!: string | null;
   @ApiProperty({ type: String, nullable: true, description: "Signed inline URL (1 h) for types the content endpoint shows inline (raster images, audio, video); else null" })
   previewUrl!: string | null;
+  @ApiProperty({
+    type: String,
+    enum: PREVIEW_KINDS,
+    nullable: true,
+    description: "What `GET /attachments/{id}/preview` should show (declared type, within the kind's size cap); the bytes still decide there (415 when they do not match). null: download only",
+  })
+  previewKind!: PreviewKind | null;
 }
 
 export class MessageMetaDto {

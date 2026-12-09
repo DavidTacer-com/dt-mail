@@ -161,6 +161,14 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     async messageBody(id, images) {
       return unwrap(client.GET("/api/v1/messages/{id}/body", { params: { path: { id }, query: { images } } }));
     },
+    attachmentPreviewUrl: (id) => `${origin}/api/v1/attachments/${encodeURIComponent(id)}/preview`,
+    async attachmentPreviewText(id, signal) {
+      const response = await fetchImpl(new Request(`${origin}/api/v1/attachments/${encodeURIComponent(id)}/preview`, { credentials: "same-origin", ...(signal ? { signal } : {}) }));
+      if (!response.ok) throw fail(response.status, await response.json().catch(() => undefined));
+      // Only plain text is shown as text: anything else would be a server that does not keep its contract.
+      if (!/^text\/plain\b/i.test(response.headers.get("content-type") ?? "")) throw new ApiError(response.status, "preview_unavailable");
+      return { text: await response.text(), truncated: response.headers.get("x-preview-truncated") === "true" };
+    },
     async threadAction(threadIds, action, view) {
       const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action, ...(view ? { view } : {}) });
       return { items: r.items, undo: r.undo ?? null };

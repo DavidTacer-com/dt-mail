@@ -286,8 +286,17 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   A reply sent from a conversation that still exists (Inbox) stays open.
 - `MessageCard.tsx`: the latest and unread messages open, older read ones collapsed to one line; header with initials,
   sender, recipients, date; body `["body", id, images]` (`GET /messages/:id/body`), polled every 4 s while `pending`
-  (until the sync feed, TASK-017); failed and truncated states; non-inline attachments as download links (signed `downloadUrl`, 1 h), image
-  thumbnails and a "Predogled" link (signed `previewUrl`, new tab, no opener); disabled when the server cannot sign.
+  (until the sync feed, TASK-017); failed and truncated states; non-inline attachments as cards (TASK-053): a card with
+  `previewKind` is a button that opens the preview, with a separate download icon (signed `downloadUrl`, 1 h); any
+  other card is a download link as a whole; disabled when the server cannot sign. Image thumbnails load from the session
+  preview URL (`api.attachmentPreviewUrl`), the file icon when the image fails (HEIC outside Safari).
+- `AttachmentPreview.tsx` (TASK-053, ADR-074): native modal `<dialog>`, full screen below 768 px, else a large panel;
+  name, size, "n od m", ← → (buttons and arrow keys, not while a media control has focus) over the message's previewable
+  attachments, Download, Close (X, Escape); Tab wraps inside; focus returns to the card. PDF in an `<iframe>` **without**
+  a `sandbox` attribute (Chromium refuses PDFs in sandboxed frames; the response's CSP `sandbox` isolates it), images in
+  `<img>`, audio/video with native controls, text fetched (`api.attachmentPreviewText`) and set as text content of a
+  `<pre>` (never markup), with a note when cut at 1 MB. A 415/413 or a media error shows "Predogleda … ni mogoče
+  prikazati" with Download.
 - `MailFrame.tsx` + `_lib/mail-frame.ts` (ADR-028, ADR-034, ADR-039): `prepareMailHtml` normalises links, removes what
   the mail hides on purpose (`isHiddenStyle` from `@dt-mail/mail-html/hidden`: zero widths, zero heights with
   hidden text, `display: none` …), replaces each blocked remote image by an outlined placeholder box of its own size

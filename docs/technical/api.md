@@ -380,6 +380,36 @@ attachment that is not that user's) answers the same 404 `not_found`, so a token
   cache), `Referrer-Policy: no-referrer`; all header values are built before the first is set. No `Content-Length`
   (the stored size is the encoded one).
 
+
+## Attachment preview (TASK-053, ADR-074)
+`GET /api/v1/attachments/<id>/preview` — **Built**. Session auth (cookie or bearer, the default guard), no capability
+token: the URL works only with the user's own session, so it cannot be shared. Scoping and IMAP fetch are shared with
+`/content` (`media/attachment-source.ts`: the attachment's message must be in a mailbox of that tenant and user that is
+not `removing`; one per-mailbox limiter `PART_LIMITER` for both endpoints, 3 at once, 50 waiting). Another user's or an
+unknown id → 404; no session → 401; `auth_failed` mailbox → 503 without a login.
+- **Kind** from the declared type (`preview-type.ts` `expectedKind`): PDF; JPEG, PNG, GIF, WebP, AVIF, BMP, HEIC; text
+  (plain, CSV, TSV, markdown, log, JSON, NDJSON); audio (MP3, M4A, Ogg, WAV); video (MP4, MOV, WebM). The file extension
+  counts only when the declared type is generic (`application/octet-stream` …). HTML, SVG, XML, office files, archives,
+  `.eml`, executables have no kind → 415 `preview_unavailable` (download only).
+- **Bytes decide**: the first 4 KiB are sniffed (`servedType`): magic numbers (`%PDF-` at offset 0, PNG, JPEG, GIF, RIFF
+  WEBP/WAVE, BMP with a DIB header, `ftyp` brands, EBML, OggS, ID3/MPEG frame) must prove the expected kind, and no
+  active markup (`<script`, `<html`, `<svg`, `<!doctype`, `<iframe`, `<body` …) may appear in that head (PDF/HTML/SVG
+  polyglots). `Content-Type` is the **sniffed** type, never the declared one. Mismatch → 415 `preview_unavailable`.
+- **Text**: no binary signature and no control bytes in the head (a UTF-16 BOM allowed); at most the first 1 MiB is read
+  (`maxBytes` on the IMAP download), decoded by BOM, the part's declared charset, UTF-8, then windows-1250, and answered
+  as `text/plain; charset=utf-8` with `X-Preview-Truncated: true|false`. Markup in it stays text (the client shows it as
+  text content).
+- **Size caps** (encoded size from BODYSTRUCTURE, also the IMAP `maxBytes`): PDF 30 MB, image 20 MB, audio 50 MB, video
+  100 MB → 413 `preview_too_large` before IMAP is touched. No byte ranges (video seeking is limited; Safari may not play
+  video without ranges — the client then offers the download).
+- **Headers on every answer, errors included**, set before anything is read: `X-Content-Type-Options: nosniff`,
+  `Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`,
+  `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`;
+  success adds `Content-Disposition: inline` with the RFC 5987 file name. Chromium's PDF viewer works under this CSP
+  (checked in TASK-053).
+- Thread metadata: `AttachmentMetaDto.previewKind` (`declaredPreviewKind`: the kind within its size cap, else null) tells
+  a client whether to offer a preview. The request log carries the route template only, never the id or the file name.
+
 ## Drafts and uploads (TASK-018)
 `apps/api/src/drafts/`. All need a principal; every id is checked against the caller (tenant + user).
 | Endpoint | What |
