@@ -54,7 +54,9 @@ export function useScopeCounts(scope: { mailboxId?: string | undefined; domain?:
   const drafts = useQuery({
     queryKey: ["views", "drafts", scope.mailboxId ?? null, scope.domain ?? null],
     queryFn: () => api.threadCount({ view: "drafts", mailboxId: scope.mailboxId, domain: scope.domain }),
-    enabled: scoped,
+    // Only for a scope that exists: an unknown mailbox or domain in the address has no ids and is 404 (it is corrected to
+    // All inboxes), and the mailboxes not loaded yet have none either.
+    enabled: scoped && ids.length > 0,
     select: (c) => c.threads,
   });
   if (!scoped) return all.data;
