@@ -421,6 +421,8 @@ describe("GET /api/v1/threads/:id", () => {
     expect(caps().verify(token(png!.previewUrl!), "att")).toMatchObject({ attachmentId: png!.id, disposition: "inline" });
     expect(caps().verify(token(pdf!.downloadUrl), "att")).toMatchObject({ attachmentId: pdf!.id, disposition: "attachment" });
     expect(pdf!.previewUrl).toBeNull();
+    // The session preview (TASK-053) is offered by kind: PDF too; the bytes are checked when it is fetched.
+    expect((first!.attachments as { previewKind: string | null }[]).map((a) => a.previewKind)).toEqual(["image", "pdf"]);
     expect(second).toMatchObject({ isSelf: true, ownCopy: true, hasRemoteImages: false, attachments: [] }); // in the Sent folder
     // Own by location, not by header: the draft sits in Drafts (own), the received ones are not.
     expect(body.messages.map((m) => m.ownCopy)).toEqual([false, true, false, false, true]);

@@ -5,6 +5,7 @@ import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
 import { ApiErrors, ApiException } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
+import { countThreads } from "../mail/mail.queries.js";
 import { mailboxDtos } from "./mailboxes.service.js";
 import { FolderListDto, FolderQueryDto, IdentityListDto, MailboxListDto, VIEWS, ViewListDto, type View } from "./account.dto.js";
 
@@ -75,7 +76,8 @@ export class AccountController {
 
   /**
    * Unified views across all of the user's mailboxes: each role view sums the folders with that role; `starred` counts
-   * distinct flagged messages wherever they are. Until threads exist (stream B) these count messages, not threads.
+   * distinct flagged messages wherever they are. These count messages (locations), not threads, except the Drafts
+   * total, which is the number of conversations the Drafts list shows (TASK-055).
    */
   @Get("views")
   @Header("Cache-Control", "no-store")
@@ -117,6 +119,10 @@ export class AccountController {
       .executeTakeFirstOrThrow();
     const counts = new Map<string, { total: number; unread: number }>(byRole.map((r) => [r.special_use!, { total: Number(r.total), unread: Number(r.unread) }]));
     counts.set("starred", { total: Number(starred.total), unread: Number(starred.unread) });
+    // Osnutki shows a total, and the user sees conversations, not locations (TASK-055): the number the Drafts list has,
+    // by the list's own query (one draft can have several copies, a conversation several drafts, `\Draft` copies sit
+    // outside Drafts).
+    counts.set("drafts", { total: (await countThreads(this.db, p, { view: "drafts" })).threads, unread: counts.get("drafts")?.unread ?? 0 });
     return { items: VIEWS.map((view: View) => ({ view, unreadCount: counts.get(view)?.unread ?? 0, totalCount: counts.get(view)?.total ?? 0 })) };
   }
 

@@ -10,7 +10,9 @@ import { useOpenCompose } from "./Composer";
 import { useT } from "../_lib/i18n";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
+import { DraftBadge } from "./DraftBadge";
 import { MailFrame } from "./MailFrame";
+import { AttachmentPreview, canPreview } from "./AttachmentPreview";
 import { prefersOriginal, rememberOriginal } from "../_lib/colour-pref";
 import { useAppTheme } from "../_lib/use-app-theme";
 
@@ -26,9 +28,24 @@ function initials(name: string): string {
 }
 
 
+/** The card's picture: a thumbnail for images (the session preview, TASK-053), else a file icon; the icon also when the image fails. */
+function Thumb({ item }: { item: AttachmentMeta }) {
+  const api = useApi();
+  const [broken, setBroken] = useState(false);
+  if (item.previewKind !== "image" || broken) return <Icon name="drafts" size={20} />;
+  // eslint-disable-next-line @next/next/no-img-element -- session-only same-origin URL, not an optimisable asset
+  return <img src={api.attachmentPreviewUrl(item.id)} alt="" loading="lazy" onError={() => setBroken(true)} className="size-10 shrink-0 rounded-[3px] object-cover" />;
+}
+
+/**
+ * The message's attachments as cards. A card the api offers a preview for (`previewKind`, TASK-053) opens the preview
+ * overlay; its download is the separate icon beside it. Any other card is a download link as a whole.
+ */
 function Attachments({ items }: { items: AttachmentMeta[] }) {
   const { t, locale } = useT();
+  const [open, setOpen] = useState<number | null>(null);
   const files = items.filter((a) => !a.inline);
+  const previewable = files.filter(canPreview);
   if (!files.length) return null;
   return (
     <section aria-label={t("read.attachments")} className="mt-8 flex flex-wrap gap-2">
@@ -36,38 +53,44 @@ function Attachments({ items }: { items: AttachmentMeta[] }) {
         const name = a.filename ?? a.mime;
         const body = (
           <>
-            {a.previewUrl && a.mime.startsWith("image/") ? (
-              // eslint-disable-next-line @next/next/no-img-element -- signed same-origin URL, not an optimisable asset
-              <img src={a.previewUrl} alt="" className="size-10 shrink-0 rounded-[3px] object-cover" />
-            ) : (
-              <Icon name="drafts" size={20} />
-            )}
-            <span className="min-w-0">
+            <Thumb item={a} />
+            <span className="min-w-0 text-left">
               <span className="block max-w-[28ch] truncate">{name}</span>
               <small className="block text-muted">{fileSize(a.size, locale)}</small>
             </span>
-            {a.downloadUrl && <Icon name="download" size={18} />}
           </>
         );
         const chip = "flex max-w-full items-center gap-3 rounded-control border border-line px-3.5 py-2.5";
+        const at = previewable.findIndex((p) => p.id === a.id);
+        if (at >= 0) {
+          return (
+            <span key={a.id} data-attachment={a.id} className="flex max-w-full items-stretch rounded-control border border-line">
+              <button type="button" onClick={() => setOpen(at)} aria-label={t("read.openPreview", { name })} className="flex min-w-0 items-center gap-3 rounded-l-control px-3.5 py-2.5 hover:bg-hover">
+                {body}
+              </button>
+              {a.downloadUrl && (
+                <Tooltip label={t("read.download", { name })}>
+                  <a href={a.downloadUrl} download={a.filename ?? true} aria-label={t("read.download", { name })} className="grid w-11 shrink-0 place-items-center rounded-r-control border-l border-line hover:bg-hover">
+                    <Icon name="download" size={18} />
+                  </a>
+                </Tooltip>
+              )}
+            </span>
+          );
+        }
         // Signed 1 h URLs from the api (TASK-031-3); null when the server cannot sign right now.
         return a.downloadUrl ? (
-          <span key={a.id} className="flex items-stretch gap-1">
-            <a href={a.downloadUrl} download={a.filename ?? true} title={t("read.download", { name })} className={`${chip} hover:bg-hover`}>
-              {body}
-            </a>
-            {a.previewUrl && (
-              <a href={a.previewUrl} target="_blank" rel="noopener noreferrer" className="flex items-center rounded-control border border-line px-3 text-sm font-semibold underline underline-offset-4 hover:bg-hover">
-                {t("read.preview")}
-              </a>
-            )}
-          </span>
+          <a key={a.id} data-attachment={a.id} href={a.downloadUrl} download={a.filename ?? true} title={t("read.download", { name })} className={`${chip} hover:bg-hover`}>
+            {body}
+            <Icon name="download" size={18} />
+          </a>
         ) : (
-          <div key={a.id} title={t("read.downloadUnavailable")} aria-disabled="true" className={`${chip} opacity-70`}>
+          <div key={a.id} data-attachment={a.id} title={t("read.downloadUnavailable")} aria-disabled="true" className={`${chip} opacity-70`}>
             {body}
           </div>
         );
       })}
+      {open !== null && previewable.length > 0 && <AttachmentPreview items={previewable} start={open} onClose={() => setOpen(null)} />}
     </section>
   );
 }
@@ -340,6 +363,7 @@ export function MessageCard({ meta, expanded, onToggle, thread, last = false }: 
         className="flex w-full items-baseline gap-3 border-b border-line py-3.5 text-left hover:bg-hover"
       >
         <span className={`shrink-0 ${meta.seen ? "font-semibold" : "font-bold"}`}>{sender}</span>
+        {meta.draft && <DraftBadge className="self-center" />}
         <span className="min-w-0 flex-1 truncate text-muted">{meta.snippet}</span>
         <time dateTime={when} className="shrink-0 text-sm text-muted">{fullDate(when, locale)}</time>
       </button>
@@ -365,6 +389,7 @@ export function MessageCard({ meta, expanded, onToggle, thread, last = false }: 
                 {sender}
               </button>
             </h3>
+            {meta.draft && <DraftBadge className="self-center" />}
             {/* Wide: "ned., 29. nov., 09:12 (pred 1 dnevom)" as Gmail shows it; a phone keeps the short date. */}
             <time dateTime={when} className="shrink-0 text-[13px] text-muted">
               <span className="md:hidden">{fullDate(when, locale)}</span>
@@ -396,8 +421,7 @@ export function MessageCard({ meta, expanded, onToggle, thread, last = false }: 
       </header>
       {meta.draft && (
         <p className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <span className="rounded-control bg-chip px-2 py-0.5 font-semibold text-chip-ink">{t("compose.draftLabel")}</span>
-          {meta.draftId && (
+                    {meta.draftId && (
             <button type="button" onClick={() => openCompose({ draftId: meta.draftId! })} className="font-bold underline underline-offset-4">
               {t("compose.editDraft")}
             </button>

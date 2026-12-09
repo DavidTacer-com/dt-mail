@@ -2001,3 +2001,44 @@ Decision:
 Consequences: Time is the browser's clock against the Owner's calendar window; a wrong device clock shows or hides it at the
 wrong time, which is acceptable for a greeting. A new announcement needs a code change and a release; an old id must never be
 reused for different text.
+
+## ADR-074 — Attachment preview: a session-only endpoint that serves only what the bytes prove, under a sandbox CSP; PDF in an unsandboxed frame
+Date: 2026-12-09 · Status: Accepted (agent, stream C36, TASK-053; Owner's request: preview PDFs, images … without
+downloading) · Refines: ADR-011, ADR-013 (attachment URLs), ADR-028 · Supersedes: the "Not PDF, not text/plain" note of
+the `/content` endpoint for previews only (`/content` itself is unchanged)
+
+Context: An attachment card only downloaded. The Owner wants a preview "where it makes sense". Attachment bytes are
+written by whoever sent the mail: a preview must never let them run on our origin, and the existing capability URLs
+(`/content?…&t=`) work for an hour for anyone holding the link.
+Decision:
+- **New endpoint, session only.** `GET /api/v1/attachments/:id/preview` behind the normal auth guard (cookie or bearer),
+  no capability token, so no shareable URL. Same scoping as `/content` (one shared lookup): the attachment's message in a
+  mailbox of the caller's tenant and user; anything else 404. One per-mailbox IMAP limiter for both endpoints.
+- **Allowlist by kind, proven by the bytes.** The declared type picks the expected kind (file extension only when the
+  declared type is generic); the first 4 KiB are sniffed by magic numbers and must prove that kind; the response's
+  `Content-Type` is the sniffed type. Kinds: PDF, raster images (JPEG, PNG, GIF, WebP, AVIF, BMP, HEIC — HEIC shows where
+  the browser decodes it, else the card's icon / the "cannot preview" note), text (plain, CSV, TSV, markdown, log, JSON),
+  audio (MP3, M4A, Ogg, WAV), video (MP4, MOV, WebM). Never HTML, SVG, XML or anything script-capable: no kind, 415.
+  A binary head containing active markup (`<script`, `<html`, `<svg`, `<!doctype` …) is refused (PDF/HTML/SVG polyglots).
+- **SVG stays download only** (not rasterised): rasterising needs a renderer dependency on the server, and an SVG
+  renderer is itself attack surface (external references, entity expansion); the value for mail is small.
+- **Text is decoded on the server** (BOM, the part's charset, UTF-8, windows-1250) and served as UTF-8 `text/plain`,
+  at most the first 1 MiB (`X-Preview-Truncated`); the client puts it into the page as text content, never markup.
+- **Headers on every answer, errors included:** `nosniff`, `Content-Security-Policy: default-src 'none'; sandbox;
+  frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`, `Cross-Origin-Resource-Policy: same-origin`, `Cache-Control:
+  private, no-store`, `Referrer-Policy: no-referrer`; `Content-Disposition: inline` only after the sniff passed. Size caps
+  by kind (PDF 30 MB, image 20 MB, audio 50 MB, video 100 MB, encoded size) → 413 before any IMAP fetch.
+- **PDF: the browser's own viewer, in an iframe without a `sandbox` attribute.** Checked in Chromium (TASK-053): a PDF
+  in any iframe with a `sandbox` attribute (even `allow-scripts allow-same-origin`) shows an error page, while the
+  response CSP `sandbox` above still renders it. So the isolation is the response's CSP: the framed document gets an
+  opaque origin and runs no script of ours; the viewer itself runs out of process. pdf.js was not added (a new
+  dependency, and it would run the parsing in our own origin's JavaScript). Images, audio and video use plain elements,
+  which never execute what they load.
+- No attachment content or file name in logs (the request log has the route template only); no caching beyond the
+  response (`no-store`); thumbnails on the card use the same endpoint (images only), so the web app no longer opens the
+  signed inline URL in a new tab. `previewUrl` stays in the API for compatibility.
+Consequences: A preview costs an IMAP fetch every time (no cache; a thumbnail and the opened image are two fetches).
+No byte ranges: video seeking is limited and Safari may refuse video without ranges (the preview then offers the
+download). iOS shows PDFs in a frame as a single page; the phone view says to download if the PDF does not show. Office
+documents, archives and `.eml` are download only; a later server-side conversion (e.g. office → PDF in an isolated
+worker) would plug into the same endpoint as a new kind.

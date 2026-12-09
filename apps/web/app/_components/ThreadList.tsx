@@ -18,6 +18,7 @@ import { useToast } from "../_lib/toast";
 import { Icon, type IconName } from "./Icon";
 import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
+import { DraftBadge } from "./DraftBadge";
 import { closeFocus, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
 import { expandable, subRows, useExpanded } from "../_lib/sub-rows";
 import { listKey, moveTo, nearEnd, whereIs } from "../_lib/list-keys";
@@ -174,6 +175,9 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
       {onToggle && (
         // Under the checkbox slot, over the row's label (outside the link): a click neither opens the conversation nor
         // touches the selection. →/← do the same from the keyboard; it is in the Tab order with the row's link.
+        // Only the bottom 24 px of the slot: on a phone a row is ~80 px tall and a tap on the block lands in the slot's
+        // middle, where the browser's touch adjustment would snap it to a button within ~15 px. The middle stays the
+        // checkbox's.
         <Tooltip label={t(expanded ? "list.collapseThread" : "list.expandThread")}>
           <button
             type="button"
@@ -182,7 +186,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
             aria-expanded={expanded}
             aria-label={`${t(expanded ? "list.collapseThread" : "list.expandThread")}: ${subjectOf(th, t)}`}
             onClick={onToggle}
-            className="absolute bottom-0.5 left-0 z-10 grid h-10 w-10 place-items-center text-muted hover:text-ink"
+            className="absolute bottom-0 left-0 z-10 grid h-6 w-10 place-items-center text-muted hover:text-ink"
           >
             <span aria-hidden className={`grid transition-transform ${expanded ? "" : "-rotate-90"}`}>
               <Icon name="chevron" size={17} />
@@ -221,7 +225,10 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
             {th.flagged && <Icon name="starred" size={15} label={t("list.starred")} filled />}
           </span>
         </p>
-        <p className={`truncate ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}><Marked text={subjectOf(th, t)} words={words} /></p>
+        <p className={`flex items-baseline gap-2 ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}>
+          {th.draftCount > 0 && <DraftBadge className="self-center" />}
+          <span className="min-w-0 truncate"><Marked text={subjectOf(th, t)} words={words} /></span>
+        </p>
         <p className="flex min-w-0 items-baseline gap-2.5 text-[14.5px] text-muted">
           {mailbox && (
             <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 self-center text-[13px] font-semibold text-chip-ink" title={mailbox.address}>
@@ -336,7 +343,7 @@ function SubRows({ th, hrefFor, openMessageId, openThread, activeSub }: { th: Th
                   {r.unread && <span className="sr-only">{t("list.unreadMark")}: </span>}
                   {r.who ?? t("read.me")}
                 </span>
-                {badge && <span data-badge={r.badge} className="shrink-0 self-center rounded-[3px] border border-line px-1.5 text-[11.5px] leading-[1.5] font-semibold text-muted">{badge}</span>}
+                {r.badge === "draft" ? <span data-badge="draft" className="contents"><DraftBadge className="self-center" /></span> : badge && <span data-badge={r.badge} className="shrink-0 self-center rounded-[3px] border border-line px-1.5 text-[11.5px] leading-[1.5] font-semibold text-muted">{badge}</span>}
                 <span className="flex-1" />
                 <time dateTime={r.at} className={`shrink-0 text-[13px] tabular-nums ${r.unread ? "font-bold text-ink" : "text-muted"}`}>
                   {listDate(r.at, new Date(), locale)}
