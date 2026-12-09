@@ -48,9 +48,20 @@ export function useScopeCounts(scope: { mailboxId?: string | undefined; domain?:
   const api = useApi();
   const all = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts(), enabled: !scope.mailboxId && !scope.domain });
   const per = useMailboxCounts(scope.mailboxId || scope.domain ? ids : []);
-  if (!scope.mailboxId && !scope.domain) return all.data;
-  if (!ids.length || ids.some((id) => !per.has(id))) return undefined;
-  return sumViewCounts(ids.map((id) => per.get(id)!));
+  const scoped = !!(scope.mailboxId || scope.domain);
+  // Osnutki shows the conversations its list shows (TASK-055): `GET /threads/count` is the list's own count, where the
+  // folders count draft locations. Under "views" so every live update that refreshes the counts refreshes it too.
+  const drafts = useQuery({
+    queryKey: ["views", "drafts", scope.mailboxId ?? null, scope.domain ?? null],
+    queryFn: () => api.threadCount({ view: "drafts", mailboxId: scope.mailboxId, domain: scope.domain }),
+    enabled: scoped,
+    select: (c) => c.threads,
+  });
+  if (!scoped) return all.data;
+  if (!ids.length || ids.some((id) => !per.has(id)) || drafts.data === undefined) return undefined;
+  const sum = sumViewCounts(ids.map((id) => per.get(id)!));
+  const own = sum.find((c) => c.view === "drafts");
+  return own ? sum.map((c) => (c === own ? { ...c, totalCount: drafts.data } : c)) : [...sum, { view: "drafts", unreadCount: 0, totalCount: drafts.data }];
 }
 
 /** The mailboxes a list scope covers: the one asked for, a domain group's, or none (All inboxes). */
