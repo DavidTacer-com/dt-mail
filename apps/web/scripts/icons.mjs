@@ -40,7 +40,10 @@ function svg(size, grid, { tile = false, ink = INK, extra = "" } = {}) {
   const seams = grid.seams ?? [grid.gap, grid.gap, grid.gap, grid.gap, grid.gap];
   const markW = width(grid.w, seams);
   const markH = 4 * grid.h + 3 * grid.gap;
-  const x0 = Math.floor((size - markW) / 2);
+  // App tiles: centred by the mark's visual weight, not its box. The D's full left column and the T's stem put the weight
+  // about a third of a column step left of the box centre, so the tile looked shifted left (Owner, 2026-12-09).
+  const optical = tile ? Math.round((grid.w + grid.gap) / 3) : 0;
+  const x0 = Math.floor((size - markW) / 2) + optical;
   const y0 = Math.floor((size - markH) / 2);
   const bg = tile ? `<rect width="${size}" height="${size}" fill="${PAPER}"/>` : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" shape-rendering="crispEdges">${extra}${bg}${rects(blocks({ ...grid, seams, x0, y0 }), ink)}</svg>`;
