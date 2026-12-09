@@ -10,6 +10,7 @@ import { useOpenCompose } from "./Composer";
 import { useT } from "../_lib/i18n";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
+import { DraftBadge } from "./DraftBadge";
 import { MailFrame } from "./MailFrame";
 import { prefersOriginal, rememberOriginal } from "../_lib/colour-pref";
 import { useAppTheme } from "../_lib/use-app-theme";
@@ -340,6 +341,7 @@ export function MessageCard({ meta, expanded, onToggle, thread, last = false }: 
         className="flex w-full items-baseline gap-3 border-b border-line py-3.5 text-left hover:bg-hover"
       >
         <span className={`shrink-0 ${meta.seen ? "font-semibold" : "font-bold"}`}>{sender}</span>
+        {meta.draft && <DraftBadge className="self-center" />}
         <span className="min-w-0 flex-1 truncate text-muted">{meta.snippet}</span>
         <time dateTime={when} className="shrink-0 text-sm text-muted">{fullDate(when, locale)}</time>
       </button>
@@ -365,6 +367,7 @@ export function MessageCard({ meta, expanded, onToggle, thread, last = false }: 
                 {sender}
               </button>
             </h3>
+            {meta.draft && <DraftBadge className="self-center" />}
             {/* Wide: "ned., 29. nov., 09:12 (pred 1 dnevom)" as Gmail shows it; a phone keeps the short date. */}
             <time dateTime={when} className="shrink-0 text-[13px] text-muted">
               <span className="md:hidden">{fullDate(when, locale)}</span>
@@ -396,8 +399,7 @@ export function MessageCard({ meta, expanded, onToggle, thread, last = false }: 
       </header>
       {meta.draft && (
         <p className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <span className="rounded-control bg-chip px-2 py-0.5 font-semibold text-chip-ink">{t("compose.draftLabel")}</span>
-          {meta.draftId && (
+                    {meta.draftId && (
             <button type="button" onClick={() => openCompose({ draftId: meta.draftId! })} className="font-bold underline underline-offset-4">
               {t("compose.editDraft")}
             </button>
