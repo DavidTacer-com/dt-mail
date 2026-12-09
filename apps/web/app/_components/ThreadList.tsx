@@ -18,6 +18,7 @@ import { useToast } from "../_lib/toast";
 import { Icon, type IconName } from "./Icon";
 import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
+import { DraftBadge } from "./DraftBadge";
 import { closeFocus, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
 import { expandable, subRows, useExpanded } from "../_lib/sub-rows";
 import { listKey, moveTo, nearEnd, whereIs } from "../_lib/list-keys";
@@ -221,7 +222,10 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
             {th.flagged && <Icon name="starred" size={15} label={t("list.starred")} filled />}
           </span>
         </p>
-        <p className={`truncate ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}><Marked text={subjectOf(th, t)} words={words} /></p>
+        <p className={`flex items-baseline gap-2 ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}>
+          {th.draftCount > 0 && <DraftBadge className="self-center" />}
+          <span className="min-w-0 truncate"><Marked text={subjectOf(th, t)} words={words} /></span>
+        </p>
         <p className="flex min-w-0 items-baseline gap-2.5 text-[14.5px] text-muted">
           {mailbox && (
             <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 self-center text-[13px] font-semibold text-chip-ink" title={mailbox.address}>
@@ -336,7 +340,7 @@ function SubRows({ th, hrefFor, openMessageId, openThread, activeSub }: { th: Th
                   {r.unread && <span className="sr-only">{t("list.unreadMark")}: </span>}
                   {r.who ?? t("read.me")}
                 </span>
-                {badge && <span data-badge={r.badge} className="shrink-0 self-center rounded-[3px] border border-line px-1.5 text-[11.5px] leading-[1.5] font-semibold text-muted">{badge}</span>}
+                {r.badge === "draft" ? <span data-badge="draft" className="contents"><DraftBadge className="self-center" /></span> : badge && <span data-badge={r.badge} className="shrink-0 self-center rounded-[3px] border border-line px-1.5 text-[11.5px] leading-[1.5] font-semibold text-muted">{badge}</span>}
                 <span className="flex-1" />
                 <time dateTime={r.at} className={`shrink-0 text-[13px] tabular-nums ${r.unread ? "font-bold text-ink" : "text-muted"}`}>
                   {listDate(r.at, new Date(), locale)}
