@@ -110,15 +110,16 @@ test("attachments are listed with name and size", async ({ page }) => {
   expect((await download).suggestedFilename()).toBe("Ponudba_v2.pdf");
 });
 
-test("image attachments show a thumbnail and a preview link", async ({ page, api }) => {
+test("image attachments show a thumbnail from the session preview and open the preview (TASK-053)", async ({ page, api }) => {
   const t = api.threads.threads[4]!; // flagged, with attachments
   await page.goto(`/mail/inbox?thread=${t.id}`);
   const files = reader(page).getByRole("region", { name: "Priponke" });
   await expect(files).toContainText("Tloris.png");
-  const preview = files.getByRole("link", { name: "Predogled" });
-  await expect(preview).toHaveAttribute("target", "_blank");
-  await expect(preview).toHaveAttribute("rel", "noopener noreferrer");
-  await expect.poll(() => api.imageLoads.some((p) => p.startsWith("/api/v1/attachments/30000000"))).toBe(true);
+  await expect.poll(() => api.imageLoads.some((p) => p.startsWith("/api/v1/attachments/30000000") && p.endsWith("/preview"))).toBe(true);
+  // No new-tab link to a signed inline URL any more: the card opens the preview in the app.
+  await expect(files.getByRole("link", { name: "Predogled" })).toHaveCount(0);
+  await files.getByRole("button", { name: "Predogled Tloris.png" }).click();
+  await expect(page.getByRole("dialog", { name: "Predogled priponke Tloris.png" })).toBeVisible();
 });
 
 test("on phones the conversation replaces the list and Back returns", async ({ page, isMobile }) => {

@@ -72,7 +72,7 @@ describe("replyInit", () => {
   });
 
   it("quotes the text body escaped, keeps the thread's mailbox, never carries attachments", () => {
-    const init = replyInit("reply", meta({ attachments: [{ id: "a1", filename: "x.pdf", mime: "application/pdf", size: 1, inline: false, contentId: null, downloadUrl: "", previewUrl: null }] }), thread, [], quote);
+    const init = replyInit("reply", meta({ attachments: [{ id: "a1", filename: "x.pdf", mime: "application/pdf", size: 1, inline: false, contentId: null, downloadUrl: "", previewUrl: null, previewKind: null }] }), thread, [], quote);
     expect(init).toMatchObject({ mailboxId: "mb1", subject: "Re: Termin", replyToMessageId: "m1" });
     expect(Object.keys(init)).not.toContain("attachments");
     expect(init.html).toBe("<p></p><blockquote><p>Ana je napisala:</p><p>Prva &lt;vrstica&gt;<br>Druga</p><p>Nov odstavek</p></blockquote>");

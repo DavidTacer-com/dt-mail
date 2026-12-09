@@ -11,6 +11,7 @@ import { useT } from "../_lib/i18n";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 import { MailFrame } from "./MailFrame";
+import { AttachmentPreview, canPreview } from "./AttachmentPreview";
 import { prefersOriginal, rememberOriginal } from "../_lib/colour-pref";
 import { useAppTheme } from "../_lib/use-app-theme";
 
@@ -26,9 +27,24 @@ function initials(name: string): string {
 }
 
 
+/** The card's picture: a thumbnail for images (the session preview, TASK-053), else a file icon; the icon also when the image fails. */
+function Thumb({ item }: { item: AttachmentMeta }) {
+  const api = useApi();
+  const [broken, setBroken] = useState(false);
+  if (item.previewKind !== "image" || broken) return <Icon name="drafts" size={20} />;
+  // eslint-disable-next-line @next/next/no-img-element -- session-only same-origin URL, not an optimisable asset
+  return <img src={api.attachmentPreviewUrl(item.id)} alt="" loading="lazy" onError={() => setBroken(true)} className="size-10 shrink-0 rounded-[3px] object-cover" />;
+}
+
+/**
+ * The message's attachments as cards. A card the api offers a preview for (`previewKind`, TASK-053) opens the preview
+ * overlay; its download is the separate icon beside it. Any other card is a download link as a whole.
+ */
 function Attachments({ items }: { items: AttachmentMeta[] }) {
   const { t, locale } = useT();
+  const [open, setOpen] = useState<number | null>(null);
   const files = items.filter((a) => !a.inline);
+  const previewable = files.filter(canPreview);
   if (!files.length) return null;
   return (
     <section aria-label={t("read.attachments")} className="mt-8 flex flex-wrap gap-2">
@@ -36,38 +52,44 @@ function Attachments({ items }: { items: AttachmentMeta[] }) {
         const name = a.filename ?? a.mime;
         const body = (
           <>
-            {a.previewUrl && a.mime.startsWith("image/") ? (
-              // eslint-disable-next-line @next/next/no-img-element -- signed same-origin URL, not an optimisable asset
-              <img src={a.previewUrl} alt="" className="size-10 shrink-0 rounded-[3px] object-cover" />
-            ) : (
-              <Icon name="drafts" size={20} />
-            )}
-            <span className="min-w-0">
+            <Thumb item={a} />
+            <span className="min-w-0 text-left">
               <span className="block max-w-[28ch] truncate">{name}</span>
               <small className="block text-muted">{fileSize(a.size, locale)}</small>
             </span>
-            {a.downloadUrl && <Icon name="download" size={18} />}
           </>
         );
         const chip = "flex max-w-full items-center gap-3 rounded-control border border-line px-3.5 py-2.5";
+        const at = previewable.findIndex((p) => p.id === a.id);
+        if (at >= 0) {
+          return (
+            <span key={a.id} data-attachment={a.id} className="flex max-w-full items-stretch rounded-control border border-line">
+              <button type="button" onClick={() => setOpen(at)} aria-label={t("read.openPreview", { name })} className="flex min-w-0 items-center gap-3 rounded-l-control px-3.5 py-2.5 hover:bg-hover">
+                {body}
+              </button>
+              {a.downloadUrl && (
+                <Tooltip label={t("read.download", { name })}>
+                  <a href={a.downloadUrl} download={a.filename ?? true} aria-label={t("read.download", { name })} className="grid w-11 shrink-0 place-items-center rounded-r-control border-l border-line hover:bg-hover">
+                    <Icon name="download" size={18} />
+                  </a>
+                </Tooltip>
+              )}
+            </span>
+          );
+        }
         // Signed 1 h URLs from the api (TASK-031-3); null when the server cannot sign right now.
         return a.downloadUrl ? (
-          <span key={a.id} className="flex items-stretch gap-1">
-            <a href={a.downloadUrl} download={a.filename ?? true} title={t("read.download", { name })} className={`${chip} hover:bg-hover`}>
-              {body}
-            </a>
-            {a.previewUrl && (
-              <a href={a.previewUrl} target="_blank" rel="noopener noreferrer" className="flex items-center rounded-control border border-line px-3 text-sm font-semibold underline underline-offset-4 hover:bg-hover">
-                {t("read.preview")}
-              </a>
-            )}
-          </span>
+          <a key={a.id} data-attachment={a.id} href={a.downloadUrl} download={a.filename ?? true} title={t("read.download", { name })} className={`${chip} hover:bg-hover`}>
+            {body}
+            <Icon name="download" size={18} />
+          </a>
         ) : (
-          <div key={a.id} title={t("read.downloadUnavailable")} aria-disabled="true" className={`${chip} opacity-70`}>
+          <div key={a.id} data-attachment={a.id} title={t("read.downloadUnavailable")} aria-disabled="true" className={`${chip} opacity-70`}>
             {body}
           </div>
         );
       })}
+      {open !== null && previewable.length > 0 && <AttachmentPreview items={previewable} start={open} onClose={() => setOpen(null)} />}
     </section>
   );
 }

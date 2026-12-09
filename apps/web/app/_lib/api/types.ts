@@ -207,6 +207,13 @@ export interface MailApi {
   emptyTrash(scope?: TrashScope): Promise<EmptyTrashResult>;
   thread(id: string): Promise<ThreadDetail>;
   messageBody(id: string, images: "blocked" | "shown"): Promise<MessageBody>;
+  /**
+   * Same-origin URL of an attachment's preview (`GET /attachments/{id}/preview`, TASK-053): it loads with the session
+   * cookie only, so it is not a shareable link. For `previewKind` pdf, image, audio and video.
+   */
+  attachmentPreviewUrl(id: string): string;
+  /** The text of a `previewKind` text attachment as UTF-8, at most the first 1 MiB (`truncated`); 415/413 as ApiError. */
+  attachmentPreviewText(id: string, signal?: AbortSignal): Promise<{ text: string; truncated: boolean }>;
   identities(): Promise<Identity[]>;
   draft(id: string): Promise<Draft>;
   /** `idempotencyKey`: resend a request whose outcome is unknown with the same key and body (the api replays it). */

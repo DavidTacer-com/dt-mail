@@ -136,6 +136,8 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         if (!m) throw new ApiError(404, "not_found");
         return fixtureBody(m, images);
       }),
+    attachmentPreviewUrl: (id) => `/api/v1/attachments/${encodeURIComponent(id)}/preview`,
+    attachmentPreviewText: () => respond(() => ({ text: "Zapisnik sestanka\n\n1. Pregled ponudbe\n2. Roki", truncated: false })),
     threadAction: (ids, action) =>
       respond(() => {
         try {

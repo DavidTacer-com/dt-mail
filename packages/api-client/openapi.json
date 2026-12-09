@@ -242,7 +242,9 @@
               "ai_input_too_large",
               "ai_key_invalid",
               "ai_quota_exceeded",
-              "ai_provider_error"
+              "ai_provider_error",
+              "preview_unavailable",
+              "preview_too_large"
             ],
             "type": "string"
           },
@@ -360,6 +362,18 @@
           "mime": {
             "type": "string"
           },
+          "previewKind": {
+            "description": "What `GET /attachments/{id}/preview` should show (declared type, within the kind's size cap); the bytes still decide there (415 when they do not match). null: download only",
+            "enum": [
+              "pdf",
+              "image",
+              "text",
+              "audio",
+              "video"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
           "previewUrl": {
             "description": "Signed inline URL (1 h) for types the content endpoint shows inline (raster images, audio, video); else null",
             "nullable": true,
@@ -378,7 +392,8 @@
           "inline",
           "contentId",
           "downloadUrl",
-          "previewUrl"
+          "previewUrl",
+          "previewKind"
         ],
         "type": "object"
       },
@@ -4404,6 +4419,150 @@
             "description": "unavailable"
           }
         },
+        "tags": [
+          "media"
+        ]
+      }
+    },
+    "/api/v1/attachments/{id}/preview": {
+      "get": {
+        "operationId": "AttachmentPreviewController_preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "audio/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "video/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The attachment, inline, as the type its bytes prove (PDF, raster image, audio, video) or UTF-8 text"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "preview_too_large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "preview_unavailable"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
         "tags": [
           "media"
         ]

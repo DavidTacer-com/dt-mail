@@ -181,6 +181,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/attachments/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AttachmentPreviewController_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/refresh": {
         parameters: {
             query?: never;
@@ -963,7 +979,7 @@ export interface components {
         };
         ApiErrorBodyDto: {
             /** @enum {string} */
-            code: "validation_failed" | "unauthenticated" | "forbidden" | "not_found" | "conflict" | "idempotency_in_progress" | "idempotency_key_reuse" | "rate_limited" | "internal" | "unavailable" | "ai_off" | "ai_input_too_large" | "ai_key_invalid" | "ai_quota_exceeded" | "ai_provider_error";
+            code: "validation_failed" | "unauthenticated" | "forbidden" | "not_found" | "conflict" | "idempotency_in_progress" | "idempotency_key_reuse" | "rate_limited" | "internal" | "unavailable" | "ai_off" | "ai_input_too_large" | "ai_key_invalid" | "ai_quota_exceeded" | "ai_provider_error" | "preview_unavailable" | "preview_too_large";
             details?: components["schemas"]["ErrorDetailDto"][];
             /** @description English, for developers; clients show text by code */
             message: string;
@@ -1002,6 +1018,11 @@ export interface components {
             /** @description An inline image referenced from the HTML by Content-ID */
             inline: boolean;
             mime: string;
+            /**
+             * @description What `GET /attachments/{id}/preview` should show (declared type, within the kind's size cap); the bytes still decide there (415 when they do not match). null: download only
+             * @enum {string|null}
+             */
+            previewKind: "pdf" | "image" | "text" | "audio" | "video" | null;
             /** @description Signed inline URL (1 h) for types the content endpoint shows inline (raster images, audio, video); else null */
             previewUrl: string | null;
             /** @description Encoded size on the server, bytes */
@@ -2885,6 +2906,104 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    AttachmentPreviewController_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attachment, inline, as the type its bytes prove (PDF, raster image, audio, video) or UTF-8 text */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                    "audio/*": string;
+                    "image/*": string;
+                    "text/plain": string;
+                    "video/*": string;
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description preview_too_large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description preview_unavailable */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };
