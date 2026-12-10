@@ -1976,6 +1976,25 @@ skipped and on PRs that change root or workflow files; ADR-056's "a mobile-only 
 release PR" no longer holds for a skipped release. *Deploy prod* is unchanged: it reuses the images of the release run, whose
 conclusion is still `success`.
 
+**Amendment (2026-12-09, stream B16, TASK-040c; release PR #199 failed on a mobile regression its feature PR never ran).**
+A feature PR runs the mobile e2e project only for the layout-critical specs and the specs it touched (ADR-056), so a green
+feature run does not prove the whole mobile matrix; with the skip above a single-PR release could ship such a regression.
+- **The claim records whether the run was full.** `tested.txt` gets a third line `full=1` only when that run's `changes`
+  plan had `full` (E2E_FULL: the whole desktop + mobile matrix) **and** the `e2e` job ended `success` (so no shard was
+  path-skipped); otherwise `full=0`. `find-tested.sh` prints `<run id> <full>`; a missing or odd `full=` line counts as 0
+  (claims written before this amendment). It is only a hint like the rest of the claim: a wrong `full=1` can at worst skip e2e
+  for a tree whose merge is verified anyway, and the claim is written by a run of this repository's own `ci.yml` (see the
+  spoofing argument above).
+- **The release decides.** A hit with `full=1` skips verify, integration and e2e as before. A hit with `full=0` skips verify
+  and integration only; **e2e runs in full** (desktop + all mobile specs, `E2E_FULL=true` as on every release PR).
+- **Why not "always run the full mobile e2e on a release PR".** Desktop e2e is also path-skipped on a feature PR that touched
+  no web code, so mobile-only would not close the hole, and full e2e is the longest job (about 5–6 min per shard), so
+  always running it would drop most of the saving. Requiring `full=1` for the e2e skip keeps the cheap path exactly where it
+  is safe and costs nothing else. Honest consequence: a feature PR is `full` only when it changes root or workflow files, so
+  in practice a release after a normal web PR now runs e2e (wall about 6–7 min instead of 3) while one after an api-only or
+  workflow PR keeps the 3-minute path for e2e; verify and integration stay skipped on every hit (their path-skipping on feature
+  PRs is an accepted trade-off of this ADR, unchanged here).
+
 ## ADR-073 — Announcements: defined in web code, closed per user in `announcement_dismissals`, preview only in development builds
 Date: 2026-12-07 · Status: Accepted (agent, stream C35, TASK-052; Owner's request: a Christmas and New Year greeting for all users on given dates)
 

@@ -112,6 +112,10 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   or dialog, while a modal is open (`dialog[open]`, `[aria-modal=true]`), with any modifier (Shift included, except Shift with
   ↑/↓ alone, TASK-015c), during IME composition, or after another handler's `preventDefault`. Backspace/Delete/Space
   ignore auto-repeat.
+- Side by side the keys move the selection and focus at once and update the URL through one navigation at a time
+  (TASK-040c): while a `router.replace` is in flight only the latest wanted address is kept and sent when the URL has caught
+  up (`nav` in `ThreadList`; a 3 s guard releases a navigation that never lands). Going back to the row the URL still shows
+  sends nothing, so the final URL always matches the last key.
 - ↑/↓ one row, Home/End first/last loaded row: real focus moves to the row's link (roving tabindex: one link has
   `tabindex=0`), the row scrolls into view, and within 5 rows of the end the next page is fetched (`wantMore`, retried
   until more rows arrive). Side by side (`SIDE_BY_SIDE`) the thread opens with `router.replace` and the view leaves
