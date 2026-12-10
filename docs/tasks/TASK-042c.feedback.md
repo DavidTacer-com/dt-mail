@@ -86,7 +86,7 @@ None.
 - Mocked e2e `mcp-send.spec.ts` + `oauth-consent.spec.ts`: `22 passed`, 12 skipped (screenshot tests without SCREENSHOTS=1).
 - Stack e2e `e2e-stack/mcp.spec.ts`: `2 passed (13.4s)` — "TASK-042c: with the send right ticked and sending turned on,
   an app's send waits in DT Mail, then Mailpit receives it (7.6s)".
-- Full `pnpm test:int`: see the PR's CI (`integration` shards); the local full run result is in the PR description.
+- Full `pnpm test:int` (local stack, after all changes): `Test Files  84 passed (84)`, `Tests  814 passed (814)`.
 
 ## Deliberate breaks (what was broken → failing output → restored → passing output)
 1. Worker guard disabled (`if (false && row.mcp_grant_id …)`) → `× a connected app's send (ADR-076) goes only while its
