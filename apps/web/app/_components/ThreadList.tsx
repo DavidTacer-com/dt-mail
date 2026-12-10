@@ -726,6 +726,38 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
   const confirmFinal = useConfirmFinal();
   const keys = useRef({ items, openId, openMessageId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView });
   keys.current = { items, openId, openMessageId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView };
+  // Keys move the selection at once (focus, `active`); the URL follows through one navigation at a time (TASK-040c): while a
+  // replace is in flight only the latest wanted address is kept, and it is sent when the URL has caught up. Several quick
+  // replaces would otherwise resolve out of order under a slow network and leave the URL on a row that is not the last key's.
+  const nav = useRef<{ wanted: string | null; inflight: string | null; timer: ReturnType<typeof setTimeout> | undefined }>({ wanted: null, inflight: null, timer: undefined });
+  const pumpNav = useRef<() => void>(() => undefined);
+  const settleNav = useRef<() => void>(() => undefined);
+  pumpNav.current = () => {
+    const n = nav.current;
+    const target = n.wanted;
+    if (target === null || n.inflight !== null) return;
+    n.wanted = null;
+    const k = keys.current;
+    if (k.openId && target === k.hrefFor(k.openId, k.openMessageId)) {
+      // The last key is back on what the URL shows: nothing to send; the open thread takes the "advanced" mark away itself.
+      if (useListOrder.getState().advanced === k.openId) useListOrder.getState().setAdvanced(null);
+      return;
+    }
+    n.inflight = target;
+    // A navigation that never lands (aborted, same address) must not block the keys: give up on it after a while.
+    n.timer = setTimeout(() => settleNav.current(), 3000);
+    k.router.replace(target);
+  };
+  settleNav.current = () => {
+    const n = nav.current;
+    clearTimeout(n.timer);
+    n.inflight = null;
+    pumpNav.current();
+  };
+  useEffect(() => {
+    if (nav.current.inflight !== null) settleNav.current();
+  }, [openId, openMessageId]);
+  useEffect(() => () => clearTimeout(nav.current.timer), []);
   useEffect(() => {
     // TASK-021b: ↑/↓ Home/End move through the rows (side by side the reading pane follows), Backspace/Delete move to
     // Trash (the selection, else the focused row, else the open thread), Escape closes the open conversation (TASK-051),
@@ -756,11 +788,13 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
         anchor.current = id;
         link.focus({ preventScroll: true });
         li.scrollIntoView({ block: "nearest" });
-        if (sideBySide && !(id === k.openId && message === k.openMessageId)) {
+        if (sideBySide) {
           // Like Outlook: the reading pane follows; focus stays on the row (the view does not take it), and Back leaves
-          // the list instead of stepping through every thread passed.
-          useListOrder.getState().setAdvanced(id);
-          k.router.replace(k.hrefFor(id, message));
+          // the list instead of stepping through every thread passed. The URL is updated through `nav` (latest key wins).
+          const href = k.hrefFor(id, message);
+          if (!(k.openId && href === k.hrefFor(k.openId, k.openMessageId)) || nav.current.inflight !== null) useListOrder.getState().setAdvanced(id);
+          nav.current.wanted = href;
+          pumpNav.current();
         }
         return true;
       };

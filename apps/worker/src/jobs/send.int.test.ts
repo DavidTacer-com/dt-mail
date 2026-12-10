@@ -197,6 +197,45 @@ describe("outbox.send", () => {
     expect((await outbox(s.outboxId)).state).toBe("cancelled");
   });
 
+  it("a connected app's send (ADR-076) goes only while its grant holds mail.send and the account switch is on", async () => {
+    const box = await mailbox();
+    const client = await t.db
+      .insertInto("oauth_clients")
+      .values({ tenant_id: DEFAULT_TENANT_ID, client_id: `c-${randomBytes(6).toString("hex")}`, kind: "dcr", client_name: "Test app", redirect_uris: ["http://127.0.0.1:1/cb"] })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const grant = async (scopes: string[]) =>
+      (await t.db.insertInto("oauth_grants").values({ tenant_id: DEFAULT_TENANT_ID, user_id: box.userId, client_id: client.id, client_name: "Test app", redirect_host: "127.0.0.1:1", scopes }).returning("id").executeTakeFirstOrThrow()).id;
+    const calls: unknown[] = [];
+    const submit: SmtpSubmit = async (x) => (calls.push(x), { rejected: 0 });
+    const appSend = async (grantId: string) => {
+      const s = await scheduled(box);
+      await t.db.updateTable("outbox").set({ mcp_grant_id: grantId }).where("id", "=", s.outboxId).execute();
+      return s;
+    };
+    const ok = await grant(["mail.read", "drafts.write", "mail.send"]);
+    // Switch off (the default): cancelled at the last moment, nothing submitted, the draft stays.
+    const off = await appSend(ok);
+    await drain(deps(submit));
+    expect(calls).toEqual([]);
+    expect(await outbox(off.outboxId)).toMatchObject({ state: "cancelled", last_error_code: "app_not_allowed" });
+    expect((await t.db.selectFrom("drafts").select("deleted_at").where("id", "=", off.draftId).executeTakeFirstOrThrow()).deleted_at).toBeNull();
+    await t.db.updateTable("users").set({ mcp_send_enabled: true }).where("id", "=", box.userId).execute();
+    // Scope gone, or grant revoked: cancelled too.
+    const noScope = await appSend(await grant(["mail.read", "drafts.write"]));
+    const revoked = await grant(["mail.read", "mail.send"]);
+    await t.db.updateTable("oauth_grants").set({ revoked_at: new Date(), revoked_reason: "user" }).where("id", "=", revoked).execute();
+    const gone = await appSend(revoked);
+    await drain(deps(submit));
+    expect(calls).toEqual([]);
+    for (const s of [noScope, gone]) expect((await outbox(s.outboxId)).state).toBe("cancelled");
+    // Everything in place: it goes.
+    const allowed = await appSend(ok);
+    await drain(deps(submit));
+    expect(calls).toHaveLength(1);
+    expect((await outbox(allowed.outboxId)).state).toBe("sent");
+  });
+
   it("not yet due: deferred to send_at without counting an attempt", async () => {
     const box = await mailbox();
     const s = await scheduled(box, {}, sql<Date>`now() + interval '1 hour'`);

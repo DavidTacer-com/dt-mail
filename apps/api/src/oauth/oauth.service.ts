@@ -1,7 +1,8 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { sql, type Database, type Kysely, type Transaction } from "@dt-mail/db";
-import { authorizationServerMetadata, isOauthScope, MCP_PATH, OAUTH_DEFAULT_SCOPES, OAUTH_SCOPES, type OauthScope } from "@dt-mail/core";
+import { authorizationServerMetadata, isOauthScope, MCP_PATH, OAUTH_DEFAULT_SCOPES, OAUTH_OPT_IN_SCOPES, OAUTH_SCOPES, type OauthScope } from "@dt-mail/core";
+import { cancelAppSends } from "../mcp/app-sends.js";
 import { DB } from "../db/db.module.js";
 import { CIMD_FETCHER, CimdError, cleanClientName, isCimdClientId, JWKS_FETCHER, type CimdFetcher, type JwksFetcher } from "./cimd.js";
 import { ASSERTION_TYPE, checkClaims, CLOCK_SKEW_S, ClientAuthError, JwksCache, parseAssertion, signatureValid, unverifiedSubject } from "./client-auth.js";
@@ -347,7 +348,8 @@ export class OauthService {
       const extra = { ...(row.state !== null ? { state: row.state } : {}), iss: origin };
       if (!approve) return withParams(row.redirect_uri, { error: "access_denied", error_description: "the user denied access", ...extra });
       const requested = new Set(row.scopes);
-      const chosen = new Set<string>(scopes ?? row.scopes);
+      // Opt-in scopes (`mail.send`) only when the user ticked them, i.e. the decision names them (ADR-076).
+      const chosen = new Set<string>(scopes ?? row.scopes.filter((s) => !(OAUTH_OPT_IN_SCOPES as readonly string[]).includes(s)));
       if (![...chosen].every((s) => requested.has(s))) throw new OauthError("invalid_scope", "scopes must be a subset of the requested ones");
       chosen.add("mail.read");
       const granted = OAUTH_SCOPES.filter((s) => chosen.has(s));
@@ -526,6 +528,45 @@ export class OauthService {
     return rows.map((r) => ({ id: r.id, clientName: r.client_name, redirectHost: r.redirect_host, scopes: r.scopes, createdAt: r.created_at, lastUsedAt: r.last_used_at }));
   }
 
+  /**
+   * Takes one scope away from a live grant of the caller, and from its live tokens at once (ADR-076: "mail.send" per app
+   * in Povezane aplikacije). Removing `mail.send` cancels the app's sends still waiting. `mail.read` cannot be removed
+   * (revoke the app instead). False when the grant is not theirs, revoked, or does not hold the scope.
+   */
+  async removeScope(tenantId: string, userId: string, grantId: string, scope: OauthScope): Promise<boolean> {
+    if (scope === "mail.read") return false;
+    return this.db.transaction().execute(async (trx) => {
+      const g = await trx.selectFrom("oauth_grants").select(["id", "scopes"]).where("id", "=", grantId).where("tenant_id", "=", tenantId).where("user_id", "=", userId).where("revoked_at", "is", null).forUpdate().executeTakeFirst();
+      if (!g || !g.scopes.includes(scope)) return false;
+      await trx.updateTable("oauth_grants").set({ scopes: g.scopes.filter((s) => s !== scope) }).where("id", "=", g.id).execute();
+      await trx
+        .updateTable("oauth_tokens")
+        .set({ scopes: sql<string[]>`array_remove(scopes, ${scope})` })
+        .where("grant_id", "=", g.id)
+        .where("revoked_at", "is", null)
+        .execute();
+      if (scope === "mail.send") await cancelAppSends(trx, { grantId: g.id }, "app_scope_removed");
+      await trx.insertInto("audit_log").values({ tenant_id: tenantId, user_id: userId, action: "oauth.scope_removed", target: `grant:${g.id}` }).execute();
+      return true;
+    });
+  }
+
+  /** The account switch "Dovoli povezanim aplikacijam pošiljanje" (ADR-076). */
+  async sendEnabled(tenantId: string, userId: string): Promise<boolean> {
+    const u = await this.db.selectFrom("users").select("mcp_send_enabled").where("tenant_id", "=", tenantId).where("id", "=", userId).executeTakeFirstOrThrow();
+    return u.mcp_send_enabled;
+  }
+
+  /** Turns the account switch on or off; off cancels every app send still waiting. */
+  async setSendEnabled(tenantId: string, userId: string, enabled: boolean): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      const r = await trx.updateTable("users").set({ mcp_send_enabled: enabled, updated_at: new Date() }).where("tenant_id", "=", tenantId).where("id", "=", userId).where("mcp_send_enabled", "<>", enabled).executeTakeFirst();
+      if (Number(r.numUpdatedRows) === 0) return;
+      if (!enabled) await cancelAppSends(trx, { tenantId, userId }, "app_send_off");
+      await trx.insertInto("audit_log").values({ tenant_id: tenantId, user_id: userId, action: enabled ? "mcp.send_enabled" : "mcp.send_disabled", target: `user:${userId}` }).execute();
+    });
+  }
+
   /** Revokes one of the caller's grants and every token of it; false when it is not theirs or already revoked. */
   async revokeApp(tenantId: string, userId: string, grantId: string): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
@@ -558,6 +599,8 @@ export class OauthService {
 async function revokeGrant(trx: Transaction<Database>, grantId: string, reason: "user" | "token_reuse" | "code_reuse" | "user_disabled" | "expired"): Promise<void> {
   await trx.updateTable("oauth_grants").set({ revoked_at: sql`now()`, revoked_reason: reason }).where("id", "=", grantId).where("revoked_at", "is", null).execute();
   await trx.updateTable("oauth_tokens").set({ revoked_at: sql`now()` }).where("grant_id", "=", grantId).where("revoked_at", "is", null).execute();
+  // Its sends still in the undo window are cancelled with it (ADR-076).
+  await cancelAppSends(trx, { grantId }, "app_revoked");
 }
 
 /** A new access + refresh token pair. The refresh token lives 60 days from now, never past the grant's 180 days. */

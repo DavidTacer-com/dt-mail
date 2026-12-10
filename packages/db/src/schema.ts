@@ -33,6 +33,8 @@ export interface UsersTable {
   updated_at: Timestamp;
   /** Notifications say only "Novo sporočilo v …" (no sender or subject) on every device (TASK-022-2). */
   push_hide_content: Generated<boolean>;
+  /** Connected apps (MCP) with the `mail.send` scope may send only while this is on; off by default (TASK-042c, ADR-076). */
+  mcp_send_enabled: Generated<boolean>;
 }
 
 export interface SessionsTable {
@@ -124,6 +126,8 @@ export interface FoldersTable {
   delimiter: string | null;
   special_use: FolderSpecialUse | null;
   special_use_source: FolderSpecialUseSource | null;
+  /** A further Sent folder (ADR-075): in the Sent view, never the folder DT Mail files its own copies in. */
+  special_use_secondary: Generated<boolean>;
   subscribed: Generated<boolean>;
   /** False for \Noselect / \NonExistent folders (hierarchy only, hold no messages). */
   selectable: Generated<boolean>;
@@ -526,9 +530,11 @@ export interface PushEventsTable {
   id: Generated<string>;
   tenant_id: string;
   user_id: string;
-  kind: "mail" | "test";
+  kind: "mail" | "test" | "app_send";
   mailbox_id: string | null;
   message_id: string | null;
+  /** kind `app_send`: the connected app's scheduled send to announce (TASK-042c, ADR-076). */
+  outbox_id: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: CreatedAt;
   sent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
@@ -830,6 +836,8 @@ export interface OutboxTable {
   recipients: number;
   created_at: CreatedAt;
   updated_at: Timestamp;
+  /** The connected app (MCP grant) that asked for this send; null when the user sent it in DT Mail (TASK-042c, ADR-076). */
+  mcp_grant_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export interface Database {
@@ -907,7 +915,7 @@ type ColumnList<T> = readonly (keyof T & string)[];
 
 export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Database[K]> } = {
   tenants: ["id", "name", "slug", "primary_domain", "is_default", "theme", "status", "created_at", "updated_at"],
-  users: ["id", "tenant_id", "primary_mailbox_id", "locale", "status", "created_at", "updated_at", "push_hide_content"],
+  users: ["id", "tenant_id", "primary_mailbox_id", "locale", "status", "created_at", "updated_at", "push_hide_content", "mcp_send_enabled"],
   sessions: [
     "id",
     "tenant_id",
@@ -962,6 +970,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "full_diff_requested_at",
     "server_create",
     "server_create_at",
+    "special_use_secondary",
   ],
   messages: [
     "id",
@@ -1003,7 +1012,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   message_search: ["message_id", "tenant_id", "mailbox_id", "tsv", "indexed_at"],
   contacts: ["tenant_id", "user_id", "mailbox_id", "address", "name", "name_key", "name_at", "sent_count", "received_count", "last_sent_at", "last_seen_at"],
   push_targets: ["id", "tenant_id", "user_id", "kind", "endpoint", "p256dh", "auth", "vapid_key", "label", "created_at", "updated_at", "last_success_at", "failure_count", "retry_after", "last_status"],
-  push_events: ["id", "tenant_id", "user_id", "kind", "mailbox_id", "message_id", "created_at", "sent_at"],
+  push_events: ["id", "tenant_id", "user_id", "kind", "mailbox_id", "message_id", "created_at", "sent_at", "outbox_id"],
   push_requests: ["tenant_id", "user_id", "action", "at"],
   ai_settings: ["id", "tenant_id", "user_id", "mode", "provider", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens", "created_at", "updated_at"],
   ai_usage: ["id", "tenant_id", "user_id", "feature", "provider", "model", "mode", "input_tokens", "output_tokens", "outcome", "error_code", "created_at"],
@@ -1147,7 +1156,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "mcp_grant_id",
   ],
   mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
-  outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at"],
+  outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at", "mcp_grant_id"],
 };
 
 /** Fixed id of the `mail.datavallis.com` profile inserted by `0007_mail_servers`. */

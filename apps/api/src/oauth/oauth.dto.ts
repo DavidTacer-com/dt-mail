@@ -60,6 +60,37 @@ export class ConnectedAppDto {
 export class ConnectedAppListDto {
   @ApiProperty({ type: () => [ConnectedAppDto] }) items!: ConnectedAppDto[];
   @ApiProperty({ type: String, description: "The MCP connector URL to paste into an AI client" }) connectorUrl!: string;
+  @ApiProperty({ type: Boolean, description: "Account switch: apps holding mail.send may send (default off, ADR-076)" }) sendEnabled!: boolean;
+}
+
+export class AppSendSettingDto {
+  @ApiProperty({ type: Boolean })
+  @IsBoolean()
+  enabled!: boolean;
+}
+
+export class ConnectedAppScopeParam {
+  @ApiProperty({ type: String, format: "uuid" })
+  @Matches(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+  id!: string;
+  @ApiProperty({ type: String, enum: OAUTH_SCOPES.filter((s) => s !== "mail.read") })
+  @IsIn(OAUTH_SCOPES.filter((s) => s !== "mail.read"))
+  scope!: string;
+}
+
+export class AppSendDto {
+  @ApiProperty({ type: String, format: "uuid", description: "Cancel with DELETE /outbox/{id}" }) outboxId!: string;
+  @ApiProperty({ type: String, format: "uuid" }) draftId!: string;
+  @ApiProperty({ type: String, format: "uuid" }) grantId!: string;
+  @ApiProperty({ type: String, nullable: true, description: "Self-declared app name, not verified" }) clientName!: string | null;
+  @ApiProperty({ type: String }) subject!: string;
+  @ApiProperty({ type: Number }) recipients!: number;
+  @ApiProperty({ type: String, isArray: true, description: "Recipients new to the user (never written to, not in the answered message)" }) newRecipients!: string[];
+  @ApiProperty({ type: String, format: "date-time" }) sendAt!: string;
+}
+
+export class AppSendListDto {
+  @ApiProperty({ type: () => [AppSendDto] }) items!: AppSendDto[];
 }
 
 export class ConnectedAppIdParam {

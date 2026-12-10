@@ -18,6 +18,7 @@ export {
   OAUTH_DEFAULT_SCOPES,
   OAUTH_PATH,
   OAUTH_SCOPES,
+  OAUTH_OPT_IN_SCOPES,
   PROTECTED_RESOURCE_PATH,
   authorizationServerMetadata,
   isLoopbackHost,

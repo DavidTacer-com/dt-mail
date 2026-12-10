@@ -86,7 +86,9 @@ tree of the merge commit. It looks for an artifact `ci-tested-<tree>` (written b
 `head=` of the merge that run checked out) and accepts it only if the API says the run is this repository's `ci.yml` on
 `pull_request`, not from a fork, `completed`/`success`, the claimed head is the run's head, the claimed base is on `dev` or
 `main`, and `git merge-tree` of the two, computed in this job (blobless fetch of `dev`/`main`, about 2 s), is exactly the tree.
-Then `verify`, `integration` and `e2e` are skipped (the job summary links the run that tested the tree); `images` and
+Then `verify` and `integration` are skipped, and `e2e` too when the claim says `full=1` (TASK-040c: that run executed the whole
+desktop + mobile matrix, i.e. `full` plan and the `e2e` job `success`); a claim without it runs e2e in full on the release PR
+(the job summary links the run that tested the tree and says which). `images` and
 `rehearse-reuse` still run, and `ci-ok` still requires them. No match, or any error: everything runs. Tests:
 `infra/ci/find-tested.test.sh` (stub `gh`, real git against a local bare repository; in `pnpm test:sh`).
 

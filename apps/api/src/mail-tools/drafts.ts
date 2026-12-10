@@ -1,4 +1,4 @@
-import type { Database, Kysely } from "@dt-mail/db";
+import type { Database, Kysely, Transaction } from "@dt-mail/db";
 import { signatureBlock, signatureText } from "@dt-mail/mail-html";
 import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
@@ -139,4 +139,22 @@ export async function draftInput(
     },
     newRecipients: lower.filter((a) => !known.has(a)),
   };
+}
+
+/**
+ * Of `lower` (lower-case addresses), the ones the user knows: their own mailboxes, people they have sent to, and the
+ * participants of the message a reply answers — the complement is `newRecipients`, as `draftInput` marks them.
+ */
+export async function knownAddresses(db: Kysely<Database> | Transaction<Database>, p: Principal, lower: string[], replyToMessageId: string | null, mailboxId: string): Promise<Set<string>> {
+  const known = new Set<string>();
+  if (!lower.length) return known;
+  const own = await db.selectFrom("mailboxes").select("address").where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
+  for (const m of own) known.add(m.address.toLowerCase());
+  const contacts = await db.selectFrom("contacts").select("address").where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("address", "in", lower).where("sent_count", ">", 0).execute();
+  for (const c of contacts) known.add(c.address);
+  if (replyToMessageId) {
+    const m = await db.selectFrom("messages").select(["from_addrs", "reply_to_addrs", "to_addrs", "cc_addrs"]).where("id", "=", replyToMessageId).where("tenant_id", "=", p.tenantId).where("mailbox_id", "=", mailboxId).executeTakeFirst();
+    if (m) for (const a of [...m.from_addrs, ...m.reply_to_addrs, ...m.to_addrs, ...m.cc_addrs]) known.add(a.address.toLowerCase());
+  }
+  return known;
 }

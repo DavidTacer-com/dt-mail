@@ -27,7 +27,8 @@ export default defineConfig({
   // localhost (not 127.0.0.1): the api's tenant is chosen by host, and Chromium keeps Secure cookies on http://localhost.
   use: { baseURL: "http://localhost:3200", trace: "retain-on-failure", screenshot: "only-on-failure", ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } },
   webServer: [
-    { command: `node ${root}/apps/api/dist/main.js`, env: { ...env, PORT: "3001" }, url: "http://127.0.0.1:3001/api/v1/health", reuseExistingServer: false, timeout: 60_000 },
+    // A connected app's send waits 5 s here instead of 60 (TASK-042c), so the stack test sees Mailpit receive it.
+    { command: `node ${root}/apps/api/dist/main.js`, env: { ...env, PORT: "3001", DT_MCP_SEND_UNDO_SECONDS: "5" }, url: "http://127.0.0.1:3001/api/v1/health", reuseExistingServer: false, timeout: 60_000 },
     { command: `node ${root}/apps/worker/dist/main.js`, env, wait: { stdout: /sync runner started/ }, reuseExistingServer: false, timeout: 60_000 },
     {
       command:

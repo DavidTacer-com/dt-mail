@@ -555,7 +555,9 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return route.fulfill({ status: 204, body: "" });
     }
     // Settings → Povezane aplikacije (TASK-042): none connected. Specs that need apps route this path themselves.
-    if (path === "/api/v1/connected-apps" && req.method() === "GET") return route.fulfill({ json: { items: [], connectorUrl: "http://127.0.0.1:3100/api/mcp" } });
+    if (path === "/api/v1/connected-apps" && req.method() === "GET") return route.fulfill({ json: { items: [], connectorUrl: "http://127.0.0.1:3100/api/mcp", sendEnabled: false } });
+    // Sends of connected apps waiting in their undo window (TASK-042c): none unless a spec routes this path itself.
+    if (path === "/api/v1/connected-apps/sends" && req.method() === "GET") return route.fulfill({ json: { items: [] } });
     if (path === "/api/v1/contacts/suggest" && req.method() === "GET") {
       const q = new URL(req.url()).searchParams;
       const text = q.get("q") ?? "";

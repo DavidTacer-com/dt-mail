@@ -1,5 +1,5 @@
 import { sql, type Database, type Kysely, type Locale } from "@dt-mail/db";
-import { allowedEndpoint, backoffMs, extraHosts, MAX_FAILURES, newMailPayloads, sendWebPush, testPayload, type NewMail, type NotificationPayload, type Outcome, type SendOptions, type VapidKey } from "@dt-mail/push";
+import { allowedEndpoint, appSendPayload, backoffMs, extraHosts, MAX_FAILURES, newMailPayloads, sendWebPush, testPayload, type NewMail, type NotificationPayload, type Outcome, type SendOptions, type VapidKey } from "@dt-mail/push";
 import type { Log } from "../worker.js";
 
 /**
@@ -27,6 +27,8 @@ interface Claimed {
   hideContent: boolean;
   mail: NewMail[];
   tests: number;
+  /** Connected-app sends still waiting (ADR-076): app name and subject are read now, never stored with the event. */
+  appSends: { outboxId: string; clientName: string | null; subject: string | null }[];
 }
 
 /** Unread messages in the user's Inboxes, as the `views` count of the api: the app badge. */
@@ -70,6 +72,7 @@ async function claim(db: Kysely<Database>, tenantId: string, userId: string, o: 
         sql<string | null>`msg.from_addrs -> 0 ->> 'name'`.as("from_name"),
         sql<string | null>`msg.from_addrs -> 0 ->> 'address'`.as("from_address"),
         sql<number>`extract(epoch from (now() - e.created_at)) * 1000`.as("age_ms"),
+        "e.outbox_id",
       ])
       .where("e.tenant_id", "=", tenantId)
       .where("e.user_id", "=", userId)
@@ -87,18 +90,35 @@ async function claim(db: Kysely<Database>, tenantId: string, userId: string, o: 
     const unthreaded = events.some((e) => e.kind === "mail" && e.thread_id === null);
     // ...and for its text (the snippet exists once the body is fetched), but never longer than `maxWaitMs`.
     const unfetched = events.some((e) => e.kind === "mail" && e.body_pending && e.snippet === null);
-    const ready = oldest >= o.maxWaitMs || (newest >= o.settleMs && !unthreaded && !unfetched) || events.every((e) => e.kind === "test");
+    // Tests and app sends go at once: an app's send has only its undo window.
+    const ready = oldest >= o.maxWaitMs || (newest >= o.settleMs && !unthreaded && !unfetched) || events.every((e) => e.kind === "test" || e.kind === "app_send");
     if (!ready) return null;
     await trx.updateTable("push_events").set({ sent_at: sql`now()` }).where("id", "in", events.map((e) => e.id)).execute();
     const user = await trx.selectFrom("users").select(["locale", "push_hide_content", "status"]).where("tenant_id", "=", tenantId).where("id", "=", userId).executeTakeFirstOrThrow();
-    if (user.status !== "active") return { tenantId, userId, locale: user.locale, hideContent: true, mail: [], tests: 0 };
+    if (user.status !== "active") return { tenantId, userId, locale: user.locale, hideContent: true, mail: [], tests: 0, appSends: [] };
     const fresh = events.filter((e) => Number(e.age_ms) < o.staleMs);
+    const sendIds = fresh.filter((e) => e.kind === "app_send" && e.outbox_id).map((e) => e.outbox_id!);
+    // Only sends still waiting: one cancelled or already gone needs no notice.
+    const appSends = sendIds.length
+      ? await trx
+          .selectFrom("outbox as o")
+          .innerJoin("drafts as d", "d.id", "o.draft_id")
+          .leftJoin("oauth_grants as g", "g.id", "o.mcp_grant_id")
+          .select(["o.id", "g.client_name", "d.subject"])
+          .where("o.id", "in", sendIds)
+          .where("o.tenant_id", "=", tenantId)
+          .where("o.user_id", "=", userId)
+          .where("o.state", "=", "scheduled")
+          .orderBy("o.send_at")
+          .execute()
+      : [];
     return {
       tenantId,
       userId,
       locale: user.locale,
       hideContent: user.push_hide_content,
       tests: fresh.filter((e) => e.kind === "test").length,
+      appSends: appSends.map((r) => ({ outboxId: r.id, clientName: r.client_name, subject: r.subject })),
       // Read meanwhile on another device, or the mailbox switched off since: no notification.
       mail: fresh
         .filter((e) => e.kind === "mail" && e.seen === false && e.push_new_mail === true && e.address)
@@ -168,6 +188,8 @@ export async function dispatchPush(db: Kysely<Database>, key: VapidKey | null, l
     const badge = await unreadInbox(db, c.tenantId, c.userId);
     const sends: { kind: string; payload: NotificationPayload; ttl: number }[] = [];
     if (c.tests > 0) sends.push({ kind: "test", payload: testPayload(c.locale, badge), ttl: 600 });
+    // Short TTL: after the undo window the notice is stale.
+    for (const a of c.appSends) sends.push({ kind: "app_send", payload: appSendPayload({ locale: c.locale, hideContent: c.hideContent, clientName: a.clientName, subject: a.subject, outboxId: a.outboxId, badge }), ttl: 600 });
     // One notification per message (up to 3) plus a summary for the rest; hidden content stays one (TASK-048).
     if (c.mail.length > 0) for (const payload of newMailPayloads({ locale: c.locale, hideContent: c.hideContent, items: c.mail, badge })) sends.push({ kind: "mail", payload, ttl: 6 * 3600 });
     for (const s of sends) {

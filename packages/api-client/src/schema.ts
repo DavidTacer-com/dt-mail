@@ -277,6 +277,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/connected-apps/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["ConnectedAppsController_setSend"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connected-apps/sends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ConnectedAppsController_sends"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/connected-apps/{id}": {
         parameters: {
             query?: never;
@@ -288,6 +320,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["ConnectedAppsController_revoke"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connected-apps/{id}/scopes/{scope}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["ConnectedAppsController_removeScope"];
         options?: never;
         head?: never;
         patch?: never;
@@ -989,6 +1037,31 @@ export interface components {
         ApiErrorDto: {
             error: components["schemas"]["ApiErrorBodyDto"];
         };
+        AppSendDto: {
+            /** @description Self-declared app name, not verified */
+            clientName: string | null;
+            /** Format: uuid */
+            draftId: string;
+            /** Format: uuid */
+            grantId: string;
+            /** @description Recipients new to the user (never written to, not in the answered message) */
+            newRecipients: string[];
+            /**
+             * Format: uuid
+             * @description Cancel with DELETE /outbox/{id}
+             */
+            outboxId: string;
+            recipients: number;
+            /** Format: date-time */
+            sendAt: string;
+            subject: string;
+        };
+        AppSendListDto: {
+            items: components["schemas"]["AppSendDto"][];
+        };
+        AppSendSettingDto: {
+            enabled: boolean;
+        };
         AssistantDto: {
             /** @description Scope: a domain group (ADR-049); not with mailboxId */
             domain?: string;
@@ -1053,12 +1126,14 @@ export interface components {
             /** Format: date-time */
             lastUsedAt: string | null;
             redirectHost: string;
-            scopes: ("mail.read" | "drafts.write" | "settings.signature")[];
+            scopes: ("mail.read" | "drafts.write" | "settings.signature" | "mail.send")[];
         };
         ConnectedAppListDto: {
             /** @description The MCP connector URL to paste into an AI client */
             connectorUrl: string;
             items: components["schemas"]["ConnectedAppDto"][];
+            /** @description Account switch: apps holding mail.send may send (default off, ADR-076) */
+            sendEnabled: boolean;
         };
         ContactSuggestionDto: {
             /** @description Lower-case address */
@@ -1465,7 +1540,7 @@ export interface components {
         OauthDecisionDto: {
             approve: boolean;
             /** @description Approved subset of the requested scopes (default all); mail.read is always kept */
-            scopes?: ("mail.read" | "drafts.write" | "settings.signature")[];
+            scopes?: ("mail.read" | "drafts.write" | "settings.signature" | "mail.send")[];
         };
         OauthDecisionResponseDto: {
             /** @description Where the page sends the browser next (the client's redirect URI with code or error) */
@@ -1493,7 +1568,7 @@ export interface components {
             /** @description Host the browser returns to after the decision; show it prominently */
             redirectHost: string;
             /** @description Requested scopes; mail.read is always among them */
-            scopes: ("mail.read" | "drafts.write" | "settings.signature")[];
+            scopes: ("mail.read" | "drafts.write" | "settings.signature" | "mail.send")[];
         };
         OutboxDto: {
             /** Format: uuid */
@@ -3365,6 +3440,122 @@ export interface operations {
             };
         };
     };
+    ConnectedAppsController_setSend: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppSendSettingDto"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    ConnectedAppsController_sends: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSendListDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
     ConnectedAppsController_revoke: {
         parameters: {
             query?: never;
@@ -3380,6 +3571,93 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    ConnectedAppsController_removeScope: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+                scope: "drafts.write" | "settings.signature" | "mail.send";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
             204: {
                 headers: {
                     [name: string]: unknown;

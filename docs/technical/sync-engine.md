@@ -49,8 +49,21 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   or `INBOX.Sent` with prefix `INBOX.`), never to `Clients/Archive`. Folders of shared and other users' namespaces
   (NAMESPACE) and paths or names over 1000 characters are left out. A list without a selectable INBOX or with a
   duplicate path is rejected and nothing is applied.
+- **Sent folders (TASK-056, ADR-075).** A mailbox can have several Sent folders: the server's `\Sent`, the "Sent Items"
+  Outlook creates, the "Sent Messages" of iPhone Mail, the "Sent" DT Mail creates when there is none. `sentFolders`
+  (`folders/discover.ts`) takes every folder the server marks `\Sent` and every top-level folder (directly under INBOX
+  counts as top level, as does an `INBOX.` written into a flat name) named like a Sent folder (`SENT_NAMES`: English,
+  Slovenian, Croatian, German, any case; plus anything imapflow's table maps to Sent). One is **main** (`special_use =
+  'sent'`, `special_use_secondary = false`): imapflow's server or user pick; without one, a candidate not named plain
+  "Sent" before "Sent" (the name DT Mail creates itself, so another name is the one other clients file into), then the
+  shallower, then by path. The others are **secondary** (`special_use = 'sent'`, `special_use_secondary = true`). Every
+  reader that takes Sent as a set (Poslano `view=sent`, view counts, search `in:sent`, contacts, sender-name seed, the
+  own-copy flag) includes the secondaries; the readers that need the one Sent folder (the Sent copy of `outbox.send`,
+  the un-trash target of own mail) take the main one. Not candidates: INBOX, `\Noselect`, folders the server gives
+  another role, nested user folders ("Clients/Sent Items"), decorated user names ("Sent to clients").
 - Known gaps: on a server without SPECIAL-USE, a `\Noselect` container named like a role takes imapflow's pick and the
-  role stays empty; on a server whose shared folders are listed under the empty prefix they cannot be told apart.
+  role stays empty; on a server whose shared folders are listed under the empty prefix they cannot be told apart. A Sent
+  folder with a name outside both tables (a user's own name) is not found; no setting picks one by hand (ADR-075).
 - `saveFolders` runs in one transaction under `pg_advisory_xact_lock(hashtextextended('folders:<mailbox id>', 0))`:
   a folder missing from the answer is marked `missing_since` and loses its role; it is purged only when a later run
   still misses it at least 10 minutes (`DEFAULT_PURGE_AFTER_MS`) after it was first missed. One short or broken LIST
@@ -223,7 +236,9 @@ the folder at the next discovery (10 min interval), so the draft reached the Dra
   LIST: servers that configure special-use per name (Dovecot `mailbox Drafts { special_use = \Drafts }`, the local
   `nodrafts.dt-mail.test` users) return `\Drafts` (`special_use_source = server`); others are matched by name at
   discovery (`name`, imapflow's table; the top-level `Drafts`/`Sent` always matches). Open: CREATE-SPECIAL-USE where
-  advertised, once a test server offers it.
+  advertised, once a test server offers it. `sentFolder` takes the main Sent folder of the cache (never a secondary
+  one), else the main one of the server's LIST by the discovery rule (`sentFolders`), and creates `Sent` only when the
+  server has no Sent folder at all.
 
 ## Write-back of user actions (TASK-013-1, ADR-031)
 - The api changes the cache at once (`applyLocalFlagChanges` in `@dt-mail/db`: locations, derived flags, threads,

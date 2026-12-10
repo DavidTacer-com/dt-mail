@@ -3,14 +3,20 @@
 // origin and constants go in: nothing here reads the database.
 
 /** Scopes a client can be granted. `mail.read` is part of every grant. */
-export const OAUTH_SCOPES = ["mail.read", "drafts.write", "settings.signature"] as const;
+export const OAUTH_SCOPES = ["mail.read", "drafts.write", "settings.signature", "mail.send"] as const;
 export type OauthScope = (typeof OAUTH_SCOPES)[number];
+/**
+ * Scopes a grant gets only when the user ticks them on the consent page: offered unticked, never granted by default and
+ * never by a decision that names no scopes (TASK-042c, ADR-076). Sending also needs the account's own switch.
+ */
+export const OAUTH_OPT_IN_SCOPES: readonly OauthScope[] = ["mail.send"];
 /**
  * Asked for in the MCP 401 challenge and granted when a client asks for no scope: everything, so the consent page offers
  * every permission and the user unticks what they do not want (Owner 2026-12-02: the signature tools were never offered,
- * because Claude asks for exactly the challenge's scopes).
+ * because Claude asks for exactly the challenge's scopes). `mail.send` is asked for too, so the page can offer it, but it
+ * is opt-in ({@link OAUTH_OPT_IN_SCOPES}).
  */
-export const OAUTH_DEFAULT_SCOPES: readonly OauthScope[] = ["mail.read", "drafts.write", "settings.signature"];
+export const OAUTH_DEFAULT_SCOPES: readonly OauthScope[] = ["mail.read", "drafts.write", "settings.signature", "mail.send"];
 
 export const MCP_PATH = "/api/mcp";
 export const OAUTH_PATH = "/api/v1/oauth";

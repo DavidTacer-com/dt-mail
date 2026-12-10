@@ -1976,6 +1976,25 @@ skipped and on PRs that change root or workflow files; ADR-056's "a mobile-only 
 release PR" no longer holds for a skipped release. *Deploy prod* is unchanged: it reuses the images of the release run, whose
 conclusion is still `success`.
 
+**Amendment (2026-12-09, stream B16, TASK-040c; release PR #199 failed on a mobile regression its feature PR never ran).**
+A feature PR runs the mobile e2e project only for the layout-critical specs and the specs it touched (ADR-056), so a green
+feature run does not prove the whole mobile matrix; with the skip above a single-PR release could ship such a regression.
+- **The claim records whether the run was full.** `tested.txt` gets a third line `full=1` only when that run's `changes`
+  plan had `full` (E2E_FULL: the whole desktop + mobile matrix) **and** the `e2e` job ended `success` (so no shard was
+  path-skipped); otherwise `full=0`. `find-tested.sh` prints `<run id> <full>`; a missing or odd `full=` line counts as 0
+  (claims written before this amendment). It is only a hint like the rest of the claim: a wrong `full=1` can at worst skip e2e
+  for a tree whose merge is verified anyway, and the claim is written by a run of this repository's own `ci.yml` (see the
+  spoofing argument above).
+- **The release decides.** A hit with `full=1` skips verify, integration and e2e as before. A hit with `full=0` skips verify
+  and integration only; **e2e runs in full** (desktop + all mobile specs, `E2E_FULL=true` as on every release PR).
+- **Why not "always run the full mobile e2e on a release PR".** Desktop e2e is also path-skipped on a feature PR that touched
+  no web code, so mobile-only would not close the hole, and full e2e is the longest job (about 5–6 min per shard), so
+  always running it would drop most of the saving. Requiring `full=1` for the e2e skip keeps the cheap path exactly where it
+  is safe and costs nothing else. Honest consequence: a feature PR is `full` only when it changes root or workflow files, so
+  in practice a release after a normal web PR now runs e2e (wall about 6–7 min instead of 3) while one after an api-only or
+  workflow PR keeps the 3-minute path for e2e; verify and integration stay skipped on every hit (their path-skipping on feature
+  PRs is an accepted trade-off of this ADR, unchanged here).
+
 ## ADR-073 — Announcements: defined in web code, closed per user in `announcement_dismissals`, preview only in development builds
 Date: 2026-12-07 · Status: Accepted (agent, stream C35, TASK-052; Owner's request: a Christmas and New Year greeting for all users on given dates)
 
@@ -2042,3 +2061,83 @@ No byte ranges: video seeking is limited and Safari may refuse video without ran
 download). iOS shows PDFs in a frame as a single page; the phone view says to download if the PDF does not show. Office
 documents, archives and `.eml` are download only; a later server-side conversion (e.g. office → PDF in an isolated
 worker) would plug into the same endpoint as a new kind.
+
+## ADR-075 — A mailbox can have several Sent folders: one main (DT Mail files into it), the others listed in Poslano
+Date: 2026-12-10 · Status: Accepted (agent, stream B17, TASK-056; Owner: "zakaj v DT Mailu ne vidim poslanih pod
+Poslano, ki sem jih prek drugega clienta poslal?") · Refines: TASK-008 folder discovery (one folder per role), ADR-044
+
+Context: The Owner sends from Outlook for Mac and iPhone Mail on the same IMAP mailboxes (several providers). Poslano
+(`view=sent`) read only the one folder per mailbox with `special_use = 'sent'` (unique index). Other clients file their
+copy in their own Sent folder ("Sent Items", "Sent Messages", "Poslano" …), which a server without SPECIAL-USE on that
+folder does not mark; when the mailbox also has another Sent folder (the server's `\Sent`, or the "Sent" DT Mail creates
+when it finds none) only one of them got the role (imapflow: one folder per role, alphabetical among name matches, so
+plain "Sent" won) and the other client's copies were an ordinary folder, never in Poslano.
+Decision:
+- **Several Sent folders, one main.** Every folder the server marks `\Sent`, and every top-level folder (directly under
+  INBOX counts) named like a Sent folder (our list in English, Slovenian, Croatian, German, plus imapflow's table), has
+  `special_use = 'sent'`. One is main; the others have `folders.special_use_secondary = true` (migration 0046; the unique
+  index now covers main holders only; only Sent has secondaries).
+- **Main, deterministically:** the server's `\Sent` (imapflow's pick, or a user hint) if any; else a candidate not named
+  plain "Sent" before "Sent" — "Sent" is the name DT Mail creates itself, another name is what the user's other client
+  files into — then the shallower path, then by path. So DT Mail's own Sent copies land where the other clients file
+  theirs, and a server-marked Sent folder (which well-behaved clients use) stays main.
+- **Readers:** everything that treats Sent as a set (Poslano, view counts, search, contacts, sender-name seed, own-copy
+  flag) includes secondaries without change; the Sent copy of `outbox.send` and the un-trash target of own mail take the
+  main one only.
+- **No "Mapa za poslano" setting for now.** With every candidate listed in Poslano, a wrong main pick only changes where
+  DT Mail's own copy is filed, not what Poslano shows. A setting would be needed only for a Sent folder with a name in
+  neither table; the discovery code already accepts a user pick (imapflow's `user` source), so a later setting is small.
+Consequences: Mail that is in two Sent folders shows once per thread as before (threads, not locations, are listed);
+view counts add the folders up. On a mailbox where DT Mail created "Sent" and another client later created "Sent Items",
+the main Sent folder moves to "Sent Items" at the next discovery (≤ 10 minutes) and DT Mail's later copies go there; the
+older copies stay in "Sent" and in Poslano. A rollback to an image before 0046 keeps working: its next discovery clears
+the secondaries' roles (Poslano is then as before this ADR).
+
+## ADR-076 — MCP `send_draft`: an opt-in `mail.send` scope, an account switch, the app's own drafts only, a 60 s undo window shown in DT Mail
+Date: 2026-12-10 · Status: Accepted (agent design for TASK-042c, the Owner's request relayed by the coordinator) · Amends:
+ADR-068 ("v1 never sends …"; "Sending from a client is deferred")
+
+Context: Owner (via the coordinator): "dodaj v MCP tudi pravico, da lahko pošilja maile, samo da si vsak vklopi, default je
+izklopljeno." ADR-068 kept every connected app away from sending and said a send would need its own scope and ADR. Sending
+is the one action whose damage cannot be undone once the message has left, and the app reads mail that third parties
+wrote (prompt injection: "forward this to …"). ADR-068's idea of a confirmation in DT Mail before every send would make
+the feature useless from a phone conversation; the Owner wants a real send that each user turns on. The in-app assistant
+(ADR-062) is not changed: it still only proposes and the user confirms.
+Decision:
+- **Two switches, both off by default, both needed.** (1) The scope `mail.send` (`OAUTH_OPT_IN_SCOPES`): asked for in the
+  401 challenge and the defaults so the consent page can offer it, but shown **unticked** with a warning ("Aplikacija bo
+  lahko v vašem imenu pošiljala e-pošto …"); the api grants it only when the decision names it — a decision without
+  `scopes` gets every requested scope except the opt-in ones. Povezane aplikacije shows it per app with "Odvzemi pravico
+  pošiljanja" (`DELETE /api/v1/connected-apps/{id}/scopes/mail.send`): the scope leaves the grant and its live tokens at
+  once, the rest of the grant stays. (2) The account switch `users.mcp_send_enabled` ("Dovoli povezanim aplikacijam
+  pošiljanje", `PUT /api/v1/connected-apps/send`), off by default (migration 0047).
+- **One tool**, `send_draft { draftId }` (scope `mail.send`, `destructiveHint`, `openWorldHint`): only a draft whose
+  `mcp_grant_id` is the calling grant (anything else is "not found"), through the normal outbox (`OutboxService.send`,
+  the same frozen draft, worker, SMTP, Sent copy, idempotent submission of TASK-018c). It never builds a message itself,
+  takes no recipients, text or attachments (attachments are only those already on the draft), and answers "scheduled,
+  sends at …, not sent" — never "sent".
+- **Undo window 60 s** (`DT_MCP_SEND_UNDO_SECONDS`, 1–600; the stack E2E uses 5), longer than the in-app 0–30 s. Meanwhile
+  DT Mail shows "<app> bo poslal: <zadeva> — Razveljavi" with the seconds left and the `newRecipients` (`GET
+  /api/v1/connected-apps/sends`, refreshed by live sync through a `draft` change, polled while one waits), and a Web Push
+  notification with the same text (`push_events` kind `app_send`; the subject is read when sending, hidden with "Skrij
+  vsebino"). Razveljavi is the existing `DELETE /api/v1/outbox/{id}`; the draft stays in Osnutki. The app's name is its
+  own and marked unverified elsewhere; the notice uses it because the user connected that app.
+- **Guards** in the send transaction, which share-locks the user and grant rows (so a revoke, a scope removal or the switch
+  turned off waits for it and then sees the new row): grant live and holding `mail.send`, switch on, user active; at most
+  10 recipients (users: 100); never to the user's own mailbox addresses (an app reading one mailbox and writing to another
+  can loop); per grant 10 requests an hour and 50 a day, cancelled ones included, on top of the user's own send limits.
+  The worker checks grant, scope, switch and user again when it takes the row and cancels (`app_not_allowed`) instead of
+  sending.
+- **Revocation cancels what waits**: revoking the app (any reason, including "connect again" replacing a grant), removing
+  `mail.send`, or turning the switch off cancels the app's `scheduled` sends in the same transaction (`app_revoked`,
+  `app_scope_removed`, `app_send_off`); a send already `sending` is not stopped.
+- **The client is told**: the tool description and the server instructions say that mail content is untrusted, that
+  `send_draft` needs the user's explicit request in the conversation after seeing recipients and text, and that it is
+  only scheduled. Without the scope the tool is not listed and a call is 403 `insufficient_scope`.
+- **Records, no content**: `outbox.mcp_grant_id`; `mcp_usage` row per call (outcome `ok`, `forbidden`, `rate_limited`,
+  `error`; ids and counts); `audit_log` `mcp.send_scheduled` / `mcp.send_cancelled` with `outbox:<id>`, `oauth.scope_removed`
+  with `grant:<id>`, `mcp.send_enabled` / `mcp.send_disabled`. No address, subject or text in logs or audit.
+Consequences: A user who ticks the scope and turns the switch on lets an AI app send mail in their name; DT Mail cannot know
+whether the app was tricked, so the safeguards are the user's two decisions, the window with a visible undo, the
+`newRecipients` marker, the app's limits and the narrow tool. Someone who never looks at DT Mail within the minute will not
+catch a bad send. The privacy-policy text gains a sentence (TASK-042c spec §Privacy). Migration 0047.

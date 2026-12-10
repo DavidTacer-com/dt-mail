@@ -254,9 +254,8 @@ test.describe("keys in the list (side by side)", () => {
     // Focus stays in the list (the reading pane does not take it).
     await expect(page.locator(`li[data-message-id="${ids[1]}"] a`)).toBeFocused();
 
-    // Each key replaces the URL (the reading pane follows): wait for it before the next key, so slow navigations cannot
-    // resolve out of order and leave a stale message in the address.
     await page.keyboard.press("ArrowDown");
+    await expect(page.locator(`li[data-message-id="${ids[2]}"] a`)).toBeFocused();
     await expect(page).toHaveURL(new RegExp(`message=${ids[2]}$`));
     await page.keyboard.press("ArrowDown"); // past the last message: the next conversation's row
     const next = (await page.locator("li[data-thread-id]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.threadId)))[3]!;
@@ -284,6 +283,44 @@ test.describe("keys in the list (side by side)", () => {
     await page.keyboard.press("ArrowRight");
     await expect(subs(page, ONE)).toHaveCount(0);
     await expect(row(page, ONE).getByRole("link")).toBeFocused();
+  });
+
+  test("quick arrow keys with slow navigation: the URL and the reading pane end on the last key's row (TASK-040c)", async ({ page }) => {
+    // Every Next navigation payload takes 300–450 ms, so a replace per key resolves long after the next key.
+    const delays = [450, 300, 420, 320, 380];
+    let n = 0;
+    await page.route(/[?&]_rsc=/, async (route) => {
+      await new Promise((r) => setTimeout(r, delays[n++ % delays.length]));
+      await route.continue();
+    });
+    await page.goto("/mail/inbox");
+    await expect(list(page).getByRole("listitem").nth(6)).toBeVisible();
+    const ids = await page.locator("li[data-thread-id]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.threadId!));
+    const settled = async (id: string) => {
+      await expect(row(page, id).getByRole("link")).toBeFocused();
+      await expect(page).toHaveURL(new RegExp(`thread=${id}$`));
+      await expect(reader(page).locator("article")).toHaveCount(1);
+      // Nothing later moves it: leave the pending navigations time to resolve.
+      await page.waitForTimeout(1500);
+      await expect(row(page, id).getByRole("link")).toBeFocused();
+      expect(urlParam(page, "thread")).toBe(id);
+    };
+
+    // A burst: down five rows, back up one, no waiting between the keys. The selection moves with each key at once.
+    await row(page, ids[0]!).getByRole("link").focus();
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"]) await page.keyboard.press(key);
+    await expect(row(page, ids[4]!).getByRole("link")).toBeFocused();
+    await settled(ids[4]!);
+
+    // Away and straight back while the URL still shows the row we return to: the last key must win, not the URL on screen.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowUp");
+    await settled(ids[4]!);
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowUp");
+    await settled(ids[4]!);
   });
 
   test("Escape on a message closes it and focus returns to its sub-row", async ({ page }) => {

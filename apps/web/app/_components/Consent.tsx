@@ -10,13 +10,15 @@ import { useT } from "../_lib/i18n";
 import { Lockup } from "./BrandMark";
 
 type Scope = OauthRequest["scopes"][number];
+/** Offered unticked: the user has to tick them (ADR-076); the api also grants them only when the decision names them. */
+const OPT_IN: readonly Scope[] = ["mail.send"];
 
 const button = "min-h-12 flex-1 rounded-control px-4 font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-60";
 
 /**
  * Consent for an AI client (TASK-042-1, ADR-068). Shows the self-declared name as not verified, the host the browser
  * returns to in large type, when the client was first registered, the account and its mailbox count, and the scopes
- * (mail.read fixed, the others can be unticked). "Zavrni" is the primary button and has focus at start; Enter and
+ * (mail.read fixed, the others can be unticked; mail.send starts unticked, with a warning, TASK-042c). "Zavrni" is the primary button and has focus at start; Enter and
  * Escape deny. The page is never framed (`frame-ancestors 'none'` from next.config).
  */
 export function Consent() {
@@ -27,7 +29,7 @@ export function Consent() {
   const id = useSearchParams().get("r") ?? "";
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.me() });
   const request = useQuery({ queryKey: ["oauth", "request", id], queryFn: () => api.oauthRequest(id), enabled: me.isSuccess && !!id, retry: false });
-  const [unticked, setUnticked] = useState<Set<Scope>>(new Set());
+  const [unticked, setUnticked] = useState<Set<Scope>>(new Set(OPT_IN));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -133,6 +135,11 @@ export function Consent() {
                   </label>
                 );
               })}
+              {r.scopes.includes("mail.send") && (
+                <p role="note" data-testid="consent-send-warning" className="rounded-control border border-danger p-3 text-sm text-danger">
+                  {t("consent.sendWarning")}
+                </p>
+              )}
             </fieldset>
             <p className="text-sm text-muted">
               {t("consent.note")}{" "}

@@ -214,7 +214,8 @@ only. No Caddy change.
 Mail a client reads goes to that client's provider (e.g. Anthropic for Claude) because the user connected it; dt-mail is
 not the controller of what the client does with it. Privacy policy (Owner's text, outside the app): "Povezane aplikacije
 — če v DT Mail povežete aplikacijo umetne inteligence (npr. prek protokola MCP), ta aplikacija prebere pošto, ki jo
-zahteva, in jo obdela njen ponudnik po svojih pogojih. Dostop lahko kadar koli prekličete v nastavitvah." Consent copy
+zahteva, in jo obdela njen ponudnik po svojih pogojih. Dostop lahko kadar koli prekličete v nastavitvah." Sending
+(TASK-042c, ADR-076) adds a sentence: see `TASK-042c-mcp-send.md` §Privacy. Consent copy
 follows ADR-060 (neutral, no provider named by us; the client's own name is shown because the user chose it).
 
 ## Tests

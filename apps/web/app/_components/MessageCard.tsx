@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, type AttachmentMeta, type Mailbox, type MessageMeta } from "../_lib/api";
 import { useToast } from "../_lib/toast";
@@ -10,6 +10,7 @@ import { useOpenCompose } from "./Composer";
 import { useT } from "../_lib/i18n";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
+import { PersonPopover } from "./PersonPopover";
 import { DraftBadge } from "./DraftBadge";
 import { MailFrame } from "./MailFrame";
 import { AttachmentPreview, canPreview } from "./AttachmentPreview";
@@ -21,6 +22,20 @@ const MAX_PENDING_TRIES = 8;
 
 const fullDate = (iso: string, locale: string) =>
   new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
+
+/** The details block's date: weekday, date and time down to the second. */
+const longDate = (iso: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "medium", hourCycle: "h23" }).format(new Date(iso));
+
+/** "Name <address>" as plain text (selectable), the address alone when the message names nobody. */
+function Full({ a }: { a: { name: string | null; address: string } }) {
+  return (
+    <>
+      {a.name && <span>{a.name} </span>}
+      <span className={a.name ? "text-muted" : ""}>{a.name ? `<${a.address}>` : a.address}</span>
+    </>
+  );
+}
 
 function initials(name: string): string {
   const parts = name.replace(/[^\p{L}\s]/gu, " ").trim().split(/\s+/);
@@ -325,10 +340,30 @@ function MessageActions({ actions, name }: { actions: Actions; name: string }) {
  * Every open message has its own reply, reply all and forward (TASK-016g); `last` (the latest one that is not a
  * draft) also gets the reply buttons under its body.
  */
-export function MessageCard({ meta, expanded, onToggle, thread, last = false }: { meta: MessageMeta; expanded: boolean; onToggle: (expand: boolean) => void; thread: ThreadInfo; last?: boolean }) {
+export function MessageCard({
+  meta,
+  expanded,
+  onToggle,
+  thread,
+  last = false,
+  collapsible = true,
+  mailboxAddress,
+}: {
+  meta: MessageMeta;
+  expanded: boolean;
+  onToggle: (expand: boolean) => void;
+  thread: ThreadInfo;
+  last?: boolean;
+  /** false in a conversation of one message: it has nothing to fold away to (TASK-057). */
+  collapsible?: boolean;
+  /** The mailbox the conversation is in, shown under "Podrobnosti". */
+  mailboxAddress?: string | undefined;
+}) {
   const { t, locale } = useT();
   const openCompose = useOpenCompose();
   const nameId = useId();
+  const detailsId = useId();
+  const [details, setDetails] = useState(false);
   const who = (a: { name: string | null; address: string }) => a.name ?? a.address;
   const sender = meta.isSelf ? t("read.me") : meta.from ? who(meta.from) : t("read.noSender");
   const when = meta.sentAt ?? meta.receivedAt;
@@ -353,7 +388,7 @@ export function MessageCard({ meta, expanded, onToggle, thread, last = false }: 
     rememberOriginal(meta.from?.address, !original);
   };
 
-  if (!expanded)
+  if (!expanded && collapsible)
     return (
       <button
         type="button"
@@ -369,14 +404,44 @@ export function MessageCard({ meta, expanded, onToggle, thread, last = false }: 
       </button>
     );
 
-  const recipients = [...meta.to, ...meta.cc].map((a) => who(a)).join(", ");
+  const people = [...meta.to, ...meta.cc];
+  const newMessage = (a: { name: string | null; address: string }) => () => openCompose({ init: { to: [{ name: a.name, address: a.address, valid: true }] } });
+  const person = (a: { name: string | null; address: string }, label?: string) => (
+    <PersonPopover
+      name={a.name}
+      address={a.address}
+      actions={[{ key: "new", label: t("person.newMessage"), icon: "compose", run: newMessage(a) }]}
+    >
+      {label}
+    </PersonPopover>
+  );
+  const list = (items: { name: string | null; address: string }[]) =>
+    items.map((a, i) => (
+      <span key={`${a.address}-${i}`}>
+        {i > 0 && ", "}
+        {person(a)}
+      </span>
+    ));
+  const detailRows: [string, string, ReactNode][] = [
+    [t("read.detailsFrom"), "from", meta.from ? <Full a={meta.from} /> : t("read.noSender")],
+    [t("read.detailsTo"), "to", meta.to.map((a, i) => <Full key={i} a={a} />)],
+    [t("read.detailsCc"), "cc", meta.cc.map((a, i) => <Full key={i} a={a} />)],
+    // The api returns Bcc only on the user's own copies (sent, draft), so a received message never shows the row.
+    [t("read.detailsBcc"), "bcc", meta.bcc.map((a, i) => <Full key={i} a={a} />)],
+    [t("read.detailsDate"), "date", <time key="d" dateTime={when}>{longDate(when, locale)}</time>],
+    [t("read.detailsSubject"), "subject", thread.subject?.trim() || t("list.noSubject")],
+    [t("read.detailsMailbox"), "mailbox", mailboxAddress ?? null],
+  ];
   return (
     <article aria-labelledby={nameId} data-message-id={meta.id} className="border-b border-line py-5 last:border-b-0">
       <header
-        className="mb-4 flex cursor-pointer items-start gap-3"
-        // The header's own space collapses the message; its links and buttons (reply, more, colours) keep their jobs.
+        className={`mb-4 flex items-start gap-3 ${collapsible ? "cursor-pointer" : ""}`}
+        // Only the header's empty space folds the message (TASK-057): names, addresses, the details toggle, links and
+        // buttons keep their own jobs, and so does a drag that selects text. A conversation of one message never folds.
         onClick={(e) => {
-          if (!(e.target as HTMLElement).closest("a, button, input, select, textarea")) toggle(false, false);
+          if (!collapsible || (e.target as HTMLElement).closest("a, button, input, select, textarea, [data-keep]")) return;
+          if (window.getSelection()?.toString()) return;
+          toggle(false, false);
         }}
       >
         <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-control bg-chip font-bold text-chip-ink">
@@ -385,9 +450,18 @@ export function MessageCard({ meta, expanded, onToggle, thread, last = false }: 
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-3">
             <h3 id={nameId} className="min-w-0 flex-1 truncate font-semibold">
-              <button type="button" data-toggle aria-expanded onClick={(e) => toggle(false, e.detail === 0)} className="max-w-full truncate rounded-[3px] text-left font-semibold">
-                {sender}
-              </button>
+              {meta.from ? (
+                <PersonPopover
+                  name={meta.from.name}
+                  address={meta.from.address}
+                  actions={[{ key: "new", label: t("person.newMessage"), icon: "compose", run: newMessage(meta.from) }]}
+                  className="max-w-full truncate font-semibold"
+                >
+                  {sender}
+                </PersonPopover>
+              ) : (
+                sender
+              )}
             </h3>
             {meta.draft && <DraftBadge className="self-center" />}
             {/* Wide: "ned., 29. nov., 09:12 (pred 1 dnevom)" as Gmail shows it; a phone keeps the short date. */}
@@ -411,14 +485,61 @@ export function MessageCard({ meta, expanded, onToggle, thread, last = false }: 
               </button>
               </Tooltip>
             )}
+            {collapsible && (
+              <Tooltip label={t("read.collapseMessage", { name: sender })}>
+                <button
+                  type="button"
+                  data-toggle
+                  aria-expanded
+                  aria-label={t("read.collapseMessage", { name: sender })}
+                  onClick={(e) => toggle(false, e.detail === 0)}
+                  className={`${iconButton} -my-2 self-center max-md:size-9!`}
+                >
+                  <Icon name="minimize" size={18} />
+                </button>
+              </Tooltip>
+            )}
           </div>
-          <p className="truncate text-sm text-muted">
-            {meta.from && !meta.isSelf && <span>{meta.from.address}</span>}
-            {meta.from && !meta.isSelf && recipients && <span aria-hidden> · </span>}
-            {recipients && <span>{t("read.to", { names: recipients })}</span>}
-          </p>
+          <div className="flex items-baseline gap-1 text-sm text-muted">
+            <p data-keep className="min-w-0 truncate">
+              {meta.from && !meta.isSelf && <span>{meta.from.address}</span>}
+              {meta.from && !meta.isSelf && people.length > 0 && <span aria-hidden> · </span>}
+              {people.length > 0 && (
+                <>
+                  <span>{t("read.toLabel")} </span>
+                  {list(people)}
+                </>
+              )}
+            </p>
+            <button
+              type="button"
+              aria-expanded={details}
+              aria-controls={detailsId}
+              aria-label={t(details ? "read.hideDetails" : "read.details")}
+              onClick={() => setDetails(!details)}
+              className="-my-1 grid size-7 shrink-0 place-items-center self-center rounded-control hover:bg-hover hover:text-ink max-md:size-9"
+            >
+              <span className={`grid transition-transform ${details ? "rotate-180" : ""}`}>
+                <Icon name="chevron" size={16} />
+              </span>
+            </button>
+          </div>
         </div>
       </header>
+      {details && (
+        <dl id={detailsId} data-details className="mb-4 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 rounded-control border border-line bg-hover/40 px-3.5 py-3 text-sm md:ml-[52px]">
+          {detailRows
+            .filter(([, , v]) => (Array.isArray(v) ? v.length > 0 : v !== null))
+            .map(([label, key, value]) => (
+              <div key={key} data-detail={key} className="contents">
+                <dt className="text-muted">{label}</dt>
+                <dd className="min-w-0 break-words select-text">
+                  {Array.isArray(value) ? value.map((v, i) => <span key={i} className="block">{v}</span>) : value}
+                </dd>
+              </div>
+            ))}
+        </dl>
+      )}
       {meta.draft && (
         <p className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                     {meta.draftId && (

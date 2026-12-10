@@ -112,6 +112,10 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   or dialog, while a modal is open (`dialog[open]`, `[aria-modal=true]`), with any modifier (Shift included, except Shift with
   ↑/↓ alone, TASK-015c), during IME composition, or after another handler's `preventDefault`. Backspace/Delete/Space
   ignore auto-repeat.
+- Side by side the keys move the selection and focus at once and update the URL through one navigation at a time
+  (TASK-040c): while a `router.replace` is in flight only the latest wanted address is kept and sent when the URL has caught
+  up (`nav` in `ThreadList`; a 3 s guard releases a navigation that never lands). Going back to the row the URL still shows
+  sends nothing, so the final URL always matches the last key.
 - ↑/↓ one row, Home/End first/last loaded row: real focus moves to the row's link (roving tabindex: one link has
   `tabindex=0`), the row scrolls into view, and within 5 rows of the end the next page is fetched (`wantMore`, retried
   until more rows arrive). Side by side (`SIDE_BY_SIDE`) the thread opens with `router.replace` and the view leaves
@@ -683,11 +687,28 @@ Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.a
   walk the visible rows including sub-rows (side by side the reading pane follows). Shift+arrows select conversations only.
 - Phone: tap the chevron to expand, tap a message to open it full screen; "Nazaj na seznam" returns.
 
-## Collapse a message (TASK-051)
+## Collapse a message (TASK-051, changed by TASK-057)
 - `ThreadView` owns which messages are open (`chosen`; initially the latest, unread and asked-for ones). `MessageCard` is
-  controlled (`expanded`, `onToggle`). A click on an open message's header (not on links, buttons, inputs) or Enter/Space on
-  its sender button (`button[data-toggle][aria-expanded]`) collapses it to the one-line button; keyboard focus stays on the
-  message's toggle. "Razširi vse" becomes "Strni vse" once every message is open (it keeps only the newest open).
+  controlled (`expanded`, `onToggle`). Only the header's empty space (avatar, date, free area) or the explicit fold button
+  (`button[data-toggle][aria-expanded]`, Enter/Space) collapses an open message to the one-line button; keyboard focus stays
+  on the message's toggle. Names, addresses (`[data-keep]`), the details toggle, links, buttons, inputs and a drag that
+  selects text never fold it. A conversation of one message (`collapsible={false}`) has no fold button and no click fold.
+  "Razširi vse" becomes "Strni vse" once every message is open (it keeps only the newest open).
+
+## Addresses in the header and in the composer (TASK-057)
+- `_components/PersonPopover.tsx`: one person as a button. Hover or keyboard focus shows the address as the app tooltip; a
+  click, tap, Enter or Space opens a small non-modal dialog (portal into the closest `<dialog>` or `<body>`, fixed, under the
+  trigger on wide screens, a bottom sheet below 768 px) with name, address as selectable text, "Kopiraj naslov" and the
+  caller's actions. Escape closes and returns focus, Tab stays inside, a click outside closes, a scroll closes it on wide
+  screens. Copy: `_lib/clipboard.ts` (`copyText`: async API, else selection copy) and a toast "Naslov kopiran.".
+- Message header: sender and every To/Cc person is a `PersonPopover` ("Novo sporočilo" opens a composer to them; no "add to
+  contacts": contacts are derived, there is no write API). The chevron after the recipients ("Podrobnosti") opens
+  `dl[data-details]` outside the clickable header: Od, Za, Kp, Skp (only when the api returned a Bcc, i.e. on the user's own
+  copies), Datum (full, with seconds), Zadeva, Nabiralnik; all plain selectable text.
+- Composer chips (`RecipientField`): the chip's name is a `PersonPopover` with "Uredi" (the chip goes back into the field as
+  `Name <address>`) and "Odstrani". Backspace or ← on an empty field selects the last chip (`data-selected`, announced);
+  Ctrl/Cmd+C then copies `Name <address>` (the bare address without a name), Backspace/Delete removes it, ←/→ move, Escape
+  or typing drops the selection. Before, Backspace removed the last chip at once.
 
 ## Announcements (TASK-052, ADR-073) — Built
 Catalogue and date logic: `app/_lib/announcements.ts` (`ANNOUNCEMENTS`, `zonedInstant`, `pickAnnouncement`,

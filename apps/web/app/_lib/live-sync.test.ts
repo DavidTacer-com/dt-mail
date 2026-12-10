@@ -61,8 +61,8 @@ describe("invalidationKeys", () => {
     expect(invalidationKeys([ch("message", 1), ch("thread", 2), ch("message", 3)])).toEqual([["threads"], ["views"], ["folders"], ["thread"]]);
     expect(invalidationKeys([ch("mailbox", 1)])).toEqual([["mailboxes"], ["identities"], ["views"], ["folders"]]);
     // A draft saved elsewhere refreshes Osnutki and its count (TASK-038).
-    expect(invalidationKeys([ch("draft", 1)])).toEqual([["threads"], ["views"], ["folders"]]);
-    expect(invalidationKeys("all")).toEqual([["threads"], ["views"], ["folders"], ["thread"], ["mailboxes"], ["identities"]]);
+    expect(invalidationKeys([ch("draft", 1)])).toEqual([["threads"], ["views"], ["folders"], ["app-sends"]]);
+    expect(invalidationKeys("all")).toEqual([["threads"], ["views"], ["folders"], ["thread"], ["mailboxes"], ["identities"], ["app-sends"]]);
   });
 });
 

@@ -299,6 +299,8 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
             })}
             thread={{ subject: d.subject, mailboxId: d.mailboxId }}
             last={single ? !m.draft : m.id === replyTo}
+            collapsible={d.messages.length > 1 && !single}
+            mailboxAddress={byId.get(d.mailboxId)?.address}
           />
         ))}
       </div>

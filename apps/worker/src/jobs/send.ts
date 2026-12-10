@@ -6,6 +6,7 @@ import { type Endpoint, getServerProfile, pinProfile, type PinOptions, ServerNot
 import { buildMessage } from "@dt-mail/mime";
 import type { MailboxAccount } from "../mailbox/account.js";
 import { recordSendContacts } from "../contacts/send.js";
+import { sentFolders } from "../folders/discover.js";
 import { draftContent } from "./draft-content.js";
 import { DraftTooLargeError, MAX_DRAFT_BYTES } from "./drafts.js";
 
@@ -126,12 +127,24 @@ function recipients(d: { to_addrs: MailAddressInput[]; cc_addrs: MailAddressInpu
   return [...seen.values()];
 }
 
-/** The Sent folder: synced special-use folder, else the server's `\Sent`, else a folder named `Sent` (created). */
+/**
+ * The Sent folder: the synced main Sent folder (never a secondary one, ADR-075), else the main Sent folder of the
+ * server's listing by the same rule as discovery, else a folder named `Sent` (created).
+ */
 async function sentFolder(db: Kysely<Database>, client: ImapFlow, mailboxId: string): Promise<string> {
-  const known = await db.selectFrom("folders").select("path").where("mailbox_id", "=", mailboxId).where("special_use", "=", "sent").where("missing_since", "is", null).where("selectable", "=", true).orderBy("path").executeTakeFirst();
+  const known = await db
+    .selectFrom("folders")
+    .select("path")
+    .where("mailbox_id", "=", mailboxId)
+    .where("special_use", "=", "sent")
+    .where("special_use_secondary", "=", false)
+    .where("missing_since", "is", null)
+    .where("selectable", "=", true)
+    .orderBy("path")
+    .executeTakeFirst();
   if (known) return known.path;
   const list = await client.list();
-  const found = list.find((f) => f.specialUse === "\\Sent") ?? list.find((f) => f.name.toLowerCase() === "sent" && !f.flags.has("\\Noselect"));
+  const found = sentFolders(list, (client.namespace?.prefix ?? "").replace(/[^A-Za-z0-9]$/, "")).main;
   if (found) return found.path;
   const made = await client.mailboxCreate("Sent");
   await client.mailboxSubscribe(made.path).catch(() => undefined);
@@ -213,6 +226,19 @@ async function markSent(trx: Transaction<Database>, outboxId: string, code: stri
   await enqueueMailJob(trx, { tenantId: row.tenant_id, mailboxId: row.mailbox_id, kind: "draft.remove", payload: { draftId: row.draft_id, mailboxId: row.mailbox_id }, dedupeKey: `draft:${row.draft_id}` });
 }
 
+/** The app's grant is live and holds `mail.send`, and the user is active with the account switch on (ADR-076). */
+async function appMaySend(trx: Transaction<Database>, tenantId: string, userId: string, grantId: string): Promise<boolean> {
+  const r = await trx
+    .selectFrom("oauth_grants as g")
+    .innerJoin("users as u", (j) => j.onRef("u.id", "=", "g.user_id").onRef("u.tenant_id", "=", "g.tenant_id"))
+    .select(["g.scopes", "g.revoked_at", "u.status", "u.mcp_send_enabled"])
+    .where("g.id", "=", grantId)
+    .where("g.tenant_id", "=", tenantId)
+    .where("g.user_id", "=", userId)
+    .executeTakeFirst();
+  return !!r && !r.revoked_at && r.scopes.includes("mail.send") && r.status === "active" && r.mcp_send_enabled;
+}
+
 export interface SendDeps {
   db: Kysely<Database>;
   submit: SmtpSubmit;
@@ -230,7 +256,7 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
   const started = await db.transaction().execute(async (trx) => {
     const row = await trx
       .selectFrom("outbox")
-      .select(["id", "draft_id", "state", "message_id", "smtp_accepted_at", "submit_started_at", "created_at", sql<number>`extract(epoch from (send_at - now())) * 1000`.as("due_in")])
+      .select(["id", "draft_id", "state", "message_id", "smtp_accepted_at", "submit_started_at", "created_at", "mcp_grant_id", "user_id", sql<number>`extract(epoch from (send_at - now())) * 1000`.as("due_in")])
       .where("id", "=", outboxId)
       .where("tenant_id", "=", account.tenantId)
       .where("mailbox_id", "=", account.mailboxId)
@@ -239,6 +265,12 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
     if (!row) return null;
     if (row.state === "scheduled") {
       if (Number(row.due_in) > 0) throw new NotDueError(Math.ceil(Number(row.due_in)));
+      // A connected app's send (ADR-076): the api cancels it when the right goes, this is the last check before it leaves.
+      if (row.mcp_grant_id && !(await appMaySend(trx, account.tenantId, row.user_id, row.mcp_grant_id))) {
+        await trx.updateTable("outbox").set({ state: "cancelled", last_error_code: "app_not_allowed", updated_at: sql`now()` }).where("id", "=", outboxId).execute();
+        await recordChange(trx, { tenantId: account.tenantId, userId: row.user_id, entity: "draft", entityId: row.draft_id, op: "upsert" });
+        return null;
+      }
       await trx.updateTable("outbox").set({ state: "sending", updated_at: sql`now()` }).where("id", "=", outboxId).execute();
     } else if (row.state !== "sending") return null; // cancelled, sent or failed meanwhile
     return row;
