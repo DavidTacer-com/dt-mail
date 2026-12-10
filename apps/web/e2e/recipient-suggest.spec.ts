@@ -82,7 +82,8 @@ test("arrows move through the list, Enter adds a chip, and what is added is not 
   await input.press("ArrowDown"); // wraps to the first
   await input.press("Enter");
   await expect(chips(page)).toHaveText(["Ana Novak"]);
-  await expect(chips(page).first()).toHaveAttribute("title", "ana.novak@primer.example.test");
+  // The address is not a native title any more: a tooltip on hover and focus, the popover on a click (TASK-057).
+  await expect(chips(page).first().getByRole("button", { name: /^Ana Novak, ana\.novak@primer\.example\.test/ })).toBeVisible();
   await expect(options(page)).toHaveCount(0);
   await expect(input).toHaveValue("");
   await expect(input).toBeFocused();
