@@ -2,7 +2,9 @@
 
 Status: **Built** (TASK-042-1a: authorization server, consent and connected-apps API; 042-1b: consent page, settings
 section and well-known routes in the web app, its own PR). **Built** (042-2 … 042-4): the MCP endpoint `/api/mcp` with
-the read, draft and signature tools. Decisions: ADR-068 and its amendment. Spec: `docs/tasks/TASK-042-mcp-server.md`.
+the read, draft and signature tools. **Built** (TASK-042c): `send_draft` behind the opt-in scope `mail.send` and the
+account switch (ADR-076, §Sending below). Decisions: ADR-068 and its amendment, ADR-076. Spec:
+`docs/tasks/TASK-042-mcp-server.md`, `docs/tasks/TASK-042c-mcp-send.md`.
 
 ## What it is
 A user connects an AI client (Claude custom connector, Claude Code, another MCP client) to their DT Mail. The client
@@ -22,7 +24,9 @@ The user sees and revokes every such grant in Settings → Povezane aplikacije.
 | `GET /api/v1/oauth/requests/:id`, `POST …/decision` | api | **cookie session** (+ CSRF) | the consent page; bound to the first user who opens it |
 | `POST /api/v1/oauth/token` | api | public | `authorization_code` (PKCE S256) and `refresh_token` (rotating); 30/min per IP + client |
 | `POST /api/v1/oauth/revoke` | api | public | RFC 7009; refresh token → whole grant |
-| `GET /api/v1/connected-apps`, `DELETE /api/v1/connected-apps/:id` | api | session or native token | list and revoke; also returns the connector URL |
+| `GET /api/v1/connected-apps`, `DELETE /api/v1/connected-apps/:id` | api | session or native token | list and revoke; also returns the connector URL and `sendEnabled` |
+| `DELETE /api/v1/connected-apps/:id/scopes/:scope` | api | session or native token | removes one scope (not `mail.read`) from the grant and its live tokens (TASK-042c) |
+| `PUT /api/v1/connected-apps/send`, `GET /api/v1/connected-apps/sends` | api | session or native token | the account switch for app sends; app sends still in their undo window (TASK-042c) |
 
 The origin is built from the request's `Host` (`originFromHost`: https, http only for loopback in development), never
 from `X-Forwarded-Host`. The tenant is resolved from the same host as for every other request. The OAuth protocol
@@ -120,7 +124,7 @@ per-grant limits). The route is excluded from the `/api/v1` prefix and from Open
 
 | Request | Answer |
 |---|---|
-| no / unknown / expired token, a cookie or a native token | 401, `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write settings.signature"` (+ `error="invalid_token"` when a token was sent) |
+| no / unknown / expired token, a cookie or a native token | 401, `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write settings.signature mail.send"` (+ `error="invalid_token"` when a token was sent) |
 | `Origin` other than the tenant's origin | 403 |
 | `tools/call` of a tool outside the token's scopes | 403, `WWW-Authenticate: Bearer error="insufficient_scope", scope="…", resource_metadata="…"` |
 | body over 256 KB | 400 `validation_failed` (the app maps 413) |
@@ -169,3 +173,22 @@ carry an HTML signature as its marked block `<div data-dt-signature="html">` (`s
 mailbox's signature below the body when the mailbox's option for that kind (new / reply) is on, HTML and text alike;
 `update_draft` with a new body adds it again. The in-app assistant's `prepare_draft` follows the same rule (shared
 `draftInput`, coordinator's request in 042-4).
+
+### Sending (TASK-042c, ADR-076, scope `mail.send`)
+Off twice by default: the scope is opt-in (`OAUTH_OPT_IN_SCOPES`; offered on consent unticked, granted only when the
+decision names it) and the account switch `users.mcp_send_enabled` must be on. `send_draft {draftId}` calls
+`OutboxService.send(p, draftId, DT_MCP_SEND_UNDO_SECONDS (default 60), AppSendRules)`: in one transaction it share-locks
+the user and grant rows, checks grant live + scope + switch + user active, the draft's `mcp_grant_id` (else 404), ≤ 10
+recipients, none of the user's mailbox addresses (`own_mailbox`), the user's send limits and the grant's (10 requests/h,
+50/day, cancelled included; `apps/api/src/mcp/app-sends.ts`), then inserts the outbox row with `mcp_grant_id`, the
+`outbox.send` job, a `push_events` row (kind `app_send`), an audit row and a `draft` change (live sync → the web's
+`app-sends` query). The answer says `status: "scheduled"`, `sent: false`, `sendsAt`.
+Cancelling: the user's Razveljavi is `DELETE /api/v1/outbox/{id}`; `cancelAppSends` cancels every `scheduled` app send of
+a grant (revoke of any reason, scope removal) or of a user (switch off), with the mail job, an audit row and a draft
+change. The worker re-checks before `scheduled → sending` and cancels with `app_not_allowed` when the right is gone.
+Push: the dispatcher sends `app_send` events at once (no settle wait), reads app name and subject from the outbox row's
+grant and draft only while the send still waits, `appSendPayload` in `@dt-mail/push` (subject hidden with "Skrij
+vsebino"). Web: `AppSendsNotice` (fixed at the top of the mail view; seconds left, new recipients, Razveljavi),
+Consent (`mail.send` unticked + warning), ConnectedAppsSection (switch, "Odvzemi pravico pošiljanja").
+Tests: `apps/api/src/mcp/send.int.test.ts`, `apps/worker/src/jobs/send.int.test.ts` (app send guard),
+`apps/web/e2e/mcp-send.spec.ts`, `apps/web/e2e-stack/mcp.spec.ts` (Mailpit receives an app's send after a 5 s window).

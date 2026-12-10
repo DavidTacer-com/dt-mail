@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Post, Query, Req, Res } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Post, Put, Query, Req, Res } from "@nestjs/common";
 import { ApiExcludeController, ApiNoContentResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { authorizationServerMetadata, MCP_PATH, originFromHost, protectedResourceMetadata } from "@dt-mail/core";
 import { ApiAuth } from "../auth/auth.guard.js";
@@ -7,9 +7,13 @@ import { ipKey } from "../auth/rate-limit.js";
 import { ApiErrors, ApiException } from "../common/errors.js";
 import type { HttpRequest, HttpResponse } from "../common/http.js";
 import { TenantResolver } from "../tenant/tenant.js";
-import { ConnectedAppIdParam, ConnectedAppListDto, OauthDecisionDto, OauthDecisionResponseDto, OauthRequestDto, OauthRequestIdParam } from "./oauth.dto.js";
+import { AppSendListDto, AppSendSettingDto, ConnectedAppIdParam, ConnectedAppListDto, ConnectedAppScopeParam, OauthDecisionDto, OauthDecisionResponseDto, OauthRequestDto, OauthRequestIdParam } from "./oauth.dto.js";
 import { OauthError, OauthService } from "./oauth.service.js";
 import { WindowLimit } from "./window-limit.js";
+import type { OauthScope } from "@dt-mail/core";
+import type { Database, Kysely } from "@dt-mail/db";
+import { DB } from "../db/db.module.js";
+import { listAppSends } from "../mcp/app-sends.js";
 
 // TASK-042-1 (ADR-068). Two controllers: the OAuth protocol endpoints (public, RFC formats, outside OpenAPI) and the
 // app's own endpoints for the consent page and the connected-apps list (session, OpenAPI). Nothing here logs a token,
@@ -170,7 +174,10 @@ function assertCookie(p: Principal): void {
 @ApiTags("connected-apps")
 @Controller()
 export class ConnectedAppsController {
-  constructor(@Inject(OauthService) private readonly oauth: OauthService) {}
+  constructor(
+    @Inject(OauthService) private readonly oauth: OauthService,
+    @Inject(DB) private readonly db: Kysely<Database>,
+  ) {}
 
   /** What the consent page shows. The first signed-in user who opens a request owns it; for anyone else it is 404. */
   @Get("oauth/requests/:id")
@@ -215,7 +222,38 @@ export class ConnectedAppsController {
     return {
       items: items.map((a) => ({ ...a, createdAt: a.createdAt.toISOString(), lastUsedAt: a.lastUsedAt?.toISOString() ?? null })),
       connectorUrl: `${originOf(req)}${MCP_PATH}`,
+      sendEnabled: await this.oauth.sendEnabled(p.tenantId, p.userId),
     };
+  }
+
+  /** The account switch "Dovoli povezanim aplikacijam pošiljanje" (ADR-076); off cancels app sends still waiting. */
+  @Put("connected-apps/send")
+  @HttpCode(204)
+  @ApiAuth()
+  @ApiNoContentResponse({ description: "Saved" })
+  @ApiErrors("validation_failed", "unauthenticated", "forbidden")
+  async setSend(@CurrentPrincipal() p: Principal, @Body() body: AppSendSettingDto): Promise<void> {
+    await this.oauth.setSendEnabled(p.tenantId, p.userId, body.enabled);
+  }
+
+  /** Sends connected apps asked for that are still in their undo window (cancel one with `DELETE /outbox/{id}`). */
+  @Get("connected-apps/sends")
+  @Header("Cache-Control", "no-store")
+  @ApiAuth()
+  @ApiOkResponse({ type: AppSendListDto })
+  @ApiErrors("unauthenticated")
+  async sends(@CurrentPrincipal() p: Principal): Promise<AppSendListDto> {
+    return { items: await listAppSends(this.db, p) };
+  }
+
+  /** Takes one permission (not mail.read) away from a connected app; removing mail.send cancels its waiting sends. */
+  @Delete("connected-apps/:id/scopes/:scope")
+  @HttpCode(204)
+  @ApiAuth()
+  @ApiNoContentResponse({ description: "Removed" })
+  @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found")
+  async removeScope(@CurrentPrincipal() p: Principal, @Param() params: ConnectedAppScopeParam): Promise<void> {
+    if (!(await this.oauth.removeScope(p.tenantId, p.userId, params.id, params.scope as OauthScope))) throw new ApiException("not_found", "Connected app or permission not found");
   }
 
   /** Revokes a connected app: its tokens stop working at the next request. */

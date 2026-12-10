@@ -62,6 +62,7 @@ export type PushTarget = Schemas["PushTargetDto"];
 export type OauthRequest = Schemas["OauthRequestDto"];
 export type ConnectedApp = Schemas["ConnectedAppDto"];
 export type ConnectedApps = Schemas["ConnectedAppListDto"];
+export type AppSend = Schemas["AppSendDto"];
 export type PushSubscriptionInput = Schemas["SubscribeDto"];
 export type AddMailboxInput = Schemas["AddMailboxDto"];
 export type ManualServer = Schemas["ManualServerDto"];
@@ -283,6 +284,12 @@ export interface MailApi {
   connectedApps(): Promise<ConnectedApps>;
   /** Revokes a connected app at once; 404 when it is not the caller's. */
   revokeConnectedApp(id: string): Promise<void>;
+  /** Takes one permission (e.g. mail.send) from a connected app; removing mail.send cancels its waiting sends (ADR-076). */
+  removeConnectedAppScope(id: string, scope: ConnectedApp["scopes"][number]): Promise<void>;
+  /** The account switch "Dovoli povezanim aplikacijam pošiljanje"; off cancels waiting app sends. */
+  setAppSendEnabled(enabled: boolean): Promise<void>;
+  /** Sends connected apps asked for that are still in their undo window (cancel with `cancelSend`). */
+  appSends(): Promise<AppSend[]>;
 }
 
 /** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */

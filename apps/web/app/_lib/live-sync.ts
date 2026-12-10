@@ -19,10 +19,12 @@ export function invalidationKeys(changes: readonly Change[] | "all"): string[][]
       add("folders");
       add("thread");
     } else if (entity === "draft") {
-      // Osnutki and its count (TASK-038); the draft's own query is fetched by the composer.
+      // Osnutki and its count (TASK-038); the draft's own query is fetched by the composer. A connected app's send
+      // freezes or frees a draft too: its notice (ADR-076).
       add("threads");
       add("views");
       add("folders");
+      add("app-sends");
     } else if (entity === "mailbox") {
       add("mailboxes");
       add("identities");

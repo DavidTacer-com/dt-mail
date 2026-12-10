@@ -40,7 +40,7 @@ const CALLBACK = "http://127.0.0.1:47123/callback";
 const NAME = `Stack E2E client ${Date.now().toString(36)}`;
 
 /** An in-memory OAuth client as a desktop AI app keeps it; `redirectToAuthorization` hands the URL to the browser. */
-function provider() {
+function provider(name = NAME) {
   const store: { client?: unknown; tokens?: unknown; verifier?: string; authUrl?: URL } = {};
   return {
     store,
@@ -48,7 +48,7 @@ function provider() {
       return CALLBACK;
     },
     get clientMetadata() {
-      return { client_name: NAME, redirect_uris: [CALLBACK], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
+      return { client_name: name, redirect_uris: [CALLBACK], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" };
     },
     clientInformation: () => store.client,
     saveClientInformation: (c: unknown) => void (store.client = c),
@@ -116,4 +116,77 @@ test("an MCP client discovers DT Mail, the user consents in the browser, and the
   const section = page.getByRole("dialog", { name: "Nastavitve" }).getByRole("region", { name: "Povezane aplikacije" });
   await section.scrollIntoViewIfNeeded();
   await expect(section.getByTestId("connected-app").filter({ hasText: NAME })).toBeVisible();
+});
+
+/** Messages Mailpit captured with this subject. */
+async function mailpit(subject: string): Promise<{ ID: string; To: { Address: string }[] }[]> {
+  const res = await fetch(`${mailEnv.mailpitUrl}/api/v1/search?query=${encodeURIComponent(`subject:"${subject}"`)}`);
+  return ((await res.json()) as { messages: { ID: string; To: { Address: string }[] }[] }).messages;
+}
+
+test("TASK-042c: with the send right ticked and sending turned on, an app's send waits in DT Mail, then Mailpit receives it", async ({ page }) => {
+  const name = `Stack E2E sender ${Date.now().toString(36)}`;
+  const auth = provider(name);
+  const mcpUrl = new URL(`${ORIGIN}/api/mcp`);
+  const first = new lib.StreamableHTTPClientTransport(mcpUrl, { authProvider: auth });
+  await new lib.Client({ name: "stack-e2e", version: "1" }).connect(first).catch(() => undefined);
+  expect(auth.store.authUrl).toBeDefined();
+
+  let callback: URL | null = null;
+  await page.route("http://127.0.0.1:47123/**", (route) => {
+    callback = new URL(route.request().url());
+    return route.fulfill({ contentType: "text/html", body: "<p>back in the client</p>" });
+  });
+  await page.goto(auth.store.authUrl!.toString());
+  await page.waitForURL(/\/sign-in\?next=/);
+  await page.getByLabel("E-naslov").fill(ALICE);
+  await page.getByLabel("Geslo").fill(mailEnv.password);
+  await page.getByRole("button", { name: "Prijavi se" }).click();
+  await page.waitForURL(/\/oauth\/consent\?r=/);
+  // Offered, unticked, with the warning; the user ticks it.
+  const send = page.getByRole("checkbox", { name: "pošiljala e-pošto v vašem imenu" });
+  await expect(send).not.toBeChecked();
+  await expect(page.getByTestId("consent-send-warning")).toBeVisible();
+  await send.check();
+  await page.getByTestId("consent-allow").click();
+  await expect.poll(() => callback?.searchParams.get("code") ?? null).not.toBeNull();
+  await first.finishAuth(callback!.searchParams);
+
+  const client = new lib.Client({ name: "stack-e2e", version: "1" });
+  await client.connect(new lib.StreamableHTTPClientTransport(mcpUrl, { authProvider: auth }));
+  try {
+    expect((await client.listTools()).tools.map((t) => t.name)).toContain("send_draft");
+    const subject = `App send ${Date.now().toString(36)}`;
+    const made = await client.callTool({ name: "create_draft", arguments: { to: ["bob@dt-mail.test"], subject, body: "Sent by a connected app in the stack test." } });
+    expect(made.isError).toBeFalsy();
+    const draftId = (made.structuredContent as { draftId: string }).draftId;
+
+    // The account switch is off: refused.
+    const refused = await client.callTool({ name: "send_draft", arguments: { draftId } });
+    expect(refused.isError).toBe(true);
+
+    // The user turns it on in Settings → Povezane aplikacije.
+    await page.goto("/mail/inbox");
+    await page.getByRole("button", { name: "Nastavitve" }).click();
+    const section = page.getByRole("dialog", { name: "Nastavitve" }).getByRole("region", { name: "Povezane aplikacije" });
+    await section.scrollIntoViewIfNeeded();
+    await section.getByRole("checkbox", { name: "Dovoli povezanim aplikacijam pošiljanje" }).check();
+    await expect(section.getByTestId("connected-app").filter({ hasText: name })).toContainText("pošiljala e-pošto v vašem imenu");
+    await page.keyboard.press("Escape");
+
+    const sent = await client.callTool({ name: "send_draft", arguments: { draftId } });
+    expect(sent.isError).toBeFalsy();
+    expect(sent.structuredContent).toMatchObject({ status: "scheduled", sent: false, undoSeconds: 5 });
+    // DT Mail shows it with Razveljavi while it waits; nothing has left yet.
+    const notice = page.getByRole("region", { name: "Pošiljanja povezanih aplikacij" });
+    await expect(notice.getByTestId("app-send")).toContainText(`${name} bo poslal: ${subject}`);
+    await expect(notice.getByRole("button", { name: "Razveljavi" })).toBeVisible();
+    expect(await mailpit(subject)).toHaveLength(0);
+    // After the window the worker sends it through SMTP into Mailpit, and the notice goes.
+    await expect.poll(async () => (await mailpit(subject)).length, { timeout: 45_000 }).toBe(1);
+    expect((await mailpit(subject))[0]!.To.map((t) => t.Address)).toEqual(["bob@dt-mail.test"]);
+    await expect(notice).toHaveCount(0, { timeout: 15_000 });
+  } finally {
+    await client.close();
+  }
 });

@@ -203,7 +203,7 @@ describe("consent", () => {
       const n = await http("GET", authorizeUrl(clientId, pkce().challenge, { scope }));
       const rn = new URL(n.location!).searchParams.get("r")!;
       const offered = await http("GET", `/api/v1/oauth/requests/${rn}`, { cookie: ana.cookie });
-      expect(offered.body).toMatchObject({ scopes: ["mail.read", "drafts.write", "settings.signature"] });
+      expect(offered.body).toMatchObject({ scopes: ["mail.read", "drafts.write", "settings.signature", "mail.send"] });
     }
     expect((await http("POST", `/api/v1/oauth/requests/${r}/decision`, { cookie: bor.cookie, json: { approve: true } })).status).toBe(404);
     // CSRF header missing → 403; nothing decided.

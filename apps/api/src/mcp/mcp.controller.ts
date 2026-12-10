@@ -9,6 +9,7 @@ import type { HttpRequest, HttpResponse } from "../common/http.js";
 import { DB } from "../db/db.module.js";
 import { SignaturesService } from "../account/signatures.service.js";
 import { DraftsService } from "../drafts/drafts.service.js";
+import { OutboxService } from "../drafts/outbox.service.js";
 import { OauthService } from "../oauth/oauth.service.js";
 import { TenantResolver } from "../tenant/tenant.js";
 import { createDtMcpHandler } from "./mcp.handler.js";
@@ -48,8 +49,9 @@ export class McpController implements OnModuleDestroy {
     @Inject(TenantResolver) private readonly tenants: TenantResolver,
     @Inject(DraftsService) drafts: DraftsService,
     @Inject(SignaturesService) signatures: SignaturesService,
+    @Inject(OutboxService) outbox: OutboxService,
   ) {
-    this.handler = createDtMcpHandler(db, drafts, signatures);
+    this.handler = createDtMcpHandler(db, drafts, signatures, outbox);
   }
 
   async onModuleDestroy(): Promise<void> {

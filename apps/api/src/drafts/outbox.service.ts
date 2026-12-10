@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { enqueueMailJob, sql, type Database, type Kysely } from "@dt-mail/db";
+import { enqueueMailJob, recordChange, sql, type Database, type Kysely, type Transaction } from "@dt-mail/db";
 import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
@@ -25,6 +25,29 @@ export const MAX_SEND_RECIPIENTS = 100;
 
 const NOT_FOUND = () => new ApiException("not_found", "Not found");
 
+/** What an app's send must also pass (TASK-042c, ADR-076). */
+export interface AppSendRules {
+  grantId: string;
+  maxRecipients: number;
+  limits: readonly { windowSeconds: number; requests: number }[];
+}
+
+/** The app's grant is live and holds `mail.send`, and the account lets apps send. Share-locks both rows. */
+async function assertAppMaySend(trx: Transaction<Database>, p: Principal, grantId: string): Promise<void> {
+  const user = await trx.selectFrom("users").select(["mcp_send_enabled", "status"]).where("tenant_id", "=", p.tenantId).where("id", "=", p.userId).forShare().executeTakeFirst();
+  if (!user || user.status !== "active") throw new ApiException("forbidden", "Forbidden");
+  const grant = await trx
+    .selectFrom("oauth_grants")
+    .select(["scopes", "revoked_at"])
+    .where("id", "=", grantId)
+    .where("tenant_id", "=", p.tenantId)
+    .where("user_id", "=", p.userId)
+    .forShare()
+    .executeTakeFirst();
+  if (!grant || grant.revoked_at || !grant.scopes.includes("mail.send")) throw new ApiException("forbidden", "Forbidden", [{ field: "scope", issue: "mail.send" }]);
+  if (!user.mcp_send_enabled) throw new ApiException("forbidden", "Forbidden", [{ field: "account", issue: "send_off" }]);
+}
+
 export class RateLimitedError extends ApiException {
   constructor(readonly retryAfter: number) {
     super("rate_limited", "Too many messages sent");
@@ -35,21 +58,35 @@ export class RateLimitedError extends ApiException {
 export class OutboxService {
   constructor(@Inject(DB) private readonly db: Kysely<Database>) {}
 
-  async send(p: Principal, draftId: string, undoSeconds: number): Promise<SendResultDto> {
+  /**
+   * `app`: a connected AI app asks (TASK-042c, ADR-076). Then the draft must be its own, the grant must hold `mail.send`
+   * and the account switch must be on — read under share locks, so a revoke, a scope removal or the switch turned off
+   * waits for this transaction and its sweep then sees (and cancels) the new row — plus the app's own limits.
+   */
+  async send(p: Principal, draftId: string, undoSeconds: number, app?: AppSendRules): Promise<SendResultDto> {
     return this.db.transaction().execute(async (trx) => {
+      if (app) await assertAppMaySend(trx, p, app.grantId);
       const draft = await trx
         .selectFrom("drafts")
-        .select(["id", "mailbox_id", "to_addrs", "cc_addrs", "bcc_addrs", "attachment_ids"])
+        .select(["id", "mailbox_id", "to_addrs", "cc_addrs", "bcc_addrs", "attachment_ids", "mcp_grant_id"])
         .where("id", "=", draftId)
         .where("tenant_id", "=", p.tenantId)
         .where("user_id", "=", p.userId)
         .where("deleted_at", "is", null)
         .forUpdate()
         .executeTakeFirst();
-      if (!draft) throw NOT_FOUND();
+      // An app sends only the drafts its own grant made; any other is "not found" to it.
+      if (!draft || (app && draft.mcp_grant_id !== app.grantId)) throw NOT_FOUND();
       const recipients = draft.to_addrs.length + draft.cc_addrs.length + draft.bcc_addrs.length;
       if (recipients === 0) throw new ApiException("validation_failed", "Request validation failed", [{ field: "to", issue: "required" }]);
-      if (recipients > MAX_SEND_RECIPIENTS) throw new ApiException("validation_failed", "Request validation failed", [{ field: "to", issue: "too_many" }]);
+      if (recipients > (app ? app.maxRecipients : MAX_SEND_RECIPIENTS)) throw new ApiException("validation_failed", "Request validation failed", [{ field: "to", issue: "too_many" }]);
+      if (app) {
+        // Never to the user's own mailboxes: an app reading one mailbox and writing to another can loop.
+        const own = new Set((await trx.selectFrom("mailboxes").select("address").where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute()).map((m) => m.address.toLowerCase()));
+        if ([...draft.to_addrs, ...draft.cc_addrs, ...draft.bcc_addrs].some((a) => own.has(a.address.toLowerCase()))) {
+          throw new ApiException("validation_failed", "Request validation failed", [{ field: "to", issue: "own_mailbox" }]);
+        }
+      }
       // Forwarded attachments (TASK-018d): all fetched, none failed, together within the cap (a forward may hold more).
       if (draft.attachment_ids.length) {
         const parts = await trx.selectFrom("uploads").select(["state", "size"]).where("id", "in", draft.attachment_ids).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
@@ -83,14 +120,40 @@ export class OutboxService {
         }
       }
       if (wait > 0) throw new RateLimitedError(Math.max(1, wait));
+      if (app) {
+        for (const limit of app.limits) {
+          const w = await trx
+            .selectFrom("outbox")
+            .select([sql<string>`count(*)`.as("requests"), sql<string>`ceil(extract(epoch from (min(created_at) + make_interval(secs => ${limit.windowSeconds}) - now())))`.as("wait")])
+            .where("mcp_grant_id", "=", app.grantId)
+            .where("created_at", ">", sql<Date>`now() - make_interval(secs => ${limit.windowSeconds})`)
+            .executeTakeFirstOrThrow();
+          if (Number(w.requests) >= limit.requests) wait = Math.max(wait, Number(w.wait) || limit.windowSeconds);
+        }
+        if (wait > 0) throw new RateLimitedError(Math.max(1, wait));
+      }
 
       const row = await trx
         .insertInto("outbox")
         // Millisecond precision, so the job's run_after (a JS Date) equals send_at exactly.
-        .values({ tenant_id: p.tenantId, user_id: p.userId, mailbox_id: draft.mailbox_id, draft_id: draftId, recipients, send_at: sql<Date>`date_trunc('milliseconds', now() + make_interval(secs => ${undoSeconds}))` })
+        .values({
+          tenant_id: p.tenantId,
+          user_id: p.userId,
+          mailbox_id: draft.mailbox_id,
+          draft_id: draftId,
+          recipients,
+          send_at: sql<Date>`date_trunc('milliseconds', now() + make_interval(secs => ${undoSeconds}))`,
+          mcp_grant_id: app ? app.grantId : null,
+        })
         .returning(["id", "send_at"])
         .executeTakeFirstOrThrow();
       await enqueueMailJob(trx, { tenantId: p.tenantId, mailboxId: draft.mailbox_id, kind: OUTBOX_SEND, payload: { outboxId: row.id }, dedupeKey: outboxJobKey(row.id), runAfter: new Date(row.send_at) });
+      if (app) {
+        // The user hears of it at once: the in-app notice (live sync of the draft) and a push notification; ids only.
+        await trx.insertInto("push_events").values({ tenant_id: p.tenantId, user_id: p.userId, kind: "app_send", outbox_id: row.id }).execute();
+        await trx.insertInto("audit_log").values({ tenant_id: p.tenantId, user_id: p.userId, action: "mcp.send_scheduled", target: `outbox:${row.id}` }).execute();
+        await recordChange(trx, { tenantId: p.tenantId, userId: p.userId, entity: "draft", entityId: draftId, op: "upsert" });
+      }
       return { outboxId: row.id, sendAt: new Date(row.send_at).toISOString() };
     });
   }
