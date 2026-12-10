@@ -153,11 +153,11 @@ export class ThreadStore {
   readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> }[]>();
   private undoSeq = 0;
   /** `POST /threads/actions` as the api answers it: the new state and an undo token when something changed. */
-  perform(threadIds: string[], action: ThreadAction, now = Date.now()): ActionResult {
+  perform(threadIds: string[], action: ThreadAction, now = Date.now(), messageIds?: string[]): ActionResult {
     if (action === "deleteForever") return { items: this.expunge(threadIds), undo: null };
     if (action === "discardDrafts") return { items: this.discard(threadIds), undo: null };
     const before = threadIds.map((id) => this.threads.find((t) => t.id === id)).filter((t): t is StoredThread => !!t).map((t) => ({ ...t }));
-    const items = this.act(threadIds, action);
+    const items = action === "markRead" && messageIds ? this.readMessages(threadIds, messageIds) : this.act(threadIds, action);
     const changed = before.flatMap((b) => {
       const after = this.threads.find((t) => t.id === b.id)!;
       const fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> = {};
@@ -253,6 +253,29 @@ export class ThreadStore {
     const kept = this.threads.filter((t) => !match(t));
     this.threads.splice(0, this.threads.length, ...kept);
     return before - kept.length;
+  }
+  /**
+   * `markRead` with `messageIds` (TASK-058): only those messages are read. The fixture's unread messages are the newest
+   * ones of a thread, so what stays unread is counted (exact while the read ones are older than the rest, as when a
+   * message arrives after the conversation was opened).
+   */
+  readMessages(threadIds: string[], messageIds: string[]): ThreadSummary[] {
+    const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
+    if (found.some((t) => !t)) throw new Error("not_found");
+    const read = new Set(messageIds);
+    return (found as StoredThread[]).map((t) => {
+      t.unreadCount = fixtureDetail(t).messages.filter((m) => !m.seen && !read.has(m.id)).length;
+      return strip(t);
+    });
+  }
+  /** A new unread message arrives in a thread (the sync brought it): the newest of the conversation. */
+  arrive(threadId: string, now = Date.now()): StoredThread {
+    const t = this.threads.find((x) => x.id === threadId);
+    if (!t) throw new Error("not_found");
+    t.messageCount += 1;
+    t.unreadCount += 1;
+    t.lastMessageAt = new Date(now).toISOString();
+    return t;
   }
   act(threadIds: string[], action: ThreadAction): ThreadSummary[] {
     const found = threadIds.map((id) => this.threads.find((t) => t.id === id));

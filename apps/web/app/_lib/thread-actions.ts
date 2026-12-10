@@ -14,6 +14,8 @@ export interface RunOptions {
   undoable?: boolean;
   /** No toast at all, also not on failure (e.g. marking read on open). */
   silent?: boolean;
+  /** `markRead` only (TASK-058): only these messages of the threads (the ones the reader saw), not mail that came later. */
+  messageIds?: string[];
 }
 
 /** Actions offered for a selection in a view (the bulk bar). */
@@ -144,7 +146,8 @@ export function useThreadAction(view: View, list?: ActionList) {
 
   const mutation = useMutation({
     // The view goes along (TASK-018h): the api refuses a move taken in Drafts. Search results have no view of their own.
-    mutationFn: ({ ids, action }: { ids: string[]; action: ThreadAction } & Required<RunOptions>) => api.threadAction(ids, action, list ? undefined : countView(view)),
+    mutationFn: ({ ids, action, messageIds }: { ids: string[]; action: ThreadAction } & Required<Omit<RunOptions, "messageIds">> & Pick<RunOptions, "messageIds">) =>
+      api.threadAction(ids, action, list ? undefined : countView(view), messageIds),
     onMutate: async ({ ids, action }) => {
       await queryClient.cancelQueries({ queryKey: key });
       const set = new Set(ids);
@@ -216,8 +219,8 @@ export function useThreadAction(view: View, list?: ActionList) {
     }
   }
 
-  function run(ids: string[], action: ThreadAction, { undoable = true, silent = false }: RunOptions = {}) {
-    if (ids.length) mutation.mutate({ ids, action, undoable, silent });
+  function run(ids: string[], action: ThreadAction, { undoable = true, silent = false, messageIds }: RunOptions = {}) {
+    if (ids.length) mutation.mutate({ ids, action, undoable, silent, ...(messageIds ? { messageIds } : {}) });
   }
   return run;
 }

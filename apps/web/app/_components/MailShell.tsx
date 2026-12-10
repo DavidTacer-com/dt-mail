@@ -285,6 +285,7 @@ function useAdvance(location: { view: View; mailboxId: string | undefined; domai
     if (!plan) return false;
     order.setFocus(plan.focus);
     order.setAdvanced(plan.open);
+    order.setAutoOpened(plan.open);
     order.setLeaving(location.openId ?? null);
     router.replace(listHref({ view: location.view, mailboxId: location.mailboxId, domain: location.domain, q: location.q, thread: plan.open ?? undefined }));
     return true;

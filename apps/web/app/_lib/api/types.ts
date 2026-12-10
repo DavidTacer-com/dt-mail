@@ -189,7 +189,7 @@ export interface MailApi {
   /** Addresses the user sent to or got mail from that match what is typed in a recipient field (`GET /contacts/suggest`, TASK-039), best first. */
   suggestContacts(q: string, limit?: number): Promise<ContactSuggestion[]>;
   /** `view`: the api view the action was taken in (TASK-018h: in Drafts the api refuses moves). */
-  threadAction(threadIds: string[], action: ThreadAction, view?: ApiView): Promise<ActionResult>;
+  threadAction(threadIds: string[], action: ThreadAction, view?: ApiView, /** `markRead` only: just these messages of the threads (TASK-058). */ messageIds?: string[]): Promise<ActionResult>;
   /** Moves threads to a folder of their mailbox (`move`, a proposal of the assistant, TASK-029); undo by the token. */
   moveThreads(threadIds: string[], folderId: string): Promise<ActionResult>;
   /** How many threads the list of `query` has over all its pages (cursor and limit are ignored), with the server's time. */

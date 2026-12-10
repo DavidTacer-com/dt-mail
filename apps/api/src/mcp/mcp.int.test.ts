@@ -25,24 +25,24 @@ afterAll(async () => {
   await t.close();
 });
 
-async function webUser() {
+async function webUser({ unread = false }: { unread?: boolean } = {}) {
   const mailboxId = await createTestMailbox(t.t.db);
   const mb = await t.t.db.selectFrom("mailboxes").select("user_id").where("id", "=", mailboxId).executeTakeFirstOrThrow();
   const cookie = randomBytes(32).toString("base64url");
   await t.t.db.insertInto("sessions").values({ tenant_id: DEFAULT_TENANT_ID, user_id: mb.user_id, token_hash: tokenHash(cookie), user_agent: null, last_seen_at: new Date(), expires_at: new Date(Date.now() + 3_600_000), device_id: null, replaced_by: null }).execute();
   const { id: folderId } = await t.t.db.insertInto("folders").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mailboxId, path: "INBOX", name: "INBOX", special_use: "inbox", special_use_source: "server", uidvalidity: 1 }).returning("id").executeTakeFirstOrThrow();
   const at = new Date(Date.UTC(2026, 10, 3, 9));
-  const { id: threadId } = await t.t.db.insertInto("threads").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mailboxId, first_message_at: at, last_message_at: at, message_count: 1, unread_count: 0, flagged: false, has_attachments: false }).returning("id").executeTakeFirstOrThrow();
+  const { id: threadId } = await t.t.db.insertInto("threads").values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mailboxId, first_message_at: at, last_message_at: at, message_count: 1, unread_count: unread ? 1 : 0, flagged: false, has_attachments: false }).returning("id").executeTakeFirstOrThrow();
   const from = { name: "Sender Example", address: "sender@example.test" };
   const { id: messageId } = await t.t.db
     .insertInto("messages")
-    .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mailboxId, identity_key: `m:${randomUUID()}`, subject: "Budget review", from_addrs: JSON.stringify([from]), to_addrs: JSON.stringify([]), reply_to_addrs: JSON.stringify([]), received_at: at, sent_at: at, size: 10, seen: true, body_state: "fetched", thread_id: threadId })
+    .values({ tenant_id: DEFAULT_TENANT_ID, mailbox_id: mailboxId, identity_key: `m:${randomUUID()}`, subject: "Budget review", from_addrs: JSON.stringify([from]), to_addrs: JSON.stringify([]), reply_to_addrs: JSON.stringify([]), received_at: at, sent_at: at, size: 10, seen: !unread, body_state: "fetched", thread_id: threadId })
     .returning("id")
     .executeTakeFirstOrThrow();
   await t.t.db.insertInto("message_bodies").values({ message_id: messageId, tenant_id: DEFAULT_TENANT_ID, text_body: "The budget review is on Thursday." }).execute();
-  await t.t.db.insertInto("message_locations").values({ folder_id: folderId, uid: 1, tenant_id: DEFAULT_TENANT_ID, message_id: messageId, seen: true, flagged: false, draft: false }).execute();
+  await t.t.db.insertInto("message_locations").values({ folder_id: folderId, uid: 1, tenant_id: DEFAULT_TENANT_ID, message_id: messageId, seen: !unread, flagged: false, draft: false }).execute();
   await writeSearchDocuments(t.t.db, [{ messageId, tenantId: DEFAULT_TENANT_ID, mailboxId, subject: "Budget review", from: addressText([from]), to: "", body: "The budget review is on Thursday." }]);
-  return { userId: mb.user_id, cookie, threadId, mailboxId };
+  return { userId: mb.user_id, cookie, threadId, mailboxId, messageId };
 }
 
 /** The OAuth dance as a real client does it, with the user's consent given through the consent API. */
@@ -94,8 +94,8 @@ describe("MCP over Streamable HTTP with a real client", () => {
     expect(big.status).toBe(200);
   });
 
-  it("legacy era (as Claude's connectors): initialize, list tools by scope, search and read the user's mail", async () => {
-    const user = await webUser();
+  it("legacy era (as Claude's connectors): initialize, list tools by scope, search and read the user's mail, which stays unread", async () => {
+    const user = await webUser({ unread: true });
     const { tokens } = await connect(user);
     const client = await mcpClient(tokens.access_token, "legacy");
     try {
@@ -111,6 +111,7 @@ describe("MCP over Streamable HTTP with a real client", () => {
       expect((thread.structuredContent as { messages: { text: string }[] }).messages[0]!.text).toBe("The budget review is on Thursday.");
       const missing = await client.callTool({ name: "get_thread", arguments: { threadId: randomUUID() } });
       expect(missing.isError).toBe(true);
+      for (const folder of ["inbox", "unread"]) expect((await client.callTool({ name: "list_threads", arguments: { folder } })).isError, folder).toBeFalsy();
     } finally {
       await client.close();
     }
@@ -119,7 +120,16 @@ describe("MCP over Streamable HTTP with a real client", () => {
       { tool: "search_mail", outcome: "ok", result_count: 1 },
       { tool: "get_thread", outcome: "ok", result_count: 1 },
       { tool: "get_thread", outcome: "error", result_count: 0 },
+      { tool: "list_threads", outcome: "ok", result_count: 1 },
+      { tool: "list_threads", outcome: "ok", result_count: 1 },
     ]);
+    // TASK-058: reading through the tools never marks mail read: not locally, not in the thread's count, not on the
+    // server (nothing queued for the write-back).
+    expect((await t.t.db.selectFrom("messages").select("seen").where("id", "=", user.messageId).executeTakeFirstOrThrow()).seen).toBe(false);
+    expect((await t.t.db.selectFrom("message_locations").select("seen").where("message_id", "=", user.messageId).executeTakeFirstOrThrow()).seen).toBe(false);
+    expect((await t.t.db.selectFrom("threads").select("unread_count").where("id", "=", user.threadId).executeTakeFirstOrThrow()).unread_count).toBe(1);
+    expect(await t.t.db.selectFrom("pending_flag_ops").select("flag").where("message_id", "=", user.messageId).execute()).toEqual([]);
+    expect(await t.t.db.selectFrom("mail_jobs").select("kind").where("mailbox_id", "=", user.mailboxId).where("kind", "like", "writeback.%").execute()).toEqual([]);
   });
 
   it("modern era (2026-07-28 negotiation) serves the same tools", async () => {
