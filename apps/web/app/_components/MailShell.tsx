@@ -20,6 +20,7 @@ import { AnnouncementHost } from "./AnnouncementHost";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SettingsDialog } from "./SettingsDialog";
 import { AiSection } from "./AiSection";
+import { AppSendsNotice } from "./AppSendsNotice";
 import { ConnectedAppsSection } from "./ConnectedAppsSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { PushSync } from "./PushSync";
@@ -386,6 +387,7 @@ export function MailShell({ view }: { view: View }) {
       <ComposeDock />
       <Toaster />
       <SendTracker />
+      <AppSendsNotice />
       <button
         type="button"
         inert={drawerOpen || covered}

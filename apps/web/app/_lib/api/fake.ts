@@ -71,6 +71,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
       ["fake-request", { clientName: "Claude", kind: "dcr", clientRegisteredAt: new Date(now()).toISOString(), redirectHost: "claude.ai", loopbackOnly: false, scopes: ["mail.read", "drafts.write"], mailboxCount: 2, expiresAt: new Date(now() + 600_000).toISOString() }],
     ]),
     apps: [] as ConnectedApp[],
+    sendEnabled: false,
   };
   const ai = { choice: null as AiSettings["choice"], key: null as string | null, managedAllowed: false };
   const aiSettings = (): AiSettings => {
@@ -212,11 +213,22 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         if (!r) throw new ApiError(404, "not_found");
         oauth.requests.delete(id);
         if (!approve) return `https://${r.redirectHost}/cb?error=access_denied`;
-        const granted: ConnectedApp["scopes"] = ["mail.read", ...(scopes ?? r.scopes).filter((s) => s !== "mail.read")];
+        const granted: ConnectedApp["scopes"] = ["mail.read", ...(scopes ?? r.scopes.filter((s) => s !== "mail.send")).filter((s) => s !== "mail.read")];
         oauth.apps.unshift({ id: crypto.randomUUID(), clientName: r.clientName, redirectHost: r.redirectHost, scopes: granted, createdAt: new Date(now()).toISOString(), lastUsedAt: null });
         return `https://${r.redirectHost}/cb?code=fake`;
       }),
-    connectedApps: () => respond(() => ({ items: oauth.apps, connectorUrl: "https://dtmail.example/api/mcp" })),
+    connectedApps: () => respond(() => ({ items: oauth.apps, connectorUrl: "https://dtmail.example/api/mcp", sendEnabled: oauth.sendEnabled })),
+    removeConnectedAppScope: (id, scope) =>
+      respond(() => {
+        const a = oauth.apps.find((x) => x.id === id);
+        if (!a || scope === "mail.read" || !a.scopes.includes(scope)) throw new ApiError(404, "not_found");
+        a.scopes = a.scopes.filter((s) => s !== scope);
+      }),
+    setAppSendEnabled: (enabled) =>
+      respond(() => {
+        oauth.sendEnabled = enabled;
+      }),
+    appSends: () => respond(() => []),
     revokeConnectedApp: (id) =>
       respond(() => {
         const i = oauth.apps.findIndex((a) => a.id === id);

@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  appSendPayload,
   allowedEndpoint,
   backoffMs,
   b64url,
   BODY_MAX,
+  TITLE_MAX,
   classify,
   clip,
   decryptPayload,
@@ -284,5 +286,24 @@ describe("notification text", () => {
     expect(Array.from(p.title)).toHaveLength(80);
     expect(Array.from(p.body)).toHaveLength(80);
     expect(testPayload("sl", null)).toMatchObject({ kind: "test", title: "DT Mail – testno obvestilo", tag: "test" });
+  });
+});
+
+describe("app send notification (TASK-042c, ADR-076)", () => {
+  const base = { outboxId: "0b0b0b0b-0000-4000-8000-000000000001", badge: 3 };
+  it("names the app, shows the subject and where to undo; hidden content keeps the subject off", () => {
+    const p = appSendPayload({ ...base, locale: "sl", hideContent: false, clientName: "Claude", subject: "Kosilo v petek" });
+    expect(p).toEqual({ v: 1, kind: "app_send", title: "Claude bo poslal sporočilo", body: "Kosilo v petek\nRazveljavite v DT Mail.", tag: `app-send-${base.outboxId}`, url: "/mail/inbox", badge: 3, count: 0, mailboxId: null, threadId: null });
+    const hidden = appSendPayload({ ...base, locale: "sl", hideContent: true, clientName: "Claude", subject: "Kosilo v petek" });
+    expect(hidden.body).toBe("Odprite DT Mail, da ga pregledate ali razveljavite.");
+    expect(JSON.stringify(hidden)).not.toContain("Kosilo");
+    const en = appSendPayload({ ...base, locale: "en", hideContent: false, clientName: null, subject: "" });
+    expect(en.title).toBe("A connected app will send a message");
+    expect(en.body.split("\n")[1]).toBe("Undo in DT Mail.");
+  });
+  it("clips a long app name and subject", () => {
+    const p = appSendPayload({ ...base, locale: "sl", hideContent: false, clientName: "A".repeat(200), subject: "S".repeat(500) });
+    expect(Array.from(p.title).length).toBeLessThanOrEqual(TITLE_MAX);
+    expect(Array.from(p.body).length).toBeLessThanOrEqual(BODY_MAX);
   });
 });

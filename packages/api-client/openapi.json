@@ -281,6 +281,81 @@
         ],
         "type": "object"
       },
+      "AppSendDto": {
+        "properties": {
+          "clientName": {
+            "description": "Self-declared app name, not verified",
+            "nullable": true,
+            "type": "string"
+          },
+          "draftId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "grantId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "newRecipients": {
+            "description": "Recipients new to the user (never written to, not in the answered message)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "outboxId": {
+            "description": "Cancel with DELETE /outbox/{id}",
+            "format": "uuid",
+            "type": "string"
+          },
+          "recipients": {
+            "type": "number"
+          },
+          "sendAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outboxId",
+          "draftId",
+          "grantId",
+          "clientName",
+          "subject",
+          "recipients",
+          "newRecipients",
+          "sendAt"
+        ],
+        "type": "object"
+      },
+      "AppSendListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AppSendDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "AppSendSettingDto": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
       "AssistantDto": {
         "properties": {
           "domain": {
@@ -467,7 +542,8 @@
               "enum": [
                 "mail.read",
                 "drafts.write",
-                "settings.signature"
+                "settings.signature",
+                "mail.send"
               ],
               "type": "string"
             },
@@ -495,11 +571,16 @@
               "$ref": "#/components/schemas/ConnectedAppDto"
             },
             "type": "array"
+          },
+          "sendEnabled": {
+            "description": "Account switch: apps holding mail.send may send (default off, ADR-076)",
+            "type": "boolean"
           }
         },
         "required": [
           "items",
-          "connectorUrl"
+          "connectorUrl",
+          "sendEnabled"
         ],
         "type": "object"
       },
@@ -1800,7 +1881,8 @@
               "enum": [
                 "mail.read",
                 "drafts.write",
-                "settings.signature"
+                "settings.signature",
+                "mail.send"
               ],
               "type": "string"
             },
@@ -1866,7 +1948,8 @@
               "enum": [
                 "mail.read",
                 "drafts.write",
-                "settings.signature"
+                "settings.signature",
+                "mail.send"
               ],
               "type": "string"
             },
@@ -4964,6 +5047,159 @@
         ]
       }
     },
+    "/api/v1/connected-apps/send": {
+      "put": {
+        "operationId": "ConnectedAppsController_setSend",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppSendSettingDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Saved"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "connected-apps"
+        ]
+      }
+    },
+    "/api/v1/connected-apps/sends": {
+      "get": {
+        "operationId": "ConnectedAppsController_sends",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSendListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "connected-apps"
+        ]
+      }
+    },
     "/api/v1/connected-apps/{id}": {
       "delete": {
         "operationId": "ConnectedAppsController_revoke",
@@ -4992,6 +5228,132 @@
         "responses": {
           "204": {
             "description": "Revoked"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "connected-apps"
+        ]
+      }
+    },
+    "/api/v1/connected-apps/{id}/scopes/{scope}": {
+      "delete": {
+        "operationId": "ConnectedAppsController_removeScope",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "enum": [
+                "drafts.write",
+                "settings.signature",
+                "mail.send"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
           },
           "400": {
             "content": {

@@ -62,6 +62,10 @@ Any `HTTP/1.1 …` line (e.g. 404/405) means the host is reachable; `bad address
 - 2xx ok · 404/410 delete · 429/5xx/network backoff 1 min × 2^(n−1) ≤ 6 h (Retry-After if longer) · other 4xx failure ·
   20 failures in a row delete. Endpoints only on the push services above (checked on subscribe and before each send).
 - Logs: `push sent` with kind, user id, message count, outcome counts, ms. Never payloads, endpoints or addresses.
+- Kind `app_send` (TASK-042c, ADR-076): a connected AI app scheduled a send. Sent at once (no settle wait), only while the
+  outbox row is still `scheduled`; title "<app> bo poslal sporočilo", body subject + line break + "Razveljavite v DT Mail."
+  (hidden content: "Odprite DT Mail, da ga pregledate ali razveljavite."), tag `app-send-<outbox id>`, TTL 10 min, click
+  opens `/mail/inbox` where the notice with Razveljavi is. The event row holds only `outbox_id`.
 
 ## Tests
 Unit (`packages/push/src/push.test.ts`): RFC 8291 Appendix A vector byte for byte (encrypt and decrypt), round trip, tamper

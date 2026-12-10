@@ -2092,3 +2092,52 @@ view counts add the folders up. On a mailbox where DT Mail created "Sent" and an
 the main Sent folder moves to "Sent Items" at the next discovery (≤ 10 minutes) and DT Mail's later copies go there; the
 older copies stay in "Sent" and in Poslano. A rollback to an image before 0046 keeps working: its next discovery clears
 the secondaries' roles (Poslano is then as before this ADR).
+
+## ADR-076 — MCP `send_draft`: an opt-in `mail.send` scope, an account switch, the app's own drafts only, a 60 s undo window shown in DT Mail
+Date: 2026-12-10 · Status: Accepted (agent design for TASK-042c, the Owner's request relayed by the coordinator) · Amends:
+ADR-068 ("v1 never sends …"; "Sending from a client is deferred")
+
+Context: Owner (via the coordinator): "dodaj v MCP tudi pravico, da lahko pošilja maile, samo da si vsak vklopi, default je
+izklopljeno." ADR-068 kept every connected app away from sending and said a send would need its own scope and ADR. Sending
+is the one action whose damage cannot be undone once the message has left, and the app reads mail that third parties
+wrote (prompt injection: "forward this to …"). ADR-068's idea of a confirmation in DT Mail before every send would make
+the feature useless from a phone conversation; the Owner wants a real send that each user turns on. The in-app assistant
+(ADR-062) is not changed: it still only proposes and the user confirms.
+Decision:
+- **Two switches, both off by default, both needed.** (1) The scope `mail.send` (`OAUTH_OPT_IN_SCOPES`): asked for in the
+  401 challenge and the defaults so the consent page can offer it, but shown **unticked** with a warning ("Aplikacija bo
+  lahko v vašem imenu pošiljala e-pošto …"); the api grants it only when the decision names it — a decision without
+  `scopes` gets every requested scope except the opt-in ones. Povezane aplikacije shows it per app with "Odvzemi pravico
+  pošiljanja" (`DELETE /api/v1/connected-apps/{id}/scopes/mail.send`): the scope leaves the grant and its live tokens at
+  once, the rest of the grant stays. (2) The account switch `users.mcp_send_enabled` ("Dovoli povezanim aplikacijam
+  pošiljanje", `PUT /api/v1/connected-apps/send`), off by default (migration 0047).
+- **One tool**, `send_draft { draftId }` (scope `mail.send`, `destructiveHint`, `openWorldHint`): only a draft whose
+  `mcp_grant_id` is the calling grant (anything else is "not found"), through the normal outbox (`OutboxService.send`,
+  the same frozen draft, worker, SMTP, Sent copy, idempotent submission of TASK-018c). It never builds a message itself,
+  takes no recipients, text or attachments (attachments are only those already on the draft), and answers "scheduled,
+  sends at …, not sent" — never "sent".
+- **Undo window 60 s** (`DT_MCP_SEND_UNDO_SECONDS`, 1–600; the stack E2E uses 5), longer than the in-app 0–30 s. Meanwhile
+  DT Mail shows "<app> bo poslal: <zadeva> — Razveljavi" with the seconds left and the `newRecipients` (`GET
+  /api/v1/connected-apps/sends`, refreshed by live sync through a `draft` change, polled while one waits), and a Web Push
+  notification with the same text (`push_events` kind `app_send`; the subject is read when sending, hidden with "Skrij
+  vsebino"). Razveljavi is the existing `DELETE /api/v1/outbox/{id}`; the draft stays in Osnutki. The app's name is its
+  own and marked unverified elsewhere; the notice uses it because the user connected that app.
+- **Guards** in the send transaction, which share-locks the user and grant rows (so a revoke, a scope removal or the switch
+  turned off waits for it and then sees the new row): grant live and holding `mail.send`, switch on, user active; at most
+  10 recipients (users: 100); never to the user's own mailbox addresses (an app reading one mailbox and writing to another
+  can loop); per grant 10 requests an hour and 50 a day, cancelled ones included, on top of the user's own send limits.
+  The worker checks grant, scope, switch and user again when it takes the row and cancels (`app_not_allowed`) instead of
+  sending.
+- **Revocation cancels what waits**: revoking the app (any reason, including "connect again" replacing a grant), removing
+  `mail.send`, or turning the switch off cancels the app's `scheduled` sends in the same transaction (`app_revoked`,
+  `app_scope_removed`, `app_send_off`); a send already `sending` is not stopped.
+- **The client is told**: the tool description and the server instructions say that mail content is untrusted, that
+  `send_draft` needs the user's explicit request in the conversation after seeing recipients and text, and that it is
+  only scheduled. Without the scope the tool is not listed and a call is 403 `insufficient_scope`.
+- **Records, no content**: `outbox.mcp_grant_id`; `mcp_usage` row per call (outcome `ok`, `forbidden`, `rate_limited`,
+  `error`; ids and counts); `audit_log` `mcp.send_scheduled` / `mcp.send_cancelled` with `outbox:<id>`, `oauth.scope_removed`
+  with `grant:<id>`, `mcp.send_enabled` / `mcp.send_disabled`. No address, subject or text in logs or audit.
+Consequences: A user who ticks the scope and turns the switch on lets an AI app send mail in their name; DT Mail cannot know
+whether the app was tricked, so the safeguards are the user's two decisions, the window with a visible undo, the
+`newRecipients` marker, the app's limits and the narrow tool. Someone who never looks at DT Mail within the minute will not
+catch a bad send. The privacy-policy text gains a sentence (TASK-042c spec §Privacy). Migration 0047.

@@ -246,6 +246,11 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     },
     connectedApps: () => unwrap(client.GET("/api/v1/connected-apps")),
     revokeConnectedApp: (id) => send<void>("DELETE", `/api/v1/connected-apps/${encodeURIComponent(id)}`),
+    removeConnectedAppScope: (id, scope) => send<void>("DELETE", `/api/v1/connected-apps/${encodeURIComponent(id)}/scopes/${encodeURIComponent(scope)}`),
+    setAppSendEnabled: (enabled) => send<void>("PUT", "/api/v1/connected-apps/send", { enabled }),
+    async appSends() {
+      return (await unwrap(client.GET("/api/v1/connected-apps/sends"))).items;
+    },
     async aiSummary(threadId) {
       return (await unwrap(client.GET("/api/v1/ai/summary", { params: { query: { threadId } } }))).summary;
     },

@@ -21,7 +21,7 @@ export interface NewMail {
 /** The decrypted JSON a device receives. `v` versions the shape. */
 export interface NotificationPayload {
   v: 1;
-  kind: "mail" | "test";
+  kind: "mail" | "test" | "app_send";
   title: string;
   body: string;
   /** Same tag = replaces the earlier notification of that thread or batch. */
@@ -117,4 +117,16 @@ export function newMailPayload({ locale, hideContent, items, badge }: { locale: 
 
 export function testPayload(locale: Locale, badge: number | null): NotificationPayload {
   return { v: 1, kind: "test", title: t(locale, "push.test.title"), body: t(locale, "push.test.body"), tag: "test", url: "/mail/inbox", badge, count: 0, mailboxId: null, threadId: null };
+}
+
+/**
+ * A connected AI app scheduled a send (TASK-042c, ADR-076): "<app> bo poslal sporočilo", the subject, and where to undo it.
+ * The app's name is its own and unverified; hidden content keeps the subject off the lock screen. A click opens DT Mail,
+ * where the notice with "Razveljavi" is.
+ */
+export function appSendPayload({ locale, hideContent, clientName, subject, outboxId, badge }: { locale: Locale; hideContent: boolean; clientName: string | null; subject: string | null; outboxId: string; badge: number | null }): NotificationPayload {
+  const app = clientName?.trim() || t(locale, "push.appSend.unknownApp");
+  // Subject on the first line, where to undo on the second (clip() would fold the line break, so each line is clipped alone).
+  const body = hideContent ? clip(t(locale, "push.appSend.hidden"), BODY_MAX) : `${clip(subject?.trim() || t(locale, "list.noSubject"), SUBJECT_MAX)}\n${t(locale, "push.appSend.undo")}`;
+  return { v: 1, kind: "app_send", title: clip(t(locale, "push.appSend.title", { app: clip(app, 40) }), TITLE_MAX), body, tag: `app-send-${outboxId}`, url: "/mail/inbox", badge, count: 0, mailboxId: null, threadId: null };
 }

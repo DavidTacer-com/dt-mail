@@ -3,6 +3,8 @@ import type { Database, Kysely } from "@dt-mail/db";
 import { ApiException } from "../common/errors.js";
 import type { SignaturesService } from "../account/signatures.service.js";
 import type { DraftsService } from "../drafts/drafts.service.js";
+import type { OutboxService } from "../drafts/outbox.service.js";
+import { appSendUndoSeconds } from "./app-sends.js";
 import type { McpPrincipal } from "../oauth/oauth.service.js";
 import { MCP_TOOLS, SERVER_INSTRUCTIONS, toolsFor } from "./tools.js";
 import { recordUsage, retryAfter } from "./usage.js";
@@ -21,7 +23,14 @@ const callerOf = (auth: AuthInfo | undefined): McpPrincipal => {
   return p;
 };
 
-function buildServer(db: Kysely<Database>, drafts: DraftsService, signatures: SignaturesService, auth: AuthInfo | undefined): Server {
+interface Services {
+  drafts: DraftsService;
+  signatures: SignaturesService;
+  outbox: OutboxService;
+  sendUndoSeconds: number;
+}
+
+function buildServer(db: Kysely<Database>, services: Services, auth: AuthInfo | undefined): Server {
   const caller = callerOf(auth);
   const origin = auth?.resource ? auth.resource.origin : "";
   const server = new Server({ name: "DT Mail", version: "1" }, { capabilities: { tools: { listChanged: false } }, instructions: SERVER_INSTRUCTIONS });
@@ -48,11 +57,12 @@ function buildServer(db: Kysely<Database>, drafts: DraftsService, signatures: Si
       return fail(`rate_limited: retry after ${wait} s`);
     }
     try {
-      const { result, count } = await tool.run({ db, drafts, signatures, grantId: caller.grantId, origin }, { tenantId: caller.tenantId, userId: caller.userId }, (request.params.arguments ?? {}) as Record<string, unknown>);
+      const { result, count } = await tool.run({ db, ...services, grantId: caller.grantId, origin }, { tenantId: caller.tenantId, userId: caller.userId }, (request.params.arguments ?? {}) as Record<string, unknown>);
       await recordUsage(db, { ...usage, outcome: "ok", count, ms: Date.now() - started });
       return { content: [{ type: "text" as const, text: JSON.stringify(result) }], structuredContent: result };
     } catch (error) {
-      await recordUsage(db, { ...usage, outcome: "error", count: 0, ms: Date.now() - started });
+      const outcome = error instanceof ApiException && error.code === "forbidden" ? "forbidden" : error instanceof ApiException && error.code === "rate_limited" ? "rate_limited" : "error";
+      await recordUsage(db, { ...usage, outcome, count: 0, ms: Date.now() - started });
       if (error instanceof ApiException) {
         const detail = error.details?.map((d) => `${d.field}: ${d.issue}`).join("; ");
         return fail(detail ? `${error.code}: ${detail}` : error.code);
@@ -64,6 +74,7 @@ function buildServer(db: Kysely<Database>, drafts: DraftsService, signatures: Si
 }
 
 /** One handler for the process; each request gets its own `Server` from the factory. */
-export function createDtMcpHandler(db: Kysely<Database>, drafts: DraftsService, signatures: SignaturesService): McpHttpHandler {
-  return createMcpHandler((ctx) => buildServer(db, drafts, signatures, ctx.authInfo), { legacy: "stateless", responseMode: "json", maxRequestBodySize: MCP_MAX_BODY });
+export function createDtMcpHandler(db: Kysely<Database>, drafts: DraftsService, signatures: SignaturesService, outbox: OutboxService): McpHttpHandler {
+  const services: Services = { drafts, signatures, outbox, sendUndoSeconds: appSendUndoSeconds() };
+  return createMcpHandler((ctx) => buildServer(db, services, ctx.authInfo), { legacy: "stateless", responseMode: "json", maxRequestBodySize: MCP_MAX_BODY });
 }

@@ -102,8 +102,9 @@ test("Settings lists connected apps with the connector URL, and revoking asks fi
   await mockApi(page);
   const apps = [{ id: "00000000-0000-4000-8000-0000000000c1", clientName: "Claude", redirectHost: "claude.ai", scopes: ["mail.read", "drafts.write"], createdAt: "2026-11-30T10:00:00.000Z", lastUsedAt: null }];
   const deletes: string[] = [];
-  await page.route("**/api/v1/connected-apps", (route) => route.fulfill({ json: { items: apps, connectorUrl: "https://dtmail.example/api/mcp" } }));
+  await page.route("**/api/v1/connected-apps", (route) => route.fulfill({ json: { items: apps, connectorUrl: "https://dtmail.example/api/mcp", sendEnabled: false } }));
   await page.route("**/api/v1/connected-apps/*", (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
     deletes.push(new URL(route.request().url()).pathname.split("/").pop()!);
     apps.splice(0, 1);
     return route.fulfill({ status: 204 });
