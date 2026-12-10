@@ -139,10 +139,10 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
       }),
     attachmentPreviewUrl: (id) => `/api/v1/attachments/${encodeURIComponent(id)}/preview`,
     attachmentPreviewText: () => respond(() => ({ text: "Zapisnik sestanka\n\n1. Pregled ponudbe\n2. Roki", truncated: false })),
-    threadAction: (ids, action) =>
+    threadAction: (ids, action, _view, messageIds) =>
       respond(() => {
         try {
-          return store.perform(ids, action, now());
+          return store.perform(ids, action, now(), messageIds);
         } catch {
           throw new ApiError(404, "not_found");
         }

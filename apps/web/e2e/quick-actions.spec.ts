@@ -115,10 +115,15 @@ test.describe("Unread view", () => {
     await kept.getByRole("checkbox").check();
     await page.getByRole("toolbar", { name: "Dejanja" }).getByRole("button", { name: "Arhiviraj" }).click();
     await expect(kept).toHaveCount(0);
-    // Side by side the next conversation opens in its place (TASK-035-1), and opening it reads it (kept, read).
+    // Side by side the next conversation opens in its place (TASK-035-1). It stays unread until the reader does something
+    // in it (TASK-058, ADR-077); then it is read and kept, read.
     if (!isMobile) {
       await expect(page).toHaveURL(new RegExp(`thread=${before[1]}$`));
-      await expect(page.locator(`li[data-thread-id="${before[1]}"]`)).not.toHaveAttribute("data-unread");
+      const next = page.locator(`li[data-thread-id="${before[1]}"]`);
+      await expect(page.getByRole("region", { name: "Pogovor" }).getByRole("heading", { level: 2 })).toBeVisible();
+      await expect(next).toHaveAttribute("data-unread", "true");
+      await page.getByRole("region", { name: "Pogovor" }).getByRole("heading", { level: 2 }).click();
+      await expect(next).not.toHaveAttribute("data-unread");
     }
     const left = isMobile ? before.slice(1) : before.slice(2);
 

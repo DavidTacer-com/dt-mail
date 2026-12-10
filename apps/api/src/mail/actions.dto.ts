@@ -38,6 +38,21 @@ export class ThreadActionsBodyDto {
   @IsIn(THREAD_VIEWS)
   view?: ThreadView;
 
+  @ApiPropertyOptional({
+    type: [String],
+    minItems: 1,
+    maxItems: MAX_ACTION_IDS,
+    description:
+      "`markRead` only (TASK-058): mark read only these messages of the threads (the ones the reader saw when opening the conversation); messages that arrived later stay unread. Ids that are not in the threads are ignored. Without it `markRead` reads every message of the threads",
+  })
+  @ValidateIf((o: ThreadActionsBodyDto) => o.messageIds !== undefined)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_ACTION_IDS)
+  @ArrayUnique()
+  @Matches(UUID, { each: true })
+  messageIds?: string[];
+
   @ApiPropertyOptional({ type: String, format: "uuid", description: "Target folder of `move` (required for it; the threads' mailbox)" })
   @IsOptional()
   @Matches(UUID)

@@ -2644,6 +2644,15 @@
             "format": "uuid",
             "type": "string"
           },
+          "messageIds": {
+            "description": "`markRead` only (TASK-058): mark read only these messages of the threads (the ones the reader saw when opening the conversation); messages that arrived later stay unread. Ids that are not in the threads are ignored. Without it `markRead` reads every message of the threads",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": "array"
+          },
           "threadIds": {
             "description": "Required except for `restore`",
             "items": {

@@ -13,6 +13,7 @@ import { SummaryPanel } from "./SummaryPanel";
 import { useAiReady } from "../_lib/use-ai";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { closeFocus, useListOrder } from "../_lib/open-next";
+import { mayMarkRead, unreadShown, usePageVisible } from "../_lib/mark-read";
 import { useSends } from "../_lib/send";
 import type { OnRemove } from "./MailShell";
 import { SEARCH_LIST, TRASH_ARIA, TRASH_KEY, useConfirmFinal } from "./ThreadList";
@@ -103,16 +104,34 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
     openAtStart.current = new Set(msgs.filter((m, i) => i === msgs.length - 1 || !m.seen).map((m) => m.id));
   }
 
-  // Opening an unread conversation marks it read (silently: no toast, no undo). One message of it (TASK-051) marks the
-  // conversation read only when that message is unread (the api reads and unreads whole conversations): opening a read
-  // one leaves the others' unread marks in the list.
-  const only = messageId ? thread.data?.messages.find((m) => m.id === messageId) : undefined;
-  const unread = only ? !only.seen : (thread.data?.messages.some((m) => !m.seen) ?? false);
+  // Opening a conversation marks read the unread messages it showed then (silently: no toast, no undo), and only those
+  // (TASK-058, ADR-077): one message of it (TASK-051) marks only that message; mail that arrives while it stays open stays
+  // unread. Not while the page is hidden; and a conversation the app opened by itself (the next one after an action)
+  // only once the reader does something in it (clicks, scrolls, types there).
+  const shownUnread = useRef<string[] | null>(null);
+  if (thread.data && !shownUnread.current) shownUnread.current = unreadShown(thread.data.messages, messageId);
+  const autoOpened = useRef<boolean | null>(null);
+  if (autoOpened.current === null) autoOpened.current = useListOrder.getState().autoOpened === id;
+  const [engaged, setEngaged] = useState(false);
+  const engage = () => {
+    if (autoOpened.current && !engaged) setEngaged(true);
+  };
+  const visible = usePageVisible();
   const actRef = useRef(act);
   actRef.current = act;
+  const marked = useRef(false);
+  const markRead = (messageIds: string[]) => {
+    if (messageIds.length) actRef.current([id], "markRead", { undoable: false, silent: true, messageIds });
+  };
   useEffect(() => {
-    if (unread) actRef.current([id], "markRead", { undoable: false, silent: true });
-  }, [id, unread]);
+    if (useListOrder.getState().autoOpened === id) useListOrder.getState().setAutoOpened(null);
+  }, [id]);
+  const hasData = !!thread.data;
+  useEffect(() => {
+    if (marked.current || !mayMarkRead({ loaded: hasData, visible, autoOpened: autoOpened.current === true, engaged })) return;
+    marked.current = true;
+    markRead(shownUnread.current ?? []);
+  }, [hasData, visible, engaged]);
 
   // Focus the subject once it is there, so keyboard and screen-reader users land in the conversation.
   const loaded = thread.isSuccess;
@@ -247,7 +266,15 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
           </button>
         </Tooltip>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-6 pb-28 md:px-10 md:pb-0">
+      <div
+        data-thread-content
+        onPointerDownCapture={engage}
+        onKeyDownCapture={engage}
+        onWheelCapture={engage}
+        onTouchStartCapture={engage}
+        onScroll={engage}
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-6 pb-28 md:px-10 md:pb-0"
+      >
         {/* h2: the list title is the page's h1 (both are visible on wide screens). */}
         <h2 ref={heading} tabIndex={-1} className="font-read text-[26px] leading-tight font-semibold outline-none md:text-[28px]">
           {d.subject?.trim() || t("list.noSubject")}
@@ -257,7 +284,16 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
           {single && (
             <>
               <span>{t("read.single.note")}</span>
-              <button type="button" data-show-whole onClick={() => setWhole(true)} className="font-semibold text-ink underline underline-offset-4">
+              <button
+                type="button"
+                data-show-whole
+                onClick={() => {
+                  setWhole(true);
+                  // The reader asked for the rest of the conversation: what is unread in it now is shown (and read) too.
+                  markRead(unreadShown(d.messages).filter((m) => !shownUnread.current?.includes(m)));
+                }}
+                className="font-semibold text-ink underline underline-offset-4"
+              >
                 {t("read.single.all")}
               </button>
             </>
