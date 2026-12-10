@@ -6,6 +6,7 @@ import { type Endpoint, getServerProfile, pinProfile, type PinOptions, ServerNot
 import { buildMessage } from "@dt-mail/mime";
 import type { MailboxAccount } from "../mailbox/account.js";
 import { recordSendContacts } from "../contacts/send.js";
+import { sentFolders } from "../folders/discover.js";
 import { draftContent } from "./draft-content.js";
 import { DraftTooLargeError, MAX_DRAFT_BYTES } from "./drafts.js";
 
@@ -126,12 +127,24 @@ function recipients(d: { to_addrs: MailAddressInput[]; cc_addrs: MailAddressInpu
   return [...seen.values()];
 }
 
-/** The Sent folder: synced special-use folder, else the server's `\Sent`, else a folder named `Sent` (created). */
+/**
+ * The Sent folder: the synced main Sent folder (never a secondary one, ADR-075), else the main Sent folder of the
+ * server's listing by the same rule as discovery, else a folder named `Sent` (created).
+ */
 async function sentFolder(db: Kysely<Database>, client: ImapFlow, mailboxId: string): Promise<string> {
-  const known = await db.selectFrom("folders").select("path").where("mailbox_id", "=", mailboxId).where("special_use", "=", "sent").where("missing_since", "is", null).where("selectable", "=", true).orderBy("path").executeTakeFirst();
+  const known = await db
+    .selectFrom("folders")
+    .select("path")
+    .where("mailbox_id", "=", mailboxId)
+    .where("special_use", "=", "sent")
+    .where("special_use_secondary", "=", false)
+    .where("missing_since", "is", null)
+    .where("selectable", "=", true)
+    .orderBy("path")
+    .executeTakeFirst();
   if (known) return known.path;
   const list = await client.list();
-  const found = list.find((f) => f.specialUse === "\\Sent") ?? list.find((f) => f.name.toLowerCase() === "sent" && !f.flags.has("\\Noselect"));
+  const found = sentFolders(list, (client.namespace?.prefix ?? "").replace(/[^A-Za-z0-9]$/, "")).main;
   if (found) return found.path;
   const made = await client.mailboxCreate("Sent");
   await client.mailboxSubscribe(made.path).catch(() => undefined);
