@@ -5,7 +5,9 @@ import { useApi } from "../_lib/api-context";
 import { addRecipients, parseRecipient, parseRecipients, type Recipient } from "../_lib/compose";
 import { useT } from "../_lib/i18n";
 import { moveActive, suggestionRecipient, suggestLimit, suggestQuery, SUGGEST_DEBOUNCE_MS, visibleSuggestions } from "../_lib/suggest";
+import { recipientText } from "../_lib/clipboard";
 import { Icon } from "./Icon";
+import { PersonPopover } from "./PersonPopover";
 
 /**
  * To / Cc / Bcc: typed entries become chips on comma, semicolon, Enter, Tab or leaving the field; a pasted list is
@@ -39,6 +41,9 @@ export function RecipientField({
   const [items, setItems] = useState<ContactSuggestion[]>([]);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  /** The chip a Backspace / arrow key selected (by address): Cmd/Ctrl+C copies it, Backspace or Delete removes it (TASK-057). */
+  const [selected, setSelected] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
   const used = taken ?? value;
   const usedCount = useRef(used.length);
   usedCount.current = used.length;
@@ -83,6 +88,14 @@ export function RecipientField({
     setText("");
     close();
   };
+  const remove = (r: Recipient) => onChange(value.filter((x) => x !== r));
+  /** "Uredi": the chip goes back into the field as text ("Name <address>"), ready to be changed and committed again. */
+  const edit = (r: Recipient) => {
+    remove(r);
+    setText(recipientText(r));
+    setSelected(null);
+    requestAnimationFrame(() => input.current?.focus());
+  };
   const pick = (s: ContactSuggestion) => {
     onChange(addRecipients(value, [suggestionRecipient(s)]));
     setText("");
@@ -101,15 +114,24 @@ export function RecipientField({
           {value.map((r) => (
             <li
               key={r.address}
-              title={r.valid ? r.address : t("compose.invalidAddress", { address: r.address })}
-              className={`flex max-w-full items-center gap-1 rounded-control py-0.5 pr-0.5 pl-2 text-[15px] ${r.valid ? "bg-chip text-chip-ink" : "border border-danger text-danger"}`}
+              data-selected={selected === r.address || undefined}
+              title={r.valid ? undefined : t("compose.invalidAddress", { address: r.address })}
+              className={`flex max-w-full items-center gap-1 rounded-control py-0.5 pr-0.5 pl-2 text-[15px] ${r.valid ? "bg-chip text-chip-ink" : "border border-danger text-danger"} ${selected === r.address ? "ring-2 ring-ink" : ""}`}
             >
-              <span className="truncate">{r.name ?? r.address}</span>
+              <PersonPopover
+                name={r.name}
+                address={r.address}
+                className="max-w-full truncate"
+                actions={[
+                  { key: "edit", label: t("person.edit"), icon: "compose", run: () => edit(r) },
+                  { key: "remove", label: t("person.remove"), icon: "trash", run: () => remove(r) },
+                ]}
+              />
               {!r.valid && <span className="sr-only">{t("compose.invalidShort")}</span>}
               <button
                 type="button"
                 aria-label={t("compose.removeRecipient", { address: r.address })}
-                onClick={() => onChange(value.filter((x) => x !== r))}
+                onClick={() => remove(r)}
                 className="grid size-7 place-items-center rounded-control hover:bg-hover"
               >
                 <Icon name="close" size={14} />
@@ -118,6 +140,7 @@ export function RecipientField({
           ))}
         </ul>
         <input
+          ref={input}
           id={id}
           type="text"
           role="combobox"
@@ -131,7 +154,14 @@ export function RecipientField({
           value={text}
           aria-invalid={invalid.length > 0}
           aria-describedby={invalid.length ? `${id}-err` : undefined}
+          onCopy={(e) => {
+            const chip = selected && value.find((r) => r.address === selected);
+            if (!chip) return;
+            e.clipboardData.setData("text/plain", recipientText(chip));
+            e.preventDefault();
+          }}
           onChange={(e) => {
+            setSelected(null);
             const v = e.target.value;
             if (/[,;\n]$/.test(v) && (v.match(/"/g)?.length ?? 0) % 2 === 0) commit(v);
             else {
@@ -148,6 +178,34 @@ export function RecipientField({
             }
           }}
           onKeyDown={(e) => {
+            // A selected chip: Backspace/Delete remove it, ←/→ move the selection, Escape or any other key drops it.
+            if (selected && !text) {
+              const at = value.findIndex((r) => r.address === selected);
+              if (e.key === "Backspace" || e.key === "Delete") {
+                e.preventDefault();
+                const next = value[at + (e.key === "Backspace" ? -1 : 1)];
+                onChange(value.filter((_, i) => i !== at));
+                setSelected(next?.address ?? null);
+                return;
+              }
+              if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                e.preventDefault();
+                setSelected(value[at + (e.key === "ArrowLeft" ? -1 : 1)]?.address ?? (e.key === "ArrowLeft" ? selected : null));
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setSelected(null);
+                return;
+              }
+              if (!e.metaKey && !e.ctrlKey && e.key.length === 1) setSelected(null);
+            }
+            if (!text && value.length && (e.key === "Backspace" || (e.key === "ArrowLeft" && !selected))) {
+              e.preventDefault();
+              setSelected(value[value.length - 1]!.address);
+              return;
+            }
             // Keys the list uses are handled here and stop: the composer's Escape (save and close) and any list-wide
             // arrow keys elsewhere on the page must not also react to them.
             if ((e.key === "ArrowDown" || e.key === "ArrowUp") && visible.length) {
@@ -175,10 +233,11 @@ export function RecipientField({
             if ((e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) && text.trim()) {
               if (e.key === "Enter") e.preventDefault();
               commit(text);
-            } else if (e.key === "Backspace" && !text && value.length) onChange(value.slice(0, -1));
+            }
           }}
           onBlur={() => {
             close();
+            setSelected(null);
             if (text.trim()) commit(text);
           }}
           className="w-16 min-w-0 flex-1 bg-transparent py-1 outline-none"
@@ -190,7 +249,7 @@ export function RecipientField({
         </p>
       )}
       <span role="status" className="sr-only">
-        {showList ? tn("compose.suggestionsCount", visible.length) : ""}
+        {selected ? t("compose.chipSelected", { address: selected }) : showList ? tn("compose.suggestionsCount", visible.length) : ""}
       </span>
       {showList && (
         // A mouse press must not move focus out of the input (that would commit the half-typed text as a chip).
