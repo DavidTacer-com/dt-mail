@@ -2061,3 +2061,34 @@ No byte ranges: video seeking is limited and Safari may refuse video without ran
 download). iOS shows PDFs in a frame as a single page; the phone view says to download if the PDF does not show. Office
 documents, archives and `.eml` are download only; a later server-side conversion (e.g. office → PDF in an isolated
 worker) would plug into the same endpoint as a new kind.
+
+## ADR-075 — A mailbox can have several Sent folders: one main (DT Mail files into it), the others listed in Poslano
+Date: 2026-12-10 · Status: Accepted (agent, stream B17, TASK-056; Owner: "zakaj v DT Mailu ne vidim poslanih pod
+Poslano, ki sem jih prek drugega clienta poslal?") · Refines: TASK-008 folder discovery (one folder per role), ADR-044
+
+Context: The Owner sends from Outlook for Mac and iPhone Mail on the same IMAP mailboxes (several providers). Poslano
+(`view=sent`) read only the one folder per mailbox with `special_use = 'sent'` (unique index). Other clients file their
+copy in their own Sent folder ("Sent Items", "Sent Messages", "Poslano" …), which a server without SPECIAL-USE on that
+folder does not mark; when the mailbox also has another Sent folder (the server's `\Sent`, or the "Sent" DT Mail creates
+when it finds none) only one of them got the role (imapflow: one folder per role, alphabetical among name matches, so
+plain "Sent" won) and the other client's copies were an ordinary folder, never in Poslano.
+Decision:
+- **Several Sent folders, one main.** Every folder the server marks `\Sent`, and every top-level folder (directly under
+  INBOX counts) named like a Sent folder (our list in English, Slovenian, Croatian, German, plus imapflow's table), has
+  `special_use = 'sent'`. One is main; the others have `folders.special_use_secondary = true` (migration 0046; the unique
+  index now covers main holders only; only Sent has secondaries).
+- **Main, deterministically:** the server's `\Sent` (imapflow's pick, or a user hint) if any; else a candidate not named
+  plain "Sent" before "Sent" — "Sent" is the name DT Mail creates itself, another name is what the user's other client
+  files into — then the shallower path, then by path. So DT Mail's own Sent copies land where the other clients file
+  theirs, and a server-marked Sent folder (which well-behaved clients use) stays main.
+- **Readers:** everything that treats Sent as a set (Poslano, view counts, search, contacts, sender-name seed, own-copy
+  flag) includes secondaries without change; the Sent copy of `outbox.send` and the un-trash target of own mail take the
+  main one only.
+- **No "Mapa za poslano" setting for now.** With every candidate listed in Poslano, a wrong main pick only changes where
+  DT Mail's own copy is filed, not what Poslano shows. A setting would be needed only for a Sent folder with a name in
+  neither table; the discovery code already accepts a user pick (imapflow's `user` source), so a later setting is small.
+Consequences: Mail that is in two Sent folders shows once per thread as before (threads, not locations, are listed);
+view counts add the folders up. On a mailbox where DT Mail created "Sent" and another client later created "Sent Items",
+the main Sent folder moves to "Sent Items" at the next discovery (≤ 10 minutes) and DT Mail's later copies go there; the
+older copies stay in "Sent" and in Poslano. A rollback to an image before 0046 keeps working: its next discovery clears
+the secondaries' roles (Poslano is then as before this ADR).

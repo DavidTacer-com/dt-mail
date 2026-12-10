@@ -61,7 +61,9 @@ describe("mapFolderList", () => {
       entry("Outbox/Sent", { specialUse: "\\Sent", specialUseSource: "extension" }),
       entry("Other Sent", { specialUse: "\\Sent", specialUseSource: "extension" }),
     ]);
-    expect(folders.filter((f) => f.specialUse === "sent").map((f) => f.path)).toEqual(["Outbox/Sent"]);
+    expect(folders.filter((f) => f.specialUse === "sent" && !f.specialUseSecondary).map((f) => f.path)).toEqual(["Outbox/Sent"]);
+    // Further Sent folders stay in the Sent view as secondaries (ADR-075).
+    expect(folders.filter((f) => f.specialUseSecondary).map((f) => f.path)).toEqual(["Other Sent", "Sent Items"]);
   });
 
   it("never gives a role to a folder that cannot be selected", () => {
@@ -112,6 +114,76 @@ describe("mapFolderList", () => {
   it("leaves out shared-namespace folders and over-long paths", () => {
     const folders = mapFolderList([inbox, entry("shared/team"), entry("x".repeat(1001)), entry("Keep")], { foreignPrefixes: ["shared/", ""] });
     expect(folders.map((f) => f.path)).toEqual(["INBOX", "Keep"]);
+  });
+
+  describe("Sent folders of other clients (TASK-056, ADR-075)", () => {
+    const sentOf = (folders: ReturnType<typeof mapFolderList>) => ({
+      main: folders.filter((f) => f.specialUse === "sent" && !f.specialUseSecondary).map((f) => `${f.path}/${f.specialUseSource}`),
+      secondary: folders.filter((f) => f.specialUseSecondary).map((f) => `${f.path}/${f.specialUseSource}`),
+    });
+
+    it("a server without SPECIAL-USE: Outlook's 'Sent Items' is the main Sent folder, our own plain 'Sent' secondary", () => {
+      // imapflow gives the role to one of them by name (alphabetically "Sent"); the other has no role from it.
+      const folders = mapFolderList([inbox, entry("Sent", { specialUse: "\\Sent", specialUseSource: "name" }), entry("Sent Items")]);
+      expect(sentOf(folders)).toEqual({ main: ["Sent Items/name"], secondary: ["Sent/name"] });
+    });
+
+    it("the server's \\Sent stays main; folders of other clients named like Sent are secondary", () => {
+      const folders = mapFolderList([
+        inbox,
+        entry("Sent", { flags: new Set(["\\Sent"]), specialUse: "\\Sent", specialUseSource: "extension" }),
+        entry("Sent Items"),
+        entry("Sent Messages"),
+        entry("Projects"),
+      ]);
+      expect(sentOf(folders)).toEqual({ main: ["Sent/server"], secondary: ["Sent Items/name", "Sent Messages/name"] });
+    });
+
+    it.each(["Sent Items", "Sent Messages", "Sent Mail", "Poslano", "Poslana pošta", "Elementi poslani", "Poslani elementi", "Poslane poruke", "Gesendete Objekte", "Gesendet"])(
+      "detects %s without any attribute, also under an INBOX. prefix and with any case",
+      (name) => {
+        expect(sentOf(mapFolderList([inbox, entry(name)])).main).toEqual([`${name}/name`]);
+        const e = (path: string) => entry(path, { delimiter: ".", parentPath: path.split(".").slice(0, -1).join("."), name: path.split(".").pop()! });
+        expect(sentOf(mapFolderList([e("INBOX"), e(`INBOX.${name.toUpperCase()}`)], { personalPrefix: "INBOX." })).main).toEqual([`INBOX.${name.toUpperCase()}/name`]);
+        // Child of INBOX on a server whose personal namespace has no prefix, and INBOX. written into a flat name.
+        expect(sentOf(mapFolderList([inbox, entry(`INBOX/${name}`)])).main).toEqual([`INBOX/${name}/name`]);
+        expect(sentOf(mapFolderList([inbox, entry(`INBOX.${name}`, { delimiter: "", parentPath: "", parent: [], name: `INBOX.${name}` })])).main).toEqual([`INBOX.${name}/name`]);
+      },
+    );
+
+    it("picks one main folder deterministically, whatever the listing order", () => {
+      const list = [inbox, entry("Sent"), entry("Sent Messages"), entry("Sent Items"), entry("Poslano")];
+      const a = sentOf(mapFolderList(list));
+      const b = sentOf(mapFolderList([...list].reverse()));
+      expect(a).toEqual(b);
+      expect(a.main).toEqual(["Poslano/name"]);
+      expect(a.secondary).toEqual(["Sent/name", "Sent Items/name", "Sent Messages/name"]);
+    });
+
+    it("a further folder the server marks \\Sent is secondary with source server", () => {
+      const folders = mapFolderList([
+        inbox,
+        entry("Sent", { flags: new Set(["\\Sent"]), specialUse: "\\Sent", specialUseSource: "extension" }),
+        entry("Old/Sent", { flags: new Set(["\\Sent"]) }),
+      ]);
+      expect(sentOf(folders)).toEqual({ main: ["Sent/server"], secondary: ["Old/Sent/server"] });
+    });
+
+    it("leaves user folders alone: nested, decorated, not selectable, or with another role of the server", () => {
+      const folders = mapFolderList([
+        inbox,
+        entry("Clients/Sent Items"),
+        entry("Sent to clients"),
+        entry("Sent Items", { flags: new Set(["\\Noselect"]) }),
+        entry("Poslano", { flags: new Set(["\\Archive"]), specialUse: "\\Archive", specialUseSource: "extension" }),
+      ]);
+      expect(sentOf(folders)).toEqual({ main: [], secondary: [] });
+      expect(folders.find((f) => f.path === "Poslano")!.specialUse).toBe("archive");
+    });
+
+    it("a single Sent folder is main, never secondary", () => {
+      expect(sentOf(mapFolderList([inbox, entry("Sent", { specialUse: "\\Sent", specialUseSource: "name" })]))).toEqual({ main: ["Sent/name"], secondary: [] });
+    });
   });
 
   it.each([
