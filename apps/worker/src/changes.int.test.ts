@@ -210,7 +210,7 @@ describe("change records of the sync engine", () => {
     const sent = listed.find((f) => f.special_use === "sent")!;
     const keep = listed
       .filter((f) => f.id !== sent.id)
-      .map((f) => ({ path: f.path, name: f.name, parentPath: f.parent_path, delimiter: f.delimiter, specialUse: f.special_use, specialUseSource: f.special_use_source, subscribed: f.subscribed, selectable: f.selectable }));
+      .map((f) => ({ path: f.path, name: f.name, parentPath: f.parent_path, delimiter: f.delimiter, specialUse: f.special_use, specialUseSource: f.special_use_source, specialUseSecondary: f.special_use_secondary, subscribed: f.subscribed, selectable: f.selectable }));
     const sentThreads = await sql<{ thread_id: string }>`select distinct m.thread_id from message_locations l join messages m on m.id = l.message_id where l.folder_id = ${sent.id}`.execute(t.db);
     const before = await lastSeq(userId);
     const now = new Date();

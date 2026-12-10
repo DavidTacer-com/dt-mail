@@ -184,13 +184,14 @@ export class MailActions {
       }
       const folders = await trx
         .selectFrom("folders")
-        .select(["id", "mailbox_id", "special_use", "selectable"])
+        .select(["id", "mailbox_id", "special_use", "special_use_secondary", "selectable"])
         .where("tenant_id", "=", p.tenantId)
         .where("mailbox_id", "in", mailboxIds)
         .where("missing_since", "is", null)
         .execute();
       const roleOf = new Map(folders.map((f) => [f.id, f.special_use]));
-      const byRole = (mailboxId: string, role: Role) => folders.find((f) => f.mailbox_id === mailboxId && f.special_use === role && f.selectable)?.id;
+      // The main folder of the role (a further Sent folder is only listed in the view, ADR-075).
+      const byRole = (mailboxId: string, role: Role) => folders.find((f) => f.mailbox_id === mailboxId && f.special_use === role && !f.special_use_secondary && f.selectable)?.id;
       let explicit: { id: string; mailbox_id: string } | undefined;
       if (action === "move") {
         explicit = folders.find((f) => f.id === folderId && f.selectable);

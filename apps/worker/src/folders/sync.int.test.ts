@@ -37,6 +37,12 @@ function deps(accounts: MailboxAccount[], logs: Record<string, unknown>[] = [], 
   };
 }
 
+/** The Sent folders of a mailbox: [path, main | secondary]. */
+async function sentRows(mailboxId: string) {
+  const r = await t.db.selectFrom("folders").select(["path", "special_use_secondary"]).where("mailbox_id", "=", mailboxId).where("special_use", "=", "sent").orderBy("path").execute();
+  return r.map((x) => [x.path, x.special_use_secondary ? "secondary" : "main"]);
+}
+
 async function rows(mailboxId: string) {
   return t.db
     .selectFrom("folders")
@@ -169,13 +175,32 @@ describe("saveFolders", () => {
     await createTestMailbox(t.db, { id: ref.mailboxId, tenantId: ref.tenantId });
     await saveFolders(t.db, ref, base);
     const moved = base.map((f) =>
-      f.path === "Sent" ? { ...f, specialUse: null, specialUseSource: null } : f.path === "Sent Items" ? { ...f, specialUse: "sent" as const, specialUseSource: "server" as const } : f,
+      f.path === "Sent"
+        ? { ...f, specialUse: null, specialUseSource: null, specialUseSecondary: false }
+        : f.path === "Sent Items"
+          ? { ...f, specialUse: "sent" as const, specialUseSource: "server" as const, specialUseSecondary: false }
+          : f,
     );
     expect(await saveFolders(t.db, ref, moved)).toEqual({ added: 0, updated: 2, missing: 0, removed: 0, unchanged: 1 });
-    expect((await rows(ref.mailboxId)).filter((r) => r.special_use === "sent").map((r) => r.path)).toEqual(["Sent Items"]);
+    expect(await sentRows(ref.mailboxId)).toEqual([["Sent Items", "main"]]);
     // And back: now the folder that takes the role is written before the one that loses it.
     expect(await saveFolders(t.db, ref, base)).toEqual({ added: 0, updated: 2, missing: 0, removed: 0, unchanged: 1 });
-    expect((await rows(ref.mailboxId)).filter((r) => r.special_use === "sent").map((r) => r.path)).toEqual(["Sent"]);
+    expect(await sentRows(ref.mailboxId)).toEqual([["Sent", "main"], ["Sent Items", "secondary"]]);
+  });
+
+  it("main and secondary Sent swap in either write order; a missing secondary loses the flag (ADR-075)", async () => {
+    const ref = testAccount("unused");
+    await createTestMailbox(t.db, { id: ref.mailboxId, tenantId: ref.tenantId });
+    await saveFolders(t.db, ref, base);
+    expect(await sentRows(ref.mailboxId)).toEqual([["Sent", "main"], ["Sent Items", "secondary"]]);
+    const swapped = base.map((f) => (f.specialUse === "sent" ? { ...f, specialUseSecondary: !f.specialUseSecondary } : f));
+    expect(await saveFolders(t.db, ref, swapped)).toEqual({ added: 0, updated: 2, missing: 0, removed: 0, unchanged: 1 });
+    expect(await sentRows(ref.mailboxId)).toEqual([["Sent", "secondary"], ["Sent Items", "main"]]);
+    expect(await saveFolders(t.db, ref, base)).toEqual({ added: 0, updated: 2, missing: 0, removed: 0, unchanged: 1 });
+    expect(await sentRows(ref.mailboxId)).toEqual([["Sent", "main"], ["Sent Items", "secondary"]]);
+    await saveFolders(t.db, ref, base.filter((f) => f.path !== "Sent Items"));
+    const gone = await t.db.selectFrom("folders").select(["special_use", "special_use_secondary"]).where("mailbox_id", "=", ref.mailboxId).where("path", "=", "Sent Items").executeTakeFirstOrThrow();
+    expect(gone).toEqual({ special_use: null, special_use_secondary: false });
   });
 
   it("parallel saves of one mailbox are serialised: no unique violation, each folder once", async () => {
@@ -220,7 +245,7 @@ describe("saveFolders", () => {
       ["Trash", null, "pending", "listed"],
     ]);
     // Listed by the server (created meanwhile): an ordinary row now.
-    const trash = { path: "Trash", name: "Trash", parentPath: null, delimiter: "/", specialUse: null, specialUseSource: null, subscribed: true, selectable: true };
+    const trash = { path: "Trash", name: "Trash", parentPath: null, delimiter: "/", specialUse: null, specialUseSource: null, specialUseSecondary: false, subscribed: true, selectable: true };
     await saveFolders(t.db, ref, [...base, ...bin.filter((f) => f.path === "Bin"), trash]);
     expect(await state()).toEqual([
       ["Bin", "trash", null, "listed"],
@@ -254,7 +279,7 @@ describe("saveFolders", () => {
     expect(back.map((r) => [r.path, r.special_use, r.uidvalidity, r.missing_since])).toEqual([
       ["INBOX", "inbox", "77", null],
       ["Sent", "sent", "77", null],
-      ["Sent Items", null, "77", null],
+      ["Sent Items", "sent", "77", null], // a secondary Sent folder (ADR-075)
     ]);
   });
 

@@ -34,6 +34,7 @@ type ListedColumns = Pick<
   | "delimiter"
   | "special_use"
   | "special_use_source"
+  | "special_use_secondary"
   | "subscribed"
   | "selectable"
   | "missing_since"
@@ -49,6 +50,7 @@ function columnsOf(f: ServerFolder): ListedColumns {
     delimiter: f.delimiter,
     special_use: f.specialUse,
     special_use_source: f.specialUseSource,
+    special_use_secondary: f.specialUseSecondary,
     subscribed: f.subscribed,
     selectable: f.selectable,
     missing_since: null,
@@ -96,6 +98,7 @@ export async function saveFolders(
         "delimiter",
         "special_use",
         "special_use_source",
+        "special_use_secondary",
         "subscribed",
         "selectable",
         "missing_since",
@@ -124,12 +127,13 @@ export async function saveFolders(
     if (newlyMissing.length) {
       await trx
         .updateTable("folders")
-        .set({ missing_since: now, special_use: null, special_use_source: null, updated_at: sql<Date>`now()` })
+        .set({ missing_since: now, special_use: null, special_use_source: null, special_use_secondary: false, updated_at: sql<Date>`now()` })
         .where("id", "in", newlyMissing)
         .execute();
     }
 
-    // A role can move from one folder to another (the user picked another Sent folder). Clear moving roles first,
+    // A role can move from one folder to another (the user picked another Sent folder; main and secondary Sent swap,
+    // ADR-075). Clear moving roles first,
     // so the one-role-per-mailbox index never sees two holders inside the transaction, whatever the write order.
     // A pending role folder whose role the server now gives another folder yields it (the worker still creates it, as
     // an ordinary folder, so the moves into it hold).
@@ -138,11 +142,13 @@ export async function saveFolders(
       .filter(
         (row) =>
           row.special_use !== null &&
-          (listed.has(row.path) ? listed.get(row.path)!.special_use !== row.special_use : row.server_create === "pending" && claimed.has(row.special_use)),
+          (listed.has(row.path)
+            ? listed.get(row.path)!.special_use !== row.special_use || listed.get(row.path)!.special_use_secondary !== row.special_use_secondary
+            : row.server_create === "pending" && claimed.has(row.special_use)),
       )
       .map((row) => row.id);
     if (roleMoves.length) {
-      await trx.updateTable("folders").set({ special_use: null, special_use_source: null }).where("id", "in", roleMoves).execute();
+      await trx.updateTable("folders").set({ special_use: null, special_use_source: null, special_use_secondary: false }).where("id", "in", roleMoves).execute();
     }
 
     const inserts = [];

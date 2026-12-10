@@ -124,6 +124,8 @@ export interface FoldersTable {
   delimiter: string | null;
   special_use: FolderSpecialUse | null;
   special_use_source: FolderSpecialUseSource | null;
+  /** A further Sent folder (ADR-075): in the Sent view, never the folder DT Mail files its own copies in. */
+  special_use_secondary: Generated<boolean>;
   subscribed: Generated<boolean>;
   /** False for \Noselect / \NonExistent folders (hierarchy only, hold no messages). */
   selectable: Generated<boolean>;
@@ -962,6 +964,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "full_diff_requested_at",
     "server_create",
     "server_create_at",
+    "special_use_secondary",
   ],
   messages: [
     "id",

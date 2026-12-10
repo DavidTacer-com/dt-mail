@@ -122,7 +122,7 @@ Write regex classes as `[.]`, never `\.` (found in review; covered by the audit 
 ## Tables (`0004_folders`, TASK-008)
 | Table | Columns | Rules |
 |---|---|---|
-| `folders` | `id`, `tenant_id`, `mailbox_id`, `path`, `name`, `parent_path`, `delimiter`, `special_use`, `special_use_source`, `subscribed`, `selectable`, `uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`, `missing_since`, `created_at`, `updated_at` | unique (`mailbox_id`, `path`); one folder per `special_use` per mailbox (partial unique index); `special_use` in inbox/drafts/sent/trash/junk/archive/all/flagged with `special_use_source` server/name, both or neither; no role when not `selectable` or `missing_since` set (missing folders are kept for a grace period, readers skip them); `delimiter` one character or null; `uidvalidity` > 0; bigint columns come back as strings; unique (`tenant_id`, `id`) |
+| `folders` | `id`, `tenant_id`, `mailbox_id`, `path`, `name`, `parent_path`, `delimiter`, `special_use`, `special_use_source`, `special_use_secondary`, `subscribed`, `selectable`, `uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`, `missing_since`, `created_at`, `updated_at` | unique (`mailbox_id`, `path`); one main folder per `special_use` per mailbox (partial unique index `folders_one_main_special_use`, 0046); further Sent folders have `special_use_secondary` (only with `sent`, ADR-075); `special_use` in inbox/drafts/sent/trash/junk/archive/all/flagged with `special_use_source` server/name, both or neither; no role when not `selectable` or `missing_since` set (missing folders are kept for a grace period, readers skip them); `delimiter` one character or null; `uidvalidity` > 0; bigint columns come back as strings; unique (`tenant_id`, `id`) |
 
 ## Tables (`0006_messages`, TASK-009)
 | Table | Columns | Rules |
@@ -303,6 +303,14 @@ Table `contacts` (one row per mailbox and address: `name`, `name_key`, `name_at`
 default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index `threads_aggregate_rebuild (mailbox_id,
 aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
 Expand-only. Status: Built.
+
+## `0046_sent_folders` (TASK-056, ADR-075)
+`folders.special_use_secondary` (boolean, not null, default false): a further Sent folder of the mailbox, listed in the
+Sent view, never written to as the Sent folder. Check `folders_secondary_sent_only`: the flag only with `sent` or no role
+(an older image clears a secondary's role without knowing the column; the flag without a role means nothing). The unique
+index `folders_one_special_use` is replaced by `folders_one_main_special_use (mailbox_id, special_use) where special_use
+is not null and not special_use_secondary`. Expand-only: an older image writes one holder per role and clears the
+secondaries' roles at its next discovery. Down drops the secondaries' roles first. Status: Built.
 
 ## `0045_announcement_dismissals` (TASK-052, ADR-073)
 `announcement_dismissals (tenant_id, user_id, announcement_id text, dismissed_at timestamptz default now())`, primary key

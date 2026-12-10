@@ -9,6 +9,8 @@ export interface ServerFolder {
   delimiter: string | null;
   specialUse: FolderSpecialUse | null;
   specialUseSource: FolderSpecialUseSource | null;
+  /** A further Sent folder (ADR-075): its mail is in the Sent view, but DT Mail files its own copies in the main one. */
+  specialUseSecondary: boolean;
   subscribed: boolean;
   selectable: boolean;
 }
@@ -62,6 +64,7 @@ export function mapFolderList(entries: readonly ListResponse[], options: MapOpti
 
   // Server roles first, so a name match never takes a role the server assigned to another folder.
   const ordered = [...entries].sort((a, b) => sourceRank(a) - sourceRank(b));
+  const sent = sentFolders(ordered, topLevelParent);
   for (const entry of ordered) {
     if (!entry.path || entry.path.length > MAX_PATH_LENGTH || (entry.name ?? "").length > MAX_PATH_LENGTH) continue;
     if (foreign.some((prefix) => entry.path.startsWith(prefix) || entry.pathAsListed?.startsWith(prefix))) continue;
@@ -84,8 +87,16 @@ export function mapFolderList(entries: readonly ListResponse[], options: MapOpti
     // folder: Archive and Delete would otherwise move mail into it.
     const nameMatched = !isInbox && entry.specialUseSource !== "extension" && entry.specialUseSource !== "user";
     if (specialUse && nameMatched && (entry.parentPath ?? "") !== topLevelParent) specialUse = null;
-    if (specialUse && (!selectable || takenRoles.has(specialUse))) specialUse = null;
-    if (specialUse) takenRoles.add(specialUse);
+    // Sent is decided over all folders at once (ADR-075): one main Sent folder, further ones secondary.
+    let secondary = false;
+    if (specialUse === "sent") specialUse = null;
+    if (sent.main === entry) specialUse = "sent";
+    else if (!specialUse && sent.secondary.has(entry)) {
+      specialUse = "sent";
+      secondary = true;
+    }
+    if (specialUse && !secondary && (!selectable || takenRoles.has(specialUse))) specialUse = null;
+    if (specialUse && !secondary) takenRoles.add(specialUse);
 
     folders.push({
       path: entry.path,
@@ -93,13 +104,104 @@ export function mapFolderList(entries: readonly ListResponse[], options: MapOpti
       parentPath: entry.parentPath ? entry.parentPath : null,
       delimiter: entry.delimiter ? entry.delimiter : null,
       specialUse,
-      specialUseSource: specialUse ? (isInbox || entry.specialUseSource !== "extension" ? "name" : "server") : null,
+      specialUseSource: specialUse ? (isInbox || !serverSent(entry, specialUse) ? "name" : "server") : null,
+      specialUseSecondary: secondary,
       subscribed: isInbox || entry.subscribed === true,
       selectable,
     });
   }
   if (!hasInbox) throw new IncompleteFolderListError("no INBOX");
   return folders.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** The role came from the server: its RFC 6154 attribute (imapflow's pick, or a further folder the server marks `\Sent`). */
+function serverSent(entry: ListResponse, role: FolderSpecialUse): boolean {
+  if (entry.specialUseSource === "extension") return true;
+  return role === "sent" && hasSentFlag(entry);
+}
+
+const hasSentFlag = (entry: ListResponse) => [...entry.flags].some((f) => f.toLowerCase() === "\\sent");
+
+/**
+ * Leaf names other clients and providers give their Sent folder (English, Slovenian, Croatian, German), normalised:
+ * lower case, NFKC, single spaces. imapflow's own name table covers many more languages; a folder it maps to Sent by name
+ * counts too. Exact names only: "Sent to clients" is a user folder.
+ */
+export const SENT_NAMES: ReadonlySet<string> = new Set(
+  [
+    "sent",
+    "sent items",
+    "sent messages",
+    "sent mail",
+    "sent-mail",
+    "sent email",
+    "sent e-mail",
+    "poslano",
+    "poslana pošta",
+    "poslana posta",
+    "poslani elementi",
+    "elementi poslani",
+    "poslana sporočila",
+    "poslana sporocila",
+    "poslani",
+    "poslane",
+    "poslane poruke",
+    "poslane stavke",
+    "odposlano",
+    "odposlana pošta",
+    "gesendet",
+    "gesendete objekte",
+    "gesendete elemente",
+    "gesendete nachrichten",
+    "gesendete e-mails",
+  ].map(normalizeName),
+);
+
+function normalizeName(name: string): string {
+  return name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** The leaf name without an `INBOX.` / `INBOX/` written into the name itself (flat namespaces). */
+function leafName(entry: ListResponse): string {
+  return normalizeName(entry.name || entry.path).replace(/^inbox[./]/, "");
+}
+
+/**
+ * The Sent folders of one listing (ADR-075). Main: the folder imapflow gave `\Sent` from the server's attribute (or a
+ * user hint); otherwise, among the folders named like a Sent folder at the top level (directly under INBOX counts as top
+ * level), one not named plain "Sent" first (that is the name DT Mail itself creates when there is none, so another name
+ * is the one the user's other clients file into), then the shallower, then by path. Secondary: every other folder the
+ * server marks `\Sent` or that is named like one at the top level. Never INBOX, a folder that cannot be selected, or a
+ * folder the server or user gave another role.
+ */
+export function sentFolders(entries: readonly ListResponse[], topLevelParent: string): { main: ListResponse | null; secondary: Set<ListResponse> } {
+  const strong = (e: ListResponse) => e.specialUseSource === "extension" || e.specialUseSource === "user";
+  const candidates = entries.filter((e) => {
+    if (!e.path || e.path.toUpperCase() === "INBOX") return false;
+    const flags = new Set([...e.flags].map((f) => f.toLowerCase()));
+    if (flags.has("\\noselect") || flags.has("\\nonexistent")) return false;
+    const role = e.specialUse?.toLowerCase();
+    if (role && role !== "\\sent" && strong(e)) return false; // the server's or the user's other role wins
+    if (role === "\\sent" && strong(e)) return true;
+    if (hasSentFlag(e)) return true;
+    const parent = e.parentPath ?? "";
+    const topLevel = parent === topLevelParent || parent.toUpperCase() === "INBOX";
+    if (!topLevel) return false;
+    // A name imapflow mapped to another role (by name) is not ours to take.
+    if (role && role !== "\\sent") return false;
+    return role === "\\sent" || SENT_NAMES.has(leafName(e));
+  });
+  const depth = (e: ListResponse) => (e.parentPath ? e.parentPath.split(e.delimiter || "/").length : 0);
+  const main =
+    candidates.find((e) => e.specialUse?.toLowerCase() === "\\sent" && strong(e)) ??
+    [...candidates].sort(
+      (a, b) =>
+        Number(leafName(a) === "sent") - Number(leafName(b) === "sent") ||
+        depth(a) - depth(b) ||
+        (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+    )[0] ??
+    null;
+  return { main, secondary: new Set(candidates.filter((e) => e !== main)) };
 }
 
 function sourceRank(entry: ListResponse): number {
