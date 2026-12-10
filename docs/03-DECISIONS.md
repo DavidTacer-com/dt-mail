@@ -2141,3 +2141,31 @@ Consequences: A user who ticks the scope and turns the switch on lets an AI app 
 whether the app was tricked, so the safeguards are the user's two decisions, the window with a visible undo, the
 `newRecipients` marker, the app's limits and the narrow tool. Someone who never looks at DT Mail within the minute will not
 catch a bad send. The privacy-policy text gains a sentence (TASK-042c spec §Privacy). Migration 0047.
+
+## ADR-077 — Opening a conversation reads only what it showed; nothing is read while the page is hidden or before the reader acts in an auto-opened conversation
+Date: 2026-12-10 · Status: Accepted (agent design for TASK-058, the Owner's report relayed by the coordinator) · Amends:
+TASK-051 (one message of a conversation read the whole conversation), TASK-035-1 (the next thread opened after an action
+was read at once)
+
+Context: Owner: unread mail became read without being opened. The web marked a conversation read whenever any message of
+the open view was unread (an effect on `unread`), and `markRead` on a thread reads every message in it. A reply arriving in
+a conversation left open (desktop reading pane, a background tab, the PWA) was read at once and silently, because the
+refetch made `unread` true again. The conversation the shell opens by itself after archive/delete (side by side) was read
+too, whether the reader looked at it or not. Background IMAP fetches (envelopes, bodies, attachment content and preview,
+forward parts) and the MCP read tools were checked and do not set `\Seen`: imapflow 2.12.2 sends `BODY.PEEK`/`BINARY.PEEK`
+for every body part and source, and each of these paths SELECTs read-only (EXAMINE), where the server cannot set flags.
+Decision:
+- `POST /threads/actions` `markRead` takes optional `messageIds`: only those messages of the threads are read. Other
+  actions refuse it (400). Without it nothing changes for existing clients (the assistant, bulk bar, hover actions).
+- The web takes the unread messages the view shows when the conversation's data first arrives (one message asked for:
+  only that one) and marks exactly those, once per opened view. Later arrivals stay unread; "Prikaži cel pogovor" marks
+  the conversation's unread messages it then shows.
+- Never while `document.visibilityState` is not `visible`; the mark waits until the page is shown.
+- A conversation opened by the shell itself after an action (not the list's arrows, a click, a link, a notification or a
+  reload) is marked only after a pointer, key, wheel, touch or scroll in its content; toolbar actions (archive, delete)
+  on it do not read it.
+- Background fetches keep `readOnly` SELECTs; integration tests assert `\Seen` stays unset after the body fetch, the
+  forward download and the attachment download, and that MCP reads queue no flag change.
+Consequences: A reply that arrives while a conversation is open stays bold in the list until the reader opens the
+conversation again or marks it read; the open view shows it among the messages. After archive/delete the next
+conversation stays unread until the reader works with it (Outlook-like, not Gmail's auto-advance read). No migration.

@@ -152,7 +152,7 @@ export interface MockState {
   /** Paths of GET /img/<token> (proxied images actually loaded). */
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
-  actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string; csrf: string | null }[];
+  actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string; messageIds?: string[]; csrf: string | null }[];
   /** Bodies of POST /threads/actions/all (TASK-045), with their CSRF header. */
   viewActions: { body: Record<string, unknown>; csrf: string | null }[];
   /** Query strings of GET /threads/count, in order. */
@@ -628,7 +628,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return route.fulfill({ json: state.threads.markAll(body.action, { view: body.view as never, mailboxId: body.mailboxId, domain: body.domain, unread: body.unread === true }) });
     }
     if (path === "/api/v1/threads/actions" && req.method() === "POST") {
-      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string };
+      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string; messageIds?: string[] };
       state.actions.push({ ...body, csrf: req.headers()["x-csrf-token"] ?? null });
       if (options.actionsFail) return error(route, 500, "internal");
       if (body.action === "restore") {
@@ -643,7 +643,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (options.movesNotSupported && MOVES[body.action])
         return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "action", issue: "not_supported" }] } } });
       try {
-        return route.fulfill({ json: state.threads.perform(body.threadIds, body.action) });
+        return route.fulfill({ json: state.threads.perform(body.threadIds, body.action, Date.now(), body.messageIds) });
       } catch {
         return error(route, 404, "not_found");
       }

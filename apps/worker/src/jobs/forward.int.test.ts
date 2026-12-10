@@ -150,6 +150,38 @@ async function draftsCopy(user: string): Promise<ParsedMail[]> {
 
 const files = (m: ParsedMail) => m.attachments.map((a) => ({ filename: a.filename, type: a.contentType, cid: a.contentId ?? null, inline: a.contentDisposition === "inline", bytes: a.content.toString("base64") }));
 
+/** The original's flags on the server, read with a read-only SELECT (EXAMINE: reading cannot change them). */
+async function serverFlags(user: string, uid: number): Promise<string[]> {
+  const c = await connectImap(user);
+  try {
+    const lock = await c.getMailboxLock("INBOX", { readOnly: true });
+    try {
+      const m = await c.fetchOne(String(uid), { flags: true }, { uid: true });
+      return [...((m && m.flags) || [])].sort();
+    } finally {
+      lock.release();
+    }
+  } finally {
+    await c.logout();
+  }
+}
+
+describe("no background fetch marks mail read (TASK-058)", () => {
+  it("envelope sync, body fetch and the forward's part download leave the unread original unread, on the server and locally", async () => {
+    const s = await setup(); // folders, envelopes and the body (text parts) fetched from the unread original
+    expect(await serverFlags(s.imapUser, s.uid)).not.toContain("\\Seen");
+    const f = await forwardDraft(s);
+    await drain(); // forward.fetch downloads every part of the original
+    expect((await uploads(f.ids)).every((u) => u.state === "ready")).toBe(true);
+    expect(await serverFlags(s.imapUser, s.uid)).not.toContain("\\Seen");
+    // The next sync reads the server's flags: still unread in the cache.
+    const d = { db: t.db, directory: new DbMailboxDirectory(t.db, vault), log: () => {} };
+    await syncEnvelopes(d, s.mailboxId);
+    const row = await t.db.selectFrom("messages").select("seen").where("id", "=", s.messageId).executeTakeFirstOrThrow();
+    expect(row.seen).toBe(false);
+  });
+});
+
 describe("forward.fetch", () => {
   it("fills every copy with the original's bytes over IMAP, then the Drafts copy carries them, inline image included", async () => {
     const s = await setup();

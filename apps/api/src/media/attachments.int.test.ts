@@ -54,6 +54,7 @@ function rawMessage(): string {
 
 interface Fixture extends Owned {
   imapUser: string;
+  uid: number;
   folderId: string;
   att: { bin: string; html: string; png: string };
 }
@@ -100,7 +101,7 @@ async function fixture(): Promise<Fixture> {
   await t.t.db.insertInto("message_locations").values({ tenant_id: o.tenantId, folder_id: f.id, message_id: o.messageId, uid }).execute();
   const add = async (part_id: string, filename: string | null, mime: string, inline = false) =>
     (await t.t.db.insertInto("attachments").values({ tenant_id: o.tenantId, message_id: o.messageId, part_id, filename, mime, size: 1, inline }).returning("id").executeTakeFirstOrThrow()).id;
-  return { ...o, imapUser, folderId: f.id, att: { bin: await add("2", "data.bin", "application/octet-stream"), html: await add("3", "poročilo.html", "text/html"), png: await add("4", null, "image/png", true) } };
+  return { ...o, imapUser, uid, folderId: f.id, att: { bin: await add("2", "data.bin", "application/octet-stream"), html: await add("3", "poročilo.html", "text/html"), png: await add("4", null, "image/png", true) } };
 }
 
 const get = (path: string) => fetch(`${t.url}${path}`);
@@ -134,6 +135,26 @@ describe("GET /api/v1/attachments/:id/content", () => {
     expect(html.headers.get("content-type")).toBe("application/octet-stream");
     expect(html.headers.get("content-disposition")).toBe(`attachment; filename="poro_ilo.html"; filename*=UTF-8''poro%C4%8Dilo.html`);
     expect(html.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+  });
+
+  it("downloading every part leaves the unread message unread on the server (BODY.PEEK in a read-only SELECT, TASK-058)", async () => {
+    for (const [id, disposition] of [[f.att.bin, "attachment"], [f.att.html, "inline"], [f.att.png, "inline"]] as const) {
+      const res = await get(caps.signAttachmentUrl(f, id, disposition));
+      expect(res.status).toBe(200);
+      await res.arrayBuffer();
+    }
+    const c = await connectImap(f.imapUser);
+    try {
+      const lock = await c.getMailboxLock("INBOX", { readOnly: true });
+      try {
+        const m = await c.fetchOne(String(f.uid), { flags: true }, { uid: true });
+        expect(m && [...m.flags!]).not.toContain("\\Seen");
+      } finally {
+        lock.release();
+      }
+    } finally {
+      await c.logout();
+    }
   });
 
   it("bad tokens: expired, tampered, wrong kind, other attachment, other disposition, other user, suspended user → 404", async () => {

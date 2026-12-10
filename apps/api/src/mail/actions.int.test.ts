@@ -111,6 +111,47 @@ describe("POST /api/v1/threads/actions (flags)", () => {
     expect((await post(alice, "/threads/actions", { action: "restore", undoToken: undo.token })).status).toBe(404);
   });
 
+  it("markRead with messageIds reads only those messages: mail that arrived after the conversation was opened stays unread (TASK-058)", async () => {
+    const th = await thread(aliceMb, [{ at: 1, in: [inbox] }, { at: 2, in: [inbox, sent] }, { at: 3, in: [inbox] }]);
+    // The reader saw the first two; the third came with a later sync.
+    const res = await post(alice, "/threads/actions", { threadIds: [th.id], action: "markRead", messageIds: [th.messages[0], th.messages[1]] });
+    expect(res.status).toBe(200);
+    expect((res.body.items as { id: string; unreadCount: number }[]).map((i) => [i.id, i.unreadCount])).toEqual([[th.id, 1]]);
+    expect(await flagsOf(th.messages[0]!)).toEqual(["S-"]);
+    expect(await flagsOf(th.messages[1]!)).toEqual(["S-", "S-"]);
+    expect(await flagsOf(th.messages[2]!)).toEqual(["--"]);
+    // Only the read messages' locations go to the server.
+    const pending = await t.t.db.selectFrom("pending_flag_ops").select("message_id").where("message_id", "in", th.messages).execute();
+    expect(pending.map((p) => p.message_id).sort()).toEqual([th.messages[0], th.messages[1], th.messages[1]].sort());
+    // An id that is not in the thread changes nothing elsewhere and is not an error (it may have been re-threaded).
+    const other = await thread(aliceMb, [{ at: 4, in: [inbox] }]);
+    const res2 = await post(alice, "/threads/actions", { threadIds: [th.id], action: "markRead", messageIds: [other.messages[0]] });
+    expect(res2.status).toBe(200);
+    expect(await flagsOf(other.messages[0]!)).toEqual(["--"]);
+    expect(await flagsOf(th.messages[2]!)).toEqual(["--"]);
+  });
+
+  it("messageIds is only taken with markRead; malformed lists are refused (TASK-058)", async () => {
+    const th = await thread(aliceMb, [{ at: 1, in: [inbox] }]);
+    for (const action of ["markUnread", "star", "archive", "trash"]) {
+      const res = await post(alice, "/threads/actions", { threadIds: [th.id], action, messageIds: [th.messages[0]] });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatchObject({ code: "validation_failed", details: [{ field: "messageIds", issue: "only_mark_read" }] });
+    }
+    for (const messageIds of [[], ["not-a-uuid"], [th.messages[0], th.messages[0]]]) {
+      const res = await post(alice, "/threads/actions", { threadIds: [th.id], action: "markRead", messageIds });
+      expect(res.status).toBe(400);
+    }
+    expect(await flagsOf(th.messages[0]!)).toEqual(["--"]);
+  });
+
+  it("markRead with messageIds of another user's thread is 404 and changes nothing (TASK-058)", async () => {
+    const th = await thread(aliceMb, [{ at: 1, in: [inbox] }]);
+    const res = await post(bob, "/threads/actions", { threadIds: [th.id], action: "markRead", messageIds: [th.messages[0]] });
+    expect(res.status).toBe(404);
+    expect(await flagsOf(th.messages[0]!)).toEqual(["--"]);
+  });
+
   it("markUnread and star act on the latest message, unstar on all (Gmail)", async () => {
     const th = await thread(aliceMb, [{ at: 1, in: [inbox], seen: true, flagged: true }, { at: 3, in: [inbox], seen: true }]);
     await post(alice, "/threads/actions", { threadIds: [th.id], action: "markUnread" });

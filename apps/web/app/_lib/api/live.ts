@@ -169,8 +169,8 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       if (!/^text\/plain\b/i.test(response.headers.get("content-type") ?? "")) throw new ApiError(response.status, "preview_unavailable");
       return { text: await response.text(), truncated: response.headers.get("x-preview-truncated") === "true" };
     },
-    async threadAction(threadIds, action, view) {
-      const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action, ...(view ? { view } : {}) });
+    async threadAction(threadIds, action, view, messageIds) {
+      const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action, ...(view ? { view } : {}), ...(messageIds ? { messageIds } : {}) });
       return { items: r.items, undo: r.undo ?? null };
     },
     async moveThreads(threadIds, folderId) {

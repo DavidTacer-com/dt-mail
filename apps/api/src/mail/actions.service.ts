@@ -93,9 +93,10 @@ export interface ActionOutcome {
 export class MailActions {
   constructor(@Inject(DB) private readonly db: Kysely<Database>) {}
 
-  async onThreads(p: Principal, action: ThreadAction, threadIds: string[] | undefined, undoToken: string | undefined, folderId?: string, view?: ThreadView): Promise<ActionOutcome> {
+  async onThreads(p: Principal, action: ThreadAction, threadIds: string[] | undefined, undoToken: string | undefined, folderId?: string, view?: ThreadView, messageIds?: string[]): Promise<ActionOutcome> {
     if (action === "restore") return this.restore(p, undoToken!);
     if (!threadIds?.length) throw new ApiException("validation_failed", "threadIds is required", [{ field: "threadIds", issue: "required" }]);
+    if (messageIds && action !== "markRead") throw new ApiException("validation_failed", "messageIds is only taken with markRead", [{ field: "messageIds", issue: "only_mark_read" }]);
     // TASK-018h: a thread move taken in Drafts would move the conversation's received mail and leave the draft (a
     // trash there emptied the user's Inbox). Deleting in Drafts is `discardDrafts`; nothing else moves from there.
     if (view === "drafts" && isMoveAction(action)) throw new ApiException("validation_failed", "Moves are not offered in Drafts; discard the drafts instead", [{ field: "action", issue: "not_in_drafts" }]);
@@ -106,7 +107,9 @@ export class MailActions {
     if (isMoveAction(action)) return this.applyMove(p, action, targets, folderId);
     if (!isFlagAction(action)) throw new ApiException("validation_failed", "Unknown action", [{ field: "action", issue: "not_supported" }]);
     // Gmail's rules: "unread" and "star" act on the latest message of the conversation, read/unstar on all of them.
-    const chosen = action === "markUnread" || action === "star" ? latestPerThread(targets) : targets;
+    // TASK-058: opening a conversation reads only the messages the reader saw; mail that arrived since stays unread.
+    const seen = messageIds && new Set(messageIds);
+    const chosen = action === "markUnread" || action === "star" ? latestPerThread(targets) : seen ? targets.filter((t) => seen.has(t.messageId)) : targets;
     return this.applyFlag(p, action, chosen, [...new Set(targets.map((t) => t.threadId))]);
   }
 

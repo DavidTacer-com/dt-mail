@@ -1790,6 +1790,8 @@ export interface components {
              * @description Target folder of `move` (required for it; the threads' mailbox)
              */
             folderId?: string;
+            /** @description `markRead` only (TASK-058): mark read only these messages of the threads (the ones the reader saw when opening the conversation); messages that arrived later stay unread. Ids that are not in the threads are ignored. Without it `markRead` reads every message of the threads */
+            messageIds?: string[];
             /** @description Required except for `restore` */
             threadIds?: string[];
             /** @description `restore`: the `undo.token` of an earlier action */

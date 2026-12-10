@@ -272,7 +272,11 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
 ## Thread view (TASK-016)
 - `?thread=<id>` opens a conversation: ≥ 1280 px in the reading pane next to the list, below that instead of the list
   (`ThreadView` toolbar has "Nazaj na seznam"). Rows link there (`ThreadList` `hrefFor`, keeps `?mailbox=`); the open
-  row is marked. Opening an unread conversation sends `markRead` silently (`useThreadAction` option `silent`).
+  row is marked. Opening an unread conversation sends `markRead` silently (`useThreadAction` option `silent`). Only the unread messages the
+  view showed when it opened are sent (`messageIds`, TASK-058, ADR-077): mail that arrives while it stays open stays unread.
+  Nothing is sent while the page is hidden (`usePageVisible`); a conversation the shell opened by itself after an action
+  (`useListOrder.autoOpened`) is marked only after a pointer, key, wheel, touch or scroll in its content
+  (`_lib/mark-read.ts`).
 - `ThreadView.tsx`: `["thread", id]` (`GET /threads/:id`); toolbar: move out of the view, delete, mark unread,
   star/unstar (moves and mark unread close the conversation). Thread queries are invalidated after every action.
   The star is the one state toggle (TASK-049): starred it has `aria-pressed="true"`, a filled icon in the list's star colour

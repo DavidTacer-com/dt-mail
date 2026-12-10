@@ -36,6 +36,12 @@ interface ListOrder {
   advanced: string | null;
   setAdvanced: (id: string | null) => void;
   /**
+   * The thread the app opened by itself after an action took the open one out of the list (not the list's arrows): its
+   * view does not mark it read until the reader does something in it (TASK-058). Taken (cleared) by that view.
+   */
+  autoOpened: string | null;
+  setAutoOpened: (id: string | null) => void;
+  /**
    * The conversation the shell is moving away from: its view stops fetching (the refetch after the action would ask
    * for a thread that may be gone, e.g. deleted forever) until the navigation has replaced it.
    */
@@ -50,6 +56,8 @@ export const useListOrder = create<ListOrder>((set) => ({
   setFocus: (focus) => set({ focus }),
   advanced: null,
   setAdvanced: (advanced) => set({ advanced }),
+  autoOpened: null,
+  setAutoOpened: (autoOpened) => set({ autoOpened }),
   leaving: null,
   setLeaving: (leaving) => set({ leaving }),
 }));

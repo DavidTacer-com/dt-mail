@@ -268,10 +268,12 @@ the same summaries, order (`lastMessageAt` desc, `id` desc) and cursor as `GET /
 ## Thread and message actions (TASK-013-1, ADR-031)
 | Endpoint | What |
 |---|---|
-| `POST /api/v1/threads/actions` | `{ threadIds[1..500], action, folderId?, undoToken? }` → 200 `{ items: ThreadSummary[], undo: { token, expiresAt } \| null }` |
+| `POST /api/v1/threads/actions` | `{ threadIds[1..500], action, folderId?, messageIds?, undoToken? }` → 200 `{ items: ThreadSummary[], undo: { token, expiresAt } \| null }` |
 | `POST /api/v1/messages/actions` | `{ messageIds[1..500], action, undoToken? }` → 200 `{ items: MessageMeta[], undo }` |
 - Flag actions: `markRead`, `markUnread`, `star`, `unstar`; on threads `markUnread` and `star` act on the latest
-  message, `markRead` and `unstar` on all (Gmail). `restore` undoes.
+  message, `markRead` and `unstar` on all (Gmail). `restore` undoes. `markRead` with `messageIds[1..500]` (TASK-058,
+  ADR-077) reads only those messages of the threads (ids not in them are ignored); any other action with `messageIds`
+  is 400 `validation_failed` (`messageIds`/`only_mark_read`). The web sends the unread messages it showed on opening.
 - Move actions (threads only, TASK-013-2, ADR-033) take the thread's locations by the role of their folder:
   | Action | Takes locations in | To |
   |---|---|---|
