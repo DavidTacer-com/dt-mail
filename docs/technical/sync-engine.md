@@ -648,6 +648,20 @@ New mail: `threadMessages` calls `wakeOnNewMail` (`@dt-mail/db`) for each chunk 
 sits in the Inbox and was received after `snoozed_at` clears its thread's snooze (the thread is refreshed and recorded in
 the same transaction). Tests: `apps/worker/src/snooze/wake.int.test.ts` (Dovecot, a fake push service).
 
+## Reply reminders (TASK-064, ADR-082)
+`startNudges` (`apps/worker/src/nudges/nudges.ts`, started by `main.ts` next to the maintenance loop, every 5 minutes, on
+every worker) runs `runNudges`: `nudgeCandidates` (`@dt-mail/db`) reads up to 500 own messages that just became due —
+the newest non-draft message of a conversation, located in a Sent folder of its mailbox, between `nudge_days` and
+`nudge_days + 2` days old (`threads_mailbox_list` range per active mailbox), conversation not in Trash or Spam, no
+`reply_nudges` row yet, user active with reminders on. `nudgeSkipReason` (`@dt-mail/core`) judges each from the envelope:
+only own addresses → `self`; every recipient a no-reply/mailer address (`isAutomatedAddress`) → `no_reply`; more than 10
+recipients → `bulk`; an automatic subject (out of office, …) or an answer to a no-reply/mailer sender → `automatic`.
+`storeNudgeVerdicts` inserts one row per message (`on conflict do nothing`, so two workers judge a message once) and a
+`thread` change per new active reminder (live clients refetch). Full batches repeat up to 10 times. Then
+`clearStaleNudges` sets `cleared` on active rows whose conversation got a newer message or went to Trash/Spam, whose user
+turned reminders off, or older than 14 days (with a change record each). Log line `reply nudges` with counts only. A
+worker down for more than two days skips the messages that fell out of the window (never nudged late). Status: Built.
+
 ## Web Push queue and sender (TASK-022-3, ADR-058)
 `storeEnvelopeBatch` takes an optional `hooks.created(trx, ids)` that runs last in its transaction with the ids of the
 `messages` rows the batch created. Only `storeNewMail` (the incremental pass) passes one, and only for the Inbox

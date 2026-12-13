@@ -28,3 +28,14 @@ export {
   protectedResourceMetadata,
   type OauthScope,
 } from "./oauth.js";
+export {
+  DEFAULT_NUDGE_DAYS,
+  NUDGE_DAY_OPTIONS,
+  NUDGE_MAX_RECIPIENTS,
+  isNudgeDays,
+  nudgeAgeDays,
+  nudgeSkipReason,
+  type NudgeCandidate,
+  type NudgeDays,
+  type NudgeSkipReason,
+} from "./nudges.js";

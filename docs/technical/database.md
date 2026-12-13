@@ -322,6 +322,18 @@ index `folders_one_special_use` is replaced by `folders_one_main_special_use (ma
 is not null and not special_use_secondary`. Expand-only: an older image writes one holder per role and clears the
 secondaries' roles at its next discovery. Down drops the secondaries' roles first. Status: Built.
 
+## `0052_reply_nudges` (TASK-064, ADR-082)
+`users.nudge_days smallint not null default 3`, check `in (0, 2, 3, 5, 7)` (0 = reply reminders off). `reply_nudges (id,
+tenant_id, user_id, mailbox_id, message_id unique, state, reason, sent_at, due_at, created_at, updated_at)`: one row per own
+sent message the worker judged, so each message gets at most one reminder. `state` `active` (shown), `skipped` (with
+`reason` `self` | `no_reply` | `bulk` | `automatic`; a check ties the two), `dismissed` (the user closed it or archived,
+deleted, marked as spam or moved the conversation), `cleared` (an answer came, Trash/Spam, reminders off, or 14 days
+old). Foreign keys `(tenant_id, user_id)`, `(tenant_id, mailbox_id)` and `(tenant_id, message_id)` on delete cascade, so a
+reminder goes with its message, mailbox and user. Partial index `reply_nudges_active (user_id, due_at desc) where state =
+'active'` for the list and the clearing pass; `reply_nudges_mailbox (mailbox_id)` for the cascade. Ids, times and a reason
+code only, no address or text. SQL in `packages/db/src/reply-nudges.ts` (`nudgeCandidates`, `storeNudgeVerdicts`,
+`clearStaleNudges`, `dismissNudges`, `nudgeGone`). Expand-only. Status: Built.
+
 ## `0045_announcement_dismissals` (TASK-052, ADR-073)
 `announcement_dismissals (tenant_id, user_id, announcement_id text, dismissed_at timestamptz default now())`, primary key
 `(user_id, announcement_id)`, check on the id slug, foreign key `(tenant_id, user_id)` to `users` on delete cascade. One row
