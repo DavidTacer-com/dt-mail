@@ -26,7 +26,7 @@ describe("unsubscribe in the reader (TASK-061)", () => {
 
   it("puts the api's answer on that message only", () => {
     const m = (id: string, u: Unsubscribe | null) => ({ id, unsubscribe: u }) as MessageMeta;
-    const detail = { id: "t", mailboxId: "b", subject: null, folderIds: [], messages: [m("a", offer()), m("b", offer()), m("c", null)] } as ThreadDetail;
+    const detail = { id: "t", mailboxId: "b", subject: null, folderIds: [], snoozedUntil: null, messages: [m("a", offer()), m("b", offer()), m("c", null)] } as ThreadDetail;
     const next = withUnsubscribed(detail, "b", { via: "one_click", unsubscribedAt: "2026-12-13T10:00:00Z" })!;
     expect(next.messages.map((x) => x.unsubscribe?.unsubscribedAt ?? null)).toEqual([null, "2026-12-13T10:00:00Z", null]);
     expect(next.messages[1]!.unsubscribe!.unsubscribedVia).toBe("one_click");
