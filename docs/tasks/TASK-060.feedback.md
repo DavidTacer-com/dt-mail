@@ -49,3 +49,24 @@ second tied on INTERNALDATE; the backfill test now appends with explicit dates).
    (`- "r6-old": "Archive"`, `+ "r6-old": "Trash \Seen"`). Restored: 8/8.
 3. `RulesService.update` without the `user_id` filter → `authorization: B cannot read, change, reorder or delete A's
    rules…` fails (1 failed | 8 passed). Restored: 9/9.
+
+## 060-2 (web)
+Decisions: the rules live in the Settings dialog as a section "Pravila" (the app has one settings dialog, no pages); the
+form is inline under the list; order changes with up/down buttons (keyboard and touch friendly, no drag library); the
+on/off switch is optimistic. "Ustvari pravilo iz tega sporočila" is in the per-message "⋮" panel (where reply all and
+forward are), only on received mail. The spam toast offers "Blokiraj pošiljatelja" only for exactly one sender (a bulk
+selection of several senders gets no offer — blocking many in one tap is too easy to regret).
+
+### Proof (060-2), local 2026-12-13
+```
+vitest apps/web (unit)                 → Tests 426 passed (426); _lib/rules.test.ts 7 passed
+playwright e2e/rules.spec.ts           → 6 passed (desktop + mobile)
+playwright (whole web suite)           → 814 passed, 397 skipped (shots/stack), 1 failed: signature.spec.ts:97 [mobile]
+signature.spec.ts:97 [mobile] on plain origin/dev (web changes stashed), --repeat-each 6 → 5 failed, 1 passed:
+  a flake of this environment that exists without TASK-060 (CI's e2e on #212 passed); not touched here.
+pnpm lint / typecheck                  → clean
+```
+Deliberate break: the spam toast without "Blokiraj pošiljatelja" (`… && Math.random() < 0`) → `Spam offers Blokiraj
+pošiljatelja…` fails (locator.click timeout). Restored: 6/6.
+Screenshots (`SHOTS_DIR=… e2e/rules-shots.spec.ts`): `docs/tasks/TASK-060/rules-{desktop,phone}-{light,dark}.png`. The
+first phone shot squeezed the rule text beside the buttons; the buttons now take their own line below 768 px.
