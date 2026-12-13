@@ -72,6 +72,11 @@ Lead only (no subagents).
   line; the hover bar renders through one `quickButton` with the snooze control before the star.
 
 ### Proof (web, real runs)
+- After merging dev at d16ca10 (TASK-061 unsubscribe): `pnpm test` 99 files, 1211 passed; `pnpm lint`/`typecheck` clean;
+  `snooze`, `swipe`, `nudges`, `unsubscribe`, `quick-actions`, `row-star`, `thread-view`, `shell` specs, desktop + mobile:
+  100 passed, 54 skipped, 0 failed. Branch A alone on the same dev: `pnpm test:int` 91 files, 858 passed.
+- Full desktop e2e (before the d16ca10 merge): 464 passed, 149 skipped, 1 failed — `compose.spec.ts:131` (draft autosave
+  timing, untouched code); rerun alone 3 × 3 passed.
 - `pnpm test` (with latest dev): 95 files, 1195 passed; `apps/web/app/_lib/snooze.test.ts` 12 passed.
 - `e2e/snooze.spec.ts` desktop + mobile: 8 passed, 2 skipped (hover-only on mobile). With the sibling specs that share the
   files (`swipe`, `nudges`, `quick-actions`, `row-star`), both projects: 49 passed, 29 skipped, 0 failed.
