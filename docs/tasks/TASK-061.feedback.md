@@ -71,7 +71,11 @@ apps/web     vitest run app/_lib/unsubscribe.test.ts                            
 apps/web     playwright test e2e/unsubscribe.spec.ts                                     8 passed (8.9s)  (desktop + mobile)
 pnpm lint / pnpm typecheck                                                               clean
 ```
-Full suites: see "Full runs" below.
+Full runs (this session, before merging origin/dev):
+```
+pnpm test        Test Files  95 passed (95)   Tests  1175 passed (1175)
+pnpm test:int    Test Files  86 passed (86)   Tests  830 passed (830)
+```
 
 ## Notes for the coordinator
 - Migration number 0050 and ADR-080 as reserved; the migration index lists 0050 right after 0047 (0048/0049 belong to
