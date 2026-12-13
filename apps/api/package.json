@@ -15,6 +15,7 @@
   "dependencies": {
     "@dt-mail/core": "workspace:*",
     "@dt-mail/db": "workspace:*",
+    "@dt-mail/i18n": "workspace:*",
     "@dt-mail/mail-html": "workspace:*",
     "@dt-mail/mail-servers": "workspace:*",
     "@dt-mail/push": "workspace:*",

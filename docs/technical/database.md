@@ -304,6 +304,13 @@ default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index
 aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
 Expand-only. Status: Built.
 
+## `0051_invitations` (TASK-063, ADR-081)
+`drafts.calendar_reply` (text, ≤ 64 KiB, null = an ordinary draft): the iMIP REPLY an invitation answer carries; such a
+draft is never in the Drafts folder. `invitation_responses (id, tenant_id, user_id, mailbox_id, event_uid ≤ 1000,
+recurrence_id ≤ 40 default '', partstat ACCEPTED|TENTATIVE|DECLINED, sequence, outbox_id, created_at)`, FKs to users,
+mailboxes and outbox on delete cascade; indexes `(user_id, mailbox_id, event_uid, recurrence_id, created_at desc)` and
+`(outbox_id)`. Expand-only (new column and table). Status: Built.
+
 ## `0046_sent_folders` (TASK-056, ADR-075)
 `folders.special_use_secondary` (boolean, not null, default false): a further Sent folder of the mailbox, listed in the
 Sent view, never written to as the Sent folder. Check `folders_secondary_sent_only`: the flag only with `sent` or no role

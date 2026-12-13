@@ -1277,6 +1277,222 @@
         ],
         "type": "object"
       },
+      "InvitationAnswerDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name; null when the header had none",
+            "nullable": true,
+            "type": "string"
+          },
+          "partstat": {
+            "enum": [
+              "NEEDS-ACTION",
+              "ACCEPTED",
+              "DECLINED",
+              "TENTATIVE",
+              "DELEGATED",
+              "OTHER"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "address",
+          "partstat"
+        ],
+        "type": "object"
+      },
+      "InvitationDto": {
+        "properties": {
+          "answers": {
+            "description": "METHOD:REPLY: who answered what (at most 50); else empty",
+            "items": {
+              "$ref": "#/components/schemas/InvitationAnswerDto"
+            },
+            "type": "array"
+          },
+          "attachmentId": {
+            "description": "The calendar attachment (download it for \"Add to calendar\")",
+            "format": "uuid",
+            "type": "string"
+          },
+          "attendeeCount": {
+            "description": "People invited (rooms and resources not counted)",
+            "type": "integer"
+          },
+          "canRespond": {
+            "description": "Accept / Tentative / Decline are offered: a REQUEST, not cancelled, with an organizer that is not the user, inviting one of the user's mailboxes with RSVP=TRUE",
+            "type": "boolean"
+          },
+          "cancelled": {
+            "description": "METHOD:CANCEL or STATUS:CANCELLED",
+            "type": "boolean"
+          },
+          "end": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InvitationTimeDto"
+              }
+            ],
+            "description": "Exclusive end (all-day: the day after the last day)"
+          },
+          "location": {
+            "nullable": true,
+            "type": "string"
+          },
+          "method": {
+            "description": "iTIP method; OTHER for anything but REQUEST, CANCEL, REPLY and PUBLISH",
+            "enum": [
+              "REQUEST",
+              "CANCEL",
+              "REPLY",
+              "PUBLISH",
+              "OTHER"
+            ],
+            "type": "string"
+          },
+          "occurrence": {
+            "description": "One occurrence of a series",
+            "type": "boolean"
+          },
+          "organizer": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AddrDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "recurrence": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RecurrenceDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "respondAs": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RespondAsDto"
+              }
+            ],
+            "description": "The invited mailbox the answer is sent from",
+            "nullable": true,
+            "type": "object"
+          },
+          "response": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InvitationResponseDto"
+              }
+            ],
+            "description": "The user's current answer",
+            "nullable": true,
+            "type": "object"
+          },
+          "start": {
+            "$ref": "#/components/schemas/InvitationTimeDto"
+          },
+          "summary": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "attachmentId",
+          "summary",
+          "location",
+          "start",
+          "end",
+          "cancelled",
+          "organizer",
+          "attendeeCount",
+          "recurrence",
+          "occurrence",
+          "answers",
+          "canRespond",
+          "respondAs",
+          "response"
+        ],
+        "type": "object"
+      },
+      "InvitationResponseDto": {
+        "properties": {
+          "outboxId": {
+            "description": "The send carrying it (undo with DELETE /outbox/{id} while scheduled)",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "partstat": {
+            "enum": [
+              "ACCEPTED",
+              "TENTATIVE",
+              "DECLINED"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "description": "scheduled: in the undo window; sending/sent: on its way or sent from DT Mail; invitation: the answer the organizer's latest invitation records (given elsewhere)",
+            "enum": [
+              "scheduled",
+              "sending",
+              "sent",
+              "invitation"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "partstat",
+          "state",
+          "outboxId"
+        ],
+        "type": "object"
+      },
+      "InvitationTimeDto": {
+        "properties": {
+          "allDay": {
+            "description": "A date without time (all-day event)",
+            "type": "boolean"
+          },
+          "at": {
+            "description": "The instant (ISO, UTC) when the zone is known; null for all-day and for floating or unknown-zone times",
+            "nullable": true,
+            "type": "string"
+          },
+          "iana": {
+            "description": "The IANA zone it resolved to, when it did",
+            "nullable": true,
+            "type": "string"
+          },
+          "local": {
+            "description": "The wall time as written in the invitation, `YYYY-MM-DDTHH:MM:SS` (all-day: time 00:00:00)",
+            "type": "string"
+          },
+          "timeZone": {
+            "description": "The invitation's zone name (TZID) as written; null for UTC, floating and all-day",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "allDay",
+          "at",
+          "local",
+          "timeZone",
+          "iana"
+        ],
+        "type": "object"
+      },
       "MailboxDto": {
         "properties": {
           "address": {
@@ -2274,6 +2490,66 @@
         ],
         "type": "object"
       },
+      "RecurrenceDto": {
+        "properties": {
+          "byDay": {
+            "description": "Weekly only; Monday first",
+            "items": {
+              "enum": [
+                "MO",
+                "TU",
+                "WE",
+                "TH",
+                "FR",
+                "SA",
+                "SU"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "count": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "freq": {
+            "enum": [
+              "daily",
+              "weekly",
+              "monthly",
+              "yearly"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "interval": {
+            "description": "Every n days/weeks/…; 1 when complex",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "complex: say only that it repeats",
+            "enum": [
+              "simple",
+              "complex"
+            ],
+            "type": "string"
+          },
+          "until": {
+            "description": "Last date, YYYY-MM-DD",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "freq",
+          "interval",
+          "byDay",
+          "count",
+          "until"
+        ],
+        "type": "object"
+      },
       "RefreshDto": {
         "properties": {
           "refreshToken": {
@@ -2282,6 +2558,71 @@
         },
         "required": [
           "refreshToken"
+        ],
+        "type": "object"
+      },
+      "RespondAsDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "mailboxId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mailboxId",
+          "address"
+        ],
+        "type": "object"
+      },
+      "RespondDto": {
+        "properties": {
+          "partstat": {
+            "enum": [
+              "ACCEPTED",
+              "TENTATIVE",
+              "DECLINED"
+            ],
+            "type": "string"
+          },
+          "undoSeconds": {
+            "description": "Undo window in seconds, as for a send",
+            "maximum": 30,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "partstat",
+          "undoSeconds"
+        ],
+        "type": "object"
+      },
+      "RespondResultDto": {
+        "properties": {
+          "outboxId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "partstat": {
+            "enum": [
+              "ACCEPTED",
+              "TENTATIVE",
+              "DECLINED"
+            ],
+            "type": "string"
+          },
+          "sendAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outboxId",
+          "sendAt",
+          "partstat"
         ],
         "type": "object"
       },
@@ -7886,6 +8227,245 @@
         ],
         "tags": [
           "drafts"
+        ]
+      }
+    },
+    "/api/v1/messages/{id}/invitation": {
+      "get": {
+        "operationId": "InvitationsController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "messages"
+        ]
+      }
+    },
+    "/api/v1/messages/{id}/invitation/respond": {
+      "post": {
+        "operationId": "InvitationsController_respond",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RespondDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespondResultDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "messages"
         ]
       }
     },
