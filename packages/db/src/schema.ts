@@ -700,6 +700,53 @@ export interface McpUsageTable {
   created_at: Generated<Date>;
 }
 
+/** What a rule or the block list does with a message: `junk` is Spam (TASK-060, ADR-079). */
+export type RuleMove = "archive" | "junk" | "trash" | "folder";
+
+/** A user's rule (filter, TASK-060, ADR-079): all-of conditions, flag actions and at most one move. */
+export interface MailRulesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  /** null = every mailbox of the user. */
+  mailbox_id: string | null;
+  position: number;
+  enabled: Generated<boolean>;
+  from_contains: string | null;
+  to_contains: string | null;
+  subject_contains: string | null;
+  has_attachment: Generated<boolean>;
+  mark_read: Generated<boolean>;
+  star: Generated<boolean>;
+  move_to: RuleMove | null;
+  folder_id: string | null;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+/** A blocked From address or domain (TASK-060, ADR-079), lower case; mail from it goes to Spam on arrival. */
+export interface BlockedSendersTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  kind: "address" | "domain";
+  value: string;
+  created_at: Generated<Date>;
+}
+
+/** The decision for a message the worker still has to apply (TASK-060, ADR-079); deleted once applied. */
+export interface MailRuleQueueTable {
+  message_id: string;
+  tenant_id: string;
+  mailbox_id: string;
+  reason: "rule" | "blocked";
+  mark_read: Generated<boolean>;
+  star: Generated<boolean>;
+  move_to: RuleMove | null;
+  folder_id: string | null;
+  created_at: Generated<Date>;
+}
+
 /** A closed announcement (TASK-052, ADR-073): shown once per user, whatever the device. */
 export interface AnnouncementDismissalsTable {
   tenant_id: string;
@@ -885,9 +932,13 @@ export interface Database {
   oauth_assertion_jtis: OauthAssertionJtisTable;
   mcp_usage: McpUsageTable;
   announcement_dismissals: AnnouncementDismissalsTable;
+  mail_rules: MailRulesTable;
+  blocked_senders: BlockedSendersTable;
+  mail_rule_queue: MailRuleQueueTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
+export type MailRule = Selectable<MailRulesTable>;
 export type NewTenant = Insertable<TenantsTable>;
 export type TenantUpdate = Updateable<TenantsTable>;
 export type User = Selectable<UsersTable>;
@@ -1022,6 +1073,9 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   oauth_grants: ["id", "tenant_id", "user_id", "client_id", "client_name", "redirect_host", "scopes", "created_at", "last_used_at", "revoked_at", "revoked_reason"],
   oauth_codes: ["code_hash", "tenant_id", "grant_id", "redirect_uri", "code_challenge", "resource", "expires_at", "used_at"],
   announcement_dismissals: ["tenant_id", "user_id", "announcement_id", "dismissed_at"],
+  mail_rules: ["id", "tenant_id", "user_id", "mailbox_id", "position", "enabled", "from_contains", "to_contains", "subject_contains", "has_attachment", "mark_read", "star", "move_to", "folder_id", "created_at", "updated_at"],
+  blocked_senders: ["id", "tenant_id", "user_id", "kind", "value", "created_at"],
+  mail_rule_queue: ["message_id", "tenant_id", "mailbox_id", "reason", "mark_read", "star", "move_to", "folder_id", "created_at"],
   mcp_usage: ["id", "tenant_id", "user_id", "grant_id", "tool", "outcome", "result_count", "duration_ms", "created_at"],
   oauth_tokens: ["token_hash", "tenant_id", "grant_id", "kind", "scopes", "resource", "expires_at", "created_at", "rotated_at", "revoked_at"],
   oauth_assertion_jtis: ["tenant_id", "client_id", "jti_hash", "expires_at"],

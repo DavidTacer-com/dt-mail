@@ -17,6 +17,7 @@ idempotency, auth guard, sync — built, not yet released).
 | `idempotency/` | Global `IdempotencyInterceptor` |
 | `search/` | `GET /api/v1/search`: `query.ts` (operator parser, pure), `search.queries.ts` (the SQL), `search.load.ts` (load test, `pnpm test:load:search`) |
 | `ai/` | AI gateway (`AiGateway`, adapters, access, prompt safety) and `/api/v1/ai/*` (TASK-026, `ai.md`) |
+| `rules/` | `/api/v1/rules`, `/api/v1/blocked-senders` (TASK-060, ADR-079) |
 | `sync/` | `GET /api/v1/sync`, `GET /api/v1/sync/events` (SSE) and `RealtimeHub` (TASK-017) |
 | `openapi.ts`, `openapi-cli.ts` | Document builder, deterministic JSON, CLI used by `pnpm api:generate` |
 | `test-app.test-util.ts` | Test-only: the real app with the database faked (or real with `realDb`); `principal` option, `headerPrincipal` (`X-Test-Principal: <tenantId>/<userId>`) |
@@ -568,6 +569,27 @@ being removed is out). Neither `q` nor the result is logged. Tests: `contacts.in
 `GET /api/v1/announcements/dismissed` → `{ ids: string[] }` (the caller's closed announcements, oldest first, `no-store`).
 `PUT /api/v1/announcements/:id/dismissal` → 204, idempotent (the first closing time stays); `id` matches
 `^[a-z0-9][a-z0-9-]{0,63}$` (else 400), at most 200 per user (400 `too_many`), cross-site write 403. Status: Built.
+
+## Rules and blocked senders (TASK-060, ADR-079)
+`apps/api/src/rules/` (`RulesService`; the engine itself is `@dt-mail/db` `rules.ts`, shared with the worker). All
+responses `no-store`; writes need JSON and are refused cross-site (403); another user's id is 404 and changes nothing.
+- `GET /api/v1/rules` → `{ items: Rule[] }` in order. `Rule`: `id`, `mailboxId` (null = every mailbox), `enabled`,
+  `position`, `conditions { from, to, subject, hasAttachment }`, `actions { markRead, star, moveTo, folderId }`
+  (`moveTo` archive | spam | trash | folder | null; `spam` is stored as the `junk` role), `folderMissing`, times.
+- `POST /api/v1/rules` (body as `Rule` without ids/times, plus optional `applyToExisting`) → 201 `Rule` + `queued` (the
+  existing Inbox messages queued for it: newest ≤ 1000 per mailbox in scope, then the `rules.apply` job). Last in the
+  order. 400 with field/issue: `conditions`/`required` (blank text counts as none), `actions`/`required`,
+  `mailboxId`/`unknown` | `required_for_folder`, `actions.folderId`/`required` | `unknown` (not the rule's mailbox, Inbox,
+  Drafts, Sent, missing, not selectable) | `not_allowed`, `rules`/`too_many` (100).
+- `PUT /api/v1/rules/{id}` replaces conditions, actions, mailbox and `enabled`; the position stays. `DELETE
+  /api/v1/rules/{id}` → 204 (decisions already queued are still applied). `PUT /api/v1/rules/order { ids }` → the list;
+  `ids` must be every rule of the caller once (400 `ids`/`mismatch`).
+- `GET /api/v1/blocked-senders` → `{ items: { id, kind, value, createdAt }[] }` newest first. `POST
+  /api/v1/blocked-senders { address, wholeDomain? }` → 200 entry, idempotent (an existing entry is returned); the address
+  is trimmed and lower-cased; 400 `address`/`invalid` | `own_address` | `own_domain` (the domain of, or a parent domain
+  of, any of the caller's mailbox addresses) | `too_many` (1000). `DELETE /api/v1/blocked-senders/{id}` → 204.
+- Audit: `rule.created|updated|deleted|reordered`, `sender.blocked|unblocked` with `rule:<id>` / `sender:<id>`. Status:
+  Built.
 
 ## Web Push (TASK-022-4, ADR-058)
 `apps/api/src/push`, all `Cache-Control: no-store`, the caller's own data only (another user's device or mailbox → 404),

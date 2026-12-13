@@ -15,8 +15,9 @@ import { McpModule } from "./mcp/mcp.module.js";
 import { OauthModule } from "./oauth/oauth.module.js";
 import { ContactsModule } from "./contacts/contacts.module.js";
 import { PushModule } from "./push/push.module.js";
+import { RulesModule } from "./rules/rules.module.js";
 import { SearchModule } from "./search/search.module.js";
 import { SyncModule } from "./sync/sync.module.js";
 
-@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, AccountModule, MediaModule, MailModule, SearchModule, ContactsModule, PushModule, DraftsModule, AiModule, OauthModule, McpModule, AnnouncementsModule] })
+@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, AccountModule, MediaModule, MailModule, SearchModule, ContactsModule, PushModule, DraftsModule, AiModule, OauthModule, McpModule, AnnouncementsModule, RulesModule] })
 export class AppModule {}
