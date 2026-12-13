@@ -80,6 +80,7 @@ export function fixtureThreads(now: number): StoredThread[] {
       folderIds: [],
       location,
       sent: i % 13 === 7,
+      snoozedUntil: null,
     };
   });
 }
@@ -210,7 +211,7 @@ export class ThreadStore {
       id: `00000000-0000-4000-8000-${String(900_000 + this.threads.length).padStart(12, "0")}`,
       mailboxId: draft.mailboxId, subject: draft.subject || null, snippet: "", lastMessageAt: new Date(now).toISOString(), messageCount: 1, unreadCount: 0,
       draftCount: 1, flagged: false, hasAttachments: false, participants: [{ name: "Eva Zgled", address: "info@zgled-studio.si", isSelf: true }],
-      folderIds: [], location: "inbox", sent: false, draftId: draft.id,
+      folderIds: [], location: "inbox", sent: false, draftId: draft.id, snoozedUntil: null,
     };
     this.threads.push(thread);
     return thread;
@@ -354,7 +355,7 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
         : [],
     };
   });
-  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [folderOf(t.location)], messages };
+  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [folderOf(t.location)], snoozedUntil: t.snoozedUntil ?? null, messages };
 }
 
 /** Body of a fixture message: the first thread's latest message is HTML with a remote image; the rest is text. */

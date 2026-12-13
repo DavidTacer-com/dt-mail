@@ -6,6 +6,7 @@ import { DbMailboxDirectory } from "./mailbox/db-directory.js";
 import { startMaintenance, type Maintenance } from "./maintenance/purge.js";
 import { startPushDispatcher, type PushDispatcher } from "./push/dispatch.js";
 import { startSyncRunner, type SyncRunner } from "./runner/sync-runner.js";
+import { startSnoozeWaker, type SnoozeWaker } from "./snooze/wake.js";
 import { jsonLog, startWorker } from "./worker.js";
 
 const worker = await startWorker();
@@ -18,6 +19,7 @@ let sync: SyncRunner | undefined;
 let db: ReturnType<typeof createDb> | undefined;
 let maintenance: Maintenance | undefined;
 let push: PushDispatcher | undefined;
+let snooze: SnoozeWaker | undefined;
 if (process.env.PGHOST && process.env.DT_VAULT_KEYS_FILE) {
   db = createDb();
   const directory = new DbMailboxDirectory(db, new Vault(loadKeyRing(process.env)));
@@ -33,11 +35,14 @@ if (process.env.PGHOST && process.env.DT_VAULT_KEYS_FILE) {
   // dropped; the api then offers no subscription either.
   const key = lazyVapidKey(process.env, (reason) => jsonLog({ msg: "push key invalid", reason }));
   push = startPushDispatcher({ db, log: jsonLog, key });
+  // Snooze (TASK-059): due conversations back in the Inbox; every worker runs it, a wake happens once (ADR-078).
+  snooze = startSnoozeWaker({ db, log: jsonLog });
 }
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     void (async () => {
+      await snooze?.stop();
       await push?.stop();
       await maintenance?.stop();
       await runner?.stop();

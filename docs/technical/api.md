@@ -341,6 +341,23 @@ folder once the worker gave it its real UID); before the write-back this cancels
 - Both queries are driven by the view's locations (folder primary key), not by an `EXISTS` per thread: on fresh
   statistics after a big insert that was planned as a nested loop (3 s for 10 000 threads; measured in TASK-045).
 
+### Snooze (TASK-059, ADR-078)
+| Endpoint | What |
+|---|---|
+| `POST /api/v1/threads/actions` | `{ action: "snooze", threadIds, until }` / `{ action: "unsnooze", threadIds }` → 200 `{ items, undo }` |
+| `GET /api/v1/threads?view=snoozed` | the caller's snoozed threads in scope (mailbox, domain or all), not in Trash/Junk, soonest wake first |
+- `until`: ISO 8601 instant, strictly in the future and at most `SNOOZE_MAX_DAYS` (5 × 366) ahead; 400 `until`:
+  `required`, `invalid`, `in_past`, `too_far`; `until` with any other action: 400 `until`/`only_snooze`. Ids as for every
+  action (any foreign or unknown id: 404, nothing changes).
+- Local only: `threads.snoozed_until/snoozed_at` set (unsnooze: cleared, `woke_at` = now). No mail job, nothing on IMAP.
+  Threads whose state does not change are left out of the undo; none changed → `undo: null`. `restore` puts back the three
+  columns. `trash` and `spam` clear a snooze and include it in their own undo.
+- `ThreadSummaryDto.snoozedUntil` and `ThreadDetailDto.snoozedUntil` (null = not snoozed). `view=inbox` (with or without
+  `unread`) and `GET /threads/count?view=inbox` leave snoozed threads out; the Inbox's `lastMessageAt` is
+  `greatest(last_message_at, woke_at)`. `GET /views` and `GET /folders` subtract the snoozed threads' Inbox messages
+  (`snoozedInboxCounts` in `@dt-mail/db`). There is no `snoozed` entry in `GET /views` (no count, like Gmail).
+- Tests: `apps/api/src/mail/snooze.int.test.ts`.
+
 ## Image proxy and attachment content (TASK-030c)
 Both are `@Public()`: the capability token is the permission (`apps/api/src/media/`). Every token failure (bad
 signature, expired, other kind, a tenant other than the request host's, a user no longer active, a message or

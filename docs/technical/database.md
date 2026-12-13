@@ -304,6 +304,16 @@ default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index
 aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
 Expand-only. Status: Built.
 
+## `0048_snooze` (TASK-059, ADR-078)
+`threads.snoozed_until`, `snoozed_at`, `woke_at` (timestamptz, null); check `threads_snooze_pair` (`snoozed_until` and
+`snoozed_at` both set or both null). Indexes: `threads_snoozed (mailbox_id, snoozed_until, id) where snoozed_until is not
+null` (the Snoozed view), `threads_snooze_due (snoozed_until) where snoozed_until is not null` (the worker's due scan),
+`threads_mailbox_inbox_list (mailbox_id, greatest(last_message_at, woke_at) desc, id desc)` (the Inbox's keyset order).
+`push_events.thread_id` (FK `(tenant_id, thread_id)` → threads, cascade), kind check now `mail|test|app_send|snooze`,
+check `push_events_snooze_thread` (kind `snooze` exactly when `thread_id` and `mailbox_id` are set). Expand-only: an older
+image ignores the columns (it lists snoozed threads in the Inbox and never wakes them; the next image wakes the due ones).
+Down deletes `snooze` events first. Status: Built.
+
 ## `0046_sent_folders` (TASK-056, ADR-075)
 `folders.special_use_secondary` (boolean, not null, default false): a further Sent folder of the mailbox, listed in the
 Sent view, never written to as the Sent folder. Check `folders_secondary_sent_only`: the flag only with `sent` or no role

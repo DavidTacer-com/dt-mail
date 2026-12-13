@@ -2620,7 +2620,7 @@
       "ThreadActionsBodyDto": {
         "properties": {
           "action": {
-            "description": "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent, Drafts, Trash and Junk → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018h): the threads' drafts (Drafts folder, or `\\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). restore: undo.",
+            "description": "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent, Drafts, Trash and Junk → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018h): the threads' drafts (Drafts folder, or `\\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). snooze (TASK-059): hidden from the Inbox until `until`, then back on top as unread (local only, nothing changes on the IMAP server); unsnooze: back now. trash and spam also end a snooze. restore: undo.",
             "enum": [
               "markRead",
               "markUnread",
@@ -2635,6 +2635,8 @@
               "move",
               "deleteForever",
               "discardDrafts",
+              "snooze",
+              "unsnooze",
               "restore"
             ],
             "type": "string"
@@ -2667,6 +2669,11 @@
             "maxLength": 100,
             "type": "string"
           },
+          "until": {
+            "description": "`snooze` only (required for it): the wake time, an absolute instant (the client computes presets in the user's time zone). Must be in the future and at most 5 years ahead (400 `until`: `in_past`, `too_far`)",
+            "format": "date-time",
+            "type": "string"
+          },
           "view": {
             "description": "The view the action was taken in (TASK-018h). With `drafts`, moves (archive, trash, spam, move, …) answer 400 `not_in_drafts`: deleting there is `discardDrafts`",
             "enum": [
@@ -2677,6 +2684,7 @@
               "archive",
               "trash",
               "junk",
+              "snoozed",
               "folder"
             ],
             "type": "string"
@@ -2759,6 +2767,12 @@
             },
             "type": "array"
           },
+          "snoozedUntil": {
+            "description": "Snoozed until then (TASK-059); null = not snoozed",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "subject": {
             "nullable": true,
             "type": "string"
@@ -2769,6 +2783,7 @@
           "mailboxId",
           "subject",
           "folderIds",
+          "snoozedUntil",
           "messages"
         ],
         "type": "object"
@@ -2817,6 +2832,12 @@
             "nullable": true,
             "type": "string"
           },
+          "snoozedUntil": {
+            "description": "Snoozed until then (TASK-059): hidden from the Inbox, listed in view=snoozed; null = not snoozed",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "subject": {
             "description": "Subject of the thread's first message",
             "nullable": true,
@@ -2838,7 +2859,8 @@
           "flagged",
           "hasAttachments",
           "participants",
-          "folderIds"
+          "folderIds",
+          "snoozedUntil"
         ],
         "type": "object"
       },
@@ -3012,6 +3034,7 @@
               "archive",
               "trash",
               "junk",
+              "snoozed",
               "folder"
             ],
             "type": "string"
@@ -9109,7 +9132,7 @@
         "operationId": "ThreadsController_list",
         "parameters": [
           {
-            "description": "`folder` needs `folderId`",
+            "description": "`folder` needs `folderId`. `inbox` leaves out snoozed threads; `snoozed` lists them, soonest wake first (TASK-059)",
             "in": "query",
             "name": "view",
             "required": false,
@@ -9123,6 +9146,7 @@
                 "archive",
                 "trash",
                 "junk",
+                "snoozed",
                 "folder"
               ],
               "type": "string"
@@ -9518,7 +9542,7 @@
         "operationId": "ThreadsController_count",
         "parameters": [
           {
-            "description": "`folder` needs `folderId`",
+            "description": "`folder` needs `folderId`. `inbox` leaves out snoozed threads; `snoozed` lists them, soonest wake first (TASK-059)",
             "in": "query",
             "name": "view",
             "required": false,
@@ -9532,6 +9556,7 @@
                 "archive",
                 "trash",
                 "junk",
+                "snoozed",
                 "folder"
               ],
               "type": "string"

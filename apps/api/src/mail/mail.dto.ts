@@ -9,12 +9,17 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A domain as typed in an address: no space, `@` or `/` (ADR-049). */
 export const DOMAIN = /^[^\s@/]+$/;
 
-export const THREAD_VIEWS = ["inbox", "starred", "drafts", "sent", "archive", "trash", "junk", "folder"] as const;
+export const THREAD_VIEWS = ["inbox", "starred", "drafts", "sent", "archive", "trash", "junk", "snoozed", "folder"] as const;
 export type ThreadView = (typeof THREAD_VIEWS)[number];
 export const BODY_STATES = ["pending", "fetched", "failed"] as const;
 
 export class ThreadListQueryDto {
-  @ApiPropertyOptional({ type: String, enum: THREAD_VIEWS, default: "inbox", description: "`folder` needs `folderId`" })
+  @ApiPropertyOptional({
+    type: String,
+    enum: THREAD_VIEWS,
+    default: "inbox",
+    description: "`folder` needs `folderId`. `inbox` leaves out snoozed threads; `snoozed` lists them, soonest wake first (TASK-059)",
+  })
   @IsOptional()
   @IsIn(THREAD_VIEWS)
   view: ThreadView = "inbox";
@@ -87,6 +92,8 @@ export class ThreadSummaryDto {
   @ApiProperty({ type: () => [ParticipantDto], description: "Senders in thread order (first message first), deduplicated, at most 4" })
   participants!: ParticipantDto[];
   @ApiProperty({ type: [String], description: "Folders holding at least one of the thread's messages" }) folderIds!: string[];
+  @ApiProperty({ type: String, format: "date-time", nullable: true, description: "Snoozed until then (TASK-059): hidden from the Inbox, listed in view=snoozed; null = not snoozed" })
+  snoozedUntil!: string | null;
 }
 
 export class AttachmentMetaDto {
@@ -137,6 +144,7 @@ export class ThreadDetailDto {
   @ApiProperty({ type: String, format: "uuid" }) mailboxId!: string;
   @ApiProperty({ type: String, nullable: true }) subject!: string | null;
   @ApiProperty({ type: [String] }) folderIds!: string[];
+  @ApiProperty({ type: String, format: "date-time", nullable: true, description: "Snoozed until then (TASK-059); null = not snoozed" }) snoozedUntil!: string | null;
   @ApiProperty({ type: () => [MessageMetaDto], description: "Oldest first" }) messages!: MessageMetaDto[];
 }
 

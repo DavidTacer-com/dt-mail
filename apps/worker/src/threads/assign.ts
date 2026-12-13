@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lockThreads, recordMailChanges, refreshThreads, sql, threadsOf, type Database, type Kysely, type MailAddress } from "@dt-mail/db";
+import { lockThreads, recordMailChanges, refreshThreads, sql, threadsOf, wakeOnNewMail, type Database, type Kysely, type MailAddress } from "@dt-mail/db";
 import type { MailboxRef } from "../folders/store.js";
 import { isReplySubject, normalizeSubject } from "./subject.js";
 
@@ -70,6 +70,8 @@ export async function threadMessages(
         .limit(CHUNK)
         .execute();
       const chunk = batch.length ? await threadChunk(trx, mailbox, batch, result, self) : { threads: [], messages: [], removed: [] };
+      // New Inbox mail in a snoozed conversation wakes it at once (TASK-059); its thread is refreshed and recorded below.
+      if (batch.length) await wakeOnNewMail(trx, mailbox, batch.map((m) => m.id));
       const changed = new Set<string>(chunk.threads);
       if (touched.length) {
         for (const id of await threadsOf(trx, mailbox, touched)) changed.add(id);

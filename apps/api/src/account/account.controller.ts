@@ -1,6 +1,6 @@
 import { Controller, Get, Header, Inject, Query } from "@nestjs/common";
 import { ApiOkResponse, ApiTags } from "@nestjs/swagger";
-import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { snoozedInboxCounts, sql, type Database, type Kysely } from "@dt-mail/db";
 import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
 import { ApiErrors, ApiException } from "../common/errors.js";
@@ -60,6 +60,8 @@ export class AccountController {
       .orderBy("f.path");
     if (query.mailboxId) q = q.where("f.mailbox_id", "=", query.mailboxId);
     const rows = await q.execute();
+    // A snoozed conversation is not in the Inbox list, so its mail is not in the Inbox's counts either (TASK-059).
+    const snoozed = await snoozedInboxCounts(this.db, p.tenantId, p.userId);
     return {
       items: rows.map((r) => ({
         id: r.id,
@@ -68,8 +70,8 @@ export class AccountController {
         path: r.path,
         parentPath: r.parent_path,
         specialUse: r.special_use,
-        unreadCount: Number(r.unread),
-        totalCount: Number(r.total),
+        unreadCount: Math.max(0, Number(r.unread) - (snoozed.get(r.id)?.unread ?? 0)),
+        totalCount: Math.max(0, Number(r.total) - (snoozed.get(r.id)?.total ?? 0)),
       })),
     };
   }
@@ -118,6 +120,17 @@ export class AccountController {
       )
       .executeTakeFirstOrThrow();
     const counts = new Map<string, { total: number; unread: number }>(byRole.map((r) => [r.special_use!, { total: Number(r.total), unread: Number(r.unread) }]));
+    // Snoozed mail is out of the Inbox until it wakes (TASK-059): left out of the Inbox's numbers as from its list.
+    const inbox = counts.get("inbox");
+    if (inbox) {
+      let total = 0;
+      let unread = 0;
+      for (const c of (await snoozedInboxCounts(this.db, p.tenantId, p.userId)).values()) {
+        total += c.total;
+        unread += c.unread;
+      }
+      counts.set("inbox", { total: Math.max(0, inbox.total - total), unread: Math.max(0, inbox.unread - unread) });
+    }
     counts.set("starred", { total: Number(starred.total), unread: Number(starred.unread) });
     // Osnutki shows a total, and the user sees conversations, not locations (TASK-055): the number the Drafts list has,
     // by the list's own query (one draft can have several copies, a conversation several drafts, `\Draft` copies sit

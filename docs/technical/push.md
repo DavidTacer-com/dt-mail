@@ -66,6 +66,12 @@ Any `HTTP/1.1 …` line (e.g. 404/405) means the host is reachable; `bad address
   outbox row is still `scheduled`; title "<app> bo poslal sporočilo", body subject + line break + "Razveljavite v DT Mail."
   (hidden content: "Odprite DT Mail, da ga pregledate ali razveljavite."), tag `app-send-<outbox id>`, TTL 10 min, click
   opens `/mail/inbox` where the notice with Razveljavi is. The event row holds only `outbox_id`.
+- Kind `snooze` (TASK-059, ADR-078): a snoozed conversation woke (queued by the worker's wake, `apps/worker/src/snooze/
+  wake.ts`, on the new-mail rules: mailbox switch on, active user, a device). Sent at once; the thread's latest non-draft
+  message is read when sending (none if it was snoozed again meanwhile or the mailbox was switched off). Title "Opomnik ·
+  <sender>", body subject + snippet as new mail; hidden content: "Odloženi pogovor je spet v <naslov>". Tag
+  `snooze-<thread id>`, TTL 6 h, click opens `/mail/inbox?mailbox=…&thread=…`. The event row holds only `thread_id`. The
+  badge leaves snoozed Inbox mail out, as the api's counts do.
 
 ## Tests
 Unit (`packages/push/src/push.test.ts`): RFC 8291 Appendix A vector byte for byte (encrypt and decrypt), round trip, tamper

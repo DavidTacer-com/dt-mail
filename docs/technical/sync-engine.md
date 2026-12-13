@@ -636,6 +636,18 @@ skipped. It is also the backfill (resumable through `messages.contacts_version`)
 so a completed send is counted at once and its later Sent copy is not counted twice (matched by Message-ID). Logs counts
 only. Backfill of 70 000 messages: 16 s in 140 batches (`pnpm test:load:contacts`). Status: Built.
 
+## Snooze wake (TASK-059, ADR-078)
+`apps/worker/src/snooze/wake.ts`, started in `main.ts` with the push dispatcher (every worker, every 15 s). `wakeDueSnoozes`
+lists mailboxes with `snoozed_until <= now()` (50 per pass, oldest due first; index `threads_snooze_due`) and wakes each in
+one transaction under its thread lock: one `UPDATE … returning id` clears the snooze and sets `woke_at` (so no thread is
+woken twice, whichever pass or worker gets there first), the latest non-draft message of each thread still in the Inbox is
+marked unread through `applyLocalFlagChanges` with a `writeback.flags` job, a `push_events` row kind `snooze` is queued,
+and change records go out for every woken thread. Log `{ msg: "snooze woke", mailboxId, threads, notified }`; a failed pass
+logs `snooze pass failed` with the error class.
+New mail: `threadMessages` calls `wakeOnNewMail` (`@dt-mail/db`) for each chunk it threads: a message that is not a draft,
+sits in the Inbox and was received after `snoozed_at` clears its thread's snooze (the thread is refreshed and recorded in
+the same transaction). Tests: `apps/worker/src/snooze/wake.int.test.ts` (Dovecot, a fake push service).
+
 ## Web Push queue and sender (TASK-022-3, ADR-058)
 `storeEnvelopeBatch` takes an optional `hooks.created(trx, ids)` that runs last in its transaction with the ids of the
 `messages` rows the batch created. Only `storeNewMail` (the incremental pass) passes one, and only for the Inbox

@@ -561,6 +561,8 @@
   "push.appSend.undo": "Undo in DT Mail.",
   "push.appSend.hidden": "Open DT Mail to review or undo it.",
   "push.appSend.unknownApp": "A connected app",
+  "push.snooze.title": "Reminder · {from}",
+  "push.snooze.hidden": "A snoozed conversation is back in {mailbox}",
   "settings.push": "Notifications",
   "settings.push.unsupported": "This browser does not support notifications.",
   "settings.push.iosInstall": "On iPhone and iPad, notifications work only in the app on the Home Screen. See “App” below.",

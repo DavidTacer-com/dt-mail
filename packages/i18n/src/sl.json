@@ -561,6 +561,8 @@
   "push.appSend.undo": "Razveljavite v DT Mail.",
   "push.appSend.hidden": "Odprite DT Mail, da ga pregledate ali razveljavite.",
   "push.appSend.unknownApp": "Povezana aplikacija",
+  "push.snooze.title": "Opomnik · {from}",
+  "push.snooze.hidden": "Odloženi pogovor je spet v {mailbox}",
   "settings.push": "Obvestila",
   "settings.push.unsupported": "Ta brskalnik ne podpira obvestil.",
   "settings.push.iosInstall": "Na iPhonu in iPadu obvestila delujejo samo v aplikaciji z začetnega zaslona. Navodila so spodaj pri »Aplikacija«.",

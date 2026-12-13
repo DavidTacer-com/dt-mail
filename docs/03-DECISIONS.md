@@ -2169,3 +2169,52 @@ Decision:
 Consequences: A reply that arrives while a conversation is open stays bold in the list until the reader opens the
 conversation again or marks it read; the open view shows it among the messages. After archive/delete the next
 conversation stays unread until the reader works with it (Outlook-like, not Gmail's auto-advance read). No migration.
+
+## ADR-078 — Snooze is local state on `threads`: hidden from DT Mail's Inbox until a worker wakes it; nothing changes on the IMAP server
+Date: 2026-12-13 · Status: Accepted (agent design for TASK-059; the Owner was unavailable, decisions recorded in
+`docs/tasks/TASK-059.feedback.md`) · Refines: ADR-027 (thread views), ADR-031 (actions and undo), ADR-042 (realtime),
+ADR-058 (push)
+
+Context: Users want Gmail's "remind me later": a conversation leaves the Inbox and comes back on top, unread, at a time
+they choose, with a notification. IMAP has no snooze. Clients that emulate it move the message into a hidden folder
+(e.g. "Snoozed") and back, which every other client of the mailbox then sees as the message disappearing from INBOX, and
+which needs a folder created on the user's server, a MOVE each way, UID tracking across both moves and a failure path
+for each. Gmail's own IMAP shows snoozed mail as gone from INBOX for the same reason.
+Decision:
+- **Local only.** `threads.snoozed_until` (wake time), `snoozed_at` (when snoozed; checked pair) and `woke_at` (the last
+  wake) — migration 0048. The messages stay in INBOX on the server; other clients (Outlook, the phone's mail app) are not
+  affected and keep showing them. DT Mail's Inbox (`view=inbox`, also `unread=true`), its counts (`GET /views`, `GET
+  /folders`, the push badge) and the Unread view leave snoozed threads out; `view=snoozed` lists them (wherever they are,
+  but not Trash or Junk), soonest wake first, keyset `(snoozed_until, id)` over `threads_snoozed`. Other views (Starred,
+  Sent, Archive, folders, search) ignore snooze.
+- **Actions** in `POST /threads/actions`: `snooze` with `until` (an absolute instant; the client computes presets in the
+  user's time zone, the server needs none; in the future, at most 5 years ahead) and `unsnooze` (back now, `woke_at` =
+  now so it is on top). Both answer an undo token: the snapshot (`undo_snapshots`, kind `snooze`) holds each thread's three
+  columns before the action and `restore` puts them back. `trash` and `spam` also end a snooze, in their own snapshot.
+  Change records (entity `thread`) go out in the same transaction, so other tabs update live (ADR-042).
+- **Wake**: every worker runs a loop every 15 s. Per mailbox with due threads, one transaction under the mailbox's thread
+  lock runs one `UPDATE … where snoozed_until <= now() returning id`: a thread is woken by exactly one transaction (a
+  second pass, another worker or a restart finds nothing), and a wake missed while the worker was down happens on its next
+  pass. `woke_at` = the wake time. Where the conversation is still in the Inbox, its latest non-draft message is marked
+  unread (`applyLocalFlagChanges` + `writeback.flags`, so `\Seen` is removed on the server as "mark unread" would) and a
+  `push_events` row kind `snooze` (with `thread_id`) is queued on the new-mail rules (mailbox switch on, active user with a
+  device). Where another client moved it out of the Inbox meanwhile, the snooze just ends. Change records for every woken
+  thread.
+- **On top**: the Inbox sorts by `greatest(last_message_at, woke_at)` (index `threads_mailbox_inbox_list`), so a woken
+  thread is first until newer mail arrives; that value is the row's `lastMessageAt` in the Inbox. The Unread view keeps
+  its partial index and the plain time (a woken thread is unread and listed there by its own mail time).
+- **New mail wakes at once**: threading (`threadMessages`) clears the snooze of a thread that just got a message which is
+  not a draft, sits in the Inbox and was received after `snoozed_at` (an old message threaded later does not wake it).
+  The new mail's own push notification is the reminder.
+- **Push**: kind `snooze`, sent at once (no settle wait), title "Opomnik · <sender>", body as new mail (subject, snippet);
+  hidden content: "Odloženi pogovor je spet v <naslov>"; tag `snooze-<thread>`; a click opens the conversation in the Inbox.
+  Nothing of the mail is stored with the event.
+- **Web**: "Odloži" in a row's hover bar (between read state and star), the selection bar and the open conversation's
+  toolbar, offered in the Inbox and Unread; in Odloženo the same places offer "Prekliči odložitev". One picker dialog:
+  later today 18:00 (before 17:00 only), tomorrow 08:00, this weekend Saturday 08:00 (weekdays), next week Monday 08:00,
+  and a date and time of one's own; toast "Odloženo do <čas>" with Razveljavi.
+Consequences: Snooze lives only in DT Mail: another client shows the conversation in its Inbox meanwhile, and a snooze
+set in DT Mail is not seen in Gmail's or Outlook's own snooze. Wake precision is the loop's 15 s. If threading merges a
+snoozed conversation into another, the merged-away thread's snooze is lost (rare; a merge comes from new mail, which
+wakes it anyway). The Inbox's sort needs one more index on `threads`, kept on every aggregate update. Two sibling streams
+may add `push_events` kinds in parallel; the later migration must list every kind in `push_events_kind_check`.
