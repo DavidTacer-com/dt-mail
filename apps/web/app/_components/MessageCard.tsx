@@ -10,6 +10,8 @@ import { useOpenCompose } from "./Composer";
 import { useT } from "../_lib/i18n";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
+import { useSettings } from "./SettingsDialog";
+import { useRulePrefill } from "../_lib/rules";
 import { PersonPopover } from "./PersonPopover";
 import { DraftBadge } from "./DraftBadge";
 import { UnsubscribeButton } from "./UnsubscribeButton";
@@ -259,7 +261,7 @@ const iconButton = "grid size-9 shrink-0 place-items-center rounded-control text
  * message. A disclosure like the mailbox options (not an ARIA menu); on a phone the panel is a sheet at the bottom of
  * the screen. Escape, a click outside or focus leaving closes it; Escape returns focus to the button.
  */
-function MessageActions({ actions, name }: { actions: Actions; name: string }) {
+function MessageActions({ actions, name, ruleFrom }: { actions: Actions; name: string; ruleFrom: { from: string; mailboxId: string } | null }) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
@@ -329,6 +331,22 @@ function MessageActions({ actions, name }: { actions: Actions; name: string }) {
               <Icon name="forward" size={18} />
               {t("compose.forward")}
             </button>
+            {ruleFrom && (
+              <button
+                type="button"
+                data-testid="rule-from-message"
+                onClick={() => {
+                  setOpen(false);
+                  // TASK-060: Settings → Pravila opens with a new rule for this sender (in this mailbox).
+                  useRulePrefill.getState().set(ruleFrom);
+                  useSettings.getState().show("rules");
+                }}
+                className={item}
+              >
+                <Icon name="filter" size={18} />
+                {t("read.ruleFromMessage")}
+              </button>
+            )}
           </div>
         </>
       )}
@@ -474,7 +492,7 @@ export function MessageCard({
                 {messageDate(when, locale, Date.now())} ({ago(when, locale, Date.now())})
               </span>
             </time>
-            {!meta.draft && <MessageActions actions={actions} name={sender} />}
+            {!meta.draft && <MessageActions actions={actions} name={sender} ruleFrom={!meta.isSelf && meta.from ? { from: meta.from.address, mailboxId: thread.mailboxId } : null} />}
             {coloured && theme === "dark" && (
               <Tooltip label={t("read.colours.original")}>
               <button

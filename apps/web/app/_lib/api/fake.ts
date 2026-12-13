@@ -1,7 +1,7 @@
 import { DraftStore, InvitationStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
-import type { AiAssistRequest, AiSettings, ConnectedApp, MailApi, NudgeDays, OauthRequest, PushTarget, StoredSummary } from "./types";
+import type { AiAssistRequest, AiSettings, BlockedSender, ConnectedApp, MailApi, NudgeDays, OauthRequest, PushTarget, Rule, RuleInput, StoredSummary } from "./types";
 
 export interface FakeOptions {
   /** Artificial latency in ms (default 0). */
@@ -76,6 +76,19 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     ]),
     apps: [] as ConnectedApp[],
     sendEnabled: false,
+  };
+  // Rules and blocked senders (TASK-060): the api's validation that the settings form must show.
+  const filters = { rules: [] as Rule[], blocked: [] as BlockedSender[] };
+  const ownAddresses = () => boxes.mailboxes.map((m) => m.address.toLowerCase());
+  const checkRule = (input: RuleInput) => {
+    const c = input.conditions;
+    const bad = (field: string, issue: string) => new ApiError(400, "validation_failed", [{ field, issue }]);
+    if (![c.from, c.to, c.subject].some((v) => v && v.trim()) && !c.hasAttachment) throw bad("conditions", "required");
+    if (!input.actions.markRead && !input.actions.star && !input.actions.moveTo) throw bad("actions", "required");
+    if (input.actions.moveTo === "folder" && !input.mailboxId) throw bad("mailboxId", "required_for_folder");
+    if (input.actions.moveTo === "folder" && !input.actions.folderId) throw bad("actions.folderId", "required");
+    const trim = (v: string | null) => (v && v.trim() ? v.trim() : null);
+    return { ...input, conditions: { ...c, from: trim(c.from), to: trim(c.to), subject: trim(c.subject) } };
   };
   const ai = { choice: null as AiSettings["choice"], key: null as string | null, managedAllowed: false };
   const aiSettings = (): AiSettings => {
@@ -257,6 +270,56 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         oauth.sendEnabled = enabled;
       }),
     appSends: () => respond(() => []),
+    rules: () => respond(() => filters.rules),
+    createRule: (input, applyToExisting) =>
+      respond(() => {
+        const clean = checkRule(input);
+        const at = new Date(now()).toISOString();
+        const rule: Rule = { ...clean, id: crypto.randomUUID(), position: filters.rules.length, folderMissing: false, createdAt: at, updatedAt: at };
+        filters.rules.push(rule);
+        return { ...rule, queued: applyToExisting ? 1 : 0 };
+      }),
+    updateRule: (id, input) =>
+      respond(() => {
+        const i = filters.rules.findIndex((r) => r.id === id);
+        if (i < 0) throw new ApiError(404, "not_found");
+        filters.rules[i] = { ...filters.rules[i]!, ...checkRule(input), updatedAt: new Date(now()).toISOString() };
+        return filters.rules[i]!;
+      }),
+    deleteRule: (id) =>
+      respond(() => {
+        const i = filters.rules.findIndex((r) => r.id === id);
+        if (i < 0) throw new ApiError(404, "not_found");
+        filters.rules.splice(i, 1);
+      }),
+    reorderRules: (ids) =>
+      respond(() => {
+        if (ids.length !== filters.rules.length || ids.some((id) => !filters.rules.some((r) => r.id === id))) throw new ApiError(400, "validation_failed", [{ field: "ids", issue: "mismatch" }]);
+        filters.rules = ids.map((id, position) => ({ ...filters.rules.find((r) => r.id === id)!, position }));
+        return filters.rules;
+      }),
+    blockedSenders: () => respond(() => filters.blocked),
+    blockSender: (address, wholeDomain) =>
+      respond(() => {
+        const a = address.trim().toLowerCase();
+        const domain = a.slice(a.lastIndexOf("@") + 1);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a)) throw new ApiError(400, "validation_failed", [{ field: "address", issue: "invalid" }]);
+        if (ownAddresses().includes(a)) throw new ApiError(400, "validation_failed", [{ field: "address", issue: "own_address" }]);
+        if (wholeDomain && ownAddresses().some((o) => o.endsWith(`@${domain}`) || o.endsWith(`.${domain}`))) throw new ApiError(400, "validation_failed", [{ field: "address", issue: "own_domain" }]);
+        const kind = wholeDomain ? ("domain" as const) : ("address" as const);
+        const value = wholeDomain ? domain : a;
+        const found = filters.blocked.find((b) => b.kind === kind && b.value === value);
+        if (found) return found;
+        const entry: BlockedSender = { id: crypto.randomUUID(), kind, value, createdAt: new Date(now()).toISOString() };
+        filters.blocked.unshift(entry);
+        return entry;
+      }),
+    unblockSender: (id) =>
+      respond(() => {
+        const i = filters.blocked.findIndex((b) => b.id === id);
+        if (i < 0) throw new ApiError(404, "not_found");
+        filters.blocked.splice(i, 1);
+      }),
     revokeConnectedApp: (id) =>
       respond(() => {
         const i = oauth.apps.findIndex((a) => a.id === id);

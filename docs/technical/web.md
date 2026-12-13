@@ -784,3 +784,24 @@ Rules: needs `GET /announcements/dismissed` to succeed; waits while a composer i
 calls `PUT /announcements/:id/dismissal` (failure ignored). Texts: `announcement.<id>.title|text|signature` in
 `packages/i18n`. To add one: a catalogue entry, three i18n keys in sl and en, an art component if new. Preview in
 development: `?announce=holiday-2026` (stores nothing); not available in a production build. API: see `api.md`.
+
+## Rules and blocked senders (TASK-060, ADR-079) — Built
+- **Settings → Pravila** (`_components/RulesSection.tsx`, anchor `rules`): the rules in order with a summary ("pošiljatelj
+  vsebuje »…« → arhiviraj, označi kot prebrano"), the mailbox or "Vsi predali", "mapa ne obstaja več" for a folder rule
+  whose folder is gone; per row on/off (optimistic, put back on failure), "Premakni gor/dol" (`PUT /rules/order` with the
+  whole order), "Uredi", "Izbriši" (confirmed). The form (new or edit): mailbox (all or one), From / To-Cc / Subject
+  contains, has attachment; move (keep, archive, Spam, Trash, folder — a folder needs one mailbox; the list leaves out
+  Inbox, Drafts and Sent), mark read, star; on; on create "Uporabi tudi za pošto, ki je že v Prejeto" (`applyToExisting`,
+  the answer's `queued` shows a note). The form checks a condition and an action before sending (`_lib/rules.ts`
+  `inputOf`, same rules as the api). Below: blocked senders (address, or "celotna domena …") with "Odblokiraj", and the
+  copy that the From address can be faked.
+- **"Ustvari pravilo iz tega sporočila"** in a received message's "⋮" panel (`MessageCard` `MessageActions`): stores the
+  sender's address and the conversation's mailbox in `useRulePrefill` and opens Settings at `rules`; the section takes the
+  prefill once and opens the form with move "arhiviraj" preselected.
+- **Spam → block** (`_lib/thread-actions.ts`): after "Vsiljena pošta" the toast keeps "Razveljavi" and, when the selected
+  threads have exactly one sender other than the user (`blockCandidate` over `participants`), adds "Blokiraj
+  pošiljatelja" (`POST /blocked-senders`; "… je blokiran" or "Svojega naslova ni mogoče blokirati"). After "Ni vsiljena
+  pošta" the list of blocked senders is fetched (cached 30 s); if the sender is blocked (address, domain or parent domain,
+  `blockingEntry`) the toast is replaced by the same message with "Odblokiraj".
+- Api: `MailApi.rules/createRule/updateRule/deleteRule/reorderRules/blockedSenders/blockSender/unblockSender` (live and
+  fake). Tests: `_lib/rules.test.ts`, `e2e/rules.spec.ts` (desktop and mobile); `e2e/mock-api.ts` answers empty lists.
