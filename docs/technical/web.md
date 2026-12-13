@@ -456,6 +456,21 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   an error toast that stays (`sticky`), with the reason from `errorCode` (`smtp_rejected`, `smtp_auth`,
   `message_too_large`, `smtp_unknown` = "check Sent before sending again", else generic) and "Odpri osnutek" (the draft
   is editable again). A reload stops following (the send goes on; Sent shows it).
+- Scheduled send (TASK-065, ADR-083): the arrow beside Pošlji ("Več možnosti pošiljanja", a disclosure) offers
+  "Načrtuj pošiljanje", which opens `ScheduleDialog` (one native modal dialog in the shell, `useSchedule` in
+  `_lib/schedule.ts`): Jutri zjutraj (8:00), Jutri popoldne (13:00), V ponedeljek zjutraj (8:00, not shown when Monday
+  is tomorrow) and "Datum in čas" (`datetime-local`, in the browser's time zone, which is named; a past time or more
+  than a year ahead is refused in the dialog). The composer then sends with `{ sendAt }` (same save, key and retries
+  as Pošlji; a retry keeps the time) and closes; the toast "Pošiljanje je načrtovano: <time>." offers "Razveljavi
+  pošiljanje" (cancel, the draft reopens) and "Prikaži" (`/mail/scheduled`). No countdown, no tracking.
+- Načrtovano (`/mail/scheduled`, `ScheduledList`; `MailShell scheduled`): the rows of `GET /outbox` (recipients,
+  subject, "Pošiljanje: <time>" or "Pošiljanje …", failed: "Ni poslano · <reason>") with Spremeni čas (the dialog with
+  the current time), Pošlji zdaj (then followed by `SendTracker` like any send) and Prekliči pošiljanje (the draft
+  reopens), and Odpri osnutek on a failed one. The sidebar lists Načrtovano below Osnutki while something is
+  scheduled (count; red when one failed). `useScheduledSends` refetches on `draft`/`mailbox` changes and every 30 s
+  while a send is due within 5 minutes; `ScheduledFailures` (in the shell) shows a sticky error toast for a scheduled
+  send this tab saw fail ("Načrtovano sporočilo ni bilo poslano." + reason + Odpri osnutek); `mailbox_paused` reads
+  "Nabiralnik je zaustavljen …".
 - A draft frozen by a send elsewhere (another tab, a reopened draft): saves answer 409 `sending`/`sent` → status
   `locked` ("To sporočilo se pošilja ali je že poslano …"), nothing more is saved and the window may close.
 - While the send request is out the window is `inert` (typing would be lost, discard would race the send); a refused

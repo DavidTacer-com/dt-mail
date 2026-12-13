@@ -524,6 +524,12 @@ Send (`jobs/send.ts`, TASK-019-2), kind `outbox.send`:
   expired lease with no attempts left) the outbox row ends too: `sent` if SMTP had accepted it (the draft deleted and
   `draft.remove` queued, as on success; code kept), else `failed` (the draft is editable and can be sent again).
 
+- Scheduled send (TASK-065, ADR-083): the same job, queued for the chosen `send_at`; it waits in `mail_jobs` (a restart
+  loses nothing) and runs once its time has come. The message's Date is `send_at` (when it went), not when the user
+  scheduled it. A scheduled send due while its mailbox is paused (`auth_failed`, so no worker holds its lease and its
+  jobs are not claimed) is failed by the maintenance loop every 10 s (`failPausedScheduledSends`: `mailbox_paused`, job
+  done, a `draft` change), so it never leaves late after some later sign-in; an undo-window send still waits.
+
 Drafts (`jobs/drafts.ts`):
 - `draft.append` (queued by the api 10 s after the first save of a pause, later saves merge): builds the current version
   with `@dt-mail/mime` (Bcc kept: the user's own copy; In-Reply-To/References from the replied message; uploads as
