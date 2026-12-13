@@ -4,6 +4,7 @@ import { loadKeyRing, Vault } from "@dt-mail/vault";
 import { startMailJobRunner, type MailJobRunner } from "./jobs/runner.js";
 import { DbMailboxDirectory } from "./mailbox/db-directory.js";
 import { startMaintenance, type Maintenance } from "./maintenance/purge.js";
+import { startNudges, type NudgeLoop } from "./nudges/nudges.js";
 import { startPushDispatcher, type PushDispatcher } from "./push/dispatch.js";
 import { startSyncRunner, type SyncRunner } from "./runner/sync-runner.js";
 import { jsonLog, startWorker } from "./worker.js";
@@ -18,6 +19,7 @@ let sync: SyncRunner | undefined;
 let db: ReturnType<typeof createDb> | undefined;
 let maintenance: Maintenance | undefined;
 let push: PushDispatcher | undefined;
+let nudges: NudgeLoop | undefined;
 if (process.env.PGHOST && process.env.DT_VAULT_KEYS_FILE) {
   db = createDb();
   const directory = new DbMailboxDirectory(db, new Vault(loadKeyRing(process.env)));
@@ -29,6 +31,8 @@ if (process.env.PGHOST && process.env.DT_VAULT_KEYS_FILE) {
   jsonLog({ msg: "mail job runner started" });
   // Removed mailboxes (TASK-023-2) and paused ones after 7 days (TASK-023-3): every worker runs it, batches skip each other.
   maintenance = startMaintenance({ db, log: jsonLog });
+  // Reply reminders (TASK-064): every worker runs it; the rows are judged once (unique per message).
+  nudges = startNudges({ db, log: jsonLog });
   // Web Push (TASK-022-2): queued by the incremental sync, sent here. Without `DT_VAPID_KEY_FILE` (or its file) events are
   // dropped; the api then offers no subscription either.
   const key = lazyVapidKey(process.env, (reason) => jsonLog({ msg: "push key invalid", reason }));
@@ -39,6 +43,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     void (async () => {
       await push?.stop();
+      await nudges?.stop();
       await maintenance?.stop();
       await runner?.stop();
       await sync?.stop();

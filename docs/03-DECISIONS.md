@@ -2169,3 +2169,39 @@ Decision:
 Consequences: A reply that arrives while a conversation is open stays bold in the list until the reader opens the
 conversation again or marks it read; the open view shows it among the messages. After archive/delete the next
 conversation stays unread until the reader works with it (Outlook-like, not Gmail's auto-advance read). No migration.
+
+## ADR-082 — Reply reminders: judged once per own sent message by the worker, shown on top of the Inbox, closed by an answer, Dismiss or taking the conversation out of the Inbox
+Date: 2026-12-13 · Status: Accepted (agent design for TASK-064; the Owner unavailable, Gmail "nudges" as the default)
+
+Context: The Owner asked for Gmail-like reply reminders: a conversation the user wrote last and nobody answered within N
+days comes back to the top of the Inbox with "Sent 3 days ago" and a one-tap follow-up. DT Mail keeps the envelope of each
+message but no other headers (no `Auto-Submitted`, `Precedence`, `List-Unsubscribe`). Snooze (TASK-059) also brings
+conversations back; the two must not depend on each other.
+Decision:
+- **Setting** `users.nudge_days`: 0 (off), 2, 3, 5 or 7; default 3, on for everyone (Gmail's default is on). Settings →
+  "Opomniki za odgovor". Turning it off clears the reminders shown.
+- **Own state** `reply_nudges`, one row per own sent message the worker judged (`unique (message_id)`): `active`,
+  `skipped` + reason, `dismissed`, `cleared`. Once per message: a closed reminder never comes back, also not after undo.
+  Nothing shared with snooze.
+- **Worker pass** every 5 minutes (`startNudges`): candidates are the newest non-draft message of a conversation, in a Sent
+  folder of its mailbox (own by location, as TASK-050), between N and N + 2 days old (bounded, indexed by
+  `threads_mailbox_list`; older mail is never nudged, so the feature's start does not flood the Inbox, and a worker outage
+  of up to 2 days is caught up), conversation not in Trash or Spam (any non-draft message there), active user and mailbox,
+  not judged before; at most 500 per batch, 10 batches per pass.
+- **Not reminded** (from the envelope, `nudgeSkipReason`): only own addresses; every recipient a no-reply/mailer address
+  (the contacts list's `isAutomatedAddress`); more than 10 recipients (a mailing); an automatic answer (subject: out of
+  office, automatic reply, odsoten, samodejni odgovor, …) or an answer to a message from a no-reply/mailer address.
+- **Clearing**: any newer non-draft message (an answer, or the user's own follow-up), Trash/Spam, reminders off, or 14 days
+  without action. The api checks the first two at read time, so the list is right at once; the worker's pass keeps the
+  active set small. Archive, delete, spam and move of the conversation dismiss its reminder (archive leaves the Sent copy,
+  so it would otherwise stay on top).
+- **Web**: the reminded conversations on top of the Inbox (not Unread, other views or search), each once, with the line
+  "Poslano pred N dnevi. Odgovora še ni." and two buttons: **Opomni** (reply all to the user's own message: its To and Cc,
+  quote and threading) and **Opusti**.
+- **No push notification** by default: a reminder is not new mail, and the Inbox is where the user acts on it; a
+  notification three days later would be noise. No per-message opt-in in the composer (Gmail has none; the setting is
+  enough). Received mail without an answer from the user ("Received 5 days ago. Reply?") is not part of this.
+Consequences: Migration 0052. Mail sent from another client counts once it is synced into Sent. A conversation whose
+other side answers from an address the thread does not join (no In-Reply-To/References) still gets a reminder. The
+bulk and automatic rules are heuristics from the envelope; a header-based rule can join later without a migration
+(a new reason code needs only the check constraint widened).
