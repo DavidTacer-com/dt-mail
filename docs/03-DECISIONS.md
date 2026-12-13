@@ -2169,3 +2169,238 @@ Decision:
 Consequences: A reply that arrives while a conversation is open stays bold in the list until the reader opens the
 conversation again or marks it read; the open view shows it among the messages. After archive/delete the next
 conversation stays unread until the reader works with it (Outlook-like, not Gmail's auto-advance read). No migration.
+
+## ADR-078 — Snooze is local state on `threads`: hidden from DT Mail's Inbox until a worker wakes it; nothing changes on the IMAP server
+Date: 2026-12-13 · Status: Accepted (agent design for TASK-059; the Owner was unavailable, decisions recorded in
+`docs/tasks/TASK-059.feedback.md`) · Refines: ADR-027 (thread views), ADR-031 (actions and undo), ADR-042 (realtime),
+ADR-058 (push)
+
+Context: Users want Gmail's "remind me later": a conversation leaves the Inbox and comes back on top, unread, at a time
+they choose, with a notification. IMAP has no snooze. Clients that emulate it move the message into a hidden folder
+(e.g. "Snoozed") and back, which every other client of the mailbox then sees as the message disappearing from INBOX, and
+which needs a folder created on the user's server, a MOVE each way, UID tracking across both moves and a failure path
+for each. Gmail's own IMAP shows snoozed mail as gone from INBOX for the same reason.
+Decision:
+- **Local only.** `threads.snoozed_until` (wake time), `snoozed_at` (when snoozed; checked pair) and `woke_at` (the last
+  wake) — migration 0048. The messages stay in INBOX on the server; other clients (Outlook, the phone's mail app) are not
+  affected and keep showing them. DT Mail's Inbox (`view=inbox`, also `unread=true`), its counts (`GET /views`, `GET
+  /folders`, the push badge) and the Unread view leave snoozed threads out; `view=snoozed` lists them (wherever they are,
+  but not Trash or Junk), soonest wake first, keyset `(snoozed_until, id)` over `threads_snoozed`. Other views (Starred,
+  Sent, Archive, folders, search) ignore snooze.
+- **Actions** in `POST /threads/actions`: `snooze` with `until` (an absolute instant; the client computes presets in the
+  user's time zone, the server needs none; in the future, at most 5 years ahead) and `unsnooze` (back now, `woke_at` =
+  now so it is on top). Both answer an undo token: the snapshot (`undo_snapshots`, kind `snooze`) holds each thread's three
+  columns before the action and `restore` puts them back. `trash` and `spam` also end a snooze, in their own snapshot.
+  Change records (entity `thread`) go out in the same transaction, so other tabs update live (ADR-042).
+- **Wake**: every worker runs a loop every 15 s. Per mailbox with due threads, one transaction under the mailbox's thread
+  lock runs one `UPDATE … where snoozed_until <= now() returning id`: a thread is woken by exactly one transaction (a
+  second pass, another worker or a restart finds nothing), and a wake missed while the worker was down happens on its next
+  pass. `woke_at` = the wake time. Where the conversation is still in the Inbox, its latest non-draft message is marked
+  unread (`applyLocalFlagChanges` + `writeback.flags`, so `\Seen` is removed on the server as "mark unread" would) and a
+  `push_events` row kind `snooze` (with `thread_id`) is queued on the new-mail rules (mailbox switch on, active user with a
+  device). Where another client moved it out of the Inbox meanwhile, the snooze just ends. Change records for every woken
+  thread.
+- **On top**: the Inbox sorts by `greatest(last_message_at, woke_at)` (index `threads_mailbox_inbox_list`), so a woken
+  thread is first until newer mail arrives; that value is the row's `lastMessageAt` in the Inbox. The Unread view keeps
+  its partial index and the plain time (a woken thread is unread and listed there by its own mail time).
+- **New mail wakes at once**: threading (`threadMessages`) clears the snooze of a thread that just got a message which is
+  not a draft, sits in the Inbox and was received after `snoozed_at` (an old message threaded later does not wake it).
+  The new mail's own push notification is the reminder.
+- **Push**: kind `snooze`, sent at once (no settle wait), title "Opomnik · <sender>", body as new mail (subject, snippet);
+  hidden content: "Odloženi pogovor je spet v <naslov>"; tag `snooze-<thread>`; a click opens the conversation in the Inbox.
+  Nothing of the mail is stored with the event.
+- **Web**: "Odloži" in a row's hover bar (between read state and star), the selection bar and the open conversation's
+  toolbar, offered in the Inbox and Unread; in Odloženo the same places offer "Prekliči odložitev". One picker dialog:
+  later today 18:00 (before 17:00 only), tomorrow 08:00, this weekend Saturday 08:00 (weekdays), next week Monday 08:00,
+  and a date and time of one's own; toast "Odloženo do <čas>" with Razveljavi.
+Consequences: Snooze lives only in DT Mail: another client shows the conversation in its Inbox meanwhile, and a snooze
+set in DT Mail is not seen in Gmail's or Outlook's own snooze. Wake precision is the loop's 15 s. If threading merges a
+snoozed conversation into another, the merged-away thread's snooze is lost (rare; a merge comes from new mail, which
+wakes it anyway). The Inbox's sort needs one more index on `threads`, kept on every aggregate update. Two sibling streams
+may add `push_events` kinds in parallel; the later migration must list every kind in `push_events_kind_check`.
+
+## ADR-079 — Rules and blocked senders: decided once when new mail is stored in the Inbox, applied through the user's own move / flag write-back
+Date: 2026-12-13 · Status: Accepted (agent design for TASK-060; Part B is the Owner's explicit request, relayed by the
+coordinator: "when the user marks a mail as spam, mail from that sender must not land in the Inbox any more")
+
+Context: Users want Gmail-like filters (from / to / subject / attachment → archive, read, star, spam, trash, a folder) and,
+per the Owner, a spam mark that keeps a sender out of the Inbox. DT Mail is a client of the user's IMAP server (ADR-001):
+server-side Sieve is not available on every server and was parked; the worker already sees every new Inbox message as it
+is stored (the push hook, ADR-058) and already writes the user's moves and flags back to IMAP (ADR-031, ADR-033). No new
+dependency.
+Decision:
+- **Data** (migration 0049, expand-only): `mail_rules` (per user; `mailbox_id` null = every mailbox; `position`;
+  `enabled`; conditions `from_contains`, `to_contains`, `subject_contains`, `has_attachment`; actions `mark_read`, `star`,
+  `move_to` ∈ archive / junk / trash / folder with `folder_id`, set null when the folder goes); `blocked_senders` (per
+  user, `kind` address | domain, lower case, unique); `mail_rule_queue` (one row per message: the decision still to apply).
+- **When**: only when the incremental sync creates a message's row in the Inbox (`storeNewMail`, the transaction of the
+  push hook; never the initial pass, a UIDVALIDITY reset, other folders, or a message whose row already existed — e.g.
+  moved back to the Inbox by the user or another client, or the same Message-ID already stored elsewhere). The decision is
+  written to `mail_rule_queue` in that transaction; mail it takes out of the Inbox or marks read gets no push. Right after
+  the batch is threaded the worker applies the queue (`applyRuleQueue`), and every cycle has a step that applies whatever
+  a crash or failure left. Optional "also apply to existing mail" on create queues the newest ≤ 1000 Inbox messages per
+  mailbox for that one rule (no block list) and a database-only `rules.apply` mail job.
+- **What**: conditions are all-of, case-insensitive "contains" over `name <address>` of From, of To + Cc, and the subject;
+  `has_attachment` needs an attachment. A rule needs ≥ 1 condition and ≥ 1 action. Matching rules run in order: flags add
+  up, the first rule with a usable move decides the move. Never for drafts or mail from any of the user's own mailbox
+  addresses (also not when the block list names one). A blocked sender (the From address, or its domain or a parent
+  domain) goes to Spam and no rule runs.
+- **How**: exactly a user's action: flags on every location of the message (`applyLocalFlagChanges`), then the Inbox
+  location moved (`applyLocalMoves`), with `writeback.flags` / `writeback.moves` queued, so other clients see the result. A
+  missing Archive / Spam / Trash is created as for a user's action (ADR-044). A message no longer in the Inbox when the
+  decision is applied gets nothing; a target that cannot be used (refused, gone) only drops the move.
+- **No loop**: a decision is taken once per message row (the queue's key, rows deleted when applied), only on row
+  creation in the Inbox, and no action targets the Inbox; a move that comes back as new mail of its target (no COPYUID)
+  is in that folder, not the Inbox.
+- **Spam → block (Part B)**: after "Spam" the web offers "Blokiraj pošiljatelja" in the toast (one sender selected); "Ni
+  vsiljena pošta" on mail from a blocked sender offers "Odblokiraj". Settings → Pravila lists rules and blocked senders.
+  The api refuses to block an own address (`own_address`) or a domain that is (a parent of) an own address's
+  (`own_domain`). Limits: 100 rules, 1000 blocked entries per user; condition text ≤ 200 characters.
+- **Spoofing**: the From header is chosen by the sender. Blocking is a convenience against unwanted mail, not a security
+  control: a spammer can use another address, and someone can forge a blocked address (then their mail goes to Spam,
+  only for this user). A forged own address is never blocked or filtered, so it reaches the Inbox; the server's own spam
+  filtering (SPF/DKIM/DMARC) remains the defence.
+- **Records**: `audit_log` `rule.created|updated|deleted|reordered`, `sender.blocked|unblocked` with ids; worker log
+  `rules applied` with counts. No condition text, address or subject in any log.
+Consequences: A new message can show in the Inbox for a moment before the rule moves it (same pass, milliseconds to a few
+seconds; a client may see it via live sync). Rules act on mail DT Mail's worker sees: while the worker is down, mail read
+in other clients is filtered late (when the worker catches up) — the decision is still once per message. Conditions on
+the body are not offered (bodies are fetched after the envelope).
+## ADR-082 — Reply reminders: judged once per own sent message by the worker, shown on top of the Inbox, closed by an answer, Dismiss or taking the conversation out of the Inbox
+Date: 2026-12-13 · Status: Accepted (agent design for TASK-064; the Owner unavailable, Gmail "nudges" as the default)
+
+Context: The Owner asked for Gmail-like reply reminders: a conversation the user wrote last and nobody answered within N
+days comes back to the top of the Inbox with "Sent 3 days ago" and a one-tap follow-up. DT Mail keeps the envelope of each
+message but no other headers (no `Auto-Submitted`, `Precedence`, `List-Unsubscribe`). Snooze (TASK-059) also brings
+conversations back; the two must not depend on each other.
+Decision:
+- **Setting** `users.nudge_days`: 0 (off), 2, 3, 5 or 7; default 3, on for everyone (Gmail's default is on). Settings →
+  "Opomniki za odgovor". Turning it off clears the reminders shown.
+- **Own state** `reply_nudges`, one row per own sent message the worker judged (`unique (message_id)`): `active`,
+  `skipped` + reason, `dismissed`, `cleared`. Once per message: a closed reminder never comes back, also not after undo.
+  Nothing shared with snooze.
+- **Worker pass** every 5 minutes (`startNudges`): candidates are the newest non-draft message of a conversation, in a Sent
+  folder of its mailbox (own by location, as TASK-050), between N and N + 2 days old (bounded, indexed by
+  `threads_mailbox_list`; older mail is never nudged, so the feature's start does not flood the Inbox, and a worker outage
+  of up to 2 days is caught up), conversation not in Trash or Spam (any non-draft message there), active user and mailbox,
+  not judged before; at most 500 per batch, 10 batches per pass.
+- **Not reminded** (from the envelope, `nudgeSkipReason`): only own addresses; every recipient a no-reply/mailer address
+  (the contacts list's `isAutomatedAddress`); more than 10 recipients (a mailing); an automatic answer (subject: out of
+  office, automatic reply, odsoten, samodejni odgovor, …) or an answer to a message from a no-reply/mailer address.
+- **Clearing**: any newer non-draft message (an answer, or the user's own follow-up), Trash/Spam, reminders off, or 14 days
+  without action. The api checks the first two at read time, so the list is right at once; the worker's pass keeps the
+  active set small. Archive, delete, spam and move of the conversation dismiss its reminder (archive leaves the Sent copy,
+  so it would otherwise stay on top).
+- **Web**: the reminded conversations on top of the Inbox (not Unread, other views or search), each once, with the line
+  "Poslano pred N dnevi. Odgovora še ni." and two buttons: **Opomni** (reply all to the user's own message: its To and Cc,
+  quote and threading) and **Opusti**.
+- **No push notification** by default: a reminder is not new mail, and the Inbox is where the user acts on it; a
+  notification three days later would be noise. No per-message opt-in in the composer (Gmail has none; the setting is
+  enough). Received mail without an answer from the user ("Received 5 days ago. Reply?") is not part of this.
+Consequences: Migration 0052. Mail sent from another client counts once it is synced into Sent. A conversation whose
+other side answers from an address the thread does not join (no In-Reply-To/References) still gets a reminder. The
+bulk and automatic rules are heuristics from the envelope; a header-based rule can join later without a migration
+(a new reason code needs only the check constraint widened).
+
+## ADR-080 — Unsubscribe: List-Unsubscribe stored by the sync, one-click POST and mail sent by the server behind the SSRF guard, a plain page opened by the client
+Date: 2026-12-13 · Status: Accepted (agent decision for TASK-061; the Owner was unavailable, Gmail-like defaults)
+
+Context: Mailing lists carry `List-Unsubscribe` (RFC 2369) and often `List-Unsubscribe-Post: List-Unsubscribe=One-Click`
+(RFC 8058). Users expect Gmail's "Unsubscribe" next to the sender. A POST made by the server to a URL a sender wrote is a
+server-side request forgery surface; a mail sent by the server goes out in the user's name.
+Decision:
+- **Stored by the sync** (migration 0050): `messages.unsubscribe_url` (first https URI, ≤ 2048 characters; http and other
+  schemes are never kept), `unsubscribe_mailto` (first mailto: URI), `unsubscribe_one_click` (the exact RFC 8058 value in a
+  single field, and an https URI exists), `unsubscribe_checked`, `unsubscribed_at` / `unsubscribed_via`. Rows from before
+  are backfilled by a bounded worker step: mail of the last 90 days, newest first, 500 per batch over one connection, at
+  most once a minute per mailbox, only the two header fields with a read-only SELECT; older rows and rows with no server
+  copy are settled without IMAP and get no button. A row stored before 0050 also takes the headers when the sync stores
+  another copy of it.
+- **Preferred method**: one-click, then mailto, then the https page. The user's own copies (Sent, Drafts) offer nothing.
+- **One-click** (`POST /messages/:id/unsubscribe`): the server POSTs `List-Unsubscribe=One-Click`
+  (`application/x-www-form-urlencoded`) through the image proxy's guard (`target` + `oneHop`): https on port 443 only;
+  every DNS answer must be a public address (one internal answer refuses the host); the socket is pinned to the checked
+  address and the peer checked again on connect; no redirect is followed (a 3xx counts as accepted, since the POST
+  arrived; RFC 8058 senders answer 2xx); 5 s for the whole request; no cookie, credential, referrer or user-agent of the
+  user; the response body is never read and never returned. Every failure is one answer, `502 unsubscribe_failed`, so the
+  endpoint cannot map internal names. The URL is never taken from the request (it has no body) and never logged.
+- **Mail**: the first address of the mailto URI, its `subject` and `body` only (other fields such as cc, bcc, further `to`
+  are ignored; line breaks removed; caps 200/1000 characters; default "unsubscribe"), sent as plain text from the mailbox
+  that received the message through drafts + outbox with no undo wait, so it shows in Sent and passes the send limits.
+- **Page**: the client opens the https URL in a new tab with `noopener,noreferrer` and the call only records it
+  ("Stran za odjavo odprta"); the server never fetches it.
+- **Confirmation and limits**: the web always asks first (per-method text naming the mail's recipient). After success the
+  message records it and a repeat sends nothing. One request per user at a time and 8 per api process; 30 one-click/mail
+  unsubscribes per user per hour and 200 per day (`audit_log` `unsubscribe.one_click` / `unsubscribe.mailto` with
+  `message:<id>`); `429 rate_limited` before any network call.
+- **Not done**: DKIM verification of the header (RFC 8058 asks receivers to check it; no DKIM verifier in the stack), so a
+  forged header can make the server POST once to a public https URL or send one short mail, each only after the user
+  confirmed it for that message; "also archive / move to spam" after unsubscribing; http links.
+Consequences: List mail of the last 90 days gets the button after the backfill (some IMAP traffic per mailbox in the first
+hours after the release, header fields only); older mail does not. The api makes outbound https requests to senders'
+servers, only on the user's confirmation, at most 30 an hour per user. Migration 0050.
+## ADR-081 — Meeting invitations: our own strict iCalendar reader, parsed on demand, answered by a hidden draft through the outbox
+Date: 2026-12-13 · Status: Accepted (agent design for TASK-063; the Owner was unavailable, Gmail-like defaults, recorded
+in `docs/tasks/TASK-063.feedback.md`)
+
+Context: Mail with a `text/calendar` part or an `.ics` file (iMIP, RFC 6047) should show the event and let the user answer
+(RSVP) like Gmail. No calendar is built into DT Mail. The fixed stack has no iCalendar library and the batch rules forbid
+new runtime dependencies; the content is hostile input. Attachments are not stored (ADR-011). Sends must keep the undo
+window, limits and once-only submission of the outbox (TASK-019).
+Decision:
+- `@dt-mail/core` gets a small strict reader/writer (`ical.ts`: unfolding, parameters with quotes and RFC 6868, TEXT
+  escaping, BEGIN/END tree, limits; `ical-time.ts`: DATE/DATE-TIME, UTC, TZID through `Intl`, X-LIC-LOCATION or the
+  VTIMEZONE's yearly rules, durations, simple RRULEs; `invitation.ts`: the invitation model and the REPLY). Anything
+  malformed or over a limit refuses the whole object; errors carry a kind only.
+- The api reads the calendar part on demand over IMAP like the attachment preview (read-only, the shared part limiter,
+  ≤ 256 KiB) and keeps the parsed result in a small memory cache; nothing is stored. `GET /messages/:id/invitation`.
+- Answers only when asked: METHOD:REQUEST, not cancelled, an organizer that is not the user, the user's mailbox among the
+  attendees with RSVP=TRUE. Else only "Add to calendar" (and nothing for CANCEL and REPLY, which show their state).
+- An answer is a hidden draft (`drafts.calendar_reply` holds the REPLY) from the invited mailbox to the organizer, sent
+  through `scheduleSend` in the same transaction: the undo window, limits, idempotency, retries, Sent copy and `\Answered`
+  of ordinary sends. It is never saved to the Drafts folder, not visible as a draft, and soft-deleted on undo. An earlier
+  answer still in its window is cancelled by a new one; one already sending stays and the newer one follows.
+- `invitation_responses` (migration 0051) remembers each answer with its send; the shown answer is the latest whose send
+  was not undone and did not fail, else the attendee's PARTSTAT the organizer's invitation records.
+- The REPLY carries UID, SEQUENCE, RECURRENCE-ID, DTSTAMP, the organizer and only this attendee; times in UTC so no
+  VTIMEZONE is needed. It goes as `text/calendar; method=REPLY` plus `invite.ics` (nodemailer `icalEvent`).
+- "Add to calendar" downloads the original .ics; the Google Calendar link is built in the browser and sends title, time,
+  place and a simple recurrence to Google only when the user opens it.
+Consequences: No new dependency; the parser is ours to maintain (tests with tricky synthetic fixtures). Each first view
+of an invitation costs one IMAP fetch per api process (cached 10 min). Answers are visible in Sent like any sent mail.
+A recurrence that is not simple shows only "Ponavlja se" and is not passed to Google (the .ics carries it). A zone that
+is neither IANA nor described by a usable VTIMEZONE is shown as written. Counter-proposals, delegation, comments with an
+answer and updating an existing calendar entry are not offered.
+
+## ADR-083 — Scheduled send is an outbox row with a chosen time; its draft leaves Osnutki until it goes; a paused mailbox fails it
+Date: 2026-12-13 · Status: Accepted (agent design for TASK-065; the Owner was unavailable, Gmail-like defaults chosen by the
+agent, recorded in `docs/tasks/TASK-065.feedback.md`)
+
+Context: The composer's Send needs "Schedule send" (presets and a custom time in the user's time zone), a list to cancel,
+reschedule or send now, delivery by the worker with no client open, at most once, across restarts, and failures shown
+like other send failures. The outbox (TASK-019) already freezes a draft and queues `outbox.send` at `send_at` with an
+at-most-once SMTP submission; the undo window is only a short `send_at`.
+Decision:
+- **One mechanism.** A scheduled send is an `outbox` row with `send_at` = the chosen time and `scheduled = true`
+  (migration 0053); the same frozen draft, job, worker, idempotent submission, Sent copy and rate limits (counted when
+  requested). `POST /drafts/:id/send` takes `undoSeconds` or `sendAt` (exactly one). `PATCH /outbox/:id` moves the time
+  and the queued job's `run_after`; `POST /outbox/:id/send-now` makes it due at once; `DELETE /outbox/:id` cancels as
+  undo does. All three only while the row is `scheduled` and before `send_at` (409 `expired` after, `not_scheduled` for an
+  undo-window send). `GET /outbox` lists the caller's scheduled sends (waiting, sending, and failed ones for 7 days while
+  the draft exists and was not sent again).
+- **Limits.** Not more than 60 s in the past (then: now; further back is 400 `past`), at most 365 days ahead (400
+  `too_far`), on the database clock. The client offers tomorrow 08:00, tomorrow 13:00 and next Monday 08:00 (not when
+  that is tomorrow) and a custom date and time in the browser's time zone, which the dialog names.
+- **Where it shows.** While it waits, the draft's IMAP copy stays in the server's Drafts folder (other clients see a
+  draft, never a sent message), but DT Mail lists it only in Načrtovano: not in Osnutki, its count, the conversation
+  or a thread's draft badge. Cancel (or a failure) puts it back. The sent message's Date is the time it went.
+- **Failures.** A worker failure ends the row `failed` as before and records a `draft` change; Načrtovano shows it with the
+  reason and Odpri osnutek, and a tab that saw it fail shows the sticky failed-send toast. A scheduled send due while its
+  mailbox is paused for a refused password fails at once (`mailbox_paused`, maintenance loop): a paused mailbox has no
+  worker lease, so its job would otherwise wait for a sign-in and leave late. No Web Push for a failure (in-app only).
+- **Mailbox removal** cancels the mailbox's waiting sends in the same transaction (`mailbox_removed`).
+- **Connected apps** (MCP `send_draft`) keep the undo window; they cannot schedule.
+Consequences: No second scheduler. A scheduled draft is frozen like any send: to edit it the user cancels it (it opens
+again) and schedules again. Other IMAP clients show the scheduled message as a draft in Drafts until it goes (deleting
+it there does not cancel the send; DT Mail's draft row is what is sent). An undo-window send keeps waiting through a
+paused mailbox as before.

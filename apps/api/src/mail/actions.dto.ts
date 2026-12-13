@@ -4,7 +4,7 @@ import { DOMAIN, MessageMetaDto, THREAD_VIEWS, ThreadListQueryDto, ThreadSummary
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export const THREAD_ACTIONS = ["markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "trash", "untrash", "spam", "notSpam", "move", "deleteForever", "discardDrafts", "restore"] as const;
+export const THREAD_ACTIONS = ["markRead", "markUnread", "star", "unstar", "archive", "moveToInbox", "trash", "untrash", "spam", "notSpam", "move", "deleteForever", "discardDrafts", "snooze", "unsnooze", "restore"] as const;
 export type ThreadAction = (typeof THREAD_ACTIONS)[number];
 export const MESSAGE_ACTIONS = ["markRead", "markUnread", "star", "unstar", "restore"] as const;
 export type MessageAction = (typeof MESSAGE_ACTIONS)[number];
@@ -24,7 +24,7 @@ export class ThreadActionsBodyDto {
     type: String,
     enum: THREAD_ACTIONS,
     description:
-      "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent, Drafts, Trash and Junk → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018h): the threads' drafts (Drafts folder, or `\\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). restore: undo.",
+      "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent, Drafts, Trash and Junk → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018h): the threads' drafts (Drafts folder, or `\\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). snooze (TASK-059): hidden from the Inbox until `until`, then back on top as unread (local only, nothing changes on the IMAP server); unsnooze: back now. trash and spam also end a snooze. restore: undo.",
   })
   @IsIn(THREAD_ACTIONS)
   action!: ThreadAction;
@@ -63,6 +63,16 @@ export class ThreadActionsBodyDto {
   @Matches(UUID)
   @MaxLength(100)
   undoToken?: string;
+
+  @ApiPropertyOptional({
+    type: String,
+    format: "date-time",
+    description: "`snooze` only (required for it): the wake time, an absolute instant (the client computes presets in the user's time zone). Must be in the future and at most 5 years ahead (400 `until`: `in_past`, `too_far`)",
+  })
+  @ValidateIf((o: ThreadActionsBodyDto) => o.action === "snooze" || o.until !== undefined)
+  @IsISO8601({ strict: true })
+  @MaxLength(40)
+  until?: string;
 }
 
 export class MessageActionsBodyDto {

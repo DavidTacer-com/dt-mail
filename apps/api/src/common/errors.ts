@@ -29,6 +29,9 @@ export const ERROR_CODES = {
   preview_unavailable: 415,
   /** The attachment is larger than a preview of its kind serves: download it instead. */
   preview_too_large: 413,
+  // One-click unsubscribe (TASK-061, ADR-080).
+  /** The sender's unsubscribe endpoint could not be reached, refused the request, or is not allowed; one answer for all. */
+  unsubscribe_failed: 502,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

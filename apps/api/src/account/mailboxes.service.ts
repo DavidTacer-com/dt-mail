@@ -25,6 +25,7 @@ import { VAULT, type VaultRef } from "../auth/vault.provider.js";
 import { ApiException, type ErrorDetail } from "../common/errors.js";
 import { DB } from "../db/db.module.js";
 import type { AddMailboxDto, MailboxDto, ManualServerDto, ManualTls, UpdateMailboxDto } from "./account.dto.js";
+import { outboxJobKey } from "../drafts/outbox.service.js";
 
 // TASK-007b: further mailboxes of an account (ADR-004, ADR-005, ADR-012, ADR-035). Adding one tests a mailbox password,
 // exactly like sign-in, so it shares sign-in's limiter rows (per address and IP) and adds a per-user key; every
@@ -297,6 +298,9 @@ export class MailboxesService {
       await trx.updateTable("mailboxes").set({ status: "removing", credential_id: null, sign_in: false, updated_at: sql`now()` }).where("id", "=", id).execute();
       if (row.credential_id) await trx.deleteFrom("credentials").where("id", "=", row.credential_id).where("tenant_id", "=", p.tenantId).execute();
       await trx.deleteFrom("mailbox_leases").where("mailbox_id", "=", id).execute();
+      // Its sends still waiting (scheduled ones above all, TASK-065) never go: cancelled now, the purge deletes them later.
+      const waiting = await trx.updateTable("outbox").set({ state: "cancelled", last_error_code: "mailbox_removed", updated_at: sql`now()` }).where("mailbox_id", "=", id).where("state", "=", "scheduled").returning("id").execute();
+      if (waiting.length) await trx.updateTable("mail_jobs").set({ state: "done", last_error_code: "cancelled", updated_at: sql`now()` }).where("mailbox_id", "=", id).where("dedupe_key", "in", waiting.map((w) => outboxJobKey(w.id))).where("state", "=", "queued").execute();
       // Stored answers of the mailbox endpoints name the address (24 h replay window): they go too.
       await trx.deleteFrom("idempotency_keys").where("tenant_id", "=", p.tenantId).where("principal", "=", `user:${p.userId.toLowerCase()}`).where("route", "like", "/api/v1/mailboxes%").execute();
       await trx.insertInto("audit_log").values({ tenant_id: p.tenantId, user_id: p.userId, action: "mailbox.removed", target: `mailbox:${id}` }).execute();

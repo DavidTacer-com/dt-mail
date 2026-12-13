@@ -244,7 +244,8 @@
               "ai_quota_exceeded",
               "ai_provider_error",
               "preview_unavailable",
-              "preview_too_large"
+              "preview_too_large",
+              "unsubscribe_failed"
             ],
             "type": "string"
           },
@@ -472,6 +473,67 @@
         ],
         "type": "object"
       },
+      "BlockSenderDto": {
+        "properties": {
+          "address": {
+            "description": "The sender's address (the From address of the mail)",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "wholeDomain": {
+            "description": "Block the whole domain of the address instead of the address",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
+      "BlockedSenderDto": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "address",
+              "domain"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "description": "Lower-case address or domain",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "value",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "BlockedSenderListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BlockedSenderDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ChangeDto": {
         "properties": {
           "at": {
@@ -614,6 +676,91 @@
         },
         "required": [
           "items"
+        ],
+        "type": "object"
+      },
+      "CreateRuleDto": {
+        "properties": {
+          "actions": {
+            "$ref": "#/components/schemas/RuleActionsDto"
+          },
+          "applyToExisting": {
+            "description": "Also apply the rule to the newest existing mail in the Inbox (up to 1000 per mailbox), in the background",
+            "type": "boolean"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/RuleConditionsDto"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "mailboxId": {
+            "description": "One of the caller's mailboxes; null = every mailbox",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "mailboxId",
+          "enabled",
+          "conditions",
+          "actions"
+        ],
+        "type": "object"
+      },
+      "CreatedRuleDto": {
+        "properties": {
+          "actions": {
+            "$ref": "#/components/schemas/RuleActionsDto"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/RuleConditionsDto"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "folderMissing": {
+            "description": "A folder rule whose folder is gone: it moves nothing until edited",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mailboxId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "position": {
+            "description": "0-based order; rules run in this order",
+            "type": "number"
+          },
+          "queued": {
+            "description": "Existing Inbox messages queued for the rule (applyToExisting); 0 otherwise",
+            "type": "number"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mailboxId",
+          "enabled",
+          "position",
+          "conditions",
+          "actions",
+          "folderMissing",
+          "createdAt",
+          "updatedAt",
+          "queued"
         ],
         "type": "object"
       },
@@ -1277,6 +1424,222 @@
         ],
         "type": "object"
       },
+      "InvitationAnswerDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "name": {
+            "description": "Display name; null when the header had none",
+            "nullable": true,
+            "type": "string"
+          },
+          "partstat": {
+            "enum": [
+              "NEEDS-ACTION",
+              "ACCEPTED",
+              "DECLINED",
+              "TENTATIVE",
+              "DELEGATED",
+              "OTHER"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "address",
+          "partstat"
+        ],
+        "type": "object"
+      },
+      "InvitationDto": {
+        "properties": {
+          "answers": {
+            "description": "METHOD:REPLY: who answered what (at most 50); else empty",
+            "items": {
+              "$ref": "#/components/schemas/InvitationAnswerDto"
+            },
+            "type": "array"
+          },
+          "attachmentId": {
+            "description": "The calendar attachment (download it for \"Add to calendar\")",
+            "format": "uuid",
+            "type": "string"
+          },
+          "attendeeCount": {
+            "description": "People invited (rooms and resources not counted)",
+            "type": "integer"
+          },
+          "canRespond": {
+            "description": "Accept / Tentative / Decline are offered: a REQUEST, not cancelled, with an organizer that is not the user, inviting one of the user's mailboxes with RSVP=TRUE",
+            "type": "boolean"
+          },
+          "cancelled": {
+            "description": "METHOD:CANCEL or STATUS:CANCELLED",
+            "type": "boolean"
+          },
+          "end": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InvitationTimeDto"
+              }
+            ],
+            "description": "Exclusive end (all-day: the day after the last day)"
+          },
+          "location": {
+            "nullable": true,
+            "type": "string"
+          },
+          "method": {
+            "description": "iTIP method; OTHER for anything but REQUEST, CANCEL, REPLY and PUBLISH",
+            "enum": [
+              "REQUEST",
+              "CANCEL",
+              "REPLY",
+              "PUBLISH",
+              "OTHER"
+            ],
+            "type": "string"
+          },
+          "occurrence": {
+            "description": "One occurrence of a series",
+            "type": "boolean"
+          },
+          "organizer": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AddrDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "recurrence": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RecurrenceDto"
+              }
+            ],
+            "nullable": true,
+            "type": "object"
+          },
+          "respondAs": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RespondAsDto"
+              }
+            ],
+            "description": "The invited mailbox the answer is sent from",
+            "nullable": true,
+            "type": "object"
+          },
+          "response": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InvitationResponseDto"
+              }
+            ],
+            "description": "The user's current answer",
+            "nullable": true,
+            "type": "object"
+          },
+          "start": {
+            "$ref": "#/components/schemas/InvitationTimeDto"
+          },
+          "summary": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "attachmentId",
+          "summary",
+          "location",
+          "start",
+          "end",
+          "cancelled",
+          "organizer",
+          "attendeeCount",
+          "recurrence",
+          "occurrence",
+          "answers",
+          "canRespond",
+          "respondAs",
+          "response"
+        ],
+        "type": "object"
+      },
+      "InvitationResponseDto": {
+        "properties": {
+          "outboxId": {
+            "description": "The send carrying it (undo with DELETE /outbox/{id} while scheduled)",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "partstat": {
+            "enum": [
+              "ACCEPTED",
+              "TENTATIVE",
+              "DECLINED"
+            ],
+            "type": "string"
+          },
+          "state": {
+            "description": "scheduled: in the undo window; sending/sent: on its way or sent from DT Mail; invitation: the answer the organizer's latest invitation records (given elsewhere)",
+            "enum": [
+              "scheduled",
+              "sending",
+              "sent",
+              "invitation"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "partstat",
+          "state",
+          "outboxId"
+        ],
+        "type": "object"
+      },
+      "InvitationTimeDto": {
+        "properties": {
+          "allDay": {
+            "description": "A date without time (all-day event)",
+            "type": "boolean"
+          },
+          "at": {
+            "description": "The instant (ISO, UTC) when the zone is known; null for all-day and for floating or unknown-zone times",
+            "nullable": true,
+            "type": "string"
+          },
+          "iana": {
+            "description": "The IANA zone it resolved to, when it did",
+            "nullable": true,
+            "type": "string"
+          },
+          "local": {
+            "description": "The wall time as written in the invitation, `YYYY-MM-DDTHH:MM:SS` (all-day: time 00:00:00)",
+            "type": "string"
+          },
+          "timeZone": {
+            "description": "The invitation's zone name (TZID) as written; null for UTC, floating and all-day",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "allDay",
+          "at",
+          "local",
+          "timeZone",
+          "iana"
+        ],
+        "type": "object"
+      },
       "MailboxDto": {
         "properties": {
           "address": {
@@ -1762,6 +2125,16 @@
               "$ref": "#/components/schemas/AddrDto"
             },
             "type": "array"
+          },
+          "unsubscribe": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnsubscribeDto"
+              }
+            ],
+            "description": "List-Unsubscribe of a received message (TASK-061); null: none, or the user's own copy",
+            "nullable": true,
+            "type": "object"
           }
         },
         "required": [
@@ -1784,7 +2157,8 @@
           "snippet",
           "bodyState",
           "hasRemoteImages",
-          "attachments"
+          "attachments",
+          "unsubscribe"
         ],
         "type": "object"
       },
@@ -1867,6 +2241,73 @@
           "mailboxId",
           "deviceId",
           "created"
+        ],
+        "type": "object"
+      },
+      "NudgeDto": {
+        "properties": {
+          "dueAt": {
+            "description": "When the reminder appeared",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "messageId": {
+            "description": "The user's own message nobody answered (reply all to it is the follow-up)",
+            "format": "uuid",
+            "type": "string"
+          },
+          "sentAt": {
+            "description": "When that message was sent",
+            "format": "date-time",
+            "type": "string"
+          },
+          "thread": {
+            "$ref": "#/components/schemas/ThreadSummaryDto"
+          }
+        },
+        "required": [
+          "id",
+          "messageId",
+          "sentAt",
+          "dueAt",
+          "thread"
+        ],
+        "type": "object"
+      },
+      "NudgeListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NudgeDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "NudgeSettingsDto": {
+        "properties": {
+          "days": {
+            "description": "Days without an answer before a reminder; 0 = off",
+            "enum": [
+              0,
+              2,
+              3,
+              5,
+              7
+            ],
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days"
         ],
         "type": "object"
       },
@@ -2207,6 +2648,66 @@
         ],
         "type": "object"
       },
+      "RecurrenceDto": {
+        "properties": {
+          "byDay": {
+            "description": "Weekly only; Monday first",
+            "items": {
+              "enum": [
+                "MO",
+                "TU",
+                "WE",
+                "TH",
+                "FR",
+                "SA",
+                "SU"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "count": {
+            "nullable": true,
+            "type": "integer"
+          },
+          "freq": {
+            "enum": [
+              "daily",
+              "weekly",
+              "monthly",
+              "yearly"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "interval": {
+            "description": "Every n days/weeks/…; 1 when complex",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "complex: say only that it repeats",
+            "enum": [
+              "simple",
+              "complex"
+            ],
+            "type": "string"
+          },
+          "until": {
+            "description": "Last date, YYYY-MM-DD",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "freq",
+          "interval",
+          "byDay",
+          "count",
+          "until"
+        ],
+        "type": "object"
+      },
       "RefreshDto": {
         "properties": {
           "refreshToken": {
@@ -2215,6 +2716,84 @@
         },
         "required": [
           "refreshToken"
+        ],
+        "type": "object"
+      },
+      "RescheduleDto": {
+        "properties": {
+          "sendAt": {
+            "description": "The new time, at most 365 days ahead",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sendAt"
+        ],
+        "type": "object"
+      },
+      "RespondAsDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "mailboxId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mailboxId",
+          "address"
+        ],
+        "type": "object"
+      },
+      "RespondDto": {
+        "properties": {
+          "partstat": {
+            "enum": [
+              "ACCEPTED",
+              "TENTATIVE",
+              "DECLINED"
+            ],
+            "type": "string"
+          },
+          "undoSeconds": {
+            "description": "Undo window in seconds, as for a send",
+            "maximum": 30,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "partstat",
+          "undoSeconds"
+        ],
+        "type": "object"
+      },
+      "RespondResultDto": {
+        "properties": {
+          "outboxId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "partstat": {
+            "enum": [
+              "ACCEPTED",
+              "TENTATIVE",
+              "DECLINED"
+            ],
+            "type": "string"
+          },
+          "sendAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outboxId",
+          "sendAt",
+          "partstat"
         ],
         "type": "object"
       },
@@ -2265,18 +2844,284 @@
         ],
         "type": "object"
       },
+      "RuleActionsDto": {
+        "properties": {
+          "folderId": {
+            "description": "Target of `moveTo: folder`; null otherwise",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "markRead": {
+            "type": "boolean"
+          },
+          "moveTo": {
+            "description": "`archive`, `spam`, `trash`, `folder` (needs `folderId`), or null = stays in the Inbox",
+            "enum": [
+              "archive",
+              "spam",
+              "trash",
+              "folder"
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "star": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "markRead",
+          "star",
+          "moveTo",
+          "folderId"
+        ],
+        "type": "object"
+      },
+      "RuleConditionsDto": {
+        "properties": {
+          "from": {
+            "description": "Sender name or address contains (an address, a domain like `@example.com`, a name)",
+            "maxLength": 200,
+            "nullable": true,
+            "type": "string"
+          },
+          "hasAttachment": {
+            "description": "Only mail with an attachment; false = any",
+            "type": "boolean"
+          },
+          "subject": {
+            "description": "Subject contains",
+            "maxLength": 200,
+            "nullable": true,
+            "type": "string"
+          },
+          "to": {
+            "description": "A To or Cc recipient's name or address contains",
+            "maxLength": 200,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "subject",
+          "hasAttachment"
+        ],
+        "type": "object"
+      },
+      "RuleDto": {
+        "properties": {
+          "actions": {
+            "$ref": "#/components/schemas/RuleActionsDto"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/RuleConditionsDto"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "folderMissing": {
+            "description": "A folder rule whose folder is gone: it moves nothing until edited",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mailboxId": {
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          },
+          "position": {
+            "description": "0-based order; rules run in this order",
+            "type": "number"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mailboxId",
+          "enabled",
+          "position",
+          "conditions",
+          "actions",
+          "folderMissing",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "RuleInputDto": {
+        "properties": {
+          "actions": {
+            "$ref": "#/components/schemas/RuleActionsDto"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/RuleConditionsDto"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "mailboxId": {
+            "description": "One of the caller's mailboxes; null = every mailbox",
+            "format": "uuid",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "mailboxId",
+          "enabled",
+          "conditions",
+          "actions"
+        ],
+        "type": "object"
+      },
+      "RuleListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RuleDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "RuleOrderDto": {
+        "properties": {
+          "ids": {
+            "description": "Every rule id of the caller, in the new order",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "ScheduledAddrDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "name": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "address"
+        ],
+        "type": "object"
+      },
+      "ScheduledSendDto": {
+        "properties": {
+          "draftId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "errorCode": {
+            "description": "Why it failed (a code, e.g. smtp_auth)",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "The outbox row (PATCH/DELETE /outbox/:id)",
+            "format": "uuid",
+            "type": "string"
+          },
+          "mailboxId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "recipients": {
+            "description": "All recipients",
+            "type": "number"
+          },
+          "sendAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "scheduled",
+              "sending",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "to": {
+            "description": "The first recipients (To, Cc, Bcc), at most 3",
+            "items": {
+              "$ref": "#/components/schemas/ScheduledAddrDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "draftId",
+          "mailboxId",
+          "state",
+          "sendAt",
+          "errorCode",
+          "subject",
+          "to",
+          "recipients"
+        ],
+        "type": "object"
+      },
+      "ScheduledSendListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledSendDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "SendDraftDto": {
         "properties": {
+          "sendAt": {
+            "description": "Scheduled send (TASK-065): when to send, at most 365 days ahead (a time up to 60 s past sends at once). Give this or undoSeconds.",
+            "format": "date-time",
+            "type": "string"
+          },
           "undoSeconds": {
-            "description": "Undo window in seconds; DELETE /outbox/:id cancels until it ends",
+            "description": "Undo window in seconds; DELETE /outbox/:id cancels until it ends. Give this or sendAt.",
             "maximum": 30,
             "minimum": 0,
             "type": "number"
           }
         },
-        "required": [
-          "undoSeconds"
-        ],
         "type": "object"
       },
       "SendResultDto": {
@@ -2620,7 +3465,7 @@
       "ThreadActionsBodyDto": {
         "properties": {
           "action": {
-            "description": "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent, Drafts, Trash and Junk → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018h): the threads' drafts (Drafts folder, or `\\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). restore: undo.",
+            "description": "Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent, Drafts, Trash and Junk → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018h): the threads' drafts (Drafts folder, or `\\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). snooze (TASK-059): hidden from the Inbox until `until`, then back on top as unread (local only, nothing changes on the IMAP server); unsnooze: back now. trash and spam also end a snooze. restore: undo.",
             "enum": [
               "markRead",
               "markUnread",
@@ -2635,6 +3480,8 @@
               "move",
               "deleteForever",
               "discardDrafts",
+              "snooze",
+              "unsnooze",
               "restore"
             ],
             "type": "string"
@@ -2667,6 +3514,11 @@
             "maxLength": 100,
             "type": "string"
           },
+          "until": {
+            "description": "`snooze` only (required for it): the wake time, an absolute instant (the client computes presets in the user's time zone). Must be in the future and at most 5 years ahead (400 `until`: `in_past`, `too_far`)",
+            "format": "date-time",
+            "type": "string"
+          },
           "view": {
             "description": "The view the action was taken in (TASK-018h). With `drafts`, moves (archive, trash, spam, move, …) answer 400 `not_in_drafts`: deleting there is `discardDrafts`",
             "enum": [
@@ -2677,6 +3529,7 @@
               "archive",
               "trash",
               "junk",
+              "snoozed",
               "folder"
             ],
             "type": "string"
@@ -2759,6 +3612,12 @@
             },
             "type": "array"
           },
+          "snoozedUntil": {
+            "description": "Snoozed until then (TASK-059); null = not snoozed",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "subject": {
             "nullable": true,
             "type": "string"
@@ -2769,6 +3628,7 @@
           "mailboxId",
           "subject",
           "folderIds",
+          "snoozedUntil",
           "messages"
         ],
         "type": "object"
@@ -2817,6 +3677,12 @@
             "nullable": true,
             "type": "string"
           },
+          "snoozedUntil": {
+            "description": "Snoozed until then (TASK-059): hidden from the Inbox, listed in view=snoozed; null = not snoozed",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
           "subject": {
             "description": "Subject of the thread's first message",
             "nullable": true,
@@ -2838,7 +3704,8 @@
           "flagged",
           "hasAttachments",
           "participants",
-          "folderIds"
+          "folderIds",
+          "snoozedUntil"
         ],
         "type": "object"
       },
@@ -2883,6 +3750,79 @@
         "required": [
           "token",
           "expiresAt"
+        ],
+        "type": "object"
+      },
+      "UnsubscribeDto": {
+        "properties": {
+          "address": {
+            "description": "Where the unsubscribe mail goes; only for `mailto`",
+            "nullable": true,
+            "type": "string"
+          },
+          "method": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnsubscribeMethod"
+              }
+            ],
+            "description": "one_click: the server POSTs to the sender (RFC 8058); mailto: the server sends an unsubscribe mail from this mailbox; link: the client opens `url` in a new tab and then records it"
+          },
+          "unsubscribedAt": {
+            "description": "When the user unsubscribed from this message; null: not yet",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "unsubscribedVia": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnsubscribeMethod"
+              }
+            ],
+            "nullable": true
+          },
+          "url": {
+            "description": "The sender's https unsubscribe page; only for `link`",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "url",
+          "address",
+          "unsubscribedAt",
+          "unsubscribedVia"
+        ],
+        "type": "object"
+      },
+      "UnsubscribeMethod": {
+        "description": "one_click: the server POSTs to the sender (RFC 8058); mailto: the server sends an unsubscribe mail from this mailbox; link: the client opens `url` in a new tab and then records it",
+        "enum": [
+          "one_click",
+          "mailto",
+          "link"
+        ],
+        "type": "string"
+      },
+      "UnsubscribeResultDto": {
+        "properties": {
+          "unsubscribedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "via": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnsubscribeMethod"
+              }
+            ]
+          }
+        },
+        "required": [
+          "via",
+          "unsubscribedAt"
         ],
         "type": "object"
       },
@@ -3012,6 +3952,7 @@
               "archive",
               "trash",
               "junk",
+              "snoozed",
               "folder"
             ],
             "type": "string"
@@ -5004,6 +5945,277 @@
         },
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/blocked-senders": {
+      "get": {
+        "operationId": "BlockedSendersController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockedSenderListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "rules"
+        ]
+      },
+      "post": {
+        "operationId": "BlockedSendersController_block",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlockSenderDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockedSenderDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "rules"
+        ]
+      }
+    },
+    "/api/v1/blocked-senders/{id}": {
+      "delete": {
+        "operationId": "BlockedSendersController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Unblocked; later mail from the sender stays in the Inbox"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "rules"
         ]
       }
     },
@@ -7822,6 +9034,737 @@
         ]
       }
     },
+    "/api/v1/messages/{id}/invitation": {
+      "get": {
+        "operationId": "InvitationsController_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "messages"
+        ]
+      }
+    },
+    "/api/v1/messages/{id}/invitation/respond": {
+      "post": {
+        "operationId": "InvitationsController_respond",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RespondDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespondResultDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "messages"
+        ]
+      }
+    },
+    "/api/v1/messages/{id}/unsubscribe": {
+      "post": {
+        "operationId": "UnsubscribeController_unsubscribe",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsubscribeResultDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unsubscribe_failed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "messages"
+        ]
+      }
+    },
+    "/api/v1/nudges": {
+      "get": {
+        "operationId": "NudgesController_list",
+        "parameters": [
+          {
+            "description": "One of the caller's mailboxes; omitted = all of them",
+            "in": "query",
+            "name": "mailboxId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A domain group (ADR-049); not with mailboxId",
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "maxLength": 253,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NudgeListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "nudges"
+        ]
+      }
+    },
+    "/api/v1/nudges/settings": {
+      "get": {
+        "operationId": "NudgesController_settings",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NudgeSettingsDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "nudges"
+        ]
+      },
+      "put": {
+        "operationId": "NudgesController_updateSettings",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NudgeSettingsDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NudgeSettingsDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "nudges"
+        ]
+      }
+    },
+    "/api/v1/nudges/{id}/dismissal": {
+      "put": {
+        "operationId": "NudgesController_dismiss",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dismissed"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "nudges"
+        ]
+      }
+    },
     "/api/v1/oauth/requests/{id}": {
       "get": {
         "operationId": "ConnectedAppsController_request",
@@ -8041,6 +9984,55 @@
         ]
       }
     },
+    "/api/v1/outbox": {
+      "get": {
+        "operationId": "OutboxController_scheduled",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledSendListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "drafts"
+        ]
+      }
+    },
     "/api/v1/outbox/{id}": {
       "delete": {
         "operationId": "OutboxController_cancel",
@@ -8206,6 +10198,234 @@
               }
             },
             "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "drafts"
+        ]
+      },
+      "patch": {
+        "operationId": "OutboxController_reschedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RescheduleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboxDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "drafts"
+        ]
+      }
+    },
+    "/api/v1/outbox/{id}/send-now": {
+      "post": {
+        "operationId": "OutboxController_sendNow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboxDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
           },
           "500": {
             "content": {
@@ -8804,6 +11024,516 @@
         ]
       }
     },
+    "/api/v1/rules": {
+      "get": {
+        "operationId": "RulesController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "rules"
+        ]
+      },
+      "post": {
+        "operationId": "RulesController_create",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRuleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedRuleDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "rules"
+        ]
+      }
+    },
+    "/api/v1/rules/order": {
+      "put": {
+        "operationId": "RulesController_reorder",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleOrderDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "rules"
+        ]
+      }
+    },
+    "/api/v1/rules/{id}": {
+      "delete": {
+        "operationId": "RulesController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted; decisions it already queued are still applied"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "rules"
+        ]
+      },
+      "put": {
+        "operationId": "RulesController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleInputDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "rules"
+        ]
+      }
+    },
     "/api/v1/search": {
       "get": {
         "operationId": "SearchController_search",
@@ -9109,7 +11839,7 @@
         "operationId": "ThreadsController_list",
         "parameters": [
           {
-            "description": "`folder` needs `folderId`",
+            "description": "`folder` needs `folderId`. `inbox` leaves out snoozed threads; `snoozed` lists them, soonest wake first (TASK-059)",
             "in": "query",
             "name": "view",
             "required": false,
@@ -9123,6 +11853,7 @@
                 "archive",
                 "trash",
                 "junk",
+                "snoozed",
                 "folder"
               ],
               "type": "string"
@@ -9518,7 +12249,7 @@
         "operationId": "ThreadsController_count",
         "parameters": [
           {
-            "description": "`folder` needs `folderId`",
+            "description": "`folder` needs `folderId`. `inbox` leaves out snoozed threads; `snoozed` lists them, soonest wake first (TASK-059)",
             "in": "query",
             "name": "view",
             "required": false,
@@ -9532,6 +12263,7 @@
                 "archive",
                 "trash",
                 "junk",
+                "snoozed",
                 "folder"
               ],
               "type": "string"

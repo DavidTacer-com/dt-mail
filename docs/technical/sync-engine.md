@@ -29,6 +29,7 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/threads/subject.ts` | `normalizeSubject(subject)` |
 | `src/threads/assign.ts` | `threadMessages(db, mailbox, { touched? })`, `refreshThreads`, `threadsOf`, `lockThreads` |
 | `src/changes.ts` | `recordMailChanges(trx, mailbox, { messageUpserts, …, labelDeletes })`: change records for the mailbox's user (TASK-031-2) |
+| `@dt-mail/db` `rules.ts` | Rules and blocked senders (TASK-060, ADR-079): `decide`, `queueRuleDecisions`, `queueRuleBackfill`, `applyRuleQueue` |
 | `src/runner/lease.ts`, `src/runner/sync-runner.ts` | Mailbox leases; `startSyncRunner(deps, options)` → `{ owner, owned(), withMailbox(), wake(), stop() }` (TASK-012-2) |
 | `src/sync.test-util.ts` | Test-only: `freshUser(prefix)` (a new empty Dovecot user), `testAccount(user)` |
 
@@ -83,7 +84,7 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   pass restarts (`resets` in the result).
 - **Batches**: `UID SEARCH 1:<floor-1>` (imapflow `strict`, so a truncated or garbled answer fails instead of
   silently skipping UIDs), newest first, 500 UIDs per batch (max 1000), `UID FETCH low:high` (envelope, flags,
-  BODYSTRUCTURE, INTERNALDATE, RFC822.SIZE, `References` and `X-DT-Draft-Id` headers). Rows without an envelope (unsolicited FETCH flag
+  BODYSTRUCTURE, INTERNALDATE, RFC822.SIZE, `References`, `X-DT-Draft-Id`, `List-Unsubscribe` and `List-Unsubscribe-Post` headers). Rows without an envelope (unsolicited FETCH flag
   updates from another client) are ignored; one row per UID. Each batch commits in one transaction together with the
   new floor (= lowest UID of the batch, the floor only ever goes down), under the shared mailbox lock and the folder
   lock, and only if the folder's UIDVALIDITY is still the one the batch was read with. The inbox is usable after its
@@ -93,6 +94,11 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   mailbox (any sender can write the header; a sent copy still carrying it never becomes editable). The row always
   exists first: TASK-018's `draft.append` job is enqueued in the transaction that writes it. A message without the
   header keeps its link; deleting the draft clears it (FK); a changed link is recorded like a flag change.
+- **List-Unsubscribe** (TASK-061, ADR-080, `envelopes/unsubscribe.ts`): the first https URI (≤ 2048 characters, no
+  credentials; http and other schemes dropped), the first `mailto:` URI and the RFC 8058 one-click flag (exactly one
+  `List-Unsubscribe-Post: List-Unsubscribe=One-Click` and an https URI) go to `messages.unsubscribe_*`, with
+  `unsubscribe_checked = true`. URIs with control characters are dropped. A row stored before migration 0050 takes them
+  when the batch upsert meets it again (another folder's copy).
 - **Hostile headers**: every string is cleaned (NUL removed, lone UTF-16 surrogates → U+FFFD), ids over 500 UTF-8
   bytes are not stored (a too long Message-ID becomes the key `m#<sha256>`), size is clamped to the integer column.
   If the database still refuses a batch with a data error (SQLSTATE class 22 or 54), the batch is stored message by
@@ -421,6 +427,16 @@ mailbox (`RESANITIZE_GAP_MS`) until `remaining` is 0. Only changed bodies get ch
 error kinds: `{"msg":"bodies resanitized","mailboxId":"…","settled":12,"refetched":25,"changed":21,"kept":1,"retried":0,"remaining":840,"ms":2300}`,
 `{"msg":"body kept","mailboxId":"…","kind":"gone"}`.
 
+### List-Unsubscribe backfill (TASK-061, ADR-080)
+`backfillUnsubscribe` (`envelopes/unsubscribe-backfill.ts`) reads the two headers for rows with `unsubscribe_checked =
+false` (stored before migration 0050). Per batch: database only, up to 5000 rows older than `UNSUBSCRIBE_BACKFILL_DAYS`
+(90) or without a location on the server are marked checked (no button for them); then up to 500 recent rows, newest
+first, one location each (INBOX first), are read with one `UID FETCH <uids> (BODY.PEEK[HEADER.FIELDS (LIST-UNSUBSCRIBE
+LIST-UNSUBSCRIBE-POST)])` per folder over one connection, folders read-only, UIDVALIDITY checked; a UID gone from the
+server is marked checked with nothing. The runner runs one batch per cycle at most every 60 s per mailbox
+(`UNSUBSCRIBE_BACKFILL_GAP_MS`) until `remaining` is 0. Log: `{"msg":"unsubscribe headers backfilled","mailboxId":"…",
+"settled":0,"read":500,"found":37,"remaining":1200,"ms":800}` (counts only).
+
 ### Search indexing (TASK-020, ADR-043)
 `indexSearch` writes the search documents (`message_search`, `database.md` §0025) of messages with
 `search_version < SEARCH_VERSION`, newest first, 250 per transaction, rows locked `for update skip locked`: a row whose
@@ -523,6 +539,12 @@ Send (`jobs/send.ts`, TASK-019-2), kind `outbox.send`:
   attachment gone → `draft_missing`; unknown outcome → `smtp_unknown`. Whenever a send job ends for good (also by an
   expired lease with no attempts left) the outbox row ends too: `sent` if SMTP had accepted it (the draft deleted and
   `draft.remove` queued, as on success; code kept), else `failed` (the draft is editable and can be sent again).
+
+- Scheduled send (TASK-065, ADR-083): the same job, queued for the chosen `send_at`; it waits in `mail_jobs` (a restart
+  loses nothing) and runs once its time has come. The message's Date is `send_at` (when it went), not when the user
+  scheduled it. A scheduled send due while its mailbox is paused (`auth_failed`, so no worker holds its lease and its
+  jobs are not claimed) is failed by the maintenance loop every 10 s (`failPausedScheduledSends`: `mailbox_paused`, job
+  done, a `draft` change), so it never leaves late after some later sign-in; an undo-window send still waits.
 
 Drafts (`jobs/drafts.ts`):
 - `draft.append` (queued by the api 10 s after the first save of a pause, later saves merge): builds the current version
@@ -636,6 +658,32 @@ skipped. It is also the backfill (resumable through `messages.contacts_version`)
 so a completed send is counted at once and its later Sent copy is not counted twice (matched by Message-ID). Logs counts
 only. Backfill of 70 000 messages: 16 s in 140 batches (`pnpm test:load:contacts`). Status: Built.
 
+## Snooze wake (TASK-059, ADR-078)
+`apps/worker/src/snooze/wake.ts`, started in `main.ts` with the push dispatcher (every worker, every 15 s). `wakeDueSnoozes`
+lists mailboxes with `snoozed_until <= now()` (50 per pass, oldest due first; index `threads_snooze_due`) and wakes each in
+one transaction under its thread lock: one `UPDATE … returning id` clears the snooze and sets `woke_at` (so no thread is
+woken twice, whichever pass or worker gets there first), the latest non-draft message of each thread still in the Inbox is
+marked unread through `applyLocalFlagChanges` with a `writeback.flags` job, a `push_events` row kind `snooze` is queued,
+and change records go out for every woken thread. Log `{ msg: "snooze woke", mailboxId, threads, notified }`; a failed pass
+logs `snooze pass failed` with the error class.
+New mail: `threadMessages` calls `wakeOnNewMail` (`@dt-mail/db`) for each chunk it threads: a message that is not a draft,
+sits in the Inbox and was received after `snoozed_at` clears its thread's snooze (the thread is refreshed and recorded in
+the same transaction). Tests: `apps/worker/src/snooze/wake.int.test.ts` (Dovecot, a fake push service).
+
+## Reply reminders (TASK-064, ADR-082)
+`startNudges` (`apps/worker/src/nudges/nudges.ts`, started by `main.ts` next to the maintenance loop, every 5 minutes, on
+every worker) runs `runNudges`: `nudgeCandidates` (`@dt-mail/db`) reads up to 500 own messages that just became due —
+the newest non-draft message of a conversation, located in a Sent folder of its mailbox, between `nudge_days` and
+`nudge_days + 2` days old (`threads_mailbox_list` range per active mailbox), conversation not in Trash or Spam, no
+`reply_nudges` row yet, user active with reminders on. `nudgeSkipReason` (`@dt-mail/core`) judges each from the envelope:
+only own addresses → `self`; every recipient a no-reply/mailer address (`isAutomatedAddress`) → `no_reply`; more than 10
+recipients → `bulk`; an automatic subject (out of office, …) or an answer to a no-reply/mailer sender → `automatic`.
+`storeNudgeVerdicts` inserts one row per message (`on conflict do nothing`, so two workers judge a message once) and a
+`thread` change per new active reminder (live clients refetch). Full batches repeat up to 10 times. Then
+`clearStaleNudges` sets `cleared` on active rows whose conversation got a newer message or went to Trash/Spam, whose user
+turned reminders off, or older than 14 days (with a change record each). Log line `reply nudges` with counts only. A
+worker down for more than two days skips the messages that fell out of the window (never nudged late). Status: Built.
+
 ## Web Push queue and sender (TASK-022-3, ADR-058)
 `storeEnvelopeBatch` takes an optional `hooks.created(trx, ids)` that runs last in its transaction with the ids of the
 `messages` rows the batch created. Only `storeNewMail` (the incremental pass) passes one, and only for the Inbox
@@ -643,3 +691,25 @@ only. Backfill of 70 000 messages: 16 s in 140 batches (`pnpm test:load:contacts
 the user's own addresses, received within 24 h, for a switched-on mailbox of an active user with a device (`on conflict do
 nothing`: once per message). The initial pass and a UIDVALIDITY reset never call it. `startPushDispatcher` (in `main.ts`,
 every 2 s) sends them (`apps/worker/src/push/dispatch.ts`, rules in `push.md`). Logs `push sent` with ids and counts only.
+
+## Rules and blocked senders (TASK-060, ADR-079)
+- **Decision** (`queueRuleDecisions`, `@dt-mail/db` `rules.ts`): in `storeNewMail`'s Inbox hook, the same transaction that
+  creates the messages' rows, before the push hook. Loads the user's enabled rules for the mailbox (its own and the
+  all-mailbox ones, by `position`), the block list and the user's own addresses (every mailbox's `address`); nothing to do
+  when the user has neither rules nor blocks. Per message (drafts skipped): own sender → nothing; a blocked From address
+  or domain (subdomains included) → Spam, no rules; else matching rules in order add `mark_read` / `star` and the first
+  usable move wins. One `mail_rule_queue` row per message (`on conflict do nothing`). Messages moved out of the Inbox or
+  marked read are left out of `queueNewMailPush`.
+- **Apply** (`applyRuleQueue`, 200 rows per transaction, `for update skip locked`): right after the batch is threaded
+  (`applyQueuedRules` in `storeNewMail`; a failure there leaves the rows queued) and as a step of every cycle after the
+  incremental pass. Role targets via `ensureRoleFolder` (created when missing, ADR-044), folder targets only when still
+  the mailbox's, selectable and not Inbox / Drafts / Sent; then the thread lock, flags on every location of the message
+  (`applyLocalFlagChanges`), the Inbox location moved (`applyLocalMoves`), `writeback.flags` / `writeback.moves` queued
+  (dedupe as the api's), the rows deleted. A message with no Inbox location any more is skipped. Logs `rules applied`
+  with counts (cycle step) and the pass's `ruleMoves` / `ruleFlags` in `incremental sync`.
+- **Backfill**: the api's `queueRuleBackfill` queues the newest ≤ 1000 Inbox messages of a mailbox for one rule and a
+  `rules.apply` mail job; the job runner runs it without an IMAP connection (`applyQueuedRules`), failures are retried.
+- **Once, no loop**: only rows created in the Inbox by the incremental pass are decided (never the initial pass, a reset,
+  another folder, an existing row moved back to the Inbox by the user or another client); no action targets the Inbox.
+- Tests: `apps/worker/src/rules/rules.int.test.ts` (Dovecot; server state checked with a second client),
+  `packages/db/src/rules.test.ts`. Status: Built.

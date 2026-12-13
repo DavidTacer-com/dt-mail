@@ -37,7 +37,7 @@ export class ThreadsController {
   @ApiOkResponse({ type: ThreadActionsResponseDto })
   @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found", "conflict")
   async act(@CurrentPrincipal() p: Principal, @Body() body: ThreadActionsBodyDto): Promise<ThreadActionsResponseDto> {
-    const outcome = await this.actions.onThreads(p, body.action, body.threadIds, body.undoToken, body.folderId, body.view, body.messageIds);
+    const outcome = await this.actions.onThreads(p, body.action, body.threadIds, body.undoToken, body.folderId, body.view, body.messageIds, body.until);
     const scope = await scopeOf(this.db, p);
     return { items: await summariesByIds(this.db, p, scope, outcome.threadIds), undo: outcome.undo };
   }
@@ -94,6 +94,6 @@ export class ThreadsController {
     const scope = await scopeOf(this.db, p);
     const thread = await threadOf(this.db, p, scope, params.id);
     const [extras, messages] = await Promise.all([threadExtras(this.db, thread.id), messageMetas(this.db, p, scope, { threadId: thread.id, mailboxId: thread.mailbox_id }, this.caps)]);
-    return { id: thread.id, mailboxId: thread.mailbox_id, subject: extras.subject, folderIds: extras.folderIds, messages };
+    return { id: thread.id, mailboxId: thread.mailbox_id, subject: extras.subject, folderIds: extras.folderIds, snoozedUntil: thread.snoozed_until?.toISOString() ?? null, messages };
   }
 }

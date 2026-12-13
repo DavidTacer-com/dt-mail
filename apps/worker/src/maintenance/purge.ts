@@ -1,10 +1,11 @@
 import { purgeMailboxData, purgeOrphanUploads, sql, type Database, type Kysely, type OrphanUploadOptions } from "@dt-mail/db";
 import type { Log } from "../worker.js";
+import { failPausedScheduledSends } from "../jobs/send.js";
 
 // Background deletion of cached mail data (TASK-023-2, ADR-046). The api marks a removed mailbox `removing` and drops
 // its lease and credential; this loop deletes its rows in batches (`purgeMailboxData`) and finally the row. Hourly it
 // also purges the cache of further mailboxes paused for 7 days (TASK-023-3, ADR-048) and removes orphan uploads
-// (TASK-044, ADR-066). Log lines
+// (TASK-044, ADR-066); every pass it fails scheduled sends due on a paused mailbox (TASK-065). Log lines
 // carry ids and counts only (DEVELOPMENT-RULES §17), never an address.
 
 /** How often removed mailboxes are looked for (default 10 s: the rows go within seconds of the removal). */
@@ -110,6 +111,8 @@ export function startMaintenance(deps: { db: Kysely<Database>; log: Log }, optio
   const pass = async () => {
     try {
       await purgeRemovedMailboxes(deps.db, deps.log);
+      // Every pass (10 s): a scheduled send due on a paused mailbox fails close to its time (TASK-065).
+      for (const id of await failPausedScheduledSends(deps.db)) deps.log({ msg: "scheduled send failed", outboxId: id, code: "mailbox_paused" });
       if (Date.now() - pausedAt >= pausedEvery) {
         pausedAt = Date.now();
         await purgePausedMailboxes(deps.db, deps.log);

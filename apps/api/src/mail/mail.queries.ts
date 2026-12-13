@@ -7,6 +7,7 @@ import { ApiException } from "../common/errors.js";
 import type { AddrDto, AttachmentMetaDto, MessageMetaDto, ParticipantDto, ThreadListQueryDto, ThreadSummaryDto, ThreadView } from "./mail.dto.js";
 import { cursorField, decodeCursor } from "../common/cursor.js";
 import { toPage, type Page } from "../common/page.js";
+import { UNSUBSCRIBE_COLUMNS, unsubscribeOf } from "../unsubscribe/offer.js";
 
 // Read queries of the thread and message endpoints (TASK-031). Every query is scoped by the caller's tenant and the
 // mailboxes of the caller (`mailboxes.user_id`); an id of anyone else is "not found", never "forbidden".
@@ -66,6 +67,12 @@ async function liveFolders(db: Kysely<Database>, tenantId: string, mailboxIds: s
 }
 
 /**
+ * A draft copy (`messages m`) whose send the user scheduled (TASK-065, ADR-083): until it goes out it is listed in
+ * Načrtovano only, not in Osnutki, its count or its conversation. Uses the partial index `outbox_draft_active`.
+ */
+export const scheduledCopy = sql<boolean>`(m.draft_id is not null and exists (select 1 from outbox o where o.draft_id = m.draft_id and o.scheduled and o.state in ('scheduled', 'sending')))`;
+
+/**
  * The location condition of a view, as SQL over `message_locations l`: a thread is in the view when one of its
  * messages has a matching location. null = the view is empty for these mailboxes (no such folder).
  */
@@ -75,10 +82,12 @@ export async function viewCondition(db: Kysely<Database>, tenantId: string, mail
   const role = (r: string) => folders.filter((f) => f.special_use === r).map((f) => f.id);
   const usable = folders.filter((f) => f.special_use !== "trash" && f.special_use !== "junk").map((f) => f.id);
   if (view === "starred") return usable.length ? sql<boolean>`l.flagged and l.folder_id = any(${usable}::uuid[])` : null;
+  // Snoozed (TASK-059): wherever the conversation is, except Trash and Junk (the snooze filter is the list's own).
+  if (view === "snoozed") return usable.length ? sql<boolean>`l.folder_id = any(${usable}::uuid[])` : null;
   if (view === "drafts") {
     const drafts = role("drafts");
     if (!drafts.length && !usable.length) return null;
-    return sql<boolean>`(l.folder_id = any(${drafts}::uuid[]) or (l.draft and l.folder_id = any(${usable}::uuid[])))`;
+    return sql<boolean>`(l.folder_id = any(${drafts}::uuid[]) or (l.draft and l.folder_id = any(${usable}::uuid[]))) and not ${scheduledCopy}`;
   }
   const ids = role(view);
   return ids.length ? sql<boolean>`l.folder_id = any(${ids}::uuid[])` : null;
@@ -93,6 +102,7 @@ interface ThreadRow {
   unread_count: number;
   flagged: boolean;
   has_attachments: boolean;
+  snoozed_until: Date | null;
 }
 
 interface Extras {
@@ -113,7 +123,7 @@ async function extrasOf(db: Kysely<Database>, threadIds: string[]): Promise<Map<
   const rows = await sql<Extras>`
     select t.id,
       (select m.subject from messages m where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id order by m.received_at, m.id limit 1) as subject,
-      (select count(*)::int from messages m where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id and m.draft) as draft_count,
+      (select count(*)::int from messages m where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id and m.draft and not ${scheduledCopy}) as draft_count,
       (select coalesce(array_agg(distinct l.folder_id::text), '{}'::text[])
          from messages m join message_locations l on l.message_id = m.id join folders f on f.id = l.folder_id
          where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id
@@ -150,11 +160,12 @@ export async function summaries(db: Kysely<Database>, scope: Scope, threads: Thr
       hasAttachments: t.has_attachments,
       participants,
       folderIds: [...(x?.folder_ids ?? [])].sort(),
+      snoozedUntil: t.snoozed_until?.toISOString() ?? null,
     };
   });
 }
 
-export const THREAD_COLUMNS = ["t.id", "t.mailbox_id", "t.snippet", "t.last_message_at", "t.message_count", "t.unread_count", "t.flagged", "t.has_attachments"] as const;
+export const THREAD_COLUMNS = ["t.id", "t.mailbox_id", "t.snippet", "t.last_message_at", "t.message_count", "t.unread_count", "t.flagged", "t.has_attachments", "t.snoozed_until"] as const;
 
 /** A thread of the caller, or 404. */
 export async function threadOf(db: Kysely<Database>, p: Principal, scope: Scope, id: string): Promise<ThreadRow> {
@@ -208,6 +219,7 @@ export async function messageMetas(
       "m.body_state",
       "m.draft_id",
       "b.remote_images",
+      ...UNSUBSCRIBE_COLUMNS,
       // Own by location, never by header (TASK-050): a copy in this mailbox's Sent or Drafts folder. The From address is
       // whatever the sender wrote, so a received message that merely claims an own address is not "own".
       sql<boolean>`exists (select 1 from message_locations l join folders f on f.id = l.folder_id where l.message_id = m.id and f.special_use in ('sent', 'drafts'))`.as("own_copy"),
@@ -215,8 +227,8 @@ export async function messageMetas(
     .where("m.tenant_id", "=", p.tenantId)
     .where("m.mailbox_id", "in", scope.mailboxIds)
     .where("m.thread_id", "is not", null);
-  // A thread's messages are those of its own mailbox only.
-  q = "threadId" in where ? q.where("m.thread_id", "=", where.threadId).where("m.mailbox_id", "=", where.mailboxId) : q.where("m.id", "in", where.messageIds);
+  // A thread's messages are those of its own mailbox only; a scheduled send's draft is not shown until it goes (ADR-083).
+  q = "threadId" in where ? q.where("m.thread_id", "=", where.threadId).where("m.mailbox_id", "=", where.mailboxId).where(sql<boolean>`not ${scheduledCopy}`) : q.where("m.id", "in", where.messageIds);
   const rows = await q.orderBy("m.received_at").orderBy("m.id").execute();
   const attachments = new Map<string, AttachmentMetaDto[]>();
   if (rows.length) {
@@ -268,6 +280,7 @@ export async function messageMetas(
       draftId: m.draft_id,
       isSelf: from ? scope.self.has(from.address.toLowerCase()) : false,
       ownCopy: m.own_copy === true,
+      unsubscribe: unsubscribeOf({ ...m, own_copy: m.own_copy === true }),
       snippet: m.snippet,
       bodyState: m.body_state,
       hasRemoteImages: (m.remote_images ?? 0) > 0,
@@ -343,22 +356,29 @@ export async function countThreads(db: Kysely<Database>, p: Principal, q: ViewQu
   // Driven by the view's locations like the action on the whole view (a per-thread EXISTS planned as a nested loop on
   // fresh statistics took seconds for 10 000 threads).
   const unread = q.unread === true ? sql`and t.unread_count > 0` : q.unread === false ? sql`and t.unread_count = 0` : sql``;
+  const snooze = snoozeFilter(q.view);
   const row = (
     await sql<{ threads: number; unread: number }>`
       select count(*)::int as threads, (count(*) filter (where t.unread_count > 0))::int as unread from threads t
       where t.id in (
         select m.thread_id from message_locations l join messages m on m.id = l.message_id
         where m.tenant_id = ${p.tenantId} and m.mailbox_id = any(${mailboxIds}::uuid[]) and ${inView}
-      ) and t.tenant_id = ${p.tenantId} and t.mailbox_id = any(${mailboxIds}::uuid[]) and t.last_message_at is not null ${unread}`.execute(db)
+      ) and t.tenant_id = ${p.tenantId} and t.mailbox_id = any(${mailboxIds}::uuid[]) and t.last_message_at is not null ${unread} ${snooze}`.execute(db)
   ).rows[0]!;
   return { threads: row.threads, unreadThreads: row.unread, asOf };
 }
+
+/** The Inbox leaves out snoozed threads; the Snoozed view has only them (TASK-059, ADR-078). Other views ignore snooze. */
+const snoozeFilter = (view: ThreadView) => (view === "inbox" ? sql`and t.snoozed_until is null` : view === "snoozed" ? sql`and t.snoozed_until is not null` : sql``);
+
+const SNOOZE_CURSOR = { snoozedUntil: cursorField.timestamp, id: cursorField.uuid } as const;
 
 /**
  * One page of the caller's threads in a view (`GET /threads`, and the MCP tool `list_threads`, TASK-042). Scoped to the
  * caller's mailboxes; a foreign mailbox or folder is 404.
  */
 export async function listThreads(db: Kysely<Database>, p: Principal, q: ThreadListQueryDto): Promise<Page<ThreadSummaryDto>> {
+    if (q.view === "snoozed") return listSnoozed(db, p, q);
     const after = q.cursor === undefined ? null : decodeCursor(q.cursor, THREAD_CURSOR);
     const resolved = await viewScope(db, p, q);
     if (!resolved) return { items: [], nextCursor: null };
@@ -366,7 +386,14 @@ export async function listThreads(db: Kysely<Database>, p: Principal, q: ThreadL
 
     // Sort time (ADR-063): the newest non-draft message (`last_message_at`); in Drafts the newest draft, so a draft saved
     // just now is on top there while the folder views keep the thread where its mail is.
-    const at = q.view === "drafts" ? sql<Date>`coalesce(t.last_draft_at, t.last_message_at)` : sql<Date>`t.last_message_at`;
+    // In the Inbox a woken snoozed thread sorts by its wake time until newer mail (TASK-059: back on top, served by the
+    // index threads_mailbox_inbox_list); the Unread view keeps its partial index and the plain time.
+    const at =
+      q.view === "drafts"
+        ? sql<Date>`coalesce(t.last_draft_at, t.last_message_at)`
+        : q.view === "inbox" && q.unread !== true
+          ? sql<Date>`greatest(t.last_message_at, t.woke_at)`
+          : sql<Date>`t.last_message_at`;
     // One keyset query per mailbox (each walks threads_mailbox_list in order), merged here: `mailbox_id in (…)` would
     // sort every thread of the user on each page (review round 1). Users have a handful of mailboxes.
     const perMailbox = await Promise.all(
@@ -383,6 +410,7 @@ export async function listThreads(db: Kysely<Database>, p: Principal, q: ThreadL
           );
         if (q.unread === true) query = query.where("t.unread_count", ">", 0);
         if (q.unread === false) query = query.where("t.unread_count", "=", 0);
+        if (q.view === "inbox") query = query.where("t.snoozed_until", "is", null);
         if (after) query = query.where(sql<boolean>`(${at}, t.id) < (${String(after.lastMessageAt)}::timestamptz, ${String(after.id)}::uuid)`);
         return query
           .orderBy(at, "desc")
@@ -402,4 +430,35 @@ export async function listThreads(db: Kysely<Database>, p: Principal, q: ThreadL
       (r) => r,
     );
     return { items: await summaries(db, scope, page.items), nextCursor: page.nextCursor };
+}
+
+/**
+ * The Snoozed view (TASK-059): the caller's snoozed threads in scope that still have mail outside Trash and Junk,
+ * soonest wake first (`snoozedUntil` asc, `id` asc; few rows, served by `threads_snoozed`). `lastMessageAt` stays the
+ * thread's own time; the wake time is `snoozedUntil`.
+ */
+async function listSnoozed(db: Kysely<Database>, p: Principal, q: ThreadListQueryDto): Promise<Page<ThreadSummaryDto>> {
+  const after = q.cursor === undefined ? null : decodeCursor(q.cursor, SNOOZE_CURSOR);
+  const resolved = await viewScope(db, p, q);
+  if (!resolved) return { items: [], nextCursor: null };
+  const { scope, mailboxIds, inView } = resolved;
+  let query = db
+    .selectFrom("threads as t")
+    .select([...THREAD_COLUMNS])
+    .where("t.tenant_id", "=", p.tenantId)
+    .where("t.mailbox_id", "in", mailboxIds)
+    .where("t.snoozed_until", "is not", null)
+    .where("t.last_message_at", "is not", null)
+    .where(sql<boolean>`exists (select 1 from messages m join message_locations l on l.message_id = m.id where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and ${inView})`);
+  if (q.unread === true) query = query.where("t.unread_count", ">", 0);
+  if (q.unread === false) query = query.where("t.unread_count", "=", 0);
+  if (after) query = query.where(sql<boolean>`(t.snoozed_until, t.id) > (${String(after.snoozedUntil)}::timestamptz, ${String(after.id)}::uuid)`);
+  const rows = await query.orderBy("t.snoozed_until", "asc").orderBy("t.id", "asc").limit(q.limit + 1).execute();
+  const page = toPage(
+    rows,
+    q.limit,
+    (r) => ({ snoozedUntil: r.snoozed_until!.toISOString(), id: r.id }),
+    (r) => r,
+  );
+  return { items: await summaries(db, scope, page.items), nextCursor: page.nextCursor };
 }

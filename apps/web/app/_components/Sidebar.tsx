@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState, type JSX, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useState, type JSX, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { countView, views, type Mailbox, type View } from "../_lib/api";
 import { useMailboxCounts, useMailboxes, useScopeCounts, useScopeMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
@@ -19,6 +19,7 @@ import { Icon } from "./Icon";
 import { useOpenCompose } from "./Composer";
 import { useSettings } from "./SettingsDialog";
 import { disablePush } from "../_lib/push";
+import { useScheduledSends } from "../_lib/scheduled";
 
 /** Views whose number is a total, not an unread count. */
 const TOTAL_VIEWS: ReadonlySet<View> = new Set(["drafts"]);
@@ -299,8 +300,11 @@ function Mailboxes({ current, mailboxId, domain, onNavigate }: { current: View; 
   );
 }
 
-/** `searching`: the list shows search results, so no view is marked current (the header says what is shown). */
-export function Sidebar({ current, mailboxId, domain, onNavigate, searching = false }: { current: View; mailboxId?: string | undefined; domain?: string | undefined; onNavigate?: () => void; searching?: boolean }) {
+/**
+ * `searching`: the list shows search results, so no view is marked current (the header says what is shown). `current`
+ * null: Načrtovano is shown (TASK-065); it is listed below Osnutki while something is scheduled or it is open.
+ */
+export function Sidebar({ current, mailboxId, domain, onNavigate, searching = false }: { current: View | null; mailboxId?: string | undefined; domain?: string | undefined; onNavigate?: () => void; searching?: boolean }) {
   const { t } = useT();
   const openCompose = useOpenCompose();
   const { query: mailboxes } = useMailboxes();
@@ -311,6 +315,8 @@ export function Sidebar({ current, mailboxId, domain, onNavigate, searching = fa
   const counts = useScopeCounts({ mailboxId, domain }, inScope.map((m) => m.id));
   // Unread counts with the Inbox (it is the Inbox's unread threads).
   const countOf = (v: View) => counts?.find((c) => c.view === countView(v));
+  const scheduled = useScheduledSends().data ?? [];
+  const failedScheduled = scheduled.some((s) => s.state === "failed");
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper text-ink">
@@ -353,7 +359,8 @@ export function Sidebar({ current, mailboxId, domain, onNavigate, searching = fa
             const c = countOf(v);
             const n = c ? (TOTAL_VIEWS.has(v) ? c.totalCount : c.unreadCount) : 0;
             return (
-              <li key={v}>
+              <Fragment key={v}>
+              <li>
                 <Link
                   href={scopeHref(v, { mailboxId, domain })}
                   {...(onNavigate ? { onClick: onNavigate } : {})}
@@ -367,12 +374,27 @@ export function Sidebar({ current, mailboxId, domain, onNavigate, searching = fa
                   )}
                 </Link>
               </li>
+              {v === "drafts" && (scheduled.length > 0 || current === null) && (
+                <li>
+                  <Link
+                    href="/mail/scheduled"
+                    {...(onNavigate ? { onClick: onNavigate } : {})}
+                    aria-current={current === null && !searching ? "page" : undefined}
+                    className="flex items-center gap-3 rounded-control px-3 py-2.5 hover:bg-hover aria-[current=page]:bg-selected aria-[current=page]:font-bold"
+                  >
+                    <Icon name="scheduled" />
+                    <span className="flex-1">{t("view.scheduled")}</span>
+                    {scheduled.length > 0 && <span className={`tabular-nums ${failedScheduled ? "font-bold text-danger" : "text-muted"}`}>{scheduled.length}</span>}
+                  </Link>
+                </li>
+              )}
+              </Fragment>
             );
           })}
         </ul>
       </nav>
 
-      <Mailboxes current={current} mailboxId={mailboxId} domain={domain} onNavigate={onNavigate} />
+      <Mailboxes current={current ?? "inbox"} mailboxId={mailboxId} domain={domain} onNavigate={onNavigate} />
 
       </div>
       <div data-testid="sidebar-footer" className="flex shrink-0 flex-col gap-3 border-t border-line px-[26px] pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-sm text-muted">

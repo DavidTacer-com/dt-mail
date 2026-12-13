@@ -6,7 +6,7 @@ import type { Page, SearchQuery, ThreadAction, ThreadQuery, ThreadSummary } from
  * The pages of the sidebar, in its order. All are API views except `unread`: the Inbox's unread threads
  * (`view=inbox&unread=true`, ADR-041), which counts with the Inbox.
  */
-export const views = ["inbox", "unread", "starred", "sent", "drafts", "archive", "junk", "trash"] as const;
+export const views = ["inbox", "unread", "starred", "snoozed", "sent", "drafts", "archive", "junk", "trash"] as const;
 export type View = (typeof views)[number];
 /** The views the api knows (`GET /threads?view=`, `GET /views`). */
 export type ApiView = Exclude<View, "unread">;
@@ -23,6 +23,10 @@ export type Mailbox = Schemas["MailboxDto"];
 export type ViewCount = Schemas["ViewDto"];
 export type Folder = Schemas["FolderDto"];
 export type AiSettings = Schemas["AiSettingsDto"];
+/** A reply reminder (TASK-064): the user's own message nobody answered, with its conversation. */
+export type Nudge = Schemas["NudgeDto"];
+/** Days without an answer before a reminder; 0 = off. */
+export type NudgeDays = Schemas["NudgeSettingsDto"]["days"];
 export type AiSettingsInput = Schemas["UpdateAiSettingsDto"];
 export type AiTestResult = Schemas["AiTestResultDto"];
 /** A thread's stored AI summary (TASK-028b); `newMessages` > 0 = newer mail than it covered. */
@@ -63,6 +67,11 @@ export type OauthRequest = Schemas["OauthRequestDto"];
 export type ConnectedApp = Schemas["ConnectedAppDto"];
 export type ConnectedApps = Schemas["ConnectedAppListDto"];
 export type AppSend = Schemas["AppSendDto"];
+/** Rules and blocked senders (TASK-060, ADR-079). */
+export type Rule = Schemas["RuleDto"];
+export type RuleInput = Schemas["RuleInputDto"];
+export type CreatedRule = Schemas["CreatedRuleDto"];
+export type BlockedSender = Schemas["BlockedSenderDto"];
 export type PushSubscriptionInput = Schemas["SubscribeDto"];
 export type AddMailboxInput = Schemas["AddMailboxDto"];
 export type ManualServer = Schemas["ManualServerDto"];
@@ -70,8 +79,19 @@ export type UpdateMailboxInput = Schemas["UpdateMailboxDto"];
 export type SignInResult = Schemas["SignInResponseDto"];
 export type ThreadDetail = Schemas["ThreadDetailDto"];
 export type MessageMeta = Schemas["MessageMetaDto"];
+/** List-Unsubscribe of a received message (TASK-061). */
+export type Unsubscribe = Schemas["UnsubscribeDto"];
+export type UnsubscribeMethod = Schemas["UnsubscribeDto"]["method"];
+export type UnsubscribeResult = Schemas["UnsubscribeResultDto"];
 export type MessageBody = Schemas["MessageBodyDto"];
 export type AttachmentMeta = Schemas["AttachmentMetaDto"];
+/** A meeting invitation read from a message's calendar part (TASK-063). */
+export type Invitation = Schemas["InvitationDto"];
+export type InvitationTime = Schemas["InvitationTimeDto"];
+export type InvitationRecurrence = Schemas["RecurrenceDto"];
+/** The answers the user can send: Accept, Tentative, Decline. */
+export type ReplyPartstat = Schemas["RespondDto"]["partstat"];
+export type RespondResult = Schemas["RespondResultDto"];
 export type Identity = Schemas["IdentityDto"];
 /** A mailbox's signature and when the composer inserts it (TASK-041). */
 export type Signature = Schemas["SignatureDto"];
@@ -87,6 +107,10 @@ export type Upload = Schemas["UploadDto"];
 export type DraftAttachment = Schemas["DraftAttachmentDto"];
 export type SendResult = Schemas["SendResultDto"];
 export type Outbox = Schemas["OutboxDto"];
+/** A row of Načrtovano (TASK-065). */
+export type ScheduledSend = Schemas["ScheduledSendDto"];
+/** When a send goes: after the undo window, or at a time the user chose (a scheduled send, TASK-065). */
+export type SendWhen = { undoSeconds: number } | { sendAt: string };
 export type Undo = Schemas["UndoDto"];
 export type EmptyTrashResult = Schemas["EmptyTrashResponseDto"];
 /** How many threads a view lists over all pages, and as of when (`GET /threads/count`, TASK-045). */
@@ -190,6 +214,11 @@ export interface MailApi {
   suggestContacts(q: string, limit?: number): Promise<ContactSuggestion[]>;
   /** `view`: the api view the action was taken in (TASK-018h: in Drafts the api refuses moves). */
   threadAction(threadIds: string[], action: ThreadAction, view?: ApiView, /** `markRead` only: just these messages of the threads (TASK-058). */ messageIds?: string[]): Promise<ActionResult>;
+  /**
+   * Snooze (TASK-059): `until` (an absolute ISO instant, computed in the user's time zone) hides the threads from the
+   * Inbox until then; null unsnoozes them (back in the Inbox now). Undo by the token. 400 `until`/`in_past`|`too_far`.
+   */
+  snoozeThreads(threadIds: string[], until: string | null): Promise<ActionResult>;
   /** Moves threads to a folder of their mailbox (`move`, a proposal of the assistant, TASK-029); undo by the token. */
   moveThreads(threadIds: string[], folderId: string): Promise<ActionResult>;
   /** How many threads the list of `query` has over all its pages (cursor and limit are ignored), with the server's time. */
@@ -228,20 +257,44 @@ export interface MailApi {
    * its body is not downloaded yet. `timeZone`: for the date in the forwarded header.
    */
   forwardMessage(messageId: string, timeZone: string, idempotencyKey?: string): Promise<Draft>;
+  /**
+   * Unsubscribe from the list that sent the message (TASK-061), the way its `unsubscribe.method` says: the server POSTs
+   * (one_click) or sends the mail (mailto); for `link` the client opened the page and this only records it. 502
+   * `unsubscribe_failed` when the sender did not accept it, 429 `rate_limited`, 409 `conflict` when there is nothing.
+   */
+  unsubscribe(messageId: string): Promise<UnsubscribeResult>;
   upload(file: File): Promise<Upload>;
   /**
    * Schedules the draft's send after `undoSeconds` (TASK-019); the draft is frozen until then. 409 `conflict` with
    * issue `sending`/`sent`, 400 `to: required`, 429 `rate_limited` with `retryAfter`. `remainingMs`: time left until
    * `sendAt` by the server's clock (`Date` header), when known: a replayed answer can be past its window.
    */
-  sendDraft(id: string, undoSeconds: number, idempotencyKey?: string): Promise<SendResult & { remainingMs?: number }>;
+  sendDraft(id: string, when: SendWhen, idempotencyKey?: string): Promise<SendResult & { remainingMs?: number }>;
   outbox(id: string): Promise<Outbox>;
+  /** Načrtovano: scheduled sends waiting or being sent, and recent failures (TASK-065). */
+  scheduledSends(): Promise<ScheduledSend[]>;
+  /** A new time for a scheduled send still waiting; `"now"`: Pošlji zdaj. */
+  rescheduleSend(id: string, sendAt: string | "now"): Promise<Outbox>;
   /** Undo a scheduled send; 409 `conflict` with issue `expired`, `sending`, `sent`, `failed` or `cancelled`. */
   cancelSend(id: string): Promise<void>;
+  /** The message's meeting invitation (TASK-063); 404 when it has none the api can read (shown as a plain attachment). */
+  invitation(messageId: string): Promise<Invitation>;
+  /**
+   * Answers an invitation (iMIP REPLY to the organizer) through the outbox: undo with `cancelSend(outboxId)`. 409
+   * `conflict` when no answer is asked of the user; 429 as for a send. `remainingMs` as for `sendDraft`.
+   */
+  respondInvitation(messageId: string, partstat: ReplyPartstat, undoSeconds: number, idempotencyKey?: string): Promise<RespondResult & { remainingMs?: number }>;
   /** Announcements (TASK-052): ids of the ones this user closed (any device). */
   dismissedAnnouncements(): Promise<string[]>;
   /** Idempotent; the first closing time stays. 400 `validation_failed` for a bad id or after 200 of them. */
   dismissAnnouncement(id: string): Promise<void>;
+  /** Reply reminders (TASK-064): conversations nobody answered, newest first; the same scope as the list (404 foreign). */
+  nudges(scope: { mailboxId?: string | undefined; domain?: string | undefined }): Promise<Nudge[]>;
+  /** Closes a reminder for good; 404 when it is not the caller's. */
+  dismissNudge(id: string): Promise<void>;
+  nudgeDays(): Promise<NudgeDays>;
+  /** 0 turns reminders off (the ones shown go). */
+  setNudgeDays(days: NudgeDays): Promise<NudgeDays>;
   /** Web Push (TASK-022): server key (null = not set up), hide content, per-mailbox switches. */
   pushSettings(): Promise<PushSettings>;
   /** 404 for a mailbox that is not the caller's (nothing changes then). */
@@ -290,6 +343,20 @@ export interface MailApi {
   setAppSendEnabled(enabled: boolean): Promise<void>;
   /** Sends connected apps asked for that are still in their undo window (cancel with `cancelSend`). */
   appSends(): Promise<AppSend[]>;
+  /** The caller's rules in order (TASK-060). */
+  rules(): Promise<Rule[]>;
+  /** A new rule, last in the order; `applyToExisting` also queues the newest Inbox mail for it. 400 with field/issue. */
+  createRule(input: RuleInput, applyToExisting?: boolean): Promise<CreatedRule>;
+  /** Replaces a rule (its place stays); 404 when it is not the caller's. */
+  updateRule(id: string, input: RuleInput): Promise<Rule>;
+  deleteRule(id: string): Promise<void>;
+  /** Every rule id once, in the new order. */
+  reorderRules(ids: string[]): Promise<Rule[]>;
+  /** Blocked senders, newest first. */
+  blockedSenders(): Promise<BlockedSender[]>;
+  /** Blocks the address (or its whole domain); idempotent. 400 `own_address` / `own_domain` / `invalid`. */
+  blockSender(address: string, wholeDomain?: boolean): Promise<BlockedSender>;
+  unblockSender(id: string): Promise<void>;
 }
 
 /** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */

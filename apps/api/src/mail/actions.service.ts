@@ -20,9 +20,11 @@ import {
   type UndoEntry,
   type UndoFlagEntry,
   type UndoMoveEntry,
+  type UndoSnoozeEntry,
   type CreatableRole,
   type WritableFlag,
   WRITEBACK_EXPUNGE,
+  dismissNudges,
 } from "@dt-mail/db";
 import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
@@ -48,7 +50,11 @@ export const VIEW_ACTION_BATCH = 500;
 /** One line of JSON on stdout: ids and counts only, never mail content or addresses. */
 const log = (line: Record<string, unknown>) => process.stdout.write(`${JSON.stringify(line)}\n`);
 
-type MoveAction = Exclude<ThreadAction, FlagAction | "restore" | "deleteForever" | "discardDrafts">;
+type MoveAction = Exclude<ThreadAction, FlagAction | "restore" | "deleteForever" | "discardDrafts" | "snooze" | "unsnooze">;
+/** The latest wake time a snooze takes (TASK-059): a sanity cap, not a product limit. */
+export const SNOOZE_MAX_DAYS = 5 * 366;
+/** Moves that end a snooze (TASK-059): deleted or junk mail has nothing to remind of. */
+const ENDS_SNOOZE = new Set<string>(["trash", "spam"]);
 type Role = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive";
 /**
  * Which locations of a thread a move takes (by the role of their folder; null = an ordinary folder) and where to. Sent
@@ -65,6 +71,8 @@ const MOVES: Record<Exclude<MoveAction, "move">, { takes: (role: string | null) 
   notSpam: { takes: (r) => r === "junk", to: "inbox" },
 };
 const isMoveAction = (a: string): a is MoveAction => a === "move" || a in MOVES;
+/** Moves that take a conversation out of the Inbox and close its reply reminder (TASK-064). */
+const DISMISSES_NUDGE: ReadonlySet<string> = new Set(["archive", "trash", "spam", "move"]);
 const isCreatable = (r: string): r is CreatableRole => r === "trash" || r === "archive" || r === "junk";
 
 type FlagAction = "markRead" | "markUnread" | "star" | "unstar";
@@ -93,9 +101,11 @@ export interface ActionOutcome {
 export class MailActions {
   constructor(@Inject(DB) private readonly db: Kysely<Database>) {}
 
-  async onThreads(p: Principal, action: ThreadAction, threadIds: string[] | undefined, undoToken: string | undefined, folderId?: string, view?: ThreadView, messageIds?: string[]): Promise<ActionOutcome> {
+  async onThreads(p: Principal, action: ThreadAction, threadIds: string[] | undefined, undoToken: string | undefined, folderId?: string, view?: ThreadView, messageIds?: string[], until?: string): Promise<ActionOutcome> {
     if (action === "restore") return this.restore(p, undoToken!);
     if (!threadIds?.length) throw new ApiException("validation_failed", "threadIds is required", [{ field: "threadIds", issue: "required" }]);
+    if (until !== undefined && action !== "snooze") throw new ApiException("validation_failed", "until is only taken with snooze", [{ field: "until", issue: "only_snooze" }]);
+    if (action === "snooze" || action === "unsnooze") return this.snooze(p, threadIds, action === "snooze" ? snoozeTime(until) : null);
     if (messageIds && action !== "markRead") throw new ApiException("validation_failed", "messageIds is only taken with markRead", [{ field: "messageIds", issue: "only_mark_read" }]);
     // TASK-018h: a thread move taken in Drafts would move the conversation's received mail and leave the draft (a
     // trash there emptied the user's Inbox). Deleting in Drafts is `discardDrafts`; nothing else moves from there.
@@ -104,7 +114,13 @@ export class MailActions {
     const targets = await this.messagesOf(p, { threadIds });
     if (action === "deleteForever") return this.deleteForever(p, targets);
     if (action === "discardDrafts") return this.discardDrafts(p, targets);
-    if (isMoveAction(action)) return this.applyMove(p, action, targets, folderId);
+    if (isMoveAction(action)) {
+      const outcome = await this.applyMove(p, action, targets, folderId);
+      // TASK-064 (ADR-082): taking a conversation out of the Inbox (archive, delete, spam, move) also closes its reply
+      // reminder, which would otherwise bring it back to the top.
+      if (DISMISSES_NUDGE.has(action)) await dismissNudges(this.db, p, { threadIds: [...new Set(targets.map((t) => t.threadId))] });
+      return outcome;
+    }
     if (!isFlagAction(action)) throw new ApiException("validation_failed", "Unknown action", [{ field: "action", issue: "not_supported" }]);
     // Gmail's rules: "unread" and "star" act on the latest message of the conversation, read/unstar on all of them.
     // TASK-058: opening a conversation reads only the messages the reader saw; mail that arrived since stays unread.
@@ -250,11 +266,16 @@ export class MailActions {
         if (f.inserted && !moved.some((x) => x.toFolderId === f.id)) await trx.deleteFrom("folders").where("id", "=", f.id).execute();
         else await recordMailChanges(trx, { tenantId: p.tenantId, mailboxId: m }, { labelUpserts: [f.id] });
       }
-      const undo = await this.snapshot(
-        trx,
-        p,
-        moved.map((x): UndoMoveEntry => ({ kind: "move", messageId: x.messageId, fromFolderId: x.toFolderId, toFolderId: x.fromFolderId, uid: x.uid })),
-      );
+      // Trash and spam end a snooze (TASK-059); the undo puts it back with the messages.
+      const unsnoozed = ENDS_SNOOZE.has(action) && moved.length ? await setSnooze(trx, p.tenantId, threadIds, null, null) : [];
+      for (const m of mailboxIds) {
+        const mine = unsnoozed.filter((u) => u.mailboxId === m).map((u) => u.threadId);
+        if (mine.length) await recordMailChanges(trx, { tenantId: p.tenantId, mailboxId: m }, { threadUpserts: mine });
+      }
+      const undo = await this.snapshot(trx, p, [
+        ...moved.map((x): UndoMoveEntry => ({ kind: "move", messageId: x.messageId, fromFolderId: x.toFolderId, toFolderId: x.fromFolderId, uid: x.uid })),
+        ...unsnoozed.map((u) => u.undo),
+      ]);
       return { threadIds, messageIds: [...new Set(moved.map((x) => x.messageId))], undo };
     });
   }
@@ -493,8 +514,9 @@ export class MailActions {
       const scope = await scopeOf(trx, p);
       // Flag changes record their changes before the moves take thread locks: all thread locks first (lock order).
       for (const m of [...scope.mailboxIds].sort()) await lockThreads(trx, m);
-      const flagEntries = snap.entries.filter((e): e is UndoFlagEntry => e.kind !== "move");
+      const flagEntries = snap.entries.filter((e): e is UndoFlagEntry => e.kind === undefined || e.kind === "flag");
       const moveEntries = snap.entries.filter((e): e is UndoMoveEntry => e.kind === "move");
+      const snoozeEntries = snap.entries.filter((e): e is UndoSnoozeEntry => e.kind === "snooze");
       // Own folders only, and only while the folder still has the snapshot's UIDVALIDITY (after a reset the UID names
       // another message).
       const folders = flagEntries.length && scope.mailboxIds.length
@@ -513,12 +535,62 @@ export class MailActions {
       const result = await applyLocalFlagChanges(trx, p.tenantId, changes);
       await this.enqueue(trx, p, result.applied.map((a) => a.mailboxId));
       const movedBack = await this.restoreMoves(trx, p, scope.mailboxIds, moveEntries);
+      const resnoozed = await this.restoreSnoozes(trx, p, scope.mailboxIds, snoozeEntries);
       const messageIds = [...new Set([...result.messageIds, ...movedBack])];
       const threads = messageIds.length
         ? (await trx.selectFrom("messages").select("thread_id").distinct().where("id", "in", messageIds).where("thread_id", "is not", null).execute()).map((r) => r.thread_id!)
         : [];
-      return { threadIds: threads, messageIds, undo: null };
+      return { threadIds: [...new Set([...threads, ...resnoozed])], messageIds, undo: null };
     });
+  }
+
+  /**
+   * Snooze (TASK-059, ADR-078): `until` set = hidden from the Inbox until then (the worker wakes it); null = unsnooze, back
+   * in the Inbox now and on top (`woke_at`). Local only: nothing changes on the IMAP server, so other clients still show
+   * the conversation in their Inbox. Threads already in that state are left alone (no change, no undo entry).
+   */
+  private async snooze(p: Principal, threadIds: string[], until: Date | null): Promise<ActionOutcome> {
+    // Every id must be the caller's (404 otherwise), as for the other actions.
+    const targets = await this.messagesOf(p, { threadIds });
+    const mailboxIds = [...new Set(targets.map((t) => t.mailboxId))].sort();
+    return this.db.transaction().execute(async (trx) => {
+      for (const m of mailboxIds) await lockThreads(trx, m);
+      const changed = await setSnooze(trx, p.tenantId, threadIds, until, until ? null : new Date());
+      for (const m of mailboxIds) {
+        const mine = changed.filter((c) => c.mailboxId === m).map((c) => c.threadId);
+        if (mine.length) await recordMailChanges(trx, { tenantId: p.tenantId, mailboxId: m }, { threadUpserts: mine });
+      }
+      const undo = await this.snapshot(trx, p, changed.map((c) => c.undo));
+      return { threadIds, messageIds: [], undo };
+    });
+  }
+
+  /** Undo of snoozes: each thread's snooze columns as they were before the action. Own threads only. */
+  private async restoreSnoozes(trx: Kysely<Database>, p: Principal, mailboxIds: string[], entries: UndoSnoozeEntry[]): Promise<string[]> {
+    if (!entries.length || !mailboxIds.length) return [];
+    const own = await trx
+      .selectFrom("threads")
+      .select(["id", "mailbox_id"])
+      .where("tenant_id", "=", p.tenantId)
+      .where("mailbox_id", "in", mailboxIds)
+      .where("id", "in", entries.map((e) => e.threadId))
+      .execute();
+    const mailboxOf = new Map(own.map((t) => [t.id, t.mailbox_id]));
+    const done: string[] = [];
+    for (const e of entries) {
+      if (!mailboxOf.has(e.threadId)) continue;
+      await trx
+        .updateTable("threads")
+        .set({ snoozed_until: e.snoozedUntil, snoozed_at: e.snoozedAt, woke_at: e.wokeAt })
+        .where("id", "=", e.threadId)
+        .where("tenant_id", "=", p.tenantId)
+        .execute();
+      done.push(e.threadId);
+    }
+    for (const m of [...new Set(done.map((id) => mailboxOf.get(id)!))].sort()) {
+      await recordMailChanges(trx, { tenantId: p.tenantId, mailboxId: m }, { threadUpserts: done.filter((id) => mailboxOf.get(id) === m) });
+    }
+    return done;
   }
 
   /**
@@ -566,6 +638,42 @@ export class MailActions {
     }
     return out;
   }
+}
+
+/** The wake time of a snooze request: 400 when it is missing, not in the future or too far ahead. */
+function snoozeTime(until: string | undefined): Date {
+  if (until === undefined) throw new ApiException("validation_failed", "until is required for snooze", [{ field: "until", issue: "required" }]);
+  const at = new Date(until);
+  if (Number.isNaN(at.getTime())) throw new ApiException("validation_failed", "until is not a date", [{ field: "until", issue: "invalid" }]);
+  if (at.getTime() <= Date.now()) throw new ApiException("validation_failed", "until must be in the future", [{ field: "until", issue: "in_past" }]);
+  if (at.getTime() > Date.now() + SNOOZE_MAX_DAYS * 86_400_000) throw new ApiException("validation_failed", "until is too far ahead", [{ field: "until", issue: "too_far" }]);
+  return at;
+}
+
+/**
+ * Sets the snooze of these threads (caller's thread locks held): `until` null clears it, and `wokeAt` (when given) becomes
+ * the Inbox sort time. Only threads whose snooze changes are touched; each comes back with its previous state as an undo
+ * entry.
+ */
+async function setSnooze(trx: Kysely<Database>, tenantId: string, threadIds: string[], until: Date | null, wokeAt: Date | null): Promise<{ threadId: string; mailboxId: string; undo: UndoSnoozeEntry }[]> {
+  const iso = (d: Date | null) => d?.toISOString() ?? null;
+  const rows = await trx
+    .selectFrom("threads")
+    .select(["id", "mailbox_id", "snoozed_until", "snoozed_at", "woke_at"])
+    .where("tenant_id", "=", tenantId)
+    .where("id", "in", threadIds)
+    .where(until ? sql<boolean>`snoozed_until is distinct from ${until}::timestamptz` : sql<boolean>`snoozed_until is not null`)
+    .orderBy("id")
+    .forUpdate()
+    .execute();
+  if (!rows.length) return [];
+  await trx
+    .updateTable("threads")
+    .set(until ? { snoozed_until: until, snoozed_at: sql<Date>`now()` } : { snoozed_until: null, snoozed_at: null, ...(wokeAt ? { woke_at: wokeAt } : {}) })
+    .where("tenant_id", "=", tenantId)
+    .where("id", "in", rows.map((r) => r.id))
+    .execute();
+  return rows.map((r) => ({ threadId: r.id, mailboxId: r.mailbox_id, undo: { kind: "snooze", threadId: r.id, snoozedUntil: iso(r.snoozed_until), snoozedAt: iso(r.snoozed_at), wokeAt: iso(r.woke_at) } }));
 }
 
 function latestPerThread(targets: Target[]): Target[] {

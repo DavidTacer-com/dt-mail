@@ -48,6 +48,12 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   `nextCursor`; an IntersectionObserver sentinel (400 px ahead) and a "Naloži starejše" button load older pages. A failed
   page keeps the loaded rows and shows an inline retry (the sentinel stops until then); only a list that never loaded
   shows the full error. `?mailbox=<id>` filters to one mailbox (sidebar links; "Vsi nabiralniki" clears it).
+- Swipe on phones (TASK-062, `_lib/swipe.ts`, `Row`): touch only; swiping a row left follows the finger (direction locks after 10 px,
+  vertical scroll is left to the browser via `touch-action: pan-y`, no swipe from the 24 px screen edges, none while a selection
+  exists) and snaps open on Archive + Delete (flick or past half); a swipe right only closes. One row open at a time; a tap
+  elsewhere, a scroll or a selection closes it, and a tap on the open row only closes it. Buttons run the same action and undo toast
+  as the hover bar; views show only what they offer (Archive/Junk: Delete; Trash: Delete forever; Drafts: Discard draft). The
+  buttons exist only while the row is moved and are hidden from `md`. Tests: `swipe.test.ts`, `e2e/swipe.spec.ts` (CDP touch).
 - Row: one 40 px leading slot (unread block at rest; checkbox on hover, focus or while a selection exists; the whole
   slot is the touch target), sender + message count, star/attachment marks and date on one line, subject, snippet.
   Quick actions on hover or focus, desktop only (`quickActions`, TASK-034): the view's move (Archive; Move to Inbox in
@@ -456,6 +462,21 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   an error toast that stays (`sticky`), with the reason from `errorCode` (`smtp_rejected`, `smtp_auth`,
   `message_too_large`, `smtp_unknown` = "check Sent before sending again", else generic) and "Odpri osnutek" (the draft
   is editable again). A reload stops following (the send goes on; Sent shows it).
+- Scheduled send (TASK-065, ADR-083): the arrow beside Pošlji ("Več možnosti pošiljanja", a disclosure) offers
+  "Načrtuj pošiljanje", which opens `ScheduleDialog` (one native modal dialog in the shell, `useSchedule` in
+  `_lib/schedule.ts`): Jutri zjutraj (8:00), Jutri popoldne (13:00), V ponedeljek zjutraj (8:00, not shown when Monday
+  is tomorrow) and "Datum in čas" (`datetime-local`, in the browser's time zone, which is named; a past time or more
+  than a year ahead is refused in the dialog). The composer then sends with `{ sendAt }` (same save, key and retries
+  as Pošlji; a retry keeps the time) and closes; the toast "Pošiljanje je načrtovano: <time>." offers "Razveljavi
+  pošiljanje" (cancel, the draft reopens) and "Prikaži" (`/mail/scheduled`). No countdown, no tracking.
+- Načrtovano (`/mail/scheduled`, `ScheduledList`; `MailShell scheduled`): the rows of `GET /outbox` (recipients,
+  subject, "Pošiljanje: <time>" or "Pošiljanje …", failed: "Ni poslano · <reason>") with Spremeni čas (the dialog with
+  the current time), Pošlji zdaj (then followed by `SendTracker` like any send) and Prekliči pošiljanje (the draft
+  reopens), and Odpri osnutek on a failed one. The sidebar lists Načrtovano below Osnutki while something is
+  scheduled (count; red when one failed). `useScheduledSends` refetches on `draft`/`mailbox` changes and every 30 s
+  while a send is due within 5 minutes; `ScheduledFailures` (in the shell) shows a sticky error toast for a scheduled
+  send this tab saw fail ("Načrtovano sporočilo ni bilo poslano." + reason + Odpri osnutek); `mailbox_paused` reads
+  "Nabiralnik je zaustavljen …".
 - A draft frozen by a send elsewhere (another tab, a reopened draft): saves answer 409 `sending`/`sent` → status
   `locked` ("To sporočilo se pošilja ali je že poslano …"), nothing more is saved and the window may close.
 - While the send request is out the window is `inert` (typing would be lost, discard would race the send); a refused
@@ -474,6 +495,24 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   countdown (and comes back after it); waiting toasts follow when the current one ends. Errors are shown with an
   alert mark and a bold lead and live in a `role="alert"` region; the rest in the polite `role="status"`.
   Below 768 px the toast spans the gutters (a failure: text above the actions); controls are 44 px there.
+
+## Meeting invitations (TASK-063, ADR-081)
+- A message with a calendar part (`hasCalendarPart` in `_lib/invitation.ts`, the api's rule) asks
+  `GET /messages/:id/invitation` (`["invitation", id]`, no retry on 4xx); 404 or an error shows nothing (the .ics stays a
+  plain attachment). `InvitationCard` sits above the body: title (struck through and "Dogodek je odpovedan." when
+  cancelled), when, recurrence, place, organizer and guest count, REPLY answers ("Bor Gost — morda").
+- When: in the reader's zone (the browser's); an all-day event as dates (the exclusive end shown as the day before);
+  "Po času organizatorja: … (Europe/Ljubljana)" when the organizer's wall time reads differently; a floating or unknown
+  zone as written with its name. Recurrence in words for simple rules ("Vsaka 2 tedna: ponedeljek in sreda", "…, 4-krat",
+  "…, do 31. jan. 2027"), else "Ponavlja se".
+- "Se boste udeležili?" Sprejmi / Morda / Zavrni (`aria-pressed` on the current answer; changeable) only when
+  `canRespond`; `useRespondInvitation` (`_lib/send.ts`) posts with one Idempotency-Key per answer and the send retries,
+  then the same countdown toast ("Odgovor bo poslan." + Razveljavi) and `SendTracker` follow it (`TrackedSend.invitation`):
+  undo → "Odgovor je preklican." (nothing to reopen), sent → "Odgovor je poslan.", failed → a sticky error; the card is
+  refetched each time. "Odgovor iz nabiralnika …" names the mailbox that answers.
+- "Dodaj v koledar" downloads the .ics (the attachment's signed `downloadUrl`); "Odpri v Google Koledarju" opens Google's
+  template link (title, time, place, a simple RRULE; no description) in a new tab with `noopener noreferrer`. Neither
+  for a cancellation or a REPLY.
 
 ## Tooltips (TASK-034)
 `Tooltip.tsx` wraps one control (`<Tooltip label shortcut?>`) and replaces the browser's `title`, which shows after
@@ -714,6 +753,28 @@ Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.a
   Ctrl/Cmd+C then copies `Name <address>` (the bare address without a name), Backspace/Delete removes it, ←/→ move, Escape
   or typing drops the selection. Before, Backspace removed the last chip at once.
 
+## Reply reminders (TASK-064, ADR-082) — Built
+`ThreadList` in the Inbox (not Unread, not search) asks `api.nudges(scope)` (key `["threads", "nudges", scope]`, so every
+refetch of the lists, live sync included, refetches it; a failure shows none). `withNudges` (`_lib/nudges.ts`) puts the
+reminded conversations on top, once each (the list's own row when it has one). The row (`data-nudged`) gets `NudgeLine`
+(`_components/Nudges.tsx`): "Poslano pred 3 dnevi. Odgovora še ni." (plural forms), **Opomni** (reply all to the reminded
+message via `replyInit`: same recipients, quote, threading) and **Opusti** (`PUT …/dismissal`, optimistic, toast). Thread
+actions update the reminders optimistically (`nudgesAfter`: archive, delete, spam drop them). Settings → "Opomniki za
+odgovor": Izklopljeno / 2 / 3 / 5 / 7 dneh (`NudgesSection`). No push notification. Tests: `nudges.test.ts`,
+`e2e/nudges.spec.ts`.
+
+## Unsubscribe (TASK-061, ADR-080) — Built
+`UnsubscribeButton` sits in the message header after the sender's address (not on drafts; the api gives no offer for the
+user's own copies). It shows "Odjava od prejemanja" while `meta.unsubscribe.unsubscribedAt` is null, else "Odjavljeno od
+prejemanja" (one-click, mail) or "Stran za odjavo odprta" (link). A click always opens the confirm dialog
+(`useConfirm`, plain tone) with the method's text (`_lib/unsubscribe.ts` `unsubscribeCopy`; mail names the recipient
+address). Confirm calls `api.unsubscribe(id)` (`POST /messages/:id/unsubscribe`, no body), writes the answer into the
+`["thread", id]` cache (`withUnsubscribed`) and toasts; `unsubscribe_failed` and `rate_limited` have their own error
+toasts and the button stays. For `link` the client first opens the https page (`safeUnsubscribeUrl`; anything else is
+never opened and no button shows) with `window.open(url, "_blank", "noopener,noreferrer")` in the confirm click, then
+records it. Fixtures: three list senders, one per method (`UNSUBSCRIBE_OF` in `_lib/api/fixtures.ts`); the store keeps
+the state (`ThreadStore.unsubscribe`). E2E `unsubscribe.spec.ts`, unit `unsubscribe.test.ts`.
+
 ## Announcements (TASK-052, ADR-073) — Built
 Catalogue and date logic: `app/_lib/announcements.ts` (`ANNOUNCEMENTS`, `zonedInstant`, `pickAnnouncement`,
 `previewAnnouncement`). Host: `_components/AnnouncementHost.tsx`, mounted in `MailShell` (so never on the sign-in page);
@@ -723,3 +784,38 @@ Rules: needs `GET /announcements/dismissed` to succeed; waits while a composer i
 calls `PUT /announcements/:id/dismissal` (failure ignored). Texts: `announcement.<id>.title|text|signature` in
 `packages/i18n`. To add one: a catalogue entry, three i18n keys in sl and en, an art component if new. Preview in
 development: `?announce=holiday-2026` (stores nothing); not available in a production build. API: see `api.md`.
+
+## Snooze (TASK-059, ADR-078) — Built
+Logic: `app/_lib/snooze.ts` (`snoozePresets` in the browser's time zone: later today 18:00 before 17:00 only, tomorrow
+08:00, this weekend Saturday 08:00 on weekdays, next week Monday 08:00; `snoozeTime` for labels; `useSnooze(view)`: the
+rows leave Inbox/Unread (or Snoozed on unsnooze) at once, the Inbox's unread count drops, toast "Odloženo do <čas>" /
+"Vrnjeno v Prejeto." with Razveljavi by the server's token; `useSnoozePicker` store). Picker: `_components/SnoozeDialog.tsx`,
+a native modal `<dialog>` mounted in `MailShell` (presets with their times, "Izberi datum in čas" with a `datetime-local`
+input refusing a past time, Escape closes, focus returns to the opener, which is marked `data-confirm-opener` so a row's
+hover bar stays shown). Controls (`SnoozeButton` in `ThreadList.tsx`, `data-snooze="on|off"`): a row's hover bar (between
+read state and star), the selection bar, and the open conversation's toolbar (`data-toolbar-snooze`); offered in Prejeto
+and Neprebrano; in Odloženo (`/mail/snoozed`, after Z zvezdico in the sidebar, no count) the same places offer "Prekliči
+odložitev". Rows in Odloženo show the wake time (`time[data-snoozed-until]`); an open snoozed conversation says
+"Odloženo do …" under its subject. Fake api and e2e mock: `ThreadStore.snooze` / `wakeDue` (`fixtures.ts`). Tests:
+`app/_lib/snooze.test.ts`, `e2e/snooze.spec.ts` (desktop and mobile).
+
+## Rules and blocked senders (TASK-060, ADR-079) — Built
+- **Settings → Pravila** (`_components/RulesSection.tsx`, anchor `rules`): the rules in order with a summary ("pošiljatelj
+  vsebuje »…« → arhiviraj, označi kot prebrano"), the mailbox or "Vsi predali", "mapa ne obstaja več" for a folder rule
+  whose folder is gone; per row on/off (optimistic, put back on failure), "Premakni gor/dol" (`PUT /rules/order` with the
+  whole order), "Uredi", "Izbriši" (confirmed). The form (new or edit): mailbox (all or one), From / To-Cc / Subject
+  contains, has attachment; move (keep, archive, Spam, Trash, folder — a folder needs one mailbox; the list leaves out
+  Inbox, Drafts and Sent), mark read, star; on; on create "Uporabi tudi za pošto, ki je že v Prejeto" (`applyToExisting`,
+  the answer's `queued` shows a note). The form checks a condition and an action before sending (`_lib/rules.ts`
+  `inputOf`, same rules as the api). Below: blocked senders (address, or "celotna domena …") with "Odblokiraj", and the
+  copy that the From address can be faked.
+- **"Ustvari pravilo iz tega sporočila"** in a received message's "⋮" panel (`MessageCard` `MessageActions`): stores the
+  sender's address and the conversation's mailbox in `useRulePrefill` and opens Settings at `rules`; the section takes the
+  prefill once and opens the form with move "arhiviraj" preselected.
+- **Spam → block** (`_lib/thread-actions.ts`): after "Vsiljena pošta" the toast keeps "Razveljavi" and, when the selected
+  threads have exactly one sender other than the user (`blockCandidate` over `participants`), adds "Blokiraj
+  pošiljatelja" (`POST /blocked-senders`; "… je blokiran" or "Svojega naslova ni mogoče blokirati"). After "Ni vsiljena
+  pošta" the list of blocked senders is fetched (cached 30 s); if the sender is blocked (address, domain or parent domain,
+  `blockingEntry`) the toast is replaced by the same message with "Odblokiraj".
+- Api: `MailApi.rules/createRule/updateRule/deleteRule/reorderRules/blockedSenders/blockSender/unblockSender` (live and
+  fake). Tests: `_lib/rules.test.ts`, `e2e/rules.spec.ts` (desktop and mobile); `e2e/mock-api.ts` answers empty lists.

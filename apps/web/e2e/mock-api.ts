@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { DraftStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
-import type { AttachmentMeta, ContactSuggestion, DraftInput, Identity, Mailbox } from "../app/_lib/api/types";
+import { DraftStore, InvitationStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
+import type { AttachmentMeta, ContactSuggestion, DraftInput, Identity, Invitation, Mailbox, NudgeDays } from "../app/_lib/api/types";
 import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
 import { sanitizeHtmlSignature } from "@dt-mail/mail-html";
 import type { SignatureCleaner } from "../app/_lib/api/fixtures";
@@ -71,6 +71,11 @@ export interface MockOptions {
   live?: boolean;
   /** Attachment preview (TASK-053): more attachments on the last message of a thread (e.g. a text file, a failing image). */
   extraAttachments?: (threadId: string) => AttachmentMeta[];
+  /**
+   * Meeting invitations by message id (TASK-063): GET /messages/:id/invitation serves them, POST …/respond answers
+   * through the drafts' outbox. Give the message a calendar attachment with `extraAttachments` so the card asks.
+   */
+  invitations?: Record<string, Invitation>;
   /** Announcements (TASK-052): ids already closed by this user. */
   dismissed?: string[];
   /** GET /announcements/dismissed answers 500 (the dialog must then stay away). */
@@ -110,6 +115,8 @@ export interface MockState {
     /** Stored summaries by thread id (TASK-028b): written by a finished summarize, read by GET /ai/summary; tests may set them. */
     summaries: Map<string, { text: string; createdAt: string; language: "sl" | "en"; basedOnMessageId: string; omittedBlocks: number; newMessages: number }>;
   };
+  /** Reply reminders (TASK-064): the user's days setting and every write (set reminders in `threads.nudged`). */
+  nudges: { days: NudgeDays; puts: { path: string; body: unknown; csrf: string | null }[]; reads: URLSearchParams[] };
   /** Closed announcements and the calls that touched them (TASK-052). */
   announcements: { dismissed: Set<string>; reads: number; puts: { id: string; csrf: string | null }[] };
   /** Web Push state and the calls that changed it (TASK-022-5). */
@@ -152,7 +159,7 @@ export interface MockState {
   /** Paths of GET /img/<token> (proxied images actually loaded). */
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
-  actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string; messageIds?: string[]; csrf: string | null }[];
+  actions: { threadIds: string[]; action: ThreadAction | "restore" | "snooze" | "unsnooze"; undoToken?: string; view?: string; messageIds?: string[]; until?: string; csrf: string | null }[];
   /** Bodies of POST /threads/actions/all (TASK-045), with their CSRF header. */
   viewActions: { body: Record<string, unknown>; csrf: string | null }[];
   /** Query strings of GET /threads/count, in order. */
@@ -164,6 +171,9 @@ export interface MockState {
   draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null; key: string | null }[];
   /** POST /messages/:id/forward requests (TASK-018d). */
   forwards: { messageId: string; body: Record<string, unknown>; csrf: string | null; key: string | null }[];
+  /** POST /messages/:id/unsubscribe requests (TASK-061); `unsubscribeFails`: answer the next ones with 502 unsubscribe_failed. */
+  unsubscribes: { messageId: string; csrf: string | null }[];
+  unsubscribeFails: number;
   /** Multipart uploads: filename, size, CSRF header. */
   uploads: { filename: string; size: number; csrf: string | null }[];
   draftsFail: number | null;
@@ -172,6 +182,9 @@ export interface MockState {
   sends: { draftId: string; body: unknown; csrf: string | null; key: string | null }[];
   /** DELETE /outbox/:id requests (undo). */
   cancels: string[];
+  /** Invitations and their answers (TASK-063); `responds` are the POST …/invitation/respond bodies with their key. */
+  invitations: InvitationStore;
+  responds: { messageId: string; body: Record<string, unknown>; key: string | null }[];
   sendLimited: number | null;
   /** The next send is applied but its response is lost (502); a retry with the same key is replayed. */
   loseNextSendResponse: boolean;
@@ -247,11 +260,13 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     signedIn: options.signedIn ?? true, signOutCsrf: [],
     ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [], summaries: new Map() },
     announcements: { dismissed: new Set(options.dismissed ?? []), reads: 0, puts: [] },
+    nudges: { days: 3, puts: [], reads: [] },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], signaturePreviews: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
-    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
+    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], unsubscribes: [], unsubscribeFails: 0, uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
+    invitations: null as unknown as InvitationStore, responds: [],
     changes: [],
     change(entity, entityId) {
       this.changes.push({ seq: String(this.changes.length + 1), entity, entityId, op: "upsert", at: new Date().toISOString() });
@@ -272,6 +287,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     return address === undefined ? undefined : domainOf(address);
   };
   state.threads.domainOf = domainOfBox;
+  state.invitations = new InvitationStore(state.drafts);
+  for (const [id, inv] of Object.entries(options.invitations ?? {})) state.invitations.invitations.set(id, inv);
   const knownScope = (mailboxId: string | null, domain: string | null) =>
     (!mailboxId || state.mailboxes.mailboxes.some((m) => m.id === mailboxId)) && (!domain || state.mailboxes.mailboxes.some((m) => domainOf(m.address) === domain.toLowerCase()));
   // Purged after 7 days paused (TASK-023-3): no threads left for it, as on the server.
@@ -399,6 +416,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (path.startsWith("/api/v1/threads")) state.threads.dropDraftThreads((id) => state.drafts.get(id) !== "not_found");
     if (path === "/api/v1/threads" && req.method() === "GET") {
       const q = new URL(req.url()).searchParams;
+      state.threads.wakeDue(Date.now());
       state.listQueries.push(q);
       if (!knownScope(q.get("mailboxId"), q.get("domain"))) return error(route, 404, "not_found");
       if (options.noThreads) return route.fulfill({ json: { items: [], nextCursor: null } });
@@ -540,6 +558,33 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       }
     }
     // Announcements (TASK-052).
+    if (path === "/api/v1/nudges" && req.method() === "GET") {
+      const q = new URL(req.url()).searchParams;
+      state.nudges.reads.push(q);
+      if (!knownScope(q.get("mailboxId"), q.get("domain"))) return error(route, 404, "not_found");
+      const items = state.nudges.days ? state.threads.nudges({ mailboxId: q.get("mailboxId") ?? undefined, domain: q.get("domain") ?? undefined }) : [];
+      return route.fulfill({ json: { items } });
+    }
+    if (path === "/api/v1/nudges/settings") {
+      if (req.method() === "GET") return route.fulfill({ json: { days: state.nudges.days } });
+      if (req.method() === "PUT") {
+        const csrf = req.headers()["x-csrf-token"] ?? null;
+        const body = req.postDataJSON() as { days: number };
+        state.nudges.puts.push({ path, body, csrf });
+        if (csrf !== fixtureMe.csrfToken) return error(route, 403, "forbidden");
+        if (![0, 2, 3, 5, 7].includes(body.days)) return error(route, 400, "validation_failed");
+        state.nudges.days = body.days as NudgeDays;
+        if (!body.days) state.threads.nudged.clear();
+        return route.fulfill({ json: { days: state.nudges.days } });
+      }
+    }
+    const nudgeDismissal = /^\/api\/v1\/nudges\/([0-9a-f-]{36})\/dismissal$/.exec(path);
+    if (nudgeDismissal && req.method() === "PUT") {
+      const csrf = req.headers()["x-csrf-token"] ?? null;
+      state.nudges.puts.push({ path, body: null, csrf });
+      if (csrf !== fixtureMe.csrfToken) return error(route, 403, "forbidden");
+      return state.threads.dismissNudge(nudgeDismissal[1]!) ? route.fulfill({ status: 204, body: "" }) : error(route, 404, "not_found");
+    }
     if (path === "/api/v1/announcements/dismissed" && req.method() === "GET") {
       state.announcements.reads++;
       if (options.announcementsDelayMs) await new Promise((r) => setTimeout(r, options.announcementsDelayMs));
@@ -556,6 +601,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
     // Settings → Povezane aplikacije (TASK-042): none connected. Specs that need apps route this path themselves.
     if (path === "/api/v1/connected-apps" && req.method() === "GET") return route.fulfill({ json: { items: [], connectorUrl: "http://127.0.0.1:3100/api/mcp", sendEnabled: false } });
+    // Rules and blocked senders (TASK-060): none unless a spec routes these paths itself.
+    if ((path === "/api/v1/rules" || path === "/api/v1/blocked-senders") && req.method() === "GET") return route.fulfill({ json: { items: [] } });
     // Sends of connected apps waiting in their undo window (TASK-042c): none unless a spec routes this path itself.
     if (path === "/api/v1/connected-apps/sends" && req.method() === "GET") return route.fulfill({ json: { items: [] } });
     if (path === "/api/v1/contacts/suggest" && req.method() === "GET") {
@@ -628,9 +675,19 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return route.fulfill({ json: state.threads.markAll(body.action, { view: body.view as never, mailboxId: body.mailboxId, domain: body.domain, unread: body.unread === true }) });
     }
     if (path === "/api/v1/threads/actions" && req.method() === "POST") {
-      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string; messageIds?: string[] };
+      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore" | "snooze" | "unsnooze"; undoToken?: string; view?: string; messageIds?: string[]; until?: string };
       state.actions.push({ ...body, csrf: req.headers()["x-csrf-token"] ?? null });
       if (options.actionsFail) return error(route, 500, "internal");
+      // TASK-059: as the api, a wake time must be in the future.
+      if (body.action === "snooze" || body.action === "unsnooze") {
+        if (body.action === "snooze" && !(body.until && Date.parse(body.until) > Date.now()))
+          return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "until", issue: "in_past" }] } } });
+        try {
+          return route.fulfill({ json: state.threads.snooze(body.threadIds, body.action === "snooze" ? body.until! : null, Date.now()) });
+        } catch {
+          return error(route, 404, "not_found");
+        }
+      }
       if (body.action === "restore") {
         const items = state.threads.restore(body.undoToken ?? "");
         return items === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: { items, undo: null } });
@@ -689,6 +746,31 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       }
       return reply.json ? route.fulfill({ status: reply.status, json: reply.json }) : error(route, reply.status, reply.status === 409 ? "conflict" : "not_found");
     }
+    const inviteMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/invitation(\/respond)?$/);
+    if (inviteMatch && !inviteMatch[2] && req.method() === "GET") {
+      const r = state.invitations.get(inviteMatch[1]!);
+      return r === "not_found" ? route.fulfill({ status: 404, json: { error: { code: "not_found", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "invitation", issue: "none" }] } } }) : route.fulfill({ json: r });
+    }
+    if (inviteMatch?.[2] && req.method() === "POST") {
+      const body = req.postDataJSON() as { partstat: "ACCEPTED" | "TENTATIVE" | "DECLINED"; undoSeconds: number };
+      state.responds.push({ messageId: inviteMatch[1]!, body, key: req.headers()["idempotency-key"] ?? null });
+      const r = state.invitations.respond(inviteMatch[1]!, body.partstat, body.undoSeconds);
+      if (r === "not_found") return error(route, 404, "not_found");
+      if (r === "not_invited") return conflict(route, r);
+      return route.fulfill({ status: 201, headers: { date: new Date(Date.now() + clock.skew).toUTCString() }, json: r });
+    }
+    const unsubscribeMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/unsubscribe$/);
+    if (unsubscribeMatch && req.method() === "POST") {
+      state.unsubscribes.push({ messageId: unsubscribeMatch[1]!, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (state.unsubscribeFails > 0) {
+        state.unsubscribeFails--;
+        return error(route, 502, "unsubscribe_failed");
+      }
+      const r = state.threads.unsubscribe(unsubscribeMatch[1]!);
+      if (r === "none") return error(route, 409, "conflict");
+      if (!r) return error(route, 404, "not_found");
+      return route.fulfill({ json: r });
+    }
     const forwardMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/forward$/);
     if (forwardMatch && req.method() === "POST") {
       const key = req.headers()["idempotency-key"] ?? null;
@@ -703,7 +785,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
     const sendMatch = path.match(/^\/api\/v1\/drafts\/([0-9a-f-]{36})\/send$/);
     if (sendMatch && req.method() === "POST") {
-      const body = req.postDataJSON() as { undoSeconds?: unknown };
+      const body = req.postDataJSON() as { undoSeconds?: unknown; sendAt?: unknown };
       const key = req.headers()["idempotency-key"] ?? null;
       state.sends.push({ draftId: sendMatch[1]!, body, csrf: req.headers()["x-csrf-token"] ?? null, key });
       const seen = key ? sendReplies.get(key) : undefined;
@@ -718,8 +800,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (state.sendLimited !== null)
         return route.fulfill({ status: 429, headers: { "retry-after": String(state.sendLimited) }, json: { error: { code: "rate_limited", message: "rate_limited", requestId: "00000000-0000-4000-8000-000000000000" } } });
       const undo = body.undoSeconds;
-      if (typeof undo !== "number" || !Number.isInteger(undo) || undo < 0 || undo > 30) return error(route, 400, "validation_failed");
-      const r = state.drafts.send(sendMatch[1]!, undo);
+      // Exactly one of them (TASK-065): an undo window or a chosen time.
+      if (typeof body.sendAt === "string" ? undo !== undefined : typeof undo !== "number" || !Number.isInteger(undo) || undo < 0 || undo > 30) return error(route, 400, "validation_failed");
+      const r = state.drafts.send(sendMatch[1]!, typeof body.sendAt === "string" ? { sendAt: body.sendAt } : { undoSeconds: undo as number });
+      if (r === "past" || r === "too_far") return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "sendAt", issue: r }] } } });
       if (r === "not_found") return error(route, 404, "not_found");
       if (r === "required") return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "to", issue: "required" }] } } });
       if (r === "sending" || r === "sent") return conflict(route, r);
@@ -734,6 +818,15 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       }
       if (failure?.applied) return failure.fail === "network" ? route.abort("connectionreset") : error(route, failure.fail as number, "unavailable");
       return route.fulfill({ status: 201, headers: date, json: r });
+    }
+    // Načrtovano (TASK-065): the list, a new time, send now.
+    if (path === "/api/v1/outbox" && req.method() === "GET") return route.fulfill({ json: { items: state.drafts.scheduledList() } });
+    const outboxChange = path.match(/^\/api\/v1\/outbox\/([0-9a-f-]{36})(\/send-now)?$/);
+    if (outboxChange && (req.method() === "PATCH" || (req.method() === "POST" && outboxChange[2]))) {
+      const r = state.drafts.reschedule(outboxChange[1]!, outboxChange[2] ? "now" : String((req.postDataJSON() as { sendAt?: unknown }).sendAt));
+      if (r === "not_found") return error(route, 404, "not_found");
+      if (r === "past" || r === "too_far") return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "sendAt", issue: r }] } } });
+      return typeof r === "string" ? conflict(route, r) : route.fulfill({ json: r });
     }
     const outboxMatch = path.match(/^\/api\/v1\/outbox\/([0-9a-f-]{36})$/);
     if (outboxMatch) {

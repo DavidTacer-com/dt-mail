@@ -3,6 +3,8 @@ const paths = {
   inbox: ["M3 13l3-8h12l3 8v6H3z", "M3 13h5l1 3h6l1-3h5"],
   unread: ["M14 6H4v12h16v-6", "M4 7l8 6 3.5-2.6", "M19 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"],
   starred: ["M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"],
+  // Snooze (TASK-059): a clock.
+  snoozed: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M12 7v5l3 2"],
   sent: ["M4 12l16-8-6 16-3-7z"],
   drafts: ["M6 3h9l4 4v14H6z", "M14 3v5h5"],
   archive: ["M3 5h18v4H3z", "M5 9v10h14V9", "M10 13h4"],
@@ -27,7 +29,11 @@ const paths = {
   back: ["M15 6l-6 6 6 6"],
   next: ["M9 6l6 6-6 6"],
   chevron: ["M6 9l6 6 6-6"],
+  chevronDown: ["M6 9l6 6 6-6"],
+  chevronUp: ["M6 15l6-6 6 6"],
+  filter: ["M3 5h18", "M6 12h12", "M10 19h4"],
   image: ["M3 5h18v14H3z", "M3 16l5-5 4 4 3-3 6 6"],
+  calendar: ["M4 6h16v14H4z", "M4 10h16", "M8 3v5", "M16 3v5"],
   folder: ["M3 7h7l2 2h9v10H3z"],
   download: ["M12 4v11", "M7 10l5 5 5-5", "M5 20h14"],
   bold: ["M7 5h6a3.5 3.5 0 0 1 0 7H7z", "M7 12h7a3.5 3.5 0 0 1 0 7H7z"],
@@ -50,6 +56,8 @@ const paths = {
   // The AI assistant (TASK-028): a four-point spark and a small one.
   sparkle: ["M10 3.5l1.6 4.9 4.9 1.6-4.9 1.6L10 16.5l-1.6-4.9L3.5 10l4.9-1.6z", "M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"],
   check: ["M5 12.5l4.5 4.5L19 7.5"],
+  // Načrtovano (scheduled send, TASK-065): a clock.
+  scheduled: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M12 7v5l3.5 2"],
   copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
 } as const;
 

@@ -1,6 +1,6 @@
 import { signatureBlock, signatureText } from "@dt-mail/mail-html/signature-shared";
 import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Invitation, Mailbox, MessageBody, MessageMeta, Me, Nudge, Outbox, ReplyPartstat, RespondResult, ScheduledSend, SendResult, SendWhen, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Unsubscribe, UnsubscribeMethod, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -80,6 +80,7 @@ export function fixtureThreads(now: number): StoredThread[] {
       folderIds: [],
       location,
       sent: i % 13 === 7,
+      snoozedUntil: null,
     };
   });
 }
@@ -102,6 +103,9 @@ export class ThreadStore {
     return true;
   }
   list({ view, mailboxId, domain, unread, cursor, limit = 50 }: ThreadQuery): Page<ThreadSummary> {
+    // Snoozed (TASK-059): soonest wake first, one page (the fixture never has many).
+    if (view === "snoozed")
+      return { items: this.inList({ view, mailboxId, domain, unread }).sort((a, b) => a.snoozedUntil!.localeCompare(b.snoozedUntil!) || a.id.localeCompare(b.id)).map(strip), nextCursor: null };
     const all = this.threads
       .filter((t) => inView(view, t) && this.inScope(t, { mailboxId, domain }) && (!unread || t.unreadCount > 0))
       .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt) || b.id.localeCompare(a.id));
@@ -140,17 +144,44 @@ export class ThreadStore {
   }
   detail(id: string): ThreadDetail | null {
     const t = this.threads.find((x) => x.id === id);
-    return t ? fixtureDetail(t) : null;
+    return t ? fixtureDetail(t, this.unsubscribed) : null;
   }
   message(id: string): MessageMeta | null {
     for (const t of this.threads) {
-      const m = fixtureDetail(t).messages.find((x) => x.id === id);
+      const m = fixtureDetail(t, this.unsubscribed).messages.find((x) => x.id === id);
       if (m) return m;
     }
     return null;
   }
+  /** Messages the user unsubscribed from (TASK-061): message id → when and how. */
+  readonly unsubscribed = new Map<string, { at: string; via: UnsubscribeMethod }>();
+  /** `POST /messages/:id/unsubscribe` as the api answers it; null: unknown message, "none": nothing to unsubscribe from. */
+  unsubscribe(messageId: string, now = Date.now()): { via: UnsubscribeMethod; unsubscribedAt: string } | "none" | null {
+    const m = this.message(messageId);
+    if (!m) return null;
+    if (!m.unsubscribe) return "none";
+    const done = this.unsubscribed.get(messageId) ?? { at: new Date(now).toISOString(), via: m.unsubscribe.method };
+    this.unsubscribed.set(messageId, done);
+    return { via: done.via, unsubscribedAt: done.at };
+  }
+  /** Reply reminders (TASK-064): thread id → reminder id and days since the user's message (fake api and e2e mock). */
+  readonly nudged = new Map<string, { id: string; days: number }>();
+  /** `GET /nudges`: the reminders of threads outside Trash and Spam, in scope, newest first (as the api answers). */
+  nudges(scope: { mailboxId?: string | undefined; domain?: string | undefined }, now = Date.now()): Nudge[] {
+    return [...this.nudged].flatMap(([threadId, n], i) => {
+      const t = this.threads.find((x) => x.id === threadId);
+      if (!t || t.location === "trash" || t.location === "junk" || !this.inScope(t, scope)) return [];
+      const last = fixtureDetail(t).messages.filter((m) => !m.draft).at(-1)!;
+      return [{ id: n.id, messageId: last.id, sentAt: new Date(now - n.days * 86_400_000).toISOString(), dueAt: new Date(now - i * 60_000).toISOString(), thread: strip(t) }];
+    });
+  }
+  /** `PUT /nudges/:id/dismissal`; false = unknown. */
+  dismissNudge(id: string): boolean {
+    for (const [threadId, n] of this.nudged) if (n.id === id) return this.nudged.delete(threadId);
+    return false;
+  }
   /** Undo snapshots (ADR-031): token → the earlier value of each field the action changed; single use. */
-  readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> }[]>();
+  readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged" | "snoozedUntil" | "lastMessageAt">> }[]>();
   private undoSeq = 0;
   /** `POST /threads/actions` as the api answers it: the new state and an undo token when something changed. */
   perform(threadIds: string[], action: ThreadAction, now = Date.now(), messageIds?: string[]): ActionResult {
@@ -158,18 +189,53 @@ export class ThreadStore {
     if (action === "discardDrafts") return { items: this.discard(threadIds), undo: null };
     const before = threadIds.map((id) => this.threads.find((t) => t.id === id)).filter((t): t is StoredThread => !!t).map((t) => ({ ...t }));
     const items = action === "markRead" && messageIds ? this.readMessages(threadIds, messageIds) : this.act(threadIds, action);
+    // As the api (ADR-082): taking a conversation out of the Inbox closes its reply reminder.
+    if (action === "archive" || action === "trash" || action === "spam") for (const id of threadIds) this.nudged.delete(id);
     const changed = before.flatMap((b) => {
       const after = this.threads.find((t) => t.id === b.id)!;
-      const fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> = {};
+      const fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged" | "snoozedUntil">> = {};
       if (after.location !== b.location) fields.location = b.location;
       if (after.unreadCount !== b.unreadCount) fields.unreadCount = b.unreadCount;
       if (after.flagged !== b.flagged) fields.flagged = b.flagged;
+      if ((after.snoozedUntil ?? null) !== (b.snoozedUntil ?? null)) fields.snoozedUntil = b.snoozedUntil ?? null;
       return Object.keys(fields).length ? [{ id: b.id, fields }] : [];
     });
     if (!changed.length) return { items, undo: null };
     const token = `undo-${++this.undoSeq}`;
     this.snapshots.set(token, changed);
     return { items, undo: { token, expiresAt: new Date(now + 600_000).toISOString() } };
+  }
+  /**
+   * Snooze (TASK-059) as the api answers it: `until` hides the threads from the Inbox until then, null unsnoozes them (back
+   * on top of the Inbox: the fixture moves `lastMessageAt` to now, as the api's wake time sorts). Trash and spam end a
+   * snooze in the api; the fixture's `act` does the same.
+   */
+  snooze(threadIds: string[], until: string | null, now = Date.now()): ActionResult {
+    const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
+    if (found.some((t) => !t)) throw new Error("not_found");
+    const changed = (found as StoredThread[]).filter((t) => (t.snoozedUntil ?? null) !== until);
+    const snapshot = changed.map((t) => ({ id: t.id, fields: { snoozedUntil: t.snoozedUntil ?? null, lastMessageAt: t.lastMessageAt } }));
+    for (const t of changed) {
+      if (!until) t.lastMessageAt = new Date(now).toISOString();
+      t.snoozedUntil = until;
+    }
+    const items = (found as StoredThread[]).map(strip);
+    if (!snapshot.length) return { items, undo: null };
+    const token = `undo-${++this.undoSeq}`;
+    this.snapshots.set(token, snapshot);
+    return { items, undo: { token, expiresAt: new Date(now + 600_000).toISOString() } };
+  }
+  /** The worker's wake (TASK-059): due snoozes end, the thread comes back unread and on top. */
+  wakeDue(now = Date.now()): number {
+    let woken = 0;
+    for (const t of this.threads) {
+      if (!t.snoozedUntil || Date.parse(t.snoozedUntil) > now) continue;
+      t.lastMessageAt = t.snoozedUntil;
+      t.snoozedUntil = null;
+      t.unreadCount = Math.max(1, t.unreadCount);
+      woken++;
+    }
+    return woken;
   }
   /** `action: "restore"`: puts back only the fields the token's action changed; unknown or used → not found. */
   restore(token: string): ThreadSummary[] | "not_found" {
@@ -210,7 +276,7 @@ export class ThreadStore {
       id: `00000000-0000-4000-8000-${String(900_000 + this.threads.length).padStart(12, "0")}`,
       mailboxId: draft.mailboxId, subject: draft.subject || null, snippet: "", lastMessageAt: new Date(now).toISOString(), messageCount: 1, unreadCount: 0,
       draftCount: 1, flagged: false, hasAttachments: false, participants: [{ name: "Eva Zgled", address: "info@zgled-studio.si", isSelf: true }],
-      folderIds: [], location: "inbox", sent: false, draftId: draft.id,
+      folderIds: [], location: "inbox", sent: false, draftId: draft.id, snoozedUntil: null,
     };
     this.threads.push(thread);
     return thread;
@@ -284,6 +350,7 @@ export class ThreadStore {
       Object.assign(t, applyAction(t, action));
       const target = MOVES[action];
       if (target) t.location = target;
+      if (target === "trash" || target === "junk") t.snoozedUntil = null;
       return strip(t);
     });
   }
@@ -308,16 +375,26 @@ const ME_ADDR = { name: "Eva Zgled", address: "info@zgled-studio.si" };
 /** Cc of the middle messages of the long fixture thread. */
 const ccOf = (k: number) => (k === 1 ? [{ name: "Peter Novak", address: "peter@primer.si" }] : k === 2 ? [{ name: "Peter Novak", address: "peter@primer.si" }, { name: null, address: "ana@primer.si" }] : []);
 
+/** List-Unsubscribe of the senders that are mailing lists (TASK-061): one of each method. */
+const UNSUBSCRIBE_OF: Record<string, Pick<Unsubscribe, "method" | "url" | "address">> = {
+  "narocila@polica-primer.si": { method: "one_click", url: null, address: null },
+  "obvestila@kurir-primer.si": { method: "mailto", url: null, address: "odjava@kurir-primer.si" },
+  "info@kd-primer.si": { method: "link", url: "https://kd-primer.si/odjava?u=fixture", address: null },
+};
+
 /** Messages of a stored thread, oldest first; the last one carries the thread's snippet. Synthetic. */
-export function fixtureDetail(t: StoredThread): ThreadDetail {
+export function fixtureDetail(t: StoredThread, unsubscribed: ReadonlyMap<string, { at: string; via: UnsubscribeMethod }> = new Map()): ThreadDetail {
   const from = t.participants[0]!;
   const messages: MessageMeta[] = Array.from({ length: t.messageCount }, (_, k) => {
     const last = k === t.messageCount - 1;
     const draft = last && t.draftCount > 0;
     const self = draft || (!last && k % 2 === 1);
     const at = new Date(Date.parse(t.lastMessageAt) - (t.messageCount - 1 - k) * 86_400_000).toISOString();
+    const id = `10000000-0000-4000-8000-${t.id.slice(-8)}${String(k).padStart(4, "0")}`;
+    const list = self ? undefined : UNSUBSCRIBE_OF[from.address];
+    const done = unsubscribed.get(id);
     return {
-      id: `10000000-0000-4000-8000-${t.id.slice(-8)}${String(k).padStart(4, "0")}`,
+      id,
       threadId: t.id,
       from: self ? ME_ADDR : { name: from.name, address: from.address },
       to: [self ? { name: from.name, address: from.address } : ME_ADDR],
@@ -333,6 +410,7 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
       draftId: draft ? (t.draftId ?? FIXTURE_DRAFT_ID) : null,
       isSelf: self,
       ownCopy: self,
+      unsubscribe: list ? { ...list, unsubscribedAt: done?.at ?? null, unsubscribedVia: done?.via ?? null } : null,
       snippet: draft ? "Hvala za zapisnik. Dodala bi še …" : last ? t.snippet : self ? "Hvala, se slišimo." : "Pošiljam še nekaj podrobnosti.",
       bodyState: "fetched",
       hasRemoteImages: last && t.id.endsWith("1000"),
@@ -354,7 +432,7 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
         : [],
     };
   });
-  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [folderOf(t.location)], messages };
+  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [folderOf(t.location)], snoozedUntil: t.snoozedUntil ?? null, messages };
 }
 
 /** Body of a fixture message: the first thread's latest message is HTML with a remote image; the rest is text. */
@@ -664,7 +742,7 @@ export class DraftStore {
   sendOutcome: { state: "sent" } | { state: "failed"; errorCode: string } = { state: "sent" };
   /** How long a due send stays `sending` before its outcome. */
   sendingMs = 600;
-  readonly outbox = new Map<string, { id: string; draftId: string; sendAt: number; cancelled: boolean; outcome: { state: "sent" } | { state: "failed"; errorCode: string } }>();
+  readonly outbox = new Map<string, { id: string; draftId: string; sendAt: number; cancelled: boolean; outcome: { state: "sent" } | { state: "failed"; errorCode: string }; scheduled?: boolean }>();
   /** The outbox row as the api would report it now; a sent draft is removed (the worker deletes it). */
   outboxRow(id: string): Outbox | "not_found" {
     const row = this.outbox.get(id);
@@ -688,7 +766,41 @@ export class DraftStore {
     }
     return null;
   }
-  send(draftId: string, undoSeconds: number): SendResult | "not_found" | "required" | "sending" | "sent" | "attachments_pending" | "attachments_failed" | "attachments_too_large" {
+  /** A chosen send time as the api checks it (TASK-065): up to 60 s past is now, at most 365 days ahead. */
+  private scheduleTime(at: string): number | "past" | "too_far" {
+    const t = Date.parse(at);
+    if (t < this.now() - 60_000) return "past";
+    if (t > this.now() + 365 * 86_400_000) return "too_far";
+    return Math.max(t, this.now());
+  }
+  /** Načrtovano: scheduled rows waiting, being sent, or failed with the draft still there and not sent again. */
+  scheduledList(): ScheduledSend[] {
+    const rows = [...this.outbox.values()].filter((r) => r.scheduled);
+    const out: ScheduledSend[] = [];
+    for (const row of rows) {
+      const r = this.outboxRow(row.id);
+      const d = this.drafts.get(row.draftId);
+      if (r === "not_found" || !d || (r.state !== "scheduled" && r.state !== "sending" && r.state !== "failed")) continue;
+      if (r.state === "failed" && rows.some((x) => x.draftId === row.draftId && x.id > row.id)) continue;
+      const to = [...d.to, ...d.cc, ...d.bcc];
+      out.push({ id: row.id, draftId: row.draftId, mailboxId: d.mailboxId, state: r.state, sendAt: r.sendAt, errorCode: r.errorCode, subject: d.subject, to: to.slice(0, 3).map((a) => ({ name: a.name ?? null, address: a.address })), recipients: to.length });
+    }
+    return out.sort((a, b) => Date.parse(a.sendAt) - Date.parse(b.sendAt));
+  }
+  /** A new time (or now) for a scheduled send still waiting. */
+  reschedule(id: string, at: string | "now"): Outbox | "not_found" | "past" | "too_far" | "not_scheduled" | "expired" | "sending" | "sent" | "failed" | "cancelled" {
+    const r = this.outboxRow(id);
+    if (r === "not_found") return r;
+    const time = at === "now" ? this.now() : this.scheduleTime(at);
+    if (typeof time !== "number") return time;
+    if (r.state !== "scheduled") return r.state;
+    if (this.now() >= Date.parse(r.sendAt)) return "expired";
+    const row = this.outbox.get(id)!;
+    if (!row.scheduled) return "not_scheduled";
+    row.sendAt = time;
+    return this.outboxRow(id) as Outbox;
+  }
+  send(draftId: string, when: SendWhen): SendResult | "not_found" | "required" | "sending" | "sent" | "attachments_pending" | "attachments_failed" | "attachments_too_large" | "past" | "too_far" {
     const stored = this.drafts.get(draftId);
     if (!stored) return "not_found";
     const draft = this.withAttachments(stored);
@@ -698,9 +810,10 @@ export class DraftStore {
     if (draft.attachments.some((a) => a.state === "pending")) return "attachments_pending";
     if (draft.attachments.some((a) => a.state === "failed")) return "attachments_failed";
     if (draft.attachments.reduce((n, a) => n + a.size, 0) > 25 * 1024 * 1024) return "attachments_too_large";
+    const sendAt = "sendAt" in when ? this.scheduleTime(when.sendAt) : this.now() + when.undoSeconds * 1000;
+    if (typeof sendAt !== "number") return sendAt;
     const id = `60000000-0000-4000-8000-${String(++this.seq).padStart(12, "0")}`;
-    const sendAt = this.now() + undoSeconds * 1000;
-    this.outbox.set(id, { id, draftId, sendAt, cancelled: false, outcome: this.sendOutcome });
+    this.outbox.set(id, { id, draftId, sendAt, cancelled: false, outcome: this.sendOutcome, scheduled: "sendAt" in when });
     return { outboxId: id, sendAt: new Date(sendAt).toISOString() };
   }
   /** Undo: only while scheduled and before sendAt, else the current state as the 409 issue. */
@@ -738,5 +851,60 @@ export class DraftStore {
     const upload = { id, filename, mime: mime || "application/octet-stream", size };
     this.uploads.set(id, { ...upload, state: "ready", errorCode: null, inline: false });
     return upload;
+  }
+}
+
+/** A synthetic invitation (TASK-063) as the api reads it; `over` changes any field. */
+export function fixtureInvitation(over: Partial<Invitation> = {}): Invitation {
+  return {
+    method: "REQUEST",
+    attachmentId: "70000000-0000-4000-8000-000000000001",
+    summary: "Pregled ponudbe za sejno sobo",
+    location: "Sejna soba, 2. nadstropje",
+    start: { allDay: false, at: "2026-12-16T09:00:00.000Z", local: "2026-12-16T10:00:00", timeZone: "Europe/Ljubljana", iana: "Europe/Ljubljana" },
+    end: { allDay: false, at: "2026-12-16T10:00:00.000Z", local: "2026-12-16T11:00:00", timeZone: "Europe/Ljubljana", iana: "Europe/Ljubljana" },
+    cancelled: false,
+    organizer: { name: "Mojca Primer", address: "mojca@primer.si" },
+    attendeeCount: 3,
+    recurrence: null,
+    occurrence: false,
+    answers: [],
+    canRespond: true,
+    respondAs: { mailboxId: fixtureMailboxes(0)[0]!.id, address: ME_ADDR.address },
+    response: null,
+    ...over,
+  };
+}
+
+/** Invitations of fixture messages and the answers sent through the drafts' outbox, as the api keeps them (TASK-063). */
+export class InvitationStore {
+  readonly invitations = new Map<string, Invitation>();
+  private readonly answers = new Map<string, { partstat: ReplyPartstat; outboxId: string }[]>();
+  constructor(private readonly drafts: DraftStore) {}
+  /** The invitation with the latest answer whose send was not undone and did not fail. */
+  get(messageId: string): Invitation | "not_found" {
+    const inv = this.invitations.get(messageId);
+    if (!inv) return "not_found";
+    for (const a of [...(this.answers.get(messageId) ?? [])].reverse()) {
+      const row = this.drafts.outboxRow(a.outboxId);
+      if (row === "not_found" || row.state === "cancelled" || row.state === "failed") continue;
+      return { ...inv, response: { partstat: a.partstat, state: row.state, outboxId: a.outboxId } };
+    }
+    return inv;
+  }
+  /** An answer: an earlier one still in its undo window is cancelled; the new one goes through the outbox. */
+  respond(messageId: string, partstat: ReplyPartstat, undoSeconds: number): RespondResult | "not_found" | "not_invited" {
+    const inv = this.invitations.get(messageId);
+    if (!inv) return "not_found";
+    if (!inv.canRespond || !inv.respondAs || !inv.organizer) return "not_invited";
+    const list = this.answers.get(messageId) ?? [];
+    for (const a of list) this.drafts.cancel(a.outboxId);
+    const draft = this.drafts.create({ mailboxId: inv.respondAs.mailboxId, to: [inv.organizer], cc: [], bcc: [], subject: `${partstat}: ${inv.summary ?? ""}`, html: "", text: "", attachmentIds: [] });
+    const sent = this.drafts.send(draft.id, { undoSeconds }) as SendResult;
+    // Hidden like the api's: never a draft the user sees.
+    this.drafts.drafts.delete(draft.id);
+    list.push({ partstat, outboxId: sent.outboxId });
+    this.answers.set(messageId, list);
+    return { ...sent, partstat };
   }
 }

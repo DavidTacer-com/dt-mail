@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Signature, type Upload, type ViewActionResult } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type BlockedSender, type CreatedRule, type Rule, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type NudgeDays, type Outbox, type PushSettings, type PushTarget, type RespondResult, type SendResult, type Signature, type UnsubscribeResult, type Upload, type ViewActionResult } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
 
@@ -173,6 +173,10 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action, ...(view ? { view } : {}), ...(messageIds ? { messageIds } : {}) });
       return { items: r.items, undo: r.undo ?? null };
     },
+    async snoozeThreads(threadIds, until) {
+      const r = await send<ActionResult>("POST", "/api/v1/threads/actions", until ? { threadIds, action: "snooze", until } : { threadIds, action: "unsnooze" });
+      return { items: r.items, undo: r.undo ?? null };
+    },
     async moveThreads(threadIds, folderId) {
       const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action: "move", folderId });
       return { items: r.items, undo: r.undo ?? null };
@@ -203,15 +207,16 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     createDraft: (input, key) => send<Draft>("POST", "/api/v1/drafts", input, key),
     updateDraft: (id, input, key) => send<Draft>("PUT", `/api/v1/drafts/${encodeURIComponent(id)}`, input, key),
     deleteDraft: (id) => send<void>("DELETE", `/api/v1/drafts/${encodeURIComponent(id)}`),
+    unsubscribe: (messageId) => send<UnsubscribeResult>("POST", `/api/v1/messages/${encodeURIComponent(messageId)}/unsubscribe`),
     forwardMessage: (messageId, timeZone, key) => send<Draft>("POST", `/api/v1/messages/${encodeURIComponent(messageId)}/forward`, { timeZone }, key),
     upload(file) {
       const form = new FormData();
       form.append("file", file, file.name);
       return send<Upload>("POST", "/api/v1/uploads", form);
     },
-    async sendDraft(id, undoSeconds, key) {
+    async sendDraft(id, when, key) {
       let serverNow: number | null = null;
-      const result = await send<SendResult>("POST", `/api/v1/drafts/${encodeURIComponent(id)}/send`, { undoSeconds }, key, (r) => {
+      const result = await send<SendResult>("POST", `/api/v1/drafts/${encodeURIComponent(id)}/send`, when, key, (r) => {
         const date = Date.parse(r.headers.get("date") ?? "");
         serverNow = Number.isNaN(date) ? null : date;
       });
@@ -222,10 +227,39 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       return unwrap(client.GET("/api/v1/outbox/{id}", { params: { path: { id } } }));
     },
     cancelSend: (id) => send<void>("DELETE", `/api/v1/outbox/${encodeURIComponent(id)}`),
+    async invitation(messageId) {
+      return unwrap(client.GET("/api/v1/messages/{id}/invitation", { params: { path: { id: messageId } } }));
+    },
+    async respondInvitation(messageId, partstat, undoSeconds, key) {
+      let serverNow: number | null = null;
+      const result = await send<RespondResult>("POST", `/api/v1/messages/${encodeURIComponent(messageId)}/invitation/respond`, { partstat, undoSeconds }, key, (r) => {
+        const date = Date.parse(r.headers.get("date") ?? "");
+        serverNow = Number.isNaN(date) ? null : date;
+      });
+      return serverNow === null ? result : { ...result, remainingMs: Date.parse(result.sendAt) - serverNow };
+    },
+    async scheduledSends() {
+      return (await unwrap(client.GET("/api/v1/outbox"))).items;
+    },
+    rescheduleSend: (id, sendAt) =>
+      sendAt === "now" ? send<Outbox>("POST", `/api/v1/outbox/${encodeURIComponent(id)}/send-now`) : send<Outbox>("PATCH", `/api/v1/outbox/${encodeURIComponent(id)}`, { sendAt }),
     async dismissedAnnouncements() {
       return (await unwrap(client.GET("/api/v1/announcements/dismissed"))).ids;
     },
     dismissAnnouncement: (id) => send<void>("PUT", `/api/v1/announcements/${encodeURIComponent(id)}/dismissal`),
+    async nudges({ mailboxId, domain }) {
+      const query: { mailboxId?: string; domain?: string } = {};
+      if (mailboxId) query.mailboxId = mailboxId;
+      else if (domain) query.domain = domain;
+      return (await unwrap(client.GET("/api/v1/nudges", { params: { query } }))).items;
+    },
+    dismissNudge: (id) => send<void>("PUT", `/api/v1/nudges/${encodeURIComponent(id)}/dismissal`),
+    async nudgeDays() {
+      return (await unwrap(client.GET("/api/v1/nudges/settings"))).days;
+    },
+    async setNudgeDays(days) {
+      return (await send<{ days: NudgeDays }>("PUT", "/api/v1/nudges/settings", { days })).days;
+    },
     pushSettings: () => unwrap(client.GET("/api/v1/push/settings")),
     updatePushSettings: (input) => send<PushSettings>("PATCH", "/api/v1/push/settings", input),
     async pushTargets() {
@@ -246,6 +280,14 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     },
     connectedApps: () => unwrap(client.GET("/api/v1/connected-apps")),
     revokeConnectedApp: (id) => send<void>("DELETE", `/api/v1/connected-apps/${encodeURIComponent(id)}`),
+    rules: async () => (await unwrap(client.GET("/api/v1/rules"))).items,
+    createRule: (input, applyToExisting) => send<CreatedRule>("POST", "/api/v1/rules", { ...input, ...(applyToExisting ? { applyToExisting: true } : {}) }),
+    updateRule: (id, input) => send<Rule>("PUT", `/api/v1/rules/${encodeURIComponent(id)}`, input),
+    deleteRule: (id) => send<void>("DELETE", `/api/v1/rules/${encodeURIComponent(id)}`),
+    reorderRules: async (ids) => (await send<{ items: Rule[] }>("PUT", "/api/v1/rules/order", { ids })).items,
+    blockedSenders: async () => (await unwrap(client.GET("/api/v1/blocked-senders"))).items,
+    blockSender: (address, wholeDomain) => send<BlockedSender>("POST", "/api/v1/blocked-senders", { address, ...(wholeDomain ? { wholeDomain: true } : {}) }),
+    unblockSender: (id) => send<void>("DELETE", `/api/v1/blocked-senders/${encodeURIComponent(id)}`),
     removeConnectedAppScope: (id, scope) => send<void>("DELETE", `/api/v1/connected-apps/${encodeURIComponent(id)}/scopes/${encodeURIComponent(scope)}`),
     setAppSendEnabled: (enabled) => send<void>("PUT", "/api/v1/connected-apps/send", { enabled }),
     async appSends() {

@@ -21,7 +21,7 @@ export interface NewMail {
 /** The decrypted JSON a device receives. `v` versions the shape. */
 export interface NotificationPayload {
   v: 1;
-  kind: "mail" | "test" | "app_send";
+  kind: "mail" | "test" | "app_send" | "snooze";
   title: string;
   body: string;
   /** Same tag = replaces the earlier notification of that thread or batch. */
@@ -129,4 +129,16 @@ export function appSendPayload({ locale, hideContent, clientName, subject, outbo
   // Subject on the first line, where to undo on the second (clip() would fold the line break, so each line is clipped alone).
   const body = hideContent ? clip(t(locale, "push.appSend.hidden"), BODY_MAX) : `${clip(subject?.trim() || t(locale, "list.noSubject"), SUBJECT_MAX)}\n${t(locale, "push.appSend.undo")}`;
   return { v: 1, kind: "app_send", title: clip(t(locale, "push.appSend.title", { app: clip(app, 40) }), TITLE_MAX), body, tag: `app-send-${outboxId}`, url: "/mail/inbox", badge, count: 0, mailboxId: null, threadId: null };
+}
+
+/**
+ * A snoozed conversation woke (TASK-059, ADR-078): "Opomnik · <sender>" with the subject and the start of its latest
+ * message, as a new mail notification reads; hidden content names only the mailbox. A click opens the conversation in
+ * the Inbox. `mail` describes the thread's latest message (its own `messageId` is not used for the tag: one per thread).
+ */
+export function snoozePayload({ locale, hideContent, mail, badge }: { locale: Locale; hideContent: boolean; mail: NewMail; badge: number | null }): NotificationPayload {
+  const base = { v: 1 as const, kind: "snooze" as const, url: inbox(mail.mailboxId, mail.threadId), badge, count: 1, mailboxId: mail.mailboxId, threadId: mail.threadId, tag: `snooze-${mail.threadId ?? mail.messageId}` };
+  if (hideContent) return { ...base, title: t(locale, "app.name"), body: clip(t(locale, "push.snooze.hidden", { mailbox: mail.mailboxAddress }), BODY_MAX) };
+  const from = mail.fromName?.trim() || mail.fromAddress?.trim() || t(locale, "push.unknownSender");
+  return { ...base, title: clip(t(locale, "push.snooze.title", { from: clip(from, 60) }), TITLE_MAX), body: contentBody(locale, mail) };
 }

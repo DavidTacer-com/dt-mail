@@ -35,6 +35,8 @@ export interface UsersTable {
   push_hide_content: Generated<boolean>;
   /** Connected apps (MCP) with the `mail.send` scope may send only while this is on; off by default (TASK-042c, ADR-076). */
   mcp_send_enabled: Generated<boolean>;
+  /** Reply reminders (TASK-064, ADR-082): days without an answer before a nudge; 0 = off, else 2, 3, 5 or 7 (default 3). */
+  nudge_days: Generated<number>;
 }
 
 export interface SessionsTable {
@@ -221,7 +223,19 @@ export interface MessagesTable {
   body_requested_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** The `drafts` row of this IMAP draft copy (header X-DT-Draft-Id, TASK-031-3); FK added with `drafts` (TASK-018). */
   draft_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** First https URI of List-Unsubscribe (TASK-061, ADR-080). */
+  unsubscribe_url: ColumnType<string | null, string | null | undefined, string | null>;
+  /** First mailto: URI of List-Unsubscribe. */
+  unsubscribe_mailto: ColumnType<string | null, string | null | undefined, string | null>;
+  /** RFC 8058 one-click: List-Unsubscribe-Post is `List-Unsubscribe=One-Click` and `unsubscribe_url` is set. */
+  unsubscribe_one_click: Generated<boolean>;
+  /** The sync read the two headers; false only for rows stored before migration 0050 (backfilled by the worker). */
+  unsubscribe_checked: Generated<boolean>;
+  unsubscribed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  unsubscribed_via: ColumnType<UnsubscribeVia | null, UnsubscribeVia | null | undefined, UnsubscribeVia | null>;
 }
+
+export type UnsubscribeVia = "one_click" | "mailto" | "link";
 
 export type BodyState = "pending" | "fetched" | "failed";
 
@@ -245,6 +259,12 @@ export interface ThreadsTable {
   /** Senders, latest first, at most 10. */
   participants: ColumnType<MailAddress[], string | undefined, string>;
   snippet: string | null;
+  /** Snooze (TASK-059, ADR-078): the wake time; null = not snoozed. Local only, never written to IMAP. */
+  snoozed_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** When the user snoozed it (null exactly when `snoozed_until` is): mail received after it wakes the thread. */
+  snoozed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** The last wake: the Inbox sorts by `greatest(last_message_at, woke_at)`, so a woken thread is on top. */
+  woke_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   created_at: CreatedAt;
   updated_at: Timestamp;
 }
@@ -410,8 +430,20 @@ export interface PendingExpungesTable {
   created_at: CreatedAt;
 }
 
-/** One undo entry: a flag of a location (TASK-013-1; older rows have no `kind`) or a moved message (TASK-013-2). */
-export type UndoEntry = UndoFlagEntry | UndoMoveEntry;
+/**
+ * One undo entry: a flag of a location (TASK-013-1; older rows have no `kind`), a moved message (TASK-013-2) or a thread's
+ * snooze state before the action (TASK-059).
+ */
+export type UndoEntry = UndoFlagEntry | UndoMoveEntry | UndoSnoozeEntry;
+
+export interface UndoSnoozeEntry {
+  kind: "snooze";
+  threadId: string;
+  /** The thread's `snoozed_until`, `snoozed_at` and `woke_at` before the action (ISO strings or null), put back as they were. */
+  snoozedUntil: string | null;
+  snoozedAt: string | null;
+  wokeAt: string | null;
+}
 
 export interface UndoMoveEntry {
   kind: "move";
@@ -530,11 +562,13 @@ export interface PushEventsTable {
   id: Generated<string>;
   tenant_id: string;
   user_id: string;
-  kind: "mail" | "test" | "app_send";
+  kind: "mail" | "test" | "app_send" | "snooze";
   mailbox_id: string | null;
   message_id: string | null;
   /** kind `app_send`: the connected app's scheduled send to announce (TASK-042c, ADR-076). */
   outbox_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** kind `snooze`: the conversation that woke (TASK-059, ADR-078). */
+  thread_id: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: CreatedAt;
   sent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
@@ -700,12 +734,83 @@ export interface McpUsageTable {
   created_at: Generated<Date>;
 }
 
+/** What a rule or the block list does with a message: `junk` is Spam (TASK-060, ADR-079). */
+export type RuleMove = "archive" | "junk" | "trash" | "folder";
+
+/** A user's rule (filter, TASK-060, ADR-079): all-of conditions, flag actions and at most one move. */
+export interface MailRulesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  /** null = every mailbox of the user. */
+  mailbox_id: string | null;
+  position: number;
+  enabled: Generated<boolean>;
+  from_contains: string | null;
+  to_contains: string | null;
+  subject_contains: string | null;
+  has_attachment: Generated<boolean>;
+  mark_read: Generated<boolean>;
+  star: Generated<boolean>;
+  move_to: RuleMove | null;
+  folder_id: string | null;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+/** A blocked From address or domain (TASK-060, ADR-079), lower case; mail from it goes to Spam on arrival. */
+export interface BlockedSendersTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  kind: "address" | "domain";
+  value: string;
+  created_at: Generated<Date>;
+}
+
+/** The decision for a message the worker still has to apply (TASK-060, ADR-079); deleted once applied. */
+export interface MailRuleQueueTable {
+  message_id: string;
+  tenant_id: string;
+  mailbox_id: string;
+  reason: "rule" | "blocked";
+  mark_read: Generated<boolean>;
+  star: Generated<boolean>;
+  move_to: RuleMove | null;
+  folder_id: string | null;
+  created_at: Generated<Date>;
+}
+
 /** A closed announcement (TASK-052, ADR-073): shown once per user, whatever the device. */
 export interface AnnouncementDismissalsTable {
   tenant_id: string;
   user_id: string;
   announcement_id: string;
   dismissed_at: Generated<Date>;
+}
+
+export type ReplyNudgeState = "active" | "skipped" | "dismissed" | "cleared";
+export type ReplyNudgeReason = "self" | "no_reply" | "bulk" | "automatic";
+
+/**
+ * Reply reminders (TASK-064, ADR-082): one row per own sent message the worker judged (once per message). `active` is shown
+ * at the top of the Inbox; ids, times and a reason code only.
+ */
+export interface ReplyNudgesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  mailbox_id: string;
+  message_id: string;
+  state: ReplyNudgeState;
+  /** Why a `skipped` row is not shown; null otherwise. */
+  reason: ReplyNudgeReason | null;
+  /** The sent message's time (`messages.received_at`). */
+  sent_at: ColumnType<Date, Date | string, Date | string>;
+  /** When the worker made it active (or judged it). */
+  due_at: ColumnType<Date, Date | string, Date | string>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
 }
 
 /** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
@@ -796,6 +901,23 @@ export interface DraftsTable {
   updated_at: Timestamp;
   /** The connected app (MCP grant) that created it, TASK-042; null for drafts made in DT Mail. */
   mcp_grant_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** TASK-063: the iMIP REPLY of an invitation answer; set only on the hidden drafts that carry one (never in Drafts). */
+  calendar_reply: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
+/** TASK-063 (ADR-081): an answer to a meeting invitation, carried by one send; the latest that was not undone counts. */
+export interface InvitationResponsesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  mailbox_id: string;
+  event_uid: string;
+  /** RECURRENCE-ID as ISO (instant or date); '' for the whole event. */
+  recurrence_id: Generated<string>;
+  partstat: "ACCEPTED" | "TENTATIVE" | "DECLINED";
+  sequence: number;
+  outbox_id: string;
+  created_at: CreatedAt;
 }
 
 export type MailJobState = "queued" | "running" | "done" | "failed";
@@ -838,6 +960,8 @@ export interface OutboxTable {
   updated_at: Timestamp;
   /** The connected app (MCP grant) that asked for this send; null when the user sent it in DT Mail (TASK-042c, ADR-076). */
   mcp_grant_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The user chose the time ("Načrtuj pošiljanje", TASK-065, ADR-083); false: the undo window of a plain send. */
+  scheduled: Generated<boolean>;
 }
 
 export interface Database {
@@ -885,9 +1009,15 @@ export interface Database {
   oauth_assertion_jtis: OauthAssertionJtisTable;
   mcp_usage: McpUsageTable;
   announcement_dismissals: AnnouncementDismissalsTable;
+  mail_rules: MailRulesTable;
+  blocked_senders: BlockedSendersTable;
+  mail_rule_queue: MailRuleQueueTable;
+  invitation_responses: InvitationResponsesTable;
+  reply_nudges: ReplyNudgesTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
+export type MailRule = Selectable<MailRulesTable>;
 export type NewTenant = Insertable<TenantsTable>;
 export type TenantUpdate = Updateable<TenantsTable>;
 export type User = Selectable<UsersTable>;
@@ -915,7 +1045,7 @@ type ColumnList<T> = readonly (keyof T & string)[];
 
 export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Database[K]> } = {
   tenants: ["id", "name", "slug", "primary_domain", "is_default", "theme", "status", "created_at", "updated_at"],
-  users: ["id", "tenant_id", "primary_mailbox_id", "locale", "status", "created_at", "updated_at", "push_hide_content", "mcp_send_enabled"],
+  users: ["id", "tenant_id", "primary_mailbox_id", "locale", "status", "created_at", "updated_at", "push_hide_content", "mcp_send_enabled", "nudge_days"],
   sessions: [
     "id",
     "tenant_id",
@@ -1007,12 +1137,18 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "body_version",
     "search_version",
     "contacts_version",
+    "unsubscribe_url",
+    "unsubscribe_mailto",
+    "unsubscribe_one_click",
+    "unsubscribe_checked",
+    "unsubscribed_at",
+    "unsubscribed_via",
   ],
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
   message_search: ["message_id", "tenant_id", "mailbox_id", "tsv", "indexed_at"],
   contacts: ["tenant_id", "user_id", "mailbox_id", "address", "name", "name_key", "name_at", "sent_count", "received_count", "last_sent_at", "last_seen_at"],
   push_targets: ["id", "tenant_id", "user_id", "kind", "endpoint", "p256dh", "auth", "vapid_key", "label", "created_at", "updated_at", "last_success_at", "failure_count", "retry_after", "last_status"],
-  push_events: ["id", "tenant_id", "user_id", "kind", "mailbox_id", "message_id", "created_at", "sent_at", "outbox_id"],
+  push_events: ["id", "tenant_id", "user_id", "kind", "mailbox_id", "message_id", "created_at", "sent_at", "outbox_id", "thread_id"],
   push_requests: ["tenant_id", "user_id", "action", "at"],
   ai_settings: ["id", "tenant_id", "user_id", "mode", "provider", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens", "created_at", "updated_at"],
   ai_usage: ["id", "tenant_id", "user_id", "feature", "provider", "model", "mode", "input_tokens", "output_tokens", "outcome", "error_code", "created_at"],
@@ -1022,6 +1158,11 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   oauth_grants: ["id", "tenant_id", "user_id", "client_id", "client_name", "redirect_host", "scopes", "created_at", "last_used_at", "revoked_at", "revoked_reason"],
   oauth_codes: ["code_hash", "tenant_id", "grant_id", "redirect_uri", "code_challenge", "resource", "expires_at", "used_at"],
   announcement_dismissals: ["tenant_id", "user_id", "announcement_id", "dismissed_at"],
+  mail_rules: ["id", "tenant_id", "user_id", "mailbox_id", "position", "enabled", "from_contains", "to_contains", "subject_contains", "has_attachment", "mark_read", "star", "move_to", "folder_id", "created_at", "updated_at"],
+  blocked_senders: ["id", "tenant_id", "user_id", "kind", "value", "created_at"],
+  mail_rule_queue: ["message_id", "tenant_id", "mailbox_id", "reason", "mark_read", "star", "move_to", "folder_id", "created_at"],
+  invitation_responses: ["id", "tenant_id", "user_id", "mailbox_id", "event_uid", "recurrence_id", "partstat", "sequence", "outbox_id", "created_at"],
+  reply_nudges: ["id", "tenant_id", "user_id", "mailbox_id", "message_id", "state", "reason", "sent_at", "due_at", "created_at", "updated_at"],
   mcp_usage: ["id", "tenant_id", "user_id", "grant_id", "tool", "outcome", "result_count", "duration_ms", "created_at"],
   oauth_tokens: ["token_hash", "tenant_id", "grant_id", "kind", "scopes", "resource", "expires_at", "created_at", "rotated_at", "revoked_at"],
   oauth_assertion_jtis: ["tenant_id", "client_id", "jti_hash", "expires_at"],
@@ -1043,6 +1184,9 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
     "last_draft_at",
     "aggregate_version",
+    "snoozed_until",
+    "snoozed_at",
+    "woke_at",
   ],
   thread_refs: ["mailbox_id", "ref_id", "tenant_id", "thread_id"],
   message_locations: [
@@ -1154,9 +1298,10 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "forwarded_html",
     "forwarded_text",
     "mcp_grant_id",
+    "calendar_reply",
   ],
   mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
-  outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at", "mcp_grant_id"],
+  outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at", "mcp_grant_id", "scheduled"],
 };
 
 /** Fixed id of the `mail.datavallis.com` profile inserted by `0007_mail_servers`. */

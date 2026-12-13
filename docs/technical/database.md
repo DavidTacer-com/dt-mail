@@ -252,7 +252,9 @@ soft-deleted), `recipients` (to + cc + bcc, for the recipient limit), `state` (`
 a definite refusal) and `smtp_accepted_at` (set by the worker; a retry after an accepted
 submission never submits again), `sent_at`, `last_error_code`. Unique: one `scheduled`/`sending` row per draft. Index
 `(user_id, created_at)` for the send rate limit. `0016_send_followups` adds `submit_started_at` and partial indexes on
-`drafts.reply_to_message_id` / `forward_of_message_id` (message deletes check those foreign keys).
+`drafts.reply_to_message_id` / `forward_of_message_id` (message deletes check those foreign keys). `0053_scheduled_send`
+(TASK-065, ADR-083) adds `scheduled boolean not null default false` (the user chose `send_at`) and the partial index
+`outbox_user_scheduled (user_id, send_at) where scheduled and state in ('scheduled', 'sending', 'failed')` for Načrtovano.
 
 ## Tests
 - Unit (`pnpm test`): `createDb` config errors, registry names unique and sorted, CLI argument parsing.
@@ -304,6 +306,45 @@ default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index
 aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
 Expand-only. Status: Built.
 
+## `0049_mail_rules` (TASK-060, ADR-079)
+Three new tables (expand-only; an older image ignores them):
+- `mail_rules` (id, tenant/user FK to `users` on delete cascade, `mailbox_id` FK to `mailboxes` on delete cascade, null =
+  every mailbox of the user; `position` ≥ 0; `enabled`; `from_contains`, `to_contains`, `subject_contains` (1–200
+  characters or null); `has_attachment`; `mark_read`; `star`; `move_to` ∈ archive / junk / trash / folder or null;
+  `folder_id` FK to `folders` on delete set null). Checks: at least one condition, at least one action, a folder move only
+  on a rule for one mailbox, `folder_id` only with a folder move. Index `(tenant_id, user_id, position)`.
+- `blocked_senders` (id, tenant/user FK on delete cascade, `kind` address | domain, `value` lower case 1–254 characters),
+  unique `(user_id, kind, value)`.
+- `mail_rule_queue` (`message_id` primary key, FK to `messages` on delete cascade; mailbox FK on delete cascade; `reason`
+  rule | blocked; the decided `mark_read`, `star`, `move_to`, `folder_id` (set null)). Rows live from the Inbox batch that
+  created the message until the worker applied them (milliseconds). Index `(mailbox_id, created_at)`.
+Personal data: the condition text and blocked addresses are the user's own words; never logged. Status: Built.
+## `0050_list_unsubscribe` (TASK-061, ADR-080)
+On `messages`: `unsubscribe_url` (text, ≤ 2048 characters: the first https URI of List-Unsubscribe), `unsubscribe_mailto`
+(text, ≤ 2048: the first mailto: URI), `unsubscribe_one_click` (boolean, default false: RFC 8058 Post value and an https
+URI), `unsubscribe_checked` (boolean, default false: the sync read the headers; false only for rows stored before),
+`unsubscribed_at` (timestamptz) and `unsubscribed_via` (`one_click` | `mailto` | `link`), set together (check
+`messages_unsubscribed_pair`). Partial index `messages_unsubscribe_unchecked (mailbox_id, received_at desc) where not
+unsubscribe_checked` for the worker's backfill. Expand-only: an older image does not read or write the columns (its rows
+stay unchecked and are backfilled). Status: Built.
+
+## `0051_invitations` (TASK-063, ADR-081)
+`drafts.calendar_reply` (text, ≤ 64 KiB, null = an ordinary draft): the iMIP REPLY an invitation answer carries; such a
+draft is never in the Drafts folder. `invitation_responses (id, tenant_id, user_id, mailbox_id, event_uid ≤ 1000,
+recurrence_id ≤ 40 default '', partstat ACCEPTED|TENTATIVE|DECLINED, sequence, outbox_id, created_at)`, FKs to users,
+mailboxes and outbox on delete cascade; indexes `(user_id, mailbox_id, event_uid, recurrence_id, created_at desc)` and
+`(outbox_id)`. Expand-only (new column and table). Status: Built.
+
+## `0048_snooze` (TASK-059, ADR-078)
+`threads.snoozed_until`, `snoozed_at`, `woke_at` (timestamptz, null); check `threads_snooze_pair` (`snoozed_until` and
+`snoozed_at` both set or both null). Indexes: `threads_snoozed (mailbox_id, snoozed_until, id) where snoozed_until is not
+null` (the Snoozed view), `threads_snooze_due (snoozed_until) where snoozed_until is not null` (the worker's due scan),
+`threads_mailbox_inbox_list (mailbox_id, greatest(last_message_at, woke_at) desc, id desc)` (the Inbox's keyset order).
+`push_events.thread_id` (FK `(tenant_id, thread_id)` → threads, cascade), kind check now `mail|test|app_send|snooze`,
+check `push_events_snooze_thread` (kind `snooze` exactly when `thread_id` and `mailbox_id` are set). Expand-only: an older
+image ignores the columns (it lists snoozed threads in the Inbox and never wakes them; the next image wakes the due ones).
+Down deletes `snooze` events first. Status: Built.
+
 ## `0046_sent_folders` (TASK-056, ADR-075)
 `folders.special_use_secondary` (boolean, not null, default false): a further Sent folder of the mailbox, listed in the
 Sent view, never written to as the Sent folder. Check `folders_secondary_sent_only`: the flag only with `sent` or no role
@@ -311,6 +352,18 @@ Sent view, never written to as the Sent folder. Check `folders_secondary_sent_on
 index `folders_one_special_use` is replaced by `folders_one_main_special_use (mailbox_id, special_use) where special_use
 is not null and not special_use_secondary`. Expand-only: an older image writes one holder per role and clears the
 secondaries' roles at its next discovery. Down drops the secondaries' roles first. Status: Built.
+
+## `0052_reply_nudges` (TASK-064, ADR-082)
+`users.nudge_days smallint not null default 3`, check `in (0, 2, 3, 5, 7)` (0 = reply reminders off). `reply_nudges (id,
+tenant_id, user_id, mailbox_id, message_id unique, state, reason, sent_at, due_at, created_at, updated_at)`: one row per own
+sent message the worker judged, so each message gets at most one reminder. `state` `active` (shown), `skipped` (with
+`reason` `self` | `no_reply` | `bulk` | `automatic`; a check ties the two), `dismissed` (the user closed it or archived,
+deleted, marked as spam or moved the conversation), `cleared` (an answer came, Trash/Spam, reminders off, or 14 days
+old). Foreign keys `(tenant_id, user_id)`, `(tenant_id, mailbox_id)` and `(tenant_id, message_id)` on delete cascade, so a
+reminder goes with its message, mailbox and user. Partial index `reply_nudges_active (user_id, due_at desc) where state =
+'active'` for the list and the clearing pass; `reply_nudges_mailbox (mailbox_id)` for the cascade. Ids, times and a reason
+code only, no address or text. SQL in `packages/db/src/reply-nudges.ts` (`nudgeCandidates`, `storeNudgeVerdicts`,
+`clearStaleNudges`, `dismissNudges`, `nudgeGone`). Expand-only. Status: Built.
 
 ## `0045_announcement_dismissals` (TASK-052, ADR-073)
 `announcement_dismissals (tenant_id, user_id, announcement_id text, dismissed_at timestamptz default now())`, primary key

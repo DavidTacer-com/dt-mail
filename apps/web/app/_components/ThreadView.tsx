@@ -17,6 +17,7 @@ import { mayMarkRead, unreadShown, usePageVisible } from "../_lib/mark-read";
 import { useSends } from "../_lib/send";
 import type { OnRemove } from "./MailShell";
 import { SEARCH_LIST, TRASH_ARIA, TRASH_KEY, useConfirmFinal } from "./ThreadList";
+import { canSnooze, snoozeTime, staysAfterSnooze, useSnooze, useSnoozePicker } from "../_lib/snooze";
 
 const ICON: Partial<Record<ThreadAction, IconName>> = {
   archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", notSpam: "inbox", markUnread: "read", star: "starred", unstar: "starred",
@@ -57,9 +58,11 @@ function ActionButton({ action, onClick, pressed, low = false }: { action: Threa
  * search results (`searching`), its actions are the results' (the Inbox's, ADR-043), as on their rows.
  */
 export function ThreadView({ id, messageId, view, onClose, onRemove = () => false, searching = false }: { id: string; /** One message of the conversation (a sub-row of the list, TASK-051): only it is shown, with a way to the whole. */ messageId?: string | undefined; view: View; onClose: () => void; onRemove?: OnRemove; searching?: boolean }) {
-  const { t, tn } = useT();
+  const { t, tn, locale } = useT();
   const api = useApi();
   const actionView: View = searching ? "inbox" : view;
+  const snooze = useSnooze(actionView);
+  const askSnooze = useSnoozePicker((s) => s.ask);
   const act = useThreadAction(actionView, searching ? SEARCH_LIST : undefined);
   const confirmFinal = useConfirmFinal();
   const stays = (a: ThreadAction) => (searching ? staysInSearch(a) : staysInView(view, a));
@@ -224,6 +227,13 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
   };
   // TASK-018h: in Drafts the toolbar offers no move (it would take the conversation's mail along) and Delete discards.
   const remove = deleteAction(actionView);
+  // Snooze (TASK-059): offered where the conversation is in the Inbox; a snoozed one offers "Prekliči odložitev" instead.
+  const snoozed = d.snoozedUntil ?? null;
+  const snoozeOffered = !searching && (snoozed !== null || canSnooze(actionView));
+  const runSnooze = (until: Date | null) => {
+    snooze([id], until);
+    if (!staysAfterSnooze(actionView, until) && !onRemove([id])) onClose();
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -234,6 +244,20 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
         </button>
         {actionView !== "drafts" && <ActionButton action={move} onClick={() => run(move)} />}
         {remove !== "deleteForever" && <ActionButton action={remove} onClick={() => run(remove)} />}
+        {snoozeOffered && (
+          <Tooltip label={t(snoozed ? "snooze.unsnooze" : "snooze.action")}>
+            <button
+              type="button"
+              data-toolbar-snooze={snoozed ? "off" : "on"}
+              aria-haspopup={snoozed ? undefined : "dialog"}
+              onClick={() => (snoozed ? runSnooze(null) : askSnooze(runSnooze))}
+              className="flex min-h-10 shrink-0 items-center gap-2 rounded-control px-2.5 whitespace-nowrap text-muted hover:bg-hover hover:text-ink"
+            >
+              <Icon name={snoozed ? "inbox" : "snoozed"} size={19} />
+              <span className="@max-[640px]:sr-only">{t(snoozed ? "snooze.unsnooze" : "snooze.action")}</span>
+            </button>
+          </Tooltip>
+        )}
         {ai.ready && (
           <Tooltip label={t("assist.summary.tip")}>
             <button
@@ -281,6 +305,12 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
         </h2>
         <p className="mt-1.5 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
           <span>{tn("read.messages", d.messages.length)}</span>
+          {snoozed && (
+            <span data-snoozed-until className="flex items-center gap-1 font-semibold text-ink">
+              <Icon name="snoozed" size={15} />
+              {t("snooze.until", { time: snoozeTime(snoozed, locale) })}
+            </span>
+          )}
           {single && (
             <>
               <span>{t("read.single.note")}</span>

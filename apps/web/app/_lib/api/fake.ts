@@ -1,7 +1,7 @@
-import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
+import { DraftStore, InvitationStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
-import type { AiAssistRequest, AiSettings, ConnectedApp, MailApi, OauthRequest, PushTarget, StoredSummary } from "./types";
+import type { AiAssistRequest, AiSettings, BlockedSender, ConnectedApp, MailApi, NudgeDays, OauthRequest, PushTarget, Rule, RuleInput, StoredSummary } from "./types";
 
 export interface FakeOptions {
   /** Artificial latency in ms (default 0). */
@@ -37,6 +37,8 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     );
   const store = new ThreadStore(now());
   const boxes = new MailboxStore(fixtureMailboxes(now()));
+  // One reply reminder to look at (TASK-064): "Kosilo naslednji teden?", sent three days ago.
+  store.nudged.set("00000000-0000-4000-8000-000000001008", { id: "50000000-0000-4000-8000-000000000001", days: 3 });
   store.domainOf = (id) => {
     const address = boxes.mailboxes.find((m) => m.id === id)?.address;
     return address === undefined ? undefined : domainOf(address);
@@ -51,6 +53,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     return r as T;
   };
   const drafts = new DraftStore(now, fixtureMe.mailboxes[0]!.id);
+  const invitations = new InvitationStore(drafts);
   const check = <T>(result: T | "not_found" | "conflict" | "sending" | "sent"): T => {
     if (result === "not_found") throw new ApiError(404, "not_found");
     if (result === "conflict") throw new ApiError(409, "conflict", [{ field: "version", issue: "stale" }]);
@@ -58,6 +61,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     return result;
   };
   const announcementsClosed = new Set<string>();
+  const nudgeDays = { value: 3 as NudgeDays };
   // Web Push (TASK-022): no server key in the fake, so the settings say push is not set up.
   const push = {
     hideContent: false,
@@ -72,6 +76,19 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     ]),
     apps: [] as ConnectedApp[],
     sendEnabled: false,
+  };
+  // Rules and blocked senders (TASK-060): the api's validation that the settings form must show.
+  const filters = { rules: [] as Rule[], blocked: [] as BlockedSender[] };
+  const ownAddresses = () => boxes.mailboxes.map((m) => m.address.toLowerCase());
+  const checkRule = (input: RuleInput) => {
+    const c = input.conditions;
+    const bad = (field: string, issue: string) => new ApiError(400, "validation_failed", [{ field, issue }]);
+    if (![c.from, c.to, c.subject].some((v) => v && v.trim()) && !c.hasAttachment) throw bad("conditions", "required");
+    if (!input.actions.markRead && !input.actions.star && !input.actions.moveTo) throw bad("actions", "required");
+    if (input.actions.moveTo === "folder" && !input.mailboxId) throw bad("mailboxId", "required_for_folder");
+    if (input.actions.moveTo === "folder" && !input.actions.folderId) throw bad("actions.folderId", "required");
+    const trim = (v: string | null) => (v && v.trim() ? v.trim() : null);
+    return { ...input, conditions: { ...c, from: trim(c.from), to: trim(c.to), subject: trim(c.subject) } };
   };
   const ai = { choice: null as AiSettings["choice"], key: null as string | null, managedAllowed: false };
   const aiSettings = (): AiSettings => {
@@ -117,6 +134,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     threads: (query) =>
       respond(() => {
         knownScope(query);
+        store.wakeDue(now());
         return store.list(query);
       }),
     search: (query) =>
@@ -143,6 +161,14 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
       respond(() => {
         try {
           return store.perform(ids, action, now(), messageIds);
+        } catch {
+          throw new ApiError(404, "not_found");
+        }
+      }),
+    snoozeThreads: (ids, until) =>
+      respond(() => {
+        try {
+          return store.snooze(ids, until, now());
         } catch {
           throw new ApiError(404, "not_found");
         }
@@ -177,6 +203,13 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         check(r === "sending" ? r : r ? true : "not_found");
       }),
     upload: (file) => respond(() => drafts.upload(file.name, file.type, file.size)),
+    unsubscribe: (messageId) =>
+      respond(() => {
+        const r = store.unsubscribe(messageId, now());
+        if (r === "none") throw new ApiError(409, "conflict", [{ field: "id", issue: "no_unsubscribe" }]);
+        if (!r) throw new ApiError(404, "not_found");
+        return r;
+      }),
     forwardMessage: (messageId) =>
       respond(() => {
         const m = store.message(messageId);
@@ -185,9 +218,10 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         const identity = fixtureIdentities(now(), boxes.mailboxes, boxes.signatures).find((i) => i.mailboxId === d.mailboxId);
         return drafts.forward(m, fixtureBody(m, "blocked"), d.subject, d.mailboxId, identity?.signatureOnReply ? identity.signatureHtml : null, identity?.signatureMode);
       }),
-    sendDraft: (id, undoSeconds) =>
+    sendDraft: (id, when) =>
       respond(() => {
-        const r = drafts.send(id, undoSeconds);
+        const r = drafts.send(id, when);
+        if (r === "past" || r === "too_far") throw new ApiError(400, "validation_failed", [{ field: "sendAt", issue: r }]);
         if (r === "required") throw new ApiError(400, "validation_failed", [{ field: "to", issue: "required" }]);
         if (r === "attachments_pending") throw new ApiError(409, "conflict", [{ field: "attachmentIds", issue: "pending" }]);
         if (r === "attachments_failed") throw new ApiError(400, "validation_failed", [{ field: "attachmentIds", issue: "failed" }]);
@@ -195,6 +229,22 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         return check(r);
       }),
     outbox: (id) => respond(() => check(drafts.outboxRow(id))),
+    invitation: (messageId) => respond(() => check(invitations.get(messageId))),
+    respondInvitation: (messageId, partstat, undoSeconds) =>
+      respond(() => {
+        const r = invitations.respond(messageId, partstat, undoSeconds);
+        if (r === "not_invited") throw new ApiError(409, "conflict", [{ field: "invitation", issue: r }]);
+        return check(r);
+      }),
+    scheduledSends: () => respond(() => drafts.scheduledList()),
+    rescheduleSend: (id, at) =>
+      respond(() => {
+        const r = drafts.reschedule(id, at);
+        if (r === "not_found") throw new ApiError(404, "not_found");
+        if (r === "past" || r === "too_far") throw new ApiError(400, "validation_failed", [{ field: "sendAt", issue: r }]);
+        if (typeof r === "string") throw new ApiError(409, "conflict", [{ field: "id", issue: r }]);
+        return r;
+      }),
     cancelSend: (id) =>
       respond(() => {
         const r = drafts.cancel(id);
@@ -229,11 +279,73 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         oauth.sendEnabled = enabled;
       }),
     appSends: () => respond(() => []),
+    rules: () => respond(() => filters.rules),
+    createRule: (input, applyToExisting) =>
+      respond(() => {
+        const clean = checkRule(input);
+        const at = new Date(now()).toISOString();
+        const rule: Rule = { ...clean, id: crypto.randomUUID(), position: filters.rules.length, folderMissing: false, createdAt: at, updatedAt: at };
+        filters.rules.push(rule);
+        return { ...rule, queued: applyToExisting ? 1 : 0 };
+      }),
+    updateRule: (id, input) =>
+      respond(() => {
+        const i = filters.rules.findIndex((r) => r.id === id);
+        if (i < 0) throw new ApiError(404, "not_found");
+        filters.rules[i] = { ...filters.rules[i]!, ...checkRule(input), updatedAt: new Date(now()).toISOString() };
+        return filters.rules[i]!;
+      }),
+    deleteRule: (id) =>
+      respond(() => {
+        const i = filters.rules.findIndex((r) => r.id === id);
+        if (i < 0) throw new ApiError(404, "not_found");
+        filters.rules.splice(i, 1);
+      }),
+    reorderRules: (ids) =>
+      respond(() => {
+        if (ids.length !== filters.rules.length || ids.some((id) => !filters.rules.some((r) => r.id === id))) throw new ApiError(400, "validation_failed", [{ field: "ids", issue: "mismatch" }]);
+        filters.rules = ids.map((id, position) => ({ ...filters.rules.find((r) => r.id === id)!, position }));
+        return filters.rules;
+      }),
+    blockedSenders: () => respond(() => filters.blocked),
+    blockSender: (address, wholeDomain) =>
+      respond(() => {
+        const a = address.trim().toLowerCase();
+        const domain = a.slice(a.lastIndexOf("@") + 1);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a)) throw new ApiError(400, "validation_failed", [{ field: "address", issue: "invalid" }]);
+        if (ownAddresses().includes(a)) throw new ApiError(400, "validation_failed", [{ field: "address", issue: "own_address" }]);
+        if (wholeDomain && ownAddresses().some((o) => o.endsWith(`@${domain}`) || o.endsWith(`.${domain}`))) throw new ApiError(400, "validation_failed", [{ field: "address", issue: "own_domain" }]);
+        const kind = wholeDomain ? ("domain" as const) : ("address" as const);
+        const value = wholeDomain ? domain : a;
+        const found = filters.blocked.find((b) => b.kind === kind && b.value === value);
+        if (found) return found;
+        const entry: BlockedSender = { id: crypto.randomUUID(), kind, value, createdAt: new Date(now()).toISOString() };
+        filters.blocked.unshift(entry);
+        return entry;
+      }),
+    unblockSender: (id) =>
+      respond(() => {
+        const i = filters.blocked.findIndex((b) => b.id === id);
+        if (i < 0) throw new ApiError(404, "not_found");
+        filters.blocked.splice(i, 1);
+      }),
     revokeConnectedApp: (id) =>
       respond(() => {
         const i = oauth.apps.findIndex((a) => a.id === id);
         if (i < 0) throw new ApiError(404, "not_found");
         oauth.apps.splice(i, 1);
+      }),
+    nudges: (scope) => respond(() => store.nudges(scope, now())),
+    dismissNudge: (id) =>
+      respond(() => {
+        if (!store.dismissNudge(id)) throw new ApiError(404, "not_found");
+      }),
+    nudgeDays: () => respond(() => nudgeDays.value),
+    setNudgeDays: (days) =>
+      respond(() => {
+        nudgeDays.value = days;
+        if (days === 0) store.nudged.clear();
+        return days;
       }),
     dismissedAnnouncements: () => respond(() => [...announcementsClosed]),
     dismissAnnouncement: (id) =>

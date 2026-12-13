@@ -18,11 +18,14 @@ import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { MailboxDialog } from "./MailboxDialog";
 import { AnnouncementHost } from "./AnnouncementHost";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { SnoozeDialog } from "./SnoozeDialog";
 import { SettingsDialog } from "./SettingsDialog";
 import { AiSection } from "./AiSection";
 import { AppSendsNotice } from "./AppSendsNotice";
 import { ConnectedAppsSection } from "./ConnectedAppsSection";
 import { NotificationsSection } from "./NotificationsSection";
+import { NudgesSection } from "./Nudges";
+import { RulesSection } from "./RulesSection";
 import { PushSync } from "./PushSync";
 import { IosInstallHint } from "./IosInstallHint";
 import { useMailboxes, useScopeCounts, useScopeMailboxes } from "../_lib/use-mailboxes";
@@ -31,6 +34,8 @@ import { listHref, SEARCH_DEBOUNCE_MS, searchNavigation } from "../_lib/search";
 import { advancePlan, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
 import { settleUnread, useKept } from "../_lib/unread-view";
 import { ThreadList } from "./ThreadList";
+import { ScheduleDialog } from "./ScheduleDialog";
+import { ScheduledFailures, ScheduledList } from "./ScheduledList";
 import { ThreadView } from "./ThreadView";
 import { SendTracker } from "./SendTracker";
 import { Toaster } from "./Toaster";
@@ -115,7 +120,7 @@ function SearchField({ view, mailboxId, domain, className = "" }: { view: View; 
 }
 
 /** Off-canvas sidebar for narrow screens: Escape and the backdrop close it, focus moves in and back. */
-function Drawer({ view, mailboxId, domain }: { view: View; mailboxId: string | undefined; domain: string | undefined }) {
+function Drawer({ view, mailboxId, domain }: { view: View | null; mailboxId: string | undefined; domain: string | undefined }) {
   const { t } = useT();
   const searching = useSearchParams().get("q") !== null;
   const { drawerOpen, setDrawerOpen } = useUi();
@@ -308,7 +313,8 @@ function useSyncFinished(mailboxes: Mailbox[] | undefined) {
   }, [mailboxes, queryClient]);
 }
 
-export function MailShell({ view }: { view: View }) {
+/** `scheduled`: the Načrtovano page (TASK-065) instead of a view's list; `view` then only scopes search and the assistant. */
+export function MailShell({ view, scheduled = false }: { view: View; scheduled?: boolean }) {
   const { t } = useT();
   const { drawerOpen, setDrawerOpen } = useUi();
   const openCompose = useOpenCompose();
@@ -365,20 +371,31 @@ export function MailShell({ view }: { view: View }) {
           <DtMark />
         </header>
         <aside className="hidden min-h-0 overflow-hidden md:block">
-          <Sidebar current={view} mailboxId={mailboxId} domain={domain} searching={search !== null} />
+          <Sidebar current={scheduled ? null : view} mailboxId={mailboxId} domain={domain} searching={search !== null} />
         </aside>
         {/* The list's keys (TASK-021b) work in both panes: `data-list-keys` marks where they apply. */}
         <main id="main" tabIndex={-1} data-list-keys className="grid min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden outline-none xl:grid-cols-[minmax(360px,440px)_minmax(0,1fr)]">
-          <ListPane view={view} mailboxId={mailboxId} domain={domain} openId={openId} openMessageId={openMessageId} scopePending={scopePending} search={search} onRemove={advance} onClose={closeThread} />
-          <ReadingPane view={view} openId={openId} openMessageId={openMessageId} onClose={closeThread} onRemove={advance} searching={search !== null} />
+          {scheduled && search === null ? (
+            <ScheduledList />
+          ) : (
+            <>
+              <ListPane view={view} mailboxId={mailboxId} domain={domain} openId={openId} openMessageId={openMessageId} scopePending={scopePending} search={search} onRemove={advance} onClose={closeThread} />
+              <ReadingPane view={view} openId={openId} openMessageId={openMessageId} onClose={closeThread} onRemove={advance} searching={search !== null} />
+            </>
+          )}
         </main>
       </div>
-      <Drawer view={view} mailboxId={mailboxId} domain={domain} />
+      <Drawer view={scheduled ? null : view} mailboxId={mailboxId} domain={domain} />
       <MailboxDialog />
       <ConfirmDialog />
+      <SnoozeDialog />
+      <ScheduleDialog />
+      <ScheduledFailures />
       <AnnouncementHost />
       <SettingsDialog>
         <NotificationsSection />
+        <NudgesSection />
+        <RulesSection />
         <AiSection />
         <ConnectedAppsSection />
       </SettingsDialog>
