@@ -194,6 +194,7 @@ describe("GET /api/v1/threads", () => {
         { name: "Cid", address: "cid@example.test", isSelf: false },
       ],
       folderIds: [F.inbox!, F.sent!, F.drafts!].sort(),
+      snoozedUntil: null,
     });
   });
 

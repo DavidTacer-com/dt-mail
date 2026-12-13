@@ -1,5 +1,5 @@
-import { sql, type Database, type Kysely, type Locale } from "@dt-mail/db";
-import { allowedEndpoint, appSendPayload, backoffMs, extraHosts, MAX_FAILURES, newMailPayloads, sendWebPush, testPayload, type NewMail, type NotificationPayload, type Outcome, type SendOptions, type VapidKey } from "@dt-mail/push";
+import { snoozedInboxCounts, sql, type Database, type Kysely, type Locale } from "@dt-mail/db";
+import { allowedEndpoint, appSendPayload, backoffMs, extraHosts, MAX_FAILURES, newMailPayloads, sendWebPush, snoozePayload, testPayload, type NewMail, type NotificationPayload, type Outcome, type SendOptions, type VapidKey } from "@dt-mail/push";
 import type { Log } from "../worker.js";
 
 /**
@@ -29,6 +29,8 @@ interface Claimed {
   tests: number;
   /** Connected-app sends still waiting (ADR-076): app name and subject are read now, never stored with the event. */
   appSends: { outboxId: string; clientName: string | null; subject: string | null }[];
+  /** Snoozed conversations that woke (TASK-059): each one's latest message, read now. */
+  snoozes: NewMail[];
 }
 
 /** Unread messages in the user's Inboxes, as the `views` count of the api: the app badge. */
@@ -44,7 +46,10 @@ export async function unreadInbox(db: Kysely<Database>, tenantId: string, userId
     .where("f.missing_since", "is", null)
     .where("f.special_use", "=", "inbox")
     .executeTakeFirstOrThrow();
-  return Number(r.unread);
+  // Snoozed mail is out of the Inbox's count until it wakes (TASK-059), as in the api's views.
+  let snoozed = 0;
+  for (const c of (await snoozedInboxCounts(db, tenantId, userId)).values()) snoozed += c.unread;
+  return Math.max(0, Number(r.unread) - snoozed);
 }
 
 /** Claims one user's pending events, or null when they are not ready yet or another worker has them. */
@@ -73,6 +78,7 @@ async function claim(db: Kysely<Database>, tenantId: string, userId: string, o: 
         sql<string | null>`msg.from_addrs -> 0 ->> 'address'`.as("from_address"),
         sql<number>`extract(epoch from (now() - e.created_at)) * 1000`.as("age_ms"),
         "e.outbox_id",
+        "e.thread_id as event_thread_id",
       ])
       .where("e.tenant_id", "=", tenantId)
       .where("e.user_id", "=", userId)
@@ -90,12 +96,12 @@ async function claim(db: Kysely<Database>, tenantId: string, userId: string, o: 
     const unthreaded = events.some((e) => e.kind === "mail" && e.thread_id === null);
     // ...and for its text (the snippet exists once the body is fetched), but never longer than `maxWaitMs`.
     const unfetched = events.some((e) => e.kind === "mail" && e.body_pending && e.snippet === null);
-    // Tests and app sends go at once: an app's send has only its undo window.
-    const ready = oldest >= o.maxWaitMs || (newest >= o.settleMs && !unthreaded && !unfetched) || events.every((e) => e.kind === "test" || e.kind === "app_send");
+    // Tests, app sends and snooze reminders go at once: an app's send has only its undo window, a reminder its time.
+    const ready = oldest >= o.maxWaitMs || (newest >= o.settleMs && !unthreaded && !unfetched) || events.every((e) => e.kind === "test" || e.kind === "app_send" || e.kind === "snooze");
     if (!ready) return null;
     await trx.updateTable("push_events").set({ sent_at: sql`now()` }).where("id", "in", events.map((e) => e.id)).execute();
     const user = await trx.selectFrom("users").select(["locale", "push_hide_content", "status"]).where("tenant_id", "=", tenantId).where("id", "=", userId).executeTakeFirstOrThrow();
-    if (user.status !== "active") return { tenantId, userId, locale: user.locale, hideContent: true, mail: [], tests: 0, appSends: [] };
+    if (user.status !== "active") return { tenantId, userId, locale: user.locale, hideContent: true, mail: [], tests: 0, appSends: [], snoozes: [] };
     const fresh = events.filter((e) => Number(e.age_ms) < o.staleMs);
     const sendIds = fresh.filter((e) => e.kind === "app_send" && e.outbox_id).map((e) => e.outbox_id!);
     // Only sends still waiting: one cancelled or already gone needs no notice.
@@ -112,9 +118,25 @@ async function claim(db: Kysely<Database>, tenantId: string, userId: string, o: 
           .orderBy("o.send_at")
           .execute()
       : [];
+    // A woken conversation's latest message; none when it was snoozed again meanwhile or its mailbox is switched off.
+    const woken = [...new Set(fresh.filter((e) => e.kind === "snooze" && e.event_thread_id).map((e) => e.event_thread_id!))];
+    const snoozes = woken.length
+      ? (
+          await sql<{ thread_id: string; mailbox_id: string; address: string; message_id: string; subject: string | null; snippet: string | null; from_name: string | null; from_address: string | null }>`
+            select distinct on (t.id) t.id as thread_id, t.mailbox_id, mb.address, m.id as message_id, m.subject, m.snippet,
+                   m.from_addrs -> 0 ->> 'name' as from_name, m.from_addrs -> 0 ->> 'address' as from_address
+              from threads t
+              join mailboxes mb on mb.id = t.mailbox_id and mb.tenant_id = t.tenant_id
+              join messages m on m.thread_id = t.id and m.mailbox_id = t.mailbox_id and not m.draft
+             where t.tenant_id = ${tenantId} and mb.user_id = ${userId} and t.id = any(${woken}::uuid[])
+               and t.snoozed_until is null and mb.push_new_mail and mb.status <> 'removing'
+             order by t.id, m.received_at desc, m.id desc`.execute(trx)
+        ).rows
+      : [];
     return {
       tenantId,
       userId,
+      snoozes: snoozes.map((r) => ({ messageId: r.message_id, mailboxId: r.mailbox_id, mailboxAddress: r.address, threadId: r.thread_id, fromName: r.from_name, fromAddress: r.from_address, subject: r.subject, snippet: r.snippet })),
       locale: user.locale,
       hideContent: user.push_hide_content,
       tests: fresh.filter((e) => e.kind === "test").length,
@@ -192,6 +214,7 @@ export async function dispatchPush(db: Kysely<Database>, key: VapidKey | null, l
     for (const a of c.appSends) sends.push({ kind: "app_send", payload: appSendPayload({ locale: c.locale, hideContent: c.hideContent, clientName: a.clientName, subject: a.subject, outboxId: a.outboxId, badge }), ttl: 600 });
     // One notification per message (up to 3) plus a summary for the rest; hidden content stays one (TASK-048).
     if (c.mail.length > 0) for (const payload of newMailPayloads({ locale: c.locale, hideContent: c.hideContent, items: c.mail, badge })) sends.push({ kind: "mail", payload, ttl: 6 * 3600 });
+    for (const m of c.snoozes) sends.push({ kind: "snooze", payload: snoozePayload({ locale: c.locale, hideContent: c.hideContent, mail: m, badge }), ttl: 6 * 3600 });
     for (const s of sends) {
       const counts = await deliver(db, key, c, s.payload, s.ttl, o.send);
       notified++;

@@ -2271,10 +2271,10 @@ export interface components {
         };
         ThreadActionsBodyDto: {
             /**
-             * @description Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent, Drafts, Trash and Junk → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018h): the threads' drafts (Drafts folder, or `\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). restore: undo.
+             * @description Flags: markRead, markUnread, star, unstar. Moves (whole threads): archive (Inbox → Archive), moveToInbox (Archive and ordinary folders → Inbox), trash (all but Drafts → Trash), untrash (Trash → Inbox, the user's own mail → Sent), spam (Inbox, Archive, ordinary → Junk), notSpam (Junk → Inbox), move (all but Sent, Drafts, Trash and Junk → `folderId`). deleteForever: the threads' messages in Trash are deleted for good (their copies in other folders stay; no undo). discardDrafts (TASK-018h): the threads' drafts (Drafts folder, or `\Draft` outside Trash and Junk) are deleted for good, the app's own draft rows with them; every other message stays where it is (no undo). snooze (TASK-059): hidden from the Inbox until `until`, then back on top as unread (local only, nothing changes on the IMAP server); unsnooze: back now. trash and spam also end a snooze. restore: undo.
              * @enum {string}
              */
-            action: "markRead" | "markUnread" | "star" | "unstar" | "archive" | "moveToInbox" | "trash" | "untrash" | "spam" | "notSpam" | "move" | "deleteForever" | "discardDrafts" | "restore";
+            action: "markRead" | "markUnread" | "star" | "unstar" | "archive" | "moveToInbox" | "trash" | "untrash" | "spam" | "notSpam" | "move" | "deleteForever" | "discardDrafts" | "snooze" | "unsnooze" | "restore";
             /**
              * Format: uuid
              * @description Target folder of `move` (required for it; the threads' mailbox)
@@ -2287,10 +2287,15 @@ export interface components {
             /** @description `restore`: the `undo.token` of an earlier action */
             undoToken?: string;
             /**
+             * Format: date-time
+             * @description `snooze` only (required for it): the wake time, an absolute instant (the client computes presets in the user's time zone). Must be in the future and at most 5 years ahead (400 `until`: `in_past`, `too_far`)
+             */
+            until?: string;
+            /**
              * @description The view the action was taken in (TASK-018h). With `drafts`, moves (archive, trash, spam, move, …) answer 400 `not_in_drafts`: deleting there is `discardDrafts`
              * @enum {string}
              */
-            view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "folder";
+            view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "snoozed" | "folder";
         };
         ThreadActionsResponseDto: {
             /** @description The affected threads after the change (local; IMAP follows) */
@@ -2317,6 +2322,11 @@ export interface components {
             mailboxId: string;
             /** @description Oldest first */
             messages: components["schemas"]["MessageMetaDto"][];
+            /**
+             * Format: date-time
+             * @description Snoozed until then (TASK-059); null = not snoozed
+             */
+            snoozedUntil: string | null;
             subject: string | null;
         };
         ThreadSummaryDto: {
@@ -2335,6 +2345,11 @@ export interface components {
             /** @description Senders in thread order (first message first), deduplicated, at most 4 */
             participants: components["schemas"]["ParticipantDto"][];
             snippet: string | null;
+            /**
+             * Format: date-time
+             * @description Snoozed until then (TASK-059): hidden from the Inbox, listed in view=snoozed; null = not snoozed
+             */
+            snoozedUntil: string | null;
             /** @description Subject of the thread's first message */
             subject: string | null;
             unreadCount: number;
@@ -2437,7 +2452,7 @@ export interface components {
              * @description The view whose threads are changed (with `folderId` for `folder`)
              * @enum {string}
              */
-            view: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "folder";
+            view: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "snoozed" | "folder";
         };
         ViewActionResponseDto: {
             /** @description Message copies (locations) whose flag changed; IMAP follows through the worker */
@@ -8206,8 +8221,8 @@ export interface operations {
     ThreadsController_list: {
         parameters: {
             query?: {
-                /** @description `folder` needs `folderId` */
-                view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "folder";
+                /** @description `folder` needs `folderId`. `inbox` leaves out snoozed threads; `snoozed` lists them, soonest wake first (TASK-059) */
+                view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "snoozed" | "folder";
                 /** @description One of the caller's mailboxes; omitted = all of them (unified) */
                 mailboxId?: string;
                 /** @description A domain group (ADR-049): the caller's mailboxes whose address is in this domain (after the last @, case-insensitive). 404 when the caller has none there; not with mailboxId */
@@ -8456,8 +8471,8 @@ export interface operations {
     ThreadsController_count: {
         parameters: {
             query?: {
-                /** @description `folder` needs `folderId` */
-                view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "folder";
+                /** @description `folder` needs `folderId`. `inbox` leaves out snoozed threads; `snoozed` lists them, soonest wake first (TASK-059) */
+                view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "snoozed" | "folder";
                 /** @description One of the caller's mailboxes; omitted = all of them (unified) */
                 mailboxId?: string;
                 /** @description A domain group (ADR-049): the caller's mailboxes whose address is in this domain (after the last @, case-insensitive). 404 when the caller has none there; not with mailboxId */

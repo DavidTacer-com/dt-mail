@@ -20,6 +20,7 @@ export * from "./role-folders.js";
 export * from "./expunge.js";
 export * from "./mailbox-purge.js";
 export * from "./upload-cleanup.js";
+export * from "./snooze.js";
 export * from "./rules.js";
 export * from "./reply-nudges.js";
 export * from "./schema.js";

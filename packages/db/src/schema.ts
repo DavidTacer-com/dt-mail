@@ -259,6 +259,12 @@ export interface ThreadsTable {
   /** Senders, latest first, at most 10. */
   participants: ColumnType<MailAddress[], string | undefined, string>;
   snippet: string | null;
+  /** Snooze (TASK-059, ADR-078): the wake time; null = not snoozed. Local only, never written to IMAP. */
+  snoozed_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** When the user snoozed it (null exactly when `snoozed_until` is): mail received after it wakes the thread. */
+  snoozed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  /** The last wake: the Inbox sorts by `greatest(last_message_at, woke_at)`, so a woken thread is on top. */
+  woke_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   created_at: CreatedAt;
   updated_at: Timestamp;
 }
@@ -424,8 +430,20 @@ export interface PendingExpungesTable {
   created_at: CreatedAt;
 }
 
-/** One undo entry: a flag of a location (TASK-013-1; older rows have no `kind`) or a moved message (TASK-013-2). */
-export type UndoEntry = UndoFlagEntry | UndoMoveEntry;
+/**
+ * One undo entry: a flag of a location (TASK-013-1; older rows have no `kind`), a moved message (TASK-013-2) or a thread's
+ * snooze state before the action (TASK-059).
+ */
+export type UndoEntry = UndoFlagEntry | UndoMoveEntry | UndoSnoozeEntry;
+
+export interface UndoSnoozeEntry {
+  kind: "snooze";
+  threadId: string;
+  /** The thread's `snoozed_until`, `snoozed_at` and `woke_at` before the action (ISO strings or null), put back as they were. */
+  snoozedUntil: string | null;
+  snoozedAt: string | null;
+  wokeAt: string | null;
+}
 
 export interface UndoMoveEntry {
   kind: "move";
@@ -544,11 +562,13 @@ export interface PushEventsTable {
   id: Generated<string>;
   tenant_id: string;
   user_id: string;
-  kind: "mail" | "test" | "app_send";
+  kind: "mail" | "test" | "app_send" | "snooze";
   mailbox_id: string | null;
   message_id: string | null;
   /** kind `app_send`: the connected app's scheduled send to announce (TASK-042c, ADR-076). */
   outbox_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** kind `snooze`: the conversation that woke (TASK-059, ADR-078). */
+  thread_id: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: CreatedAt;
   sent_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
@@ -1128,7 +1148,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   message_search: ["message_id", "tenant_id", "mailbox_id", "tsv", "indexed_at"],
   contacts: ["tenant_id", "user_id", "mailbox_id", "address", "name", "name_key", "name_at", "sent_count", "received_count", "last_sent_at", "last_seen_at"],
   push_targets: ["id", "tenant_id", "user_id", "kind", "endpoint", "p256dh", "auth", "vapid_key", "label", "created_at", "updated_at", "last_success_at", "failure_count", "retry_after", "last_status"],
-  push_events: ["id", "tenant_id", "user_id", "kind", "mailbox_id", "message_id", "created_at", "sent_at", "outbox_id"],
+  push_events: ["id", "tenant_id", "user_id", "kind", "mailbox_id", "message_id", "created_at", "sent_at", "outbox_id", "thread_id"],
   push_requests: ["tenant_id", "user_id", "action", "at"],
   ai_settings: ["id", "tenant_id", "user_id", "mode", "provider", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens", "created_at", "updated_at"],
   ai_usage: ["id", "tenant_id", "user_id", "feature", "provider", "model", "mode", "input_tokens", "output_tokens", "outcome", "error_code", "created_at"],
@@ -1164,6 +1184,9 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "updated_at",
     "last_draft_at",
     "aggregate_version",
+    "snoozed_until",
+    "snoozed_at",
+    "woke_at",
   ],
   thread_refs: ["mailbox_id", "ref_id", "tenant_id", "thread_id"],
   message_locations: [
