@@ -462,6 +462,21 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   an error toast that stays (`sticky`), with the reason from `errorCode` (`smtp_rejected`, `smtp_auth`,
   `message_too_large`, `smtp_unknown` = "check Sent before sending again", else generic) and "Odpri osnutek" (the draft
   is editable again). A reload stops following (the send goes on; Sent shows it).
+- Scheduled send (TASK-065, ADR-083): the arrow beside Pošlji ("Več možnosti pošiljanja", a disclosure) offers
+  "Načrtuj pošiljanje", which opens `ScheduleDialog` (one native modal dialog in the shell, `useSchedule` in
+  `_lib/schedule.ts`): Jutri zjutraj (8:00), Jutri popoldne (13:00), V ponedeljek zjutraj (8:00, not shown when Monday
+  is tomorrow) and "Datum in čas" (`datetime-local`, in the browser's time zone, which is named; a past time or more
+  than a year ahead is refused in the dialog). The composer then sends with `{ sendAt }` (same save, key and retries
+  as Pošlji; a retry keeps the time) and closes; the toast "Pošiljanje je načrtovano: <time>." offers "Razveljavi
+  pošiljanje" (cancel, the draft reopens) and "Prikaži" (`/mail/scheduled`). No countdown, no tracking.
+- Načrtovano (`/mail/scheduled`, `ScheduledList`; `MailShell scheduled`): the rows of `GET /outbox` (recipients,
+  subject, "Pošiljanje: <time>" or "Pošiljanje …", failed: "Ni poslano · <reason>") with Spremeni čas (the dialog with
+  the current time), Pošlji zdaj (then followed by `SendTracker` like any send) and Prekliči pošiljanje (the draft
+  reopens), and Odpri osnutek on a failed one. The sidebar lists Načrtovano below Osnutki while something is
+  scheduled (count; red when one failed). `useScheduledSends` refetches on `draft`/`mailbox` changes and every 30 s
+  while a send is due within 5 minutes; `ScheduledFailures` (in the shell) shows a sticky error toast for a scheduled
+  send this tab saw fail ("Načrtovano sporočilo ni bilo poslano." + reason + Odpri osnutek); `mailbox_paused` reads
+  "Nabiralnik je zaustavljen …".
 - A draft frozen by a send elsewhere (another tab, a reopened draft): saves answer 409 `sending`/`sent` → status
   `locked` ("To sporočilo se pošilja ali je že poslano …"), nothing more is saved and the window may close.
 - While the send request is out the window is `inert` (typing would be lost, discard would race the send); a refused
@@ -480,6 +495,24 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   countdown (and comes back after it); waiting toasts follow when the current one ends. Errors are shown with an
   alert mark and a bold lead and live in a `role="alert"` region; the rest in the polite `role="status"`.
   Below 768 px the toast spans the gutters (a failure: text above the actions); controls are 44 px there.
+
+## Meeting invitations (TASK-063, ADR-081)
+- A message with a calendar part (`hasCalendarPart` in `_lib/invitation.ts`, the api's rule) asks
+  `GET /messages/:id/invitation` (`["invitation", id]`, no retry on 4xx); 404 or an error shows nothing (the .ics stays a
+  plain attachment). `InvitationCard` sits above the body: title (struck through and "Dogodek je odpovedan." when
+  cancelled), when, recurrence, place, organizer and guest count, REPLY answers ("Bor Gost — morda").
+- When: in the reader's zone (the browser's); an all-day event as dates (the exclusive end shown as the day before);
+  "Po času organizatorja: … (Europe/Ljubljana)" when the organizer's wall time reads differently; a floating or unknown
+  zone as written with its name. Recurrence in words for simple rules ("Vsaka 2 tedna: ponedeljek in sreda", "…, 4-krat",
+  "…, do 31. jan. 2027"), else "Ponavlja se".
+- "Se boste udeležili?" Sprejmi / Morda / Zavrni (`aria-pressed` on the current answer; changeable) only when
+  `canRespond`; `useRespondInvitation` (`_lib/send.ts`) posts with one Idempotency-Key per answer and the send retries,
+  then the same countdown toast ("Odgovor bo poslan." + Razveljavi) and `SendTracker` follow it (`TrackedSend.invitation`):
+  undo → "Odgovor je preklican." (nothing to reopen), sent → "Odgovor je poslan.", failed → a sticky error; the card is
+  refetched each time. "Odgovor iz nabiralnika …" names the mailbox that answers.
+- "Dodaj v koledar" downloads the .ics (the attachment's signed `downloadUrl`); "Odpri v Google Koledarju" opens Google's
+  template link (title, time, place, a simple RRULE; no description) in a new tab with `noopener noreferrer`. Neither
+  for a cancellation or a REPLY.
 
 ## Tooltips (TASK-034)
 `Tooltip.tsx` wraps one control (`<Tooltip label shortcut?>`) and replaces the browser's `title`, which shows after

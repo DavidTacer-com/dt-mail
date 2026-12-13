@@ -40,6 +40,11 @@ export interface MimeMessageInput {
   keepBcc: boolean;
   /** Extra headers, e.g. `X-DT-Draft-Id`. Names are `X-` tokens, values single-line. */
   headers?: Record<string, string>;
+  /**
+   * An iMIP calendar object (TASK-063): sent as a `text/calendar; method=…` alternative and an `invite.ics`
+   * attachment, as nodemailer does for `icalEvent` (RFC 6047). Only REPLY is made by DT Mail.
+   */
+  calendar?: { method: "REPLY"; content: string } | null;
 }
 
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
@@ -94,6 +99,7 @@ export async function buildMessage(input: MimeMessageInput): Promise<Buffer> {
     ...(input.references?.length ? { references: input.references.map((r) => `<${r}>`) } : {}),
     date: input.date ?? new Date(),
     headers,
+    ...(input.calendar ? { icalEvent: { method: input.calendar.method, filename: "invite.ics", content: input.calendar.content } } : {}),
     attachments: input.attachments.map((a) => {
       if (!a.cid) return { filename: a.filename, contentType: a.mime, content: a.content, contentDisposition: "attachment" as const };
       assertSingleLine("cid", a.cid);

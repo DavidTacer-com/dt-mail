@@ -499,8 +499,11 @@ createdAt, updatedAt }`. `state` is `ready` for uploads; forwarded copies start 
 `apps/api/src/drafts/outbox.*`. All need a principal; the draft and outbox rows must be the caller's (else 404).
 | Endpoint | What |
 |---|---|
-| `POST /api/v1/drafts/:id/send` | `{ undoSeconds: 0..30 }` → 201 `{ outboxId, sendAt }` |
+| `POST /api/v1/drafts/:id/send` | `{ undoSeconds: 0..30 }` or `{ sendAt }` (scheduled send, TASK-065), exactly one → 201 `{ outboxId, sendAt }` |
 | `GET /api/v1/outbox/:id` | `{ id, draftId, state: scheduled \| sending \| sent \| failed \| cancelled, sendAt, sentAt, errorCode }` |
+| `GET /api/v1/outbox` | Načrtovano (TASK-065): `{ items: [{ id, draftId, mailboxId, state: scheduled \| sending \| failed, sendAt, errorCode, subject, to (first 3), recipients }] }`, soonest first, at most 200 |
+| `PATCH /api/v1/outbox/:id` | `{ sendAt }`: a new time for a scheduled send still waiting → 200 outbox row; 409 `expired` (its time came), `not_scheduled` (an undo-window send), or the state |
+| `POST /api/v1/outbox/:id/send-now` | Pošlji zdaj: a scheduled send still waiting is due at once → 200 outbox row; 409 as PATCH |
 | `DELETE /api/v1/outbox/:id` | undo: 204 while `scheduled` and before `sendAt`; otherwise 409 `conflict` with `issue` `expired` (window over), `sending`, `sent`, `failed` or `cancelled` |
 - A send freezes the draft: `PUT`/`DELETE /drafts/:id` and a second send answer 409 (`details: [{ field: "id", issue:
   "sending" }]`) while a send is scheduled or running; an undo unfreezes it. One active send per draft (unique index).
@@ -513,6 +516,16 @@ createdAt, updatedAt }`. `state` is `ready` for uploads; forwarded copies start 
 - The send request queues `outbox.send` in `mail_jobs` with `run_after = sendAt` in the same transaction; an undo marks
   that job done (`cancelled`). The worker moves the row `scheduled → sending` under the row lock (TASK-019-2), so an
   undo and a start never both succeed.
+- Scheduled send (TASK-065, ADR-083): `sendAt` (ISO 8601) at most 365 days ahead (`issue: "too_far"`); up to 60 s in the
+  past is sent at once (a slow device clock), earlier is `"past"`; both or neither of `undoSeconds`/`sendAt` →
+  `"undo_seconds_or_send_at"`; checked on the database clock, stored with ms precision (= the job's `run_after`). The row
+  has `scheduled = true`; the send counts toward the rate limits when it is requested. Scheduling, cancelling, a new
+  time and a failure record a `draft` change (ids only), so every device refreshes Osnutki and Načrtovano. While it
+  waits (or is being sent) its draft's IMAP copy is not listed in Osnutki, not counted there, not in the conversation
+  (`GET /threads/:id`) and not in a thread's `draftCount` (`scheduledCopy` in `mail.queries.ts`). `PATCH`/`send-now`
+  move the queued job's `run_after` with the row. Načrtovano lists failed scheduled sends for 7 days, until the draft is
+  sent again or deleted. Removing a mailbox (`DELETE /mailboxes/:id`) cancels its waiting sends (`mailbox_removed`).
+  MCP `send_draft` keeps the undo window only (no scheduling by apps).
 
 ## Unsubscribe (TASK-061, ADR-080)
 `apps/api/src/unsubscribe/`. `MessageMeta.unsubscribe` = `{ method: one_click | mailto | link, url, address,
@@ -537,6 +550,42 @@ for `link` (an https page), `address` only for `mailto`; the one-click URL is ne
 - Limits: one request per user at a time (`KeyedLimiter(1, 2)`), 8 per process; `UNSUBSCRIBE_LIMITS` 30 per hour, 200 per
   day per user for one_click + mailto, counted in `audit_log` (`unsubscribe.one_click`/`unsubscribe.mailto`,
   `message:<id>`) under a per-user advisory lock.
+
+## Meeting invitations (TASK-063, ADR-081)
+`apps/api/src/invitations/`; the iCalendar reader and the REPLY writer are `@dt-mail/core` (`ical.ts`, `ical-time.ts`,
+`invitation.ts`). Both endpoints need a principal; the message must be in one of the caller's mailboxes (else 404).
+| Endpoint | What |
+|---|---|
+| `GET /api/v1/messages/:id/invitation` | the parsed invitation (`InvitationDto`): `method` (REQUEST, CANCEL, REPLY, PUBLISH, OTHER), `attachmentId`, `summary`, `location`, `start`/`end` (`allDay`, `at` = UTC instant when the zone is known, `local` = wall time as written, `timeZone` = TZID, `iana`), `cancelled`, `organizer`, `attendeeCount` (rooms and resources not counted), `recurrence` (`simple` with freq/interval/byDay/count/until, or `complex`), `occurrence`, `answers` (REPLY only, ≤ 50), `canRespond`, `respondAs` `{ mailboxId, address }`, `response` `{ partstat, state: scheduled \| sending \| sent \| invitation, outboxId }`. 404 `not_found` with `issue` `none` (no calendar part), `too_large`, `invalid` |
+| `POST /api/v1/messages/:id/invitation/respond` | `{ partstat: ACCEPTED \| TENTATIVE \| DECLINED, undoSeconds: 0..30 }` → 201 `{ outboxId, sendAt, partstat }`; undo with `DELETE /outbox/:id`. 409 `conflict` with `issue` `not_request`, `cancelled`, `no_organizer`, `not_invited`, `organizer`, `no_rsvp`; 429 as for a send |
+- The calendar part: the message's attachment with type `text/calendar` (preferred), `application/ics`, `text/x-vcalendar`
+  or `application/x-ics`, or `application/octet-stream`/`text/plain` named `*.ics`. It is fetched from IMAP on demand
+  through the attachment path (read-only SELECT, `BODY.PEEK`, the shared per-mailbox `PART_LIMITER`), at most
+  `MAX_ICS_BYTES` (256 KiB) decoded, decoded by its charset, parsed, and kept parsed for 10 minutes in a 200-entry memory
+  cache keyed by attachment id (after the ownership check). Nothing of it is stored or logged.
+- Parser limits (`ICS_LIMITS`): 256 Ki characters, 10 000 content lines, 16 Ki characters per unfolded line, 200
+  components, depth 4, 2 000 properties per component, 20 parameters per property; a repeated parameter, a quote inside
+  a bare parameter value, control characters, unbalanced BEGIN/END or content after END:VCALENDAR refuse the whole object.
+  Text is unescaped, cleaned of controls and capped (summary and location 500, names 200, UID 1 000 characters); at most
+  500 attendees are kept (all counted). Dates from 1900 to 2200 only.
+- Time zones: an IANA TZID (or the VTIMEZONE's `X-LIC-LOCATION`) through `Intl`; else the VTIMEZONE's own yearly
+  STANDARD/DAYLIGHT rules (`FREQ=YEARLY;BYMONTH;BYDAY=±nDD`, `RDATE`, Outlook's Windows names); else floating (`at` null,
+  shown as written with the name). A time in a DST gap moves forward; a repeated time takes the first.
+- Who answers: the attendee whose address is one of the caller's active mailboxes (the message's own mailbox first).
+  `canRespond` needs METHOD:REQUEST, not cancelled, an organizer that is not that mailbox, and `RSVP=TRUE` on the attendee.
+- An answer (one transaction, per user and event under an advisory lock): earlier answers for the same event and
+  occurrence still `scheduled` before `send_at` are cancelled (their hidden drafts soft-deleted); a hidden draft is made
+  from the invited mailbox to the organizer (subject/text in the user's locale from `@dt-mail/i18n`, `reply_to_message_id`
+  = the invitation when it is in that mailbox, `drafts.calendar_reply` = the REPLY); `scheduleSend` queues it like
+  `POST /drafts/:id/send` (same limits, undo window, idempotency); `invitation_responses` records it. The hidden draft
+  is never appended to the Drafts folder, is not returned by `GET/PUT/DELETE /drafts/:id` or MCP `list_drafts`, and is
+  soft-deleted when its send is undone (`cancelScheduled`) or sent.
+- The REPLY (RFC 5546 §3.2.3): `METHOD:REPLY`, the same UID, SEQUENCE and RECURRENCE-ID, DTSTAMP now, DTSTART/DTEND in
+  UTC (or as dates), SUMMARY, the ORGANIZER, and only this ATTENDEE with its PARTSTAT. The worker sends it as a
+  `text/calendar; method=REPLY` alternative plus `invite.ics` (nodemailer `icalEvent`, RFC 6047).
+- `response`: the latest `invitation_responses` row whose outbox row is `scheduled`, `sending` or `sent` (undone and
+  failed answers do not count); without one, the attendee's PARTSTAT in the invitation when it is an answer (`state:
+  invitation`, given elsewhere).
 
 ## Pagination
 Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last

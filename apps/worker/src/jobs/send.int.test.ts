@@ -187,6 +187,23 @@ describe("outbox.send", () => {
     expect((await simpleParser(Buffer.from((await mailpit((await outbox(bare.outboxId)).message_id!))!.raw))).from?.value).toEqual([{ name: "", address: box.imapUser }]);
   });
 
+  it("an invitation answer (TASK-063) carries its iMIP REPLY as text/calendar; method=REPLY and leaves no Drafts job", async () => {
+    const box = await mailbox();
+    const ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:synthetic@example.test\r\nATTENDEE;PARTSTAT=ACCEPTED:mailto:me@example.test\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const s = await scheduled(box, { html: "", text: "Ana: povabilo sprejeto.", calendar_reply: ics, bcc_addrs: "[]" });
+    await drain();
+    const row = await outbox(s.outboxId);
+    expect(row.state).toBe("sent");
+    const got = await mailpit(row.message_id!);
+    expect(got!.raw).toMatch(/Content-Type: text\/calendar; charset=utf-8; method=REPLY/i);
+    const m = await simpleParser(Buffer.from(got!.raw));
+    expect(m.text?.trim()).toBe("Ana: povabilo sprejeto.");
+    expect(m.attachments.find((a) => a.contentType === "text/calendar")!.content.toString("utf8")).toBe(ics);
+    expect((await t.db.selectFrom("drafts").select("deleted_at").where("id", "=", s.draftId).executeTakeFirstOrThrow()).deleted_at).not.toBeNull();
+    // Never in the Drafts folder, so nothing to remove there.
+    expect(await t.db.selectFrom("mail_jobs").select("kind").where("mailbox_id", "=", box.mailboxId).where("kind", "=", "draft.remove").execute()).toEqual([]);
+  });
+
   it("cancelled before the worker took it: nothing is sent", async () => {
     const box = await mailbox();
     const calls: unknown[] = [];
