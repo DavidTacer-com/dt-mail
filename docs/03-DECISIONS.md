@@ -2206,6 +2206,44 @@ other side answers from an address the thread does not join (no In-Reply-To/Refe
 bulk and automatic rules are heuristics from the envelope; a header-based rule can join later without a migration
 (a new reason code needs only the check constraint widened).
 
+## ADR-080 — Unsubscribe: List-Unsubscribe stored by the sync, one-click POST and mail sent by the server behind the SSRF guard, a plain page opened by the client
+Date: 2026-12-13 · Status: Accepted (agent decision for TASK-061; the Owner was unavailable, Gmail-like defaults)
+
+Context: Mailing lists carry `List-Unsubscribe` (RFC 2369) and often `List-Unsubscribe-Post: List-Unsubscribe=One-Click`
+(RFC 8058). Users expect Gmail's "Unsubscribe" next to the sender. A POST made by the server to a URL a sender wrote is a
+server-side request forgery surface; a mail sent by the server goes out in the user's name.
+Decision:
+- **Stored by the sync** (migration 0050): `messages.unsubscribe_url` (first https URI, ≤ 2048 characters; http and other
+  schemes are never kept), `unsubscribe_mailto` (first mailto: URI), `unsubscribe_one_click` (the exact RFC 8058 value in a
+  single field, and an https URI exists), `unsubscribe_checked`, `unsubscribed_at` / `unsubscribed_via`. Rows from before
+  are backfilled by a bounded worker step: mail of the last 90 days, newest first, 500 per batch over one connection, at
+  most once a minute per mailbox, only the two header fields with a read-only SELECT; older rows and rows with no server
+  copy are settled without IMAP and get no button. A row stored before 0050 also takes the headers when the sync stores
+  another copy of it.
+- **Preferred method**: one-click, then mailto, then the https page. The user's own copies (Sent, Drafts) offer nothing.
+- **One-click** (`POST /messages/:id/unsubscribe`): the server POSTs `List-Unsubscribe=One-Click`
+  (`application/x-www-form-urlencoded`) through the image proxy's guard (`target` + `oneHop`): https on port 443 only;
+  every DNS answer must be a public address (one internal answer refuses the host); the socket is pinned to the checked
+  address and the peer checked again on connect; no redirect is followed (a 3xx counts as accepted, since the POST
+  arrived; RFC 8058 senders answer 2xx); 5 s for the whole request; no cookie, credential, referrer or user-agent of the
+  user; the response body is never read and never returned. Every failure is one answer, `502 unsubscribe_failed`, so the
+  endpoint cannot map internal names. The URL is never taken from the request (it has no body) and never logged.
+- **Mail**: the first address of the mailto URI, its `subject` and `body` only (other fields such as cc, bcc, further `to`
+  are ignored; line breaks removed; caps 200/1000 characters; default "unsubscribe"), sent as plain text from the mailbox
+  that received the message through drafts + outbox with no undo wait, so it shows in Sent and passes the send limits.
+- **Page**: the client opens the https URL in a new tab with `noopener,noreferrer` and the call only records it
+  ("Stran za odjavo odprta"); the server never fetches it.
+- **Confirmation and limits**: the web always asks first (per-method text naming the mail's recipient). After success the
+  message records it and a repeat sends nothing. One request per user at a time and 8 per api process; 30 one-click/mail
+  unsubscribes per user per hour and 200 per day (`audit_log` `unsubscribe.one_click` / `unsubscribe.mailto` with
+  `message:<id>`); `429 rate_limited` before any network call.
+- **Not done**: DKIM verification of the header (RFC 8058 asks receivers to check it; no DKIM verifier in the stack), so a
+  forged header can make the server POST once to a public https URL or send one short mail, each only after the user
+  confirmed it for that message; "also archive / move to spam" after unsubscribing; http links.
+Consequences: List mail of the last 90 days gets the button after the backfill (some IMAP traffic per mailbox in the first
+hours after the release, header fields only); older mail does not. The api makes outbound https requests to senders'
+servers, only on the user's confirmation, at most 30 an hour per user. Migration 0050.
+
 ## ADR-083 — Scheduled send is an outbox row with a chosen time; its draft leaves Osnutki until it goes; a paused mailbox fails it
 Date: 2026-12-13 · Status: Accepted (agent design for TASK-065; the Owner was unavailable, Gmail-like defaults chosen by the
 agent, recorded in `docs/tasks/TASK-065.feedback.md`)

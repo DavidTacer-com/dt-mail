@@ -7,6 +7,7 @@ import { ApiException } from "../common/errors.js";
 import type { AddrDto, AttachmentMetaDto, MessageMetaDto, ParticipantDto, ThreadListQueryDto, ThreadSummaryDto, ThreadView } from "./mail.dto.js";
 import { cursorField, decodeCursor } from "../common/cursor.js";
 import { toPage, type Page } from "../common/page.js";
+import { UNSUBSCRIBE_COLUMNS, unsubscribeOf } from "../unsubscribe/offer.js";
 
 // Read queries of the thread and message endpoints (TASK-031). Every query is scoped by the caller's tenant and the
 // mailboxes of the caller (`mailboxes.user_id`); an id of anyone else is "not found", never "forbidden".
@@ -214,6 +215,7 @@ export async function messageMetas(
       "m.body_state",
       "m.draft_id",
       "b.remote_images",
+      ...UNSUBSCRIBE_COLUMNS,
       // Own by location, never by header (TASK-050): a copy in this mailbox's Sent or Drafts folder. The From address is
       // whatever the sender wrote, so a received message that merely claims an own address is not "own".
       sql<boolean>`exists (select 1 from message_locations l join folders f on f.id = l.folder_id where l.message_id = m.id and f.special_use in ('sent', 'drafts'))`.as("own_copy"),
@@ -274,6 +276,7 @@ export async function messageMetas(
       draftId: m.draft_id,
       isSelf: from ? scope.self.has(from.address.toLowerCase()) : false,
       ownCopy: m.own_copy === true,
+      unsubscribe: unsubscribeOf({ ...m, own_copy: m.own_copy === true }),
       snippet: m.snippet,
       bodyState: m.body_state,
       hasRemoteImages: (m.remote_images ?? 0) > 0,

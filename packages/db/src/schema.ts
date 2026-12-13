@@ -223,7 +223,19 @@ export interface MessagesTable {
   body_requested_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** The `drafts` row of this IMAP draft copy (header X-DT-Draft-Id, TASK-031-3); FK added with `drafts` (TASK-018). */
   draft_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** First https URI of List-Unsubscribe (TASK-061, ADR-080). */
+  unsubscribe_url: ColumnType<string | null, string | null | undefined, string | null>;
+  /** First mailto: URI of List-Unsubscribe. */
+  unsubscribe_mailto: ColumnType<string | null, string | null | undefined, string | null>;
+  /** RFC 8058 one-click: List-Unsubscribe-Post is `List-Unsubscribe=One-Click` and `unsubscribe_url` is set. */
+  unsubscribe_one_click: Generated<boolean>;
+  /** The sync read the two headers; false only for rows stored before migration 0050 (backfilled by the worker). */
+  unsubscribe_checked: Generated<boolean>;
+  unsubscribed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  unsubscribed_via: ColumnType<UnsubscribeVia | null, UnsubscribeVia | null | undefined, UnsubscribeVia | null>;
 }
+
+export type UnsubscribeVia = "one_click" | "mailto" | "link";
 
 export type BodyState = "pending" | "fetched" | "failed";
 
@@ -1036,6 +1048,12 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "body_version",
     "search_version",
     "contacts_version",
+    "unsubscribe_url",
+    "unsubscribe_mailto",
+    "unsubscribe_one_click",
+    "unsubscribe_checked",
+    "unsubscribed_at",
+    "unsubscribed_via",
   ],
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
   message_search: ["message_id", "tenant_id", "mailbox_id", "tsv", "indexed_at"],
