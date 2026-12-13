@@ -21,6 +21,7 @@ import { Tooltip } from "./Tooltip";
 import { DraftBadge } from "./DraftBadge";
 import { closeFocus, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
 import { expandable, subRows, useExpanded } from "../_lib/sub-rows";
+import { lockDirection, settle, startsAwayFromEdge, swipeActions, swipeOffset, swipeWidth, SWIPE_BUTTON } from "../_lib/swipe";
 import { listKey, moveTo, nearEnd, whereIs } from "../_lib/list-keys";
 import { extendSelect, rangeSelect, toggleOne } from "../_lib/range-select";
 import { localPartOf } from "../_lib/mailboxes";
@@ -106,10 +107,13 @@ function SearchState({ title, children, live = false }: { title: string; childre
   );
 }
 
-function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, stays, onRemove, words = [], roving, expanded, onToggle, nudge }: {
+function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, stays, onRemove, words = [], roving, expanded, onToggle, swipeOpen, onSwipe, nudge }: {
   /** A reply reminder (TASK-064): the row is on top of the Inbox with "Sent 3 days ago" and Follow up / Dismiss. */
   nudge?: Nudge | undefined;
   onRemove: OnRemove;
+  /** Swipe left on a phone (TASK-062): this row shows its buttons; `onSwipe` opens it (closing any other) or closes it. */
+  swipeOpen: boolean;
+  onSwipe: (open: boolean) => void;
   /** A conversation with several messages lists them under its row (TASK-051): `onToggle` is its chevron, absent for one message. */
   expanded: boolean;
   onToggle: (() => void) | undefined;
@@ -142,11 +146,71 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
     if (!stays(starAction) && !onRemove([th.id])) focusAfterRemoval(li);
     act([th.id], starAction, { undoable: true });
   };
+  const runAction = (a: ThreadAction, li: HTMLElement | null) => {
+    const run = () => {
+      // The open conversation leaving: the shell opens the next one and focuses its row (TASK-035-1).
+      if (!stays(a) && !onRemove([th.id])) focusAfterRemoval(li);
+      act([th.id], a, { undoable: !isFinal(a) });
+    };
+    if (isFinal(a)) confirmFinal(a, [th], run);
+    else run();
+  };
+  // Swipe left (TASK-062): touch only, not while a selection exists. `drag` is the live offset while a finger is down.
+  const swipeBtns = swipeActions(view);
+  const width = swipeWidth(swipeBtns.length);
+  const [drag, setDrag] = useState<number | null>(null);
+  const offset = drag ?? (swipeOpen ? -width : 0);
+  const touch = useRef<{ id: number; x: number; y: number; t: number; lastX: number; lastT: number; v: number; base: number; locked: boolean } | null>(null);
+  const justSwiped = useRef(false);
+  const endTouch = (cancelled: boolean) => {
+    const g = touch.current;
+    touch.current = null;
+    if (!g?.locked) return;
+    const o = swipeOffset(g.base, g.lastX - g.x, width);
+    const to = cancelled && Math.abs(o) < width ? (g.base ? "open" : "closed") : settle(o, g.v, width);
+    setDrag(null);
+    onSwipe(to === "open");
+    // The click some browsers still send after a drag must not open the thread.
+    justSwiped.current = true;
+    setTimeout(() => (justSwiped.current = false), 80);
+  };
+  const swipeHandlers = selecting
+    ? {}
+    : {
+        onPointerDown: (e: React.PointerEvent<HTMLLIElement>) => {
+          if (e.pointerType !== "touch" || !e.isPrimary || !startsAwayFromEdge(e.clientX, window.innerWidth)) return;
+          if ((e.target as HTMLElement).closest("input, label, [data-expand], [data-row-star]")) return;
+          touch.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, lastX: e.clientX, lastT: e.timeStamp, v: 0, base: swipeOpen ? -width : 0, locked: false };
+        },
+        onPointerMove: (e: React.PointerEvent<HTMLLIElement>) => {
+          const g = touch.current;
+          if (!g || g.id !== e.pointerId) return;
+          const dx = e.clientX - g.x;
+          if (!g.locked) {
+            const dir = lockDirection(dx, e.clientY - g.y);
+            if (!dir) return;
+            // A scroll keeps the browser's (touch-action: pan-y); an open row closes under it (the list's scroll).
+            if (dir === "v" || (dx > 0 && !g.base)) return void (touch.current = null);
+            g.locked = true;
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }
+          const dt = e.timeStamp - g.lastT;
+          if (dt > 0) g.v = (e.clientX - g.lastX) / dt;
+          g.lastX = e.clientX;
+          g.lastT = e.timeStamp;
+          setDrag(swipeOffset(g.base, dx, width));
+        },
+        onPointerUp: (e: React.PointerEvent<HTMLLIElement>) => touch.current?.id === e.pointerId && endTouch(false),
+        onPointerCancel: (e: React.PointerEvent<HTMLLIElement>) => touch.current?.id === e.pointerId && endTouch(true),
+      };
   return (
     <li
+      {...swipeHandlers}
       data-selected={selected || undefined}
       data-unread={unread || undefined}
       data-thread-id={th.id}
+      data-swipe={offset !== 0 ? (drag !== null ? "drag" : "open") : undefined}
+      style={offset !== 0 ? ({ "--dt-swipe": `${offset}px` } as React.CSSProperties) : undefined}
       data-open={open || undefined}
       data-expanded={onToggle ? expanded : undefined}
       data-nudged={nudge ? true : undefined}
@@ -157,7 +221,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
         e.preventDefault();
         (e.target as HTMLElement).closest<HTMLElement>("input, a")?.focus({ preventScroll: true });
       }}
-      className="group relative grid grid-cols-[40px_1fr] border-t border-line pr-4 hover:bg-hover has-[>a:focus-visible]:bg-hover has-[>a:focus-visible]:[outline:2px_solid_var(--dt-color-ink)] has-[>a:focus-visible]:[outline-offset:-2px] data-open:bg-selected data-open:shadow-[inset_3px_0_0_var(--dt-color-ink)] data-selected:bg-selected data-selected:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:pr-5"
+      className="group relative grid touch-pan-y grid-cols-[40px_1fr] overflow-x-clip border-t border-line pr-4 hover:bg-hover data-swipe:[&>*:not([data-swipe-actions])]:translate-x-[var(--dt-swipe)] data-[swipe=open]:[&>*:not([data-swipe-actions])]:transition-transform data-[swipe=open]:[&>*:not([data-swipe-actions])]:duration-150 has-[>a:focus-visible]:bg-hover has-[>a:focus-visible]:[outline:2px_solid_var(--dt-color-ink)] has-[>a:focus-visible]:[outline-offset:-2px] data-open:bg-selected data-open:shadow-[inset_3px_0_0_var(--dt-color-ink)] data-selected:bg-selected data-selected:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:pr-5"
     >
       {/* One leading slot: the unread block at rest, the checkbox on hover, focus or while selecting. The whole slot is
           the hit area (≥ 44 px tall), so on phones a tap on the block starts a selection. */}
@@ -207,6 +271,12 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
         tabIndex={roving ? 0 : -1}
         // Shift-click selects the range and Cmd/Ctrl-click toggles the row; neither opens the thread (TASK-015c).
         onClick={(e) => {
+          // A tap on an open row, or the click after a swipe, only closes it (TASK-062).
+          if (justSwiped.current || swipeOpen) {
+            e.preventDefault();
+            if (swipeOpen) onSwipe(false);
+            return;
+          }
           if (!e.shiftKey && !e.metaKey && !e.ctrlKey) return;
           e.preventDefault();
           onPick(e.shiftKey ? "range" : "toggle");
@@ -277,16 +347,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
             data-action={a}
             aria-keyshortcuts={onDeleteKey(a) ? TRASH_ARIA : a === "star" || a === "unstar" ? STAR_ARIA : undefined}
             aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
-            onClick={(e) => {
-              const li = e.currentTarget.closest("li");
-              const run = () => {
-                // The open conversation leaving: the shell opens the next one and focuses its row (TASK-035-1).
-                if (!stays(a) && !onRemove([th.id])) focusAfterRemoval(li);
-                act([th.id], a, { undoable: !isFinal(a) });
-              };
-              if (isFinal(a)) confirmFinal(a, [th], run);
-              else run();
-            }}
+            onClick={(e) => runAction(a, e.currentTarget.closest("li"))}
             className={`grid size-7 place-items-center rounded-[4px] hover:bg-hover ${dangerOnHover(a)} ${a === "unstar" ? "text-star" : ""}`}
           >
             <Icon name={ACTION_ICON[a]} size={18} filled={a === "unstar"} />
@@ -295,6 +356,26 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
         ))}
         </div>
       </div>
+      {/* The swipe buttons (TASK-062), under the sliding row at its right edge; only while the row is moved, so the hover
+          bar, the keys and the checkbox stay the ways for a mouse and a keyboard. */}
+      {offset !== 0 && (
+        <div data-swipe-actions className="absolute inset-y-0 right-0 flex md:hidden" style={{ width }}>
+          {swipeBtns.map((a) => (
+            <button
+              key={a}
+              type="button"
+              data-swipe-action={a}
+              aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
+              onClick={(e) => runAction(a, e.currentTarget.closest("li"))}
+              style={{ width: SWIPE_BUTTON }}
+              className={`flex touch-manipulation flex-col items-center justify-center gap-1 text-[12px] font-semibold ${isFinal(a) || a === "trash" ? "bg-danger text-surface" : "bg-ink text-inverse"}`}
+            >
+              <Icon name={ACTION_ICON[a]} size={20} />
+              <span aria-hidden>{t(`action.${a}`)}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </li>
   );
 }
@@ -598,11 +679,22 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
   /** Any change of the selection by the user leaves "the whole view". */
   const choose = (s: Set<string>) => {
     setAllInView(null);
+    if (s.size) setSwiped(null);
     setSelected(s);
   };
   // The last row clicked, ticked or moved to without Shift: Shift-click and Shift+↑/↓ select from it (TASK-015c). A new
   // scope remounts the list (see MailShell's key), so it starts empty with the selection.
   const anchor = useRef<string | null>(null);
+  // The one row swiped open (TASK-062). A tap anywhere else, a scroll, or a selection closes it.
+  const [swiped, setSwiped] = useState<string | null>(null);
+  useEffect(() => {
+    if (!swiped) return;
+    const outside = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest(`li[data-thread-id="${CSS.escape(swiped)}"]`)) setSwiped(null);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [swiped]);
   // Conversations expanded into their messages (TASK-051), remembered for the session; the message whose sub-row link is
   // the list's Tab stop (like a row's link, `active` below).
   const expandedIds = useExpanded((s) => s.ids);
@@ -1037,7 +1129,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
     window.getSelection()?.removeAllRanges();
   };
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(7rem+var(--dt-hint-space,0px))] md:pb-[calc(1.5rem+var(--dt-hint-space,0px))]">
+    <div onScroll={() => swiped && setSwiped(null)} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(7rem+var(--dt-hint-space,0px))] md:pb-[calc(1.5rem+var(--dt-hint-space,0px))]">
       {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={choose} act={act} stays={stays} onRemove={onRemove} allInView={allInView} onViewAction={onViewAction} />, barSlot)}
       <ListToolbar check={check} onCheck={onCheck} onMarkAllRead={searching ? null : markAllRead} />
       {banner !== "none" && (
@@ -1068,7 +1160,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
           const messageOpen = expanded && th.id === openId && !!openMessageId;
           return (
             <Fragment key={th.id}>
-              <Row roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} nudge={nudgeOf.get(th.id)} />
+              <Row swipeOpen={swiped === th.id} onSwipe={(open) => setSwiped(open ? th.id : swiped === th.id ? null : swiped)} roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} nudge={nudgeOf.get(th.id)} />
               {expanded && <SubRows th={th} hrefFor={hrefFor} openMessageId={openMessageId} openThread={th.id === openId} activeSub={activeSub} />}
             </Fragment>
           );
