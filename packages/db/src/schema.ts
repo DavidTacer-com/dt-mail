@@ -35,6 +35,8 @@ export interface UsersTable {
   push_hide_content: Generated<boolean>;
   /** Connected apps (MCP) with the `mail.send` scope may send only while this is on; off by default (TASK-042c, ADR-076). */
   mcp_send_enabled: Generated<boolean>;
+  /** Reply reminders (TASK-064, ADR-082): days without an answer before a nudge; 0 = off, else 2, 3, 5 or 7 (default 3). */
+  nudge_days: Generated<number>;
 }
 
 export interface SessionsTable {
@@ -708,6 +710,30 @@ export interface AnnouncementDismissalsTable {
   dismissed_at: Generated<Date>;
 }
 
+export type ReplyNudgeState = "active" | "skipped" | "dismissed" | "cleared";
+export type ReplyNudgeReason = "self" | "no_reply" | "bulk" | "automatic";
+
+/**
+ * Reply reminders (TASK-064, ADR-082): one row per own sent message the worker judged (once per message). `active` is shown
+ * at the top of the Inbox; ids, times and a reason code only.
+ */
+export interface ReplyNudgesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  mailbox_id: string;
+  message_id: string;
+  state: ReplyNudgeState;
+  /** Why a `skipped` row is not shown; null otherwise. */
+  reason: ReplyNudgeReason | null;
+  /** The sent message's time (`messages.received_at`). */
+  sent_at: ColumnType<Date, Date | string, Date | string>;
+  /** When the worker made it active (or judged it). */
+  due_at: ColumnType<Date, Date | string, Date | string>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
 /** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
 export interface ContactsTable {
   tenant_id: string;
@@ -887,6 +913,7 @@ export interface Database {
   oauth_assertion_jtis: OauthAssertionJtisTable;
   mcp_usage: McpUsageTable;
   announcement_dismissals: AnnouncementDismissalsTable;
+  reply_nudges: ReplyNudgesTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -917,7 +944,7 @@ type ColumnList<T> = readonly (keyof T & string)[];
 
 export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Database[K]> } = {
   tenants: ["id", "name", "slug", "primary_domain", "is_default", "theme", "status", "created_at", "updated_at"],
-  users: ["id", "tenant_id", "primary_mailbox_id", "locale", "status", "created_at", "updated_at", "push_hide_content", "mcp_send_enabled"],
+  users: ["id", "tenant_id", "primary_mailbox_id", "locale", "status", "created_at", "updated_at", "push_hide_content", "mcp_send_enabled", "nudge_days"],
   sessions: [
     "id",
     "tenant_id",
@@ -1024,6 +1051,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   oauth_grants: ["id", "tenant_id", "user_id", "client_id", "client_name", "redirect_host", "scopes", "created_at", "last_used_at", "revoked_at", "revoked_reason"],
   oauth_codes: ["code_hash", "tenant_id", "grant_id", "redirect_uri", "code_challenge", "resource", "expires_at", "used_at"],
   announcement_dismissals: ["tenant_id", "user_id", "announcement_id", "dismissed_at"],
+  reply_nudges: ["id", "tenant_id", "user_id", "mailbox_id", "message_id", "state", "reason", "sent_at", "due_at", "created_at", "updated_at"],
   mcp_usage: ["id", "tenant_id", "user_id", "grant_id", "tool", "outcome", "result_count", "duration_ms", "created_at"],
   oauth_tokens: ["token_hash", "tenant_id", "grant_id", "kind", "scopes", "resource", "expires_at", "created_at", "rotated_at", "revoked_at"],
   oauth_assertion_jtis: ["tenant_id", "client_id", "jti_hash", "expires_at"],

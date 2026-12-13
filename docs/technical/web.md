@@ -48,6 +48,12 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   `nextCursor`; an IntersectionObserver sentinel (400 px ahead) and a "Naloži starejše" button load older pages. A failed
   page keeps the loaded rows and shows an inline retry (the sentinel stops until then); only a list that never loaded
   shows the full error. `?mailbox=<id>` filters to one mailbox (sidebar links; "Vsi nabiralniki" clears it).
+- Swipe on phones (TASK-062, `_lib/swipe.ts`, `Row`): touch only; swiping a row left follows the finger (direction locks after 10 px,
+  vertical scroll is left to the browser via `touch-action: pan-y`, no swipe from the 24 px screen edges, none while a selection
+  exists) and snaps open on Archive + Delete (flick or past half); a swipe right only closes. One row open at a time; a tap
+  elsewhere, a scroll or a selection closes it, and a tap on the open row only closes it. Buttons run the same action and undo toast
+  as the hover bar; views show only what they offer (Archive/Junk: Delete; Trash: Delete forever; Drafts: Discard draft). The
+  buttons exist only while the row is moved and are hidden from `md`. Tests: `swipe.test.ts`, `e2e/swipe.spec.ts` (CDP touch).
 - Row: one 40 px leading slot (unread block at rest; checkbox on hover, focus or while a selection exists; the whole
   slot is the touch target), sender + message count, star/attachment marks and date on one line, subject, snippet.
   Quick actions on hover or focus, desktop only (`quickActions`, TASK-034): the view's move (Archive; Move to Inbox in
@@ -728,6 +734,16 @@ Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.a
   `Name <address>`) and "Odstrani". Backspace or ← on an empty field selects the last chip (`data-selected`, announced);
   Ctrl/Cmd+C then copies `Name <address>` (the bare address without a name), Backspace/Delete removes it, ←/→ move, Escape
   or typing drops the selection. Before, Backspace removed the last chip at once.
+
+## Reply reminders (TASK-064, ADR-082) — Built
+`ThreadList` in the Inbox (not Unread, not search) asks `api.nudges(scope)` (key `["threads", "nudges", scope]`, so every
+refetch of the lists, live sync included, refetches it; a failure shows none). `withNudges` (`_lib/nudges.ts`) puts the
+reminded conversations on top, once each (the list's own row when it has one). The row (`data-nudged`) gets `NudgeLine`
+(`_components/Nudges.tsx`): "Poslano pred 3 dnevi. Odgovora še ni." (plural forms), **Opomni** (reply all to the reminded
+message via `replyInit`: same recipients, quote, threading) and **Opusti** (`PUT …/dismissal`, optimistic, toast). Thread
+actions update the reminders optimistically (`nudgesAfter`: archive, delete, spam drop them). Settings → "Opomniki za
+odgovor": Izklopljeno / 2 / 3 / 5 / 7 dneh (`NudgesSection`). No push notification. Tests: `nudges.test.ts`,
+`e2e/nudges.spec.ts`.
 
 ## Announcements (TASK-052, ADR-073) — Built
 Catalogue and date logic: `app/_lib/announcements.ts` (`ANNOUNCEMENTS`, `zonedInstant`, `pickAnnouncement`,

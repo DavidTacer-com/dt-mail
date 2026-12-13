@@ -23,6 +23,10 @@ export type Mailbox = Schemas["MailboxDto"];
 export type ViewCount = Schemas["ViewDto"];
 export type Folder = Schemas["FolderDto"];
 export type AiSettings = Schemas["AiSettingsDto"];
+/** A reply reminder (TASK-064): the user's own message nobody answered, with its conversation. */
+export type Nudge = Schemas["NudgeDto"];
+/** Days without an answer before a reminder; 0 = off. */
+export type NudgeDays = Schemas["NudgeSettingsDto"]["days"];
 export type AiSettingsInput = Schemas["UpdateAiSettingsDto"];
 export type AiTestResult = Schemas["AiTestResultDto"];
 /** A thread's stored AI summary (TASK-028b); `newMessages` > 0 = newer mail than it covered. */
@@ -250,6 +254,13 @@ export interface MailApi {
   dismissedAnnouncements(): Promise<string[]>;
   /** Idempotent; the first closing time stays. 400 `validation_failed` for a bad id or after 200 of them. */
   dismissAnnouncement(id: string): Promise<void>;
+  /** Reply reminders (TASK-064): conversations nobody answered, newest first; the same scope as the list (404 foreign). */
+  nudges(scope: { mailboxId?: string | undefined; domain?: string | undefined }): Promise<Nudge[]>;
+  /** Closes a reminder for good; 404 when it is not the caller's. */
+  dismissNudge(id: string): Promise<void>;
+  nudgeDays(): Promise<NudgeDays>;
+  /** 0 turns reminders off (the ones shown go). */
+  setNudgeDays(days: NudgeDays): Promise<NudgeDays>;
   /** Web Push (TASK-022): server key (null = not set up), hide content, per-mailbox switches. */
   pushSettings(): Promise<PushSettings>;
   /** 404 for a mailbox that is not the caller's (nothing changes then). */
