@@ -15,6 +15,7 @@ const th = (id: string, over: Partial<ThreadSummary> = {}): ThreadSummary => ({
   hasAttachments: false,
   participants: [],
   folderIds: [],
+  snoozedUntil: null,
   ...over,
 });
 const nudge = (thread: ThreadSummary): Nudge => ({ id: `n-${thread.id}`, messageId: `m-${thread.id}`, sentAt: "2026-12-10T10:00:00.000Z", dueAt: "2026-12-13T10:00:00.000Z", thread });
