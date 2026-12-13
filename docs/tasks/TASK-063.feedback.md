@@ -5,9 +5,9 @@ Status: DONE (waiting for CI)
 Lead only (no subagents).
 
 ## Pipeline
-About 4 000 changed lines in all, so three PRs into `dev`, merged in order: #214 parser (`@dt-mail/core`, ADR-081,
-spec), #215 backend (migration 0051, worker, api, regenerated client), #216 web (this file). Each later PR contains the
-earlier ones' commits until they are merged (CI runs only for PRs into `dev`/`main`, so they are not based on each other).
+About 4 000 changed lines in all (≈890 of them the regenerated OpenAPI client). First opened as three PRs (#214 parser,
+#215 backend, #216 web); after dev moved on (TASK-061, migration 0050) the coordinator waived the size limit and #216
+carries everything; #214 and #215 were closed.
 
 ## Product decisions (Owner unavailable; Gmail-like defaults)
 | Question | Decision |
