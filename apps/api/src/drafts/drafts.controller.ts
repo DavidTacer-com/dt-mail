@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Post, P
 import { ApiCreatedResponse, ApiNoContentResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
-import { ApiErrors } from "../common/errors.js";
+import { ApiErrors, ApiException } from "../common/errors.js";
 import type { HttpResponse } from "../common/http.js";
 import { DraftDto, DraftIdParam, DraftInputDto, DraftUpdateDto, ForwardDto } from "./drafts.dto.js";
 import { DraftsService } from "./drafts.service.js";
@@ -19,13 +19,17 @@ export class DraftsController {
     @Inject(OutboxService) private readonly outbox: OutboxService,
   ) {}
 
-  /** Freezes the draft and schedules it for `now + undoSeconds` (TASK-019); 429 with Retry-After over the send limit. */
+  /**
+   * Freezes the draft and schedules it for `now + undoSeconds` (TASK-019) or for `sendAt` (scheduled send, TASK-065);
+   * exactly one of them. 429 with Retry-After over the send limit.
+   */
   @Post(":id/send")
   @ApiCreatedResponse({ type: SendResultDto })
   @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found", "conflict", "rate_limited")
   async send(@CurrentPrincipal() p: Principal, @Param() params: DraftIdParam, @Body() body: SendDraftDto, @Res({ passthrough: true }) res: HttpResponse): Promise<SendResultDto> {
     try {
-      return await this.outbox.send(p, params.id, body.undoSeconds);
+      if ((body.undoSeconds === undefined) === (body.sendAt === undefined)) throw new ApiException("validation_failed", "Request validation failed", [{ field: "sendAt", issue: "undo_seconds_or_send_at" }]);
+      return await this.outbox.send(p, params.id, body.sendAt !== undefined ? { sendAt: new Date(body.sendAt) } : { undoSeconds: body.undoSeconds! });
     } catch (error) {
       if (error instanceof RateLimitedError) res.setHeader("Retry-After", String(error.retryAfter));
       throw error;

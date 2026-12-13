@@ -876,6 +876,8 @@ export interface OutboxTable {
   updated_at: Timestamp;
   /** The connected app (MCP grant) that asked for this send; null when the user sent it in DT Mail (TASK-042c, ADR-076). */
   mcp_grant_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The user chose the time ("Načrtuj pošiljanje", TASK-065, ADR-083); false: the undo window of a plain send. */
+  scheduled: Generated<boolean>;
 }
 
 export interface Database {
@@ -1202,7 +1204,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "mcp_grant_id",
   ],
   mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
-  outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at", "mcp_grant_id"],
+  outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at", "mcp_grant_id", "scheduled"],
 };
 
 /** Fixed id of the `mail.datavallis.com` profile inserted by `0007_mail_servers`. */

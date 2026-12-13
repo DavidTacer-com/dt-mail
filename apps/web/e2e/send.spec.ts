@@ -175,7 +175,7 @@ test("Ctrl+Enter sends from the text; a lost answer is retried with the same key
 test("a draft being sent elsewhere is locked: edits are not saved and the window says so", async ({ page, api }) => {
   await page.goto("/mail/inbox");
   await page.getByRole("list", { name: "Prejeto" }).getByRole("link").filter({ hasText: "Zapisnik sestanka" }).first().click();
-  api.drafts.send(FIXTURE_DRAFT_ID, 30); // sent from another tab
+  api.drafts.send(FIXTURE_DRAFT_ID, { undoSeconds: 30 }); // sent from another tab
   await page.getByRole("region", { name: "Pogovor" }).getByRole("button", { name: "Nadaljuj z urejanjem" }).click();
   const c = composer(page).last();
   await c.getByRole("textbox", { name: "Zadeva" }).fill("Re: Zapisnik sestanka – dopolnitev");
@@ -208,7 +208,7 @@ test("the send request itself finds the draft already sending: the window says s
   const c = await writeMessage(page);
   await expect(c.getByText(/^Shranjeno ob/).first()).toBeVisible();
   const id = api.draftWrites.find((w) => w.method === "POST")!.id ?? [...api.drafts.drafts.keys()].at(-1)!;
-  api.drafts.send(id, 30); // sent from another tab, before any autosave here noticed
+  api.drafts.send(id, { undoSeconds: 30 }); // sent from another tab, before any autosave here noticed
   await c.getByRole("button", { name: "Pošlji" }).click();
   await expect(c.getByRole("alert")).toHaveText("To sporočilo se že pošilja.");
   await expect(c.getByRole("button", { name: "Pošlji" })).toBeFocused();

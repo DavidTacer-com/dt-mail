@@ -2297,6 +2297,19 @@
         ],
         "type": "object"
       },
+      "RescheduleDto": {
+        "properties": {
+          "sendAt": {
+            "description": "The new time, at most 365 days ahead",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sendAt"
+        ],
+        "type": "object"
+      },
       "RewriteDto": {
         "properties": {
           "action": {
@@ -2344,18 +2357,110 @@
         ],
         "type": "object"
       },
+      "ScheduledAddrDto": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "name": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "address"
+        ],
+        "type": "object"
+      },
+      "ScheduledSendDto": {
+        "properties": {
+          "draftId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "errorCode": {
+            "description": "Why it failed (a code, e.g. smtp_auth)",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "The outbox row (PATCH/DELETE /outbox/:id)",
+            "format": "uuid",
+            "type": "string"
+          },
+          "mailboxId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "recipients": {
+            "description": "All recipients",
+            "type": "number"
+          },
+          "sendAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "scheduled",
+              "sending",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "to": {
+            "description": "The first recipients (To, Cc, Bcc), at most 3",
+            "items": {
+              "$ref": "#/components/schemas/ScheduledAddrDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "draftId",
+          "mailboxId",
+          "state",
+          "sendAt",
+          "errorCode",
+          "subject",
+          "to",
+          "recipients"
+        ],
+        "type": "object"
+      },
+      "ScheduledSendListDto": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledSendDto"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "SendDraftDto": {
         "properties": {
+          "sendAt": {
+            "description": "Scheduled send (TASK-065): when to send, at most 365 days ahead (a time up to 60 s past sends at once). Give this or undoSeconds.",
+            "format": "date-time",
+            "type": "string"
+          },
           "undoSeconds": {
-            "description": "Undo window in seconds; DELETE /outbox/:id cancels until it ends",
+            "description": "Undo window in seconds; DELETE /outbox/:id cancels until it ends. Give this or sendAt.",
             "maximum": 30,
             "minimum": 0,
             "type": "number"
           }
         },
-        "required": [
-          "undoSeconds"
-        ],
         "type": "object"
       },
       "SendResultDto": {
@@ -8685,6 +8790,55 @@
         ]
       }
     },
+    "/api/v1/outbox": {
+      "get": {
+        "operationId": "OutboxController_scheduled",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledSendListDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "drafts"
+        ]
+      }
+    },
     "/api/v1/outbox/{id}": {
       "delete": {
         "operationId": "OutboxController_cancel",
@@ -8850,6 +9004,234 @@
               }
             },
             "description": "not_found"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "drafts"
+        ]
+      },
+      "patch": {
+        "operationId": "OutboxController_reschedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RescheduleDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboxDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "drafts"
+        ]
+      }
+    },
+    "/api/v1/outbox/{id}/send-now": {
+      "post": {
+        "operationId": "OutboxController_sendNow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutboxDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
           },
           "500": {
             "content": {

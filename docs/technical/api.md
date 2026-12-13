@@ -482,8 +482,11 @@ createdAt, updatedAt }`. `state` is `ready` for uploads; forwarded copies start 
 `apps/api/src/drafts/outbox.*`. All need a principal; the draft and outbox rows must be the caller's (else 404).
 | Endpoint | What |
 |---|---|
-| `POST /api/v1/drafts/:id/send` | `{ undoSeconds: 0..30 }` → 201 `{ outboxId, sendAt }` |
+| `POST /api/v1/drafts/:id/send` | `{ undoSeconds: 0..30 }` or `{ sendAt }` (scheduled send, TASK-065), exactly one → 201 `{ outboxId, sendAt }` |
 | `GET /api/v1/outbox/:id` | `{ id, draftId, state: scheduled \| sending \| sent \| failed \| cancelled, sendAt, sentAt, errorCode }` |
+| `GET /api/v1/outbox` | Načrtovano (TASK-065): `{ items: [{ id, draftId, mailboxId, state: scheduled \| sending \| failed, sendAt, errorCode, subject, to (first 3), recipients }] }`, soonest first, at most 200 |
+| `PATCH /api/v1/outbox/:id` | `{ sendAt }`: a new time for a scheduled send still waiting → 200 outbox row; 409 `expired` (its time came), `not_scheduled` (an undo-window send), or the state |
+| `POST /api/v1/outbox/:id/send-now` | Pošlji zdaj: a scheduled send still waiting is due at once → 200 outbox row; 409 as PATCH |
 | `DELETE /api/v1/outbox/:id` | undo: 204 while `scheduled` and before `sendAt`; otherwise 409 `conflict` with `issue` `expired` (window over), `sending`, `sent`, `failed` or `cancelled` |
 - A send freezes the draft: `PUT`/`DELETE /drafts/:id` and a second send answer 409 (`details: [{ field: "id", issue:
   "sending" }]`) while a send is scheduled or running; an undo unfreezes it. One active send per draft (unique index).
@@ -496,6 +499,16 @@ createdAt, updatedAt }`. `state` is `ready` for uploads; forwarded copies start 
 - The send request queues `outbox.send` in `mail_jobs` with `run_after = sendAt` in the same transaction; an undo marks
   that job done (`cancelled`). The worker moves the row `scheduled → sending` under the row lock (TASK-019-2), so an
   undo and a start never both succeed.
+- Scheduled send (TASK-065, ADR-083): `sendAt` (ISO 8601) at most 365 days ahead (`issue: "too_far"`); up to 60 s in the
+  past is sent at once (a slow device clock), earlier is `"past"`; both or neither of `undoSeconds`/`sendAt` →
+  `"undo_seconds_or_send_at"`; checked on the database clock, stored with ms precision (= the job's `run_after`). The row
+  has `scheduled = true`; the send counts toward the rate limits when it is requested. Scheduling, cancelling, a new
+  time and a failure record a `draft` change (ids only), so every device refreshes Osnutki and Načrtovano. While it
+  waits (or is being sent) its draft's IMAP copy is not listed in Osnutki, not counted there, not in the conversation
+  (`GET /threads/:id`) and not in a thread's `draftCount` (`scheduledCopy` in `mail.queries.ts`). `PATCH`/`send-now`
+  move the queued job's `run_after` with the row. Načrtovano lists failed scheduled sends for 7 days, until the draft is
+  sent again or deleted. Removing a mailbox (`DELETE /mailboxes/:id`) cancels its waiting sends (`mailbox_removed`).
+  MCP `send_draft` keeps the undo window only (no scheduling by apps).
 
 ## Unsubscribe (TASK-061, ADR-080)
 `apps/api/src/unsubscribe/`. `MessageMeta.unsubscribe` = `{ method: one_click | mailto | link, url, address,

@@ -109,7 +109,7 @@ export class UnsubscribeService {
     const mail = parseUnsubscribeMailto(uri)!;
     const draft = await this.drafts.create(p, { mailboxId, to: [{ address: mail.address }], cc: [], bcc: [], subject: mail.subject, html: "", text: mail.body, attachmentIds: [] });
     try {
-      await this.outbox.send(p, draft.id, 0);
+      await this.outbox.send(p, draft.id, { undoSeconds: 0 });
     } catch (error) {
       await this.drafts.remove(p, draft.id).catch(() => undefined);
       throw error;

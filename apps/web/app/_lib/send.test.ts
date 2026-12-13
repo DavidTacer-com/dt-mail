@@ -115,14 +115,14 @@ describe("fake api: send and undo (TASK-019 contract)", () => {
     let now = 1_000_000;
     const api = createFakeApi({ now: () => now });
     const draft = await api.createDraft(input);
-    const { outboxId, sendAt } = await api.sendDraft(draft.id, 10);
+    const { outboxId, sendAt } = await api.sendDraft(draft.id, { undoSeconds: 10 });
     expect(Date.parse(sendAt)).toBe(now + 10_000);
     await expect(api.updateDraft(draft.id, { ...input, version: draft.version })).rejects.toMatchObject({ status: 409, details: [{ field: "id", issue: "sending" }] });
-    await expect(api.sendDraft(draft.id, 10)).rejects.toMatchObject({ status: 409 });
+    await expect(api.sendDraft(draft.id, { undoSeconds: 10 })).rejects.toMatchObject({ status: 409 });
     await api.cancelSend(outboxId);
     expect((await api.outbox(outboxId)).state).toBe("cancelled");
     await expect(api.cancelSend(outboxId)).rejects.toMatchObject({ details: [{ field: "id", issue: "cancelled" }] });
-    const again = await api.sendDraft(draft.id, 5);
+    const again = await api.sendDraft(draft.id, { undoSeconds: 5 });
     now += 5_000;
     await expect(api.cancelSend(again.outboxId)).rejects.toMatchObject({ details: [{ field: "id", issue: "sending" }] });
     now += 1_000;
@@ -132,7 +132,7 @@ describe("fake api: send and undo (TASK-019 contract)", () => {
   it("a draft without recipients is refused", async () => {
     const api = createFakeApi();
     const draft = await api.createDraft({ ...input, to: [] });
-    await expect(api.sendDraft(draft.id, 10)).rejects.toMatchObject({ status: 400, details: [{ field: "to", issue: "required" }] });
+    await expect(api.sendDraft(draft.id, { undoSeconds: 10 })).rejects.toMatchObject({ status: 400, details: [{ field: "to", issue: "required" }] });
   });
 });
 
