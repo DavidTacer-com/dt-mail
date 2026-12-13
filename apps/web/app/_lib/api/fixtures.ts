@@ -103,6 +103,9 @@ export class ThreadStore {
     return true;
   }
   list({ view, mailboxId, domain, unread, cursor, limit = 50 }: ThreadQuery): Page<ThreadSummary> {
+    // Snoozed (TASK-059): soonest wake first, one page (the fixture never has many).
+    if (view === "snoozed")
+      return { items: this.inList({ view, mailboxId, domain, unread }).sort((a, b) => a.snoozedUntil!.localeCompare(b.snoozedUntil!) || a.id.localeCompare(b.id)).map(strip), nextCursor: null };
     const all = this.threads
       .filter((t) => inView(view, t) && this.inScope(t, { mailboxId, domain }) && (!unread || t.unreadCount > 0))
       .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt) || b.id.localeCompare(a.id));
@@ -167,7 +170,7 @@ export class ThreadStore {
     return false;
   }
   /** Undo snapshots (ADR-031): token → the earlier value of each field the action changed; single use. */
-  readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> }[]>();
+  readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged" | "snoozedUntil" | "lastMessageAt">> }[]>();
   private undoSeq = 0;
   /** `POST /threads/actions` as the api answers it: the new state and an undo token when something changed. */
   perform(threadIds: string[], action: ThreadAction, now = Date.now(), messageIds?: string[]): ActionResult {
@@ -179,16 +182,49 @@ export class ThreadStore {
     if (action === "archive" || action === "trash" || action === "spam") for (const id of threadIds) this.nudged.delete(id);
     const changed = before.flatMap((b) => {
       const after = this.threads.find((t) => t.id === b.id)!;
-      const fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> = {};
+      const fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged" | "snoozedUntil">> = {};
       if (after.location !== b.location) fields.location = b.location;
       if (after.unreadCount !== b.unreadCount) fields.unreadCount = b.unreadCount;
       if (after.flagged !== b.flagged) fields.flagged = b.flagged;
+      if ((after.snoozedUntil ?? null) !== (b.snoozedUntil ?? null)) fields.snoozedUntil = b.snoozedUntil ?? null;
       return Object.keys(fields).length ? [{ id: b.id, fields }] : [];
     });
     if (!changed.length) return { items, undo: null };
     const token = `undo-${++this.undoSeq}`;
     this.snapshots.set(token, changed);
     return { items, undo: { token, expiresAt: new Date(now + 600_000).toISOString() } };
+  }
+  /**
+   * Snooze (TASK-059) as the api answers it: `until` hides the threads from the Inbox until then, null unsnoozes them (back
+   * on top of the Inbox: the fixture moves `lastMessageAt` to now, as the api's wake time sorts). Trash and spam end a
+   * snooze in the api; the fixture's `act` does the same.
+   */
+  snooze(threadIds: string[], until: string | null, now = Date.now()): ActionResult {
+    const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
+    if (found.some((t) => !t)) throw new Error("not_found");
+    const changed = (found as StoredThread[]).filter((t) => (t.snoozedUntil ?? null) !== until);
+    const snapshot = changed.map((t) => ({ id: t.id, fields: { snoozedUntil: t.snoozedUntil ?? null, lastMessageAt: t.lastMessageAt } }));
+    for (const t of changed) {
+      if (!until) t.lastMessageAt = new Date(now).toISOString();
+      t.snoozedUntil = until;
+    }
+    const items = (found as StoredThread[]).map(strip);
+    if (!snapshot.length) return { items, undo: null };
+    const token = `undo-${++this.undoSeq}`;
+    this.snapshots.set(token, snapshot);
+    return { items, undo: { token, expiresAt: new Date(now + 600_000).toISOString() } };
+  }
+  /** The worker's wake (TASK-059): due snoozes end, the thread comes back unread and on top. */
+  wakeDue(now = Date.now()): number {
+    let woken = 0;
+    for (const t of this.threads) {
+      if (!t.snoozedUntil || Date.parse(t.snoozedUntil) > now) continue;
+      t.lastMessageAt = t.snoozedUntil;
+      t.snoozedUntil = null;
+      t.unreadCount = Math.max(1, t.unreadCount);
+      woken++;
+    }
+    return woken;
   }
   /** `action: "restore"`: puts back only the fields the token's action changed; unknown or used → not found. */
   restore(token: string): ThreadSummary[] | "not_found" {
@@ -303,6 +339,7 @@ export class ThreadStore {
       Object.assign(t, applyAction(t, action));
       const target = MOVES[action];
       if (target) t.location = target;
+      if (target === "trash" || target === "junk") t.snoozedUntil = null;
       return strip(t);
     });
   }
