@@ -114,8 +114,16 @@ test("set a signature from the mailbox menu: formatting, https link and image, o
   const bold = dialog.getByRole("button", { name: "Krepko" });
   await bold.click();
   await expect(bold).toHaveAttribute("aria-pressed", "true");
-  await page.keyboard.press("ControlOrMeta+End");
+  // The toolbar hands the focus back to the text after the tap and the editor takes the moved caret a moment later: an
+  // Enter pressed before that replaces the still selected line (seen on the phone project). Wait for the editor's own
+  // selection, not only the page's.
+  await expect(editor).toBeFocused();
+  await expect(async () => {
+    await page.keyboard.press("ControlOrMeta+End");
+    expect(await editor.evaluate((el) => (el as unknown as { editor: { state: { selection: { empty: boolean } } } }).editor.state.selection.empty)).toBe(true);
+  }).toPass();
   await page.keyboard.press("Enter");
+  await expect(editor.locator("strong")).toHaveText("Prodaja Primer");
 
   // A link: http is refused (signatures keep https and mailto only), https is taken.
   await dialog.getByRole("button", { name: "Povezava" }).click();
