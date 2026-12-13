@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type NudgeDays, type PushSettings, type PushTarget, type SendResult, type Signature, type Upload, type ViewActionResult } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type NudgeDays, type PushSettings, type PushTarget, type SendResult, type Signature, type UnsubscribeResult, type Upload, type ViewActionResult } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
 
@@ -207,6 +207,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     createDraft: (input, key) => send<Draft>("POST", "/api/v1/drafts", input, key),
     updateDraft: (id, input, key) => send<Draft>("PUT", `/api/v1/drafts/${encodeURIComponent(id)}`, input, key),
     deleteDraft: (id) => send<void>("DELETE", `/api/v1/drafts/${encodeURIComponent(id)}`),
+    unsubscribe: (messageId) => send<UnsubscribeResult>("POST", `/api/v1/messages/${encodeURIComponent(messageId)}/unsubscribe`),
     forwardMessage: (messageId, timeZone, key) => send<Draft>("POST", `/api/v1/messages/${encodeURIComponent(messageId)}/forward`, { timeZone }, key),
     upload(file) {
       const form = new FormData();

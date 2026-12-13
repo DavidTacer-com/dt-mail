@@ -201,12 +201,21 @@ export async function storeEnvelopeBatch(
             received_at: r.receivedAt,
             size: r.size,
             has_attachments: r.hasAttachments,
+            unsubscribe_url: r.unsubscribe.url,
+            unsubscribe_mailto: r.unsubscribe.mailto,
+            unsubscribe_one_click: r.unsubscribe.oneClick,
+            unsubscribe_checked: true,
           })),
         )
         .onConflict((oc) =>
           oc.columns(["mailbox_id", "identity_key"]).doUpdateSet({
             // Keep the earliest arrival of the message in any folder.
             received_at: sql<Date>`least(messages.received_at, excluded.received_at)`,
+            // A row stored before List-Unsubscribe was read (migration 0050) takes it from this copy (TASK-061).
+            unsubscribe_url: sql<string | null>`case when messages.unsubscribe_checked then messages.unsubscribe_url else excluded.unsubscribe_url end`,
+            unsubscribe_mailto: sql<string | null>`case when messages.unsubscribe_checked then messages.unsubscribe_mailto else excluded.unsubscribe_mailto end`,
+            unsubscribe_one_click: sql<boolean>`case when messages.unsubscribe_checked then messages.unsubscribe_one_click else excluded.unsubscribe_one_click end`,
+            unsubscribe_checked: sql<boolean>`true`,
           }),
         )
         .returning(["id", "identity_key", sql<boolean>`(xmax = 0)`.as("created")])
