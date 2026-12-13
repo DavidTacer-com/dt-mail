@@ -74,6 +74,10 @@ export type UpdateMailboxInput = Schemas["UpdateMailboxDto"];
 export type SignInResult = Schemas["SignInResponseDto"];
 export type ThreadDetail = Schemas["ThreadDetailDto"];
 export type MessageMeta = Schemas["MessageMetaDto"];
+/** List-Unsubscribe of a received message (TASK-061). */
+export type Unsubscribe = Schemas["UnsubscribeDto"];
+export type UnsubscribeMethod = Schemas["UnsubscribeDto"]["method"];
+export type UnsubscribeResult = Schemas["UnsubscribeResultDto"];
 export type MessageBody = Schemas["MessageBodyDto"];
 export type AttachmentMeta = Schemas["AttachmentMetaDto"];
 /** A meeting invitation read from a message's calendar part (TASK-063). */
@@ -239,6 +243,12 @@ export interface MailApi {
    * its body is not downloaded yet. `timeZone`: for the date in the forwarded header.
    */
   forwardMessage(messageId: string, timeZone: string, idempotencyKey?: string): Promise<Draft>;
+  /**
+   * Unsubscribe from the list that sent the message (TASK-061), the way its `unsubscribe.method` says: the server POSTs
+   * (one_click) or sends the mail (mailto); for `link` the client opened the page and this only records it. 502
+   * `unsubscribe_failed` when the sender did not accept it, 429 `rate_limited`, 409 `conflict` when there is nothing.
+   */
+  unsubscribe(messageId: string): Promise<UnsubscribeResult>;
   upload(file: File): Promise<Upload>;
   /**
    * Schedules the draft's send after `undoSeconds` (TASK-019); the draft is frozen until then. 409 `conflict` with

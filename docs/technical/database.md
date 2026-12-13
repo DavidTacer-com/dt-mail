@@ -304,6 +304,15 @@ default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index
 aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
 Expand-only. Status: Built.
 
+## `0050_list_unsubscribe` (TASK-061, ADR-080)
+On `messages`: `unsubscribe_url` (text, ≤ 2048 characters: the first https URI of List-Unsubscribe), `unsubscribe_mailto`
+(text, ≤ 2048: the first mailto: URI), `unsubscribe_one_click` (boolean, default false: RFC 8058 Post value and an https
+URI), `unsubscribe_checked` (boolean, default false: the sync read the headers; false only for rows stored before),
+`unsubscribed_at` (timestamptz) and `unsubscribed_via` (`one_click` | `mailto` | `link`), set together (check
+`messages_unsubscribed_pair`). Partial index `messages_unsubscribe_unchecked (mailbox_id, received_at desc) where not
+unsubscribe_checked` for the worker's backfill. Expand-only: an older image does not read or write the columns (its rows
+stay unchecked and are backfilled). Status: Built.
+
 ## `0051_invitations` (TASK-063, ADR-081)
 `drafts.calendar_reply` (text, ≤ 64 KiB, null = an ordinary draft): the iMIP REPLY an invitation answer carries; such a
 draft is never in the Drafts folder. `invitation_responses (id, tenant_id, user_id, mailbox_id, event_uid ≤ 1000,
