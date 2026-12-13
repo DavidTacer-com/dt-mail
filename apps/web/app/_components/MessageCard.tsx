@@ -14,6 +14,8 @@ import { PersonPopover } from "./PersonPopover";
 import { DraftBadge } from "./DraftBadge";
 import { MailFrame } from "./MailFrame";
 import { AttachmentPreview, canPreview } from "./AttachmentPreview";
+import { InvitationCard } from "./InvitationCard";
+import { hasCalendarPart } from "../_lib/invitation";
 import { prefersOriginal, rememberOriginal } from "../_lib/colour-pref";
 import { useAppTheme } from "../_lib/use-app-theme";
 
@@ -549,6 +551,7 @@ export function MessageCard({
           )}
         </p>
       )}
+      {!meta.draft && hasCalendarPart(meta.attachments) && <InvitationCard meta={meta} />}
       <Body meta={meta} original={original} onColours={onColours} />
       <Attachments items={meta.attachments} />
       {last && <ReplyBar actions={actions} />}

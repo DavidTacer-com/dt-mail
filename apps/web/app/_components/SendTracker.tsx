@@ -21,6 +21,13 @@ function Tracked({ send }: { send: TrackedSend }) {
   const onOutcome = useCallback(
     (row: Outbox) => {
       remove(send.outboxId);
+      if (send.invitation) {
+        // An invitation answer (TASK-063): the card shows where it stands; a failure says so, there is no draft to open.
+        void queryClient.invalidateQueries({ queryKey: ["invitation", send.invitation.messageId] });
+        if (row.state === "sent") show({ message: t("invite.toast.sent") });
+        else if (row.state === "failed") show({ message: t("invite.toast.failed"), error: true, sticky: true });
+        return;
+      }
       // Not sent after all: the draft is (or comes back) in Drafts.
       if (row.state !== "sent") forget(send.draftId);
       if (row.state === "cancelled") return; // undone in another tab

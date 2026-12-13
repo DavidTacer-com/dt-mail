@@ -1,6 +1,6 @@
 import { signatureBlock, signatureText } from "@dt-mail/mail-html/signature-shared";
 import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Nudge, Outbox, SendResult, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Invitation, Mailbox, MessageBody, MessageMeta, Me, Nudge, Outbox, ReplyPartstat, RespondResult, SendResult, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -756,5 +756,60 @@ export class DraftStore {
     const upload = { id, filename, mime: mime || "application/octet-stream", size };
     this.uploads.set(id, { ...upload, state: "ready", errorCode: null, inline: false });
     return upload;
+  }
+}
+
+/** A synthetic invitation (TASK-063) as the api reads it; `over` changes any field. */
+export function fixtureInvitation(over: Partial<Invitation> = {}): Invitation {
+  return {
+    method: "REQUEST",
+    attachmentId: "70000000-0000-4000-8000-000000000001",
+    summary: "Pregled ponudbe za sejno sobo",
+    location: "Sejna soba, 2. nadstropje",
+    start: { allDay: false, at: "2026-12-16T09:00:00.000Z", local: "2026-12-16T10:00:00", timeZone: "Europe/Ljubljana", iana: "Europe/Ljubljana" },
+    end: { allDay: false, at: "2026-12-16T10:00:00.000Z", local: "2026-12-16T11:00:00", timeZone: "Europe/Ljubljana", iana: "Europe/Ljubljana" },
+    cancelled: false,
+    organizer: { name: "Mojca Primer", address: "mojca@primer.si" },
+    attendeeCount: 3,
+    recurrence: null,
+    occurrence: false,
+    answers: [],
+    canRespond: true,
+    respondAs: { mailboxId: fixtureMailboxes(0)[0]!.id, address: ME_ADDR.address },
+    response: null,
+    ...over,
+  };
+}
+
+/** Invitations of fixture messages and the answers sent through the drafts' outbox, as the api keeps them (TASK-063). */
+export class InvitationStore {
+  readonly invitations = new Map<string, Invitation>();
+  private readonly answers = new Map<string, { partstat: ReplyPartstat; outboxId: string }[]>();
+  constructor(private readonly drafts: DraftStore) {}
+  /** The invitation with the latest answer whose send was not undone and did not fail. */
+  get(messageId: string): Invitation | "not_found" {
+    const inv = this.invitations.get(messageId);
+    if (!inv) return "not_found";
+    for (const a of [...(this.answers.get(messageId) ?? [])].reverse()) {
+      const row = this.drafts.outboxRow(a.outboxId);
+      if (row === "not_found" || row.state === "cancelled" || row.state === "failed") continue;
+      return { ...inv, response: { partstat: a.partstat, state: row.state, outboxId: a.outboxId } };
+    }
+    return inv;
+  }
+  /** An answer: an earlier one still in its undo window is cancelled; the new one goes through the outbox. */
+  respond(messageId: string, partstat: ReplyPartstat, undoSeconds: number): RespondResult | "not_found" | "not_invited" {
+    const inv = this.invitations.get(messageId);
+    if (!inv) return "not_found";
+    if (!inv.canRespond || !inv.respondAs || !inv.organizer) return "not_invited";
+    const list = this.answers.get(messageId) ?? [];
+    for (const a of list) this.drafts.cancel(a.outboxId);
+    const draft = this.drafts.create({ mailboxId: inv.respondAs.mailboxId, to: [inv.organizer], cc: [], bcc: [], subject: `${partstat}: ${inv.summary ?? ""}`, html: "", text: "", attachmentIds: [] });
+    const sent = this.drafts.send(draft.id, undoSeconds) as SendResult;
+    // Hidden like the api's: never a draft the user sees.
+    this.drafts.drafts.delete(draft.id);
+    list.push({ partstat, outboxId: sent.outboxId });
+    this.answers.set(messageId, list);
+    return { ...sent, partstat };
   }
 }

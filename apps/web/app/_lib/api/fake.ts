@@ -1,4 +1,4 @@
-import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
+import { DraftStore, InvitationStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
 import type { AiAssistRequest, AiSettings, ConnectedApp, MailApi, NudgeDays, OauthRequest, PushTarget, StoredSummary } from "./types";
@@ -53,6 +53,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     return r as T;
   };
   const drafts = new DraftStore(now, fixtureMe.mailboxes[0]!.id);
+  const invitations = new InvitationStore(drafts);
   const check = <T>(result: T | "not_found" | "conflict" | "sending" | "sent"): T => {
     if (result === "not_found") throw new ApiError(404, "not_found");
     if (result === "conflict") throw new ApiError(409, "conflict", [{ field: "version", issue: "stale" }]);
@@ -198,6 +199,13 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         return check(r);
       }),
     outbox: (id) => respond(() => check(drafts.outboxRow(id))),
+    invitation: (messageId) => respond(() => check(invitations.get(messageId))),
+    respondInvitation: (messageId, partstat, undoSeconds) =>
+      respond(() => {
+        const r = invitations.respond(messageId, partstat, undoSeconds);
+        if (r === "not_invited") throw new ApiError(409, "conflict", [{ field: "invitation", issue: r }]);
+        return check(r);
+      }),
     cancelSend: (id) =>
       respond(() => {
         const r = drafts.cancel(id);

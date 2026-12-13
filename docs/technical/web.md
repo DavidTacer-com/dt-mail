@@ -481,6 +481,24 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   alert mark and a bold lead and live in a `role="alert"` region; the rest in the polite `role="status"`.
   Below 768 px the toast spans the gutters (a failure: text above the actions); controls are 44 px there.
 
+## Meeting invitations (TASK-063, ADR-081)
+- A message with a calendar part (`hasCalendarPart` in `_lib/invitation.ts`, the api's rule) asks
+  `GET /messages/:id/invitation` (`["invitation", id]`, no retry on 4xx); 404 or an error shows nothing (the .ics stays a
+  plain attachment). `InvitationCard` sits above the body: title (struck through and "Dogodek je odpovedan." when
+  cancelled), when, recurrence, place, organizer and guest count, REPLY answers ("Bor Gost — morda").
+- When: in the reader's zone (the browser's); an all-day event as dates (the exclusive end shown as the day before);
+  "Po času organizatorja: … (Europe/Ljubljana)" when the organizer's wall time reads differently; a floating or unknown
+  zone as written with its name. Recurrence in words for simple rules ("Vsaka 2 tedna: ponedeljek in sreda", "…, 4-krat",
+  "…, do 31. jan. 2027"), else "Ponavlja se".
+- "Se boste udeležili?" Sprejmi / Morda / Zavrni (`aria-pressed` on the current answer; changeable) only when
+  `canRespond`; `useRespondInvitation` (`_lib/send.ts`) posts with one Idempotency-Key per answer and the send retries,
+  then the same countdown toast ("Odgovor bo poslan." + Razveljavi) and `SendTracker` follow it (`TrackedSend.invitation`):
+  undo → "Odgovor je preklican." (nothing to reopen), sent → "Odgovor je poslan.", failed → a sticky error; the card is
+  refetched each time. "Odgovor iz nabiralnika …" names the mailbox that answers.
+- "Dodaj v koledar" downloads the .ics (the attachment's signed `downloadUrl`); "Odpri v Google Koledarju" opens Google's
+  template link (title, time, place, a simple RRULE; no description) in a new tab with `noopener noreferrer`. Neither
+  for a cancellation or a REPLY.
+
 ## Tooltips (TASK-034)
 `Tooltip.tsx` wraps one control (`<Tooltip label shortcut?>`) and replaces the browser's `title`, which shows after
 about a second: shown at once on mouse/pen enter (`pointerType` not `touch`) and on keyboard focus (`:focus-visible`),

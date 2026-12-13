@@ -2,7 +2,7 @@
 import { useCallback } from "react";
 import { create } from "zustand";
 import { useQueryClient } from "@tanstack/react-query";
-import { ApiError, conflictIssue } from "./api";
+import { ApiError, conflictIssue, type ReplyPartstat } from "./api";
 import { useApi } from "./api-context";
 import { useCompose } from "./compose-store";
 import { useT } from "./i18n";
@@ -68,6 +68,8 @@ export interface TrackedSend {
   /** Local epoch ms when the countdown ends (see UNDO_MARGIN_MS). */
   undoUntil: number;
   startedAt: number;
+  /** An invitation answer (TASK-063): its hidden draft is never opened; the card of this message follows its state. */
+  invitation?: { messageId: string };
 }
 
 interface SendsState {
@@ -86,7 +88,7 @@ export const useSends = create<SendsState>((set) => ({
   sends: [],
   accepted: [],
   add(s) {
-    set(({ sends, accepted }) => ({ sends: [...sends.filter((x) => x.outboxId !== s.outboxId), s], accepted: accepted.includes(s.draftId) ? accepted : [...accepted, s.draftId] }));
+    set(({ sends, accepted }) => ({ sends: [...sends.filter((x) => x.outboxId !== s.outboxId), s], accepted: s.invitation || accepted.includes(s.draftId) ? accepted : [...accepted, s.draftId] }));
   },
   remove(outboxId) {
     set(({ sends }) => ({ sends: sends.filter((x) => x.outboxId !== outboxId) }));
@@ -166,9 +168,10 @@ export function useReopen() {
 }
 
 /** Undo of one tracked send from the countdown toast (also by "z"). */
-function useUndoSend() {
+export function useUndoSend() {
   const api = useApi();
   const { t } = useT();
+  const queryClient = useQueryClient();
   const show = useToast((s) => s.show);
   const remove = useSends((s) => s.remove);
   const forget = useSends((s) => s.forget);
@@ -192,10 +195,16 @@ function useUndoSend() {
         return;
       }
       remove(s.outboxId);
+      if (s.invitation) {
+        // An answer has nothing to edit: the card goes back to the earlier answer (TASK-063).
+        void queryClient.invalidateQueries({ queryKey: ["invitation", s.invitation.messageId] });
+        show({ message: t("invite.toast.undone") });
+        return;
+      }
       forget(s.draftId);
       show({ message: reopen(s) ? t("send.undone") : t("send.undoneInDrafts") });
     },
-    [api, forget, remove, reopen, show, t],
+    [api, forget, queryClient, remove, reopen, show, t],
   );
   return undo;
 }
@@ -232,6 +241,33 @@ export function useSendDraft() {
           until: tracked.undoUntil,
         });
       else show({ message: t("send.sending"), sticky: true });
+      return result;
+    },
+    [add, api, show, t, tn, undo],
+  );
+}
+
+/**
+ * Answers a meeting invitation (TASK-063) with the same undo window and tracking as a send: the countdown toast offers
+ * "Razveljavi", then SendTracker reports the outcome and refreshes the card. Transient failures are retried with the
+ * same key; a final failure throws the api's error.
+ */
+export function useRespondInvitation() {
+  const api = useApi();
+  const { t, tn } = useT();
+  const show = useToast((s) => s.show);
+  const add = useSends((s) => s.add);
+  const undo = useUndoSend();
+  return useCallback(
+    async (messageId: string, partstat: ReplyPartstat, key: string) => {
+      const result = await withRetries(() => api.respondInvitation(messageId, partstat, UNDO_SECONDS, key));
+      const now = Date.now();
+      const windowMs = Math.min(UNDO_SECONDS * 1000, result.remainingMs ?? Infinity);
+      const tracked: TrackedSend = { outboxId: result.outboxId, draftId: "", undoUntil: now + Math.max(0, windowMs - UNDO_MARGIN_MS), startedAt: now, invitation: { messageId } };
+      add(tracked);
+      if (windowMs - UNDO_MARGIN_MS >= 1000)
+        show({ message: t("invite.toast.scheduled"), hint: tn("send.undoHint", Math.floor((tracked.undoUntil - now) / 1000)), undo: () => void undo(tracked), undoLabel: t("send.undoLabel"), until: tracked.undoUntil });
+      else show({ message: t("invite.answer.sending"), sticky: true });
       return result;
     },
     [add, api, show, t, tn, undo],

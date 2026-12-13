@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
-import { DraftStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
-import type { AttachmentMeta, ContactSuggestion, DraftInput, Identity, Mailbox, NudgeDays } from "../app/_lib/api/types";
+import { DraftStore, InvitationStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
+import type { AttachmentMeta, ContactSuggestion, DraftInput, Identity, Invitation, Mailbox, NudgeDays } from "../app/_lib/api/types";
 import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
 import { sanitizeHtmlSignature } from "@dt-mail/mail-html";
 import type { SignatureCleaner } from "../app/_lib/api/fixtures";
@@ -71,6 +71,11 @@ export interface MockOptions {
   live?: boolean;
   /** Attachment preview (TASK-053): more attachments on the last message of a thread (e.g. a text file, a failing image). */
   extraAttachments?: (threadId: string) => AttachmentMeta[];
+  /**
+   * Meeting invitations by message id (TASK-063): GET /messages/:id/invitation serves them, POST …/respond answers
+   * through the drafts' outbox. Give the message a calendar attachment with `extraAttachments` so the card asks.
+   */
+  invitations?: Record<string, Invitation>;
   /** Announcements (TASK-052): ids already closed by this user. */
   dismissed?: string[];
   /** GET /announcements/dismissed answers 500 (the dialog must then stay away). */
@@ -174,6 +179,9 @@ export interface MockState {
   sends: { draftId: string; body: unknown; csrf: string | null; key: string | null }[];
   /** DELETE /outbox/:id requests (undo). */
   cancels: string[];
+  /** Invitations and their answers (TASK-063); `responds` are the POST …/invitation/respond bodies with their key. */
+  invitations: InvitationStore;
+  responds: { messageId: string; body: Record<string, unknown>; key: string | null }[];
   sendLimited: number | null;
   /** The next send is applied but its response is lost (502); a retry with the same key is replayed. */
   loseNextSendResponse: boolean;
@@ -255,6 +263,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], signaturePreviews: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
+    invitations: null as unknown as InvitationStore, responds: [],
     changes: [],
     change(entity, entityId) {
       this.changes.push({ seq: String(this.changes.length + 1), entity, entityId, op: "upsert", at: new Date().toISOString() });
@@ -275,6 +284,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     return address === undefined ? undefined : domainOf(address);
   };
   state.threads.domainOf = domainOfBox;
+  state.invitations = new InvitationStore(state.drafts);
+  for (const [id, inv] of Object.entries(options.invitations ?? {})) state.invitations.invitations.set(id, inv);
   const knownScope = (mailboxId: string | null, domain: string | null) =>
     (!mailboxId || state.mailboxes.mailboxes.some((m) => m.id === mailboxId)) && (!domain || state.mailboxes.mailboxes.some((m) => domainOf(m.address) === domain.toLowerCase()));
   // Purged after 7 days paused (TASK-023-3): no threads left for it, as on the server.
@@ -718,6 +729,19 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         return error(route, 502, "unavailable");
       }
       return reply.json ? route.fulfill({ status: reply.status, json: reply.json }) : error(route, reply.status, reply.status === 409 ? "conflict" : "not_found");
+    }
+    const inviteMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/invitation(\/respond)?$/);
+    if (inviteMatch && !inviteMatch[2] && req.method() === "GET") {
+      const r = state.invitations.get(inviteMatch[1]!);
+      return r === "not_found" ? route.fulfill({ status: 404, json: { error: { code: "not_found", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "invitation", issue: "none" }] } } }) : route.fulfill({ json: r });
+    }
+    if (inviteMatch?.[2] && req.method() === "POST") {
+      const body = req.postDataJSON() as { partstat: "ACCEPTED" | "TENTATIVE" | "DECLINED"; undoSeconds: number };
+      state.responds.push({ messageId: inviteMatch[1]!, body, key: req.headers()["idempotency-key"] ?? null });
+      const r = state.invitations.respond(inviteMatch[1]!, body.partstat, body.undoSeconds);
+      if (r === "not_found") return error(route, 404, "not_found");
+      if (r === "not_invited") return conflict(route, r);
+      return route.fulfill({ status: 201, headers: { date: new Date(Date.now() + clock.skew).toUTCString() }, json: r });
     }
     const forwardMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/forward$/);
     if (forwardMatch && req.method() === "POST") {

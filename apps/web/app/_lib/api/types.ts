@@ -76,6 +76,13 @@ export type ThreadDetail = Schemas["ThreadDetailDto"];
 export type MessageMeta = Schemas["MessageMetaDto"];
 export type MessageBody = Schemas["MessageBodyDto"];
 export type AttachmentMeta = Schemas["AttachmentMetaDto"];
+/** A meeting invitation read from a message's calendar part (TASK-063). */
+export type Invitation = Schemas["InvitationDto"];
+export type InvitationTime = Schemas["InvitationTimeDto"];
+export type InvitationRecurrence = Schemas["RecurrenceDto"];
+/** The answers the user can send: Accept, Tentative, Decline. */
+export type ReplyPartstat = Schemas["RespondDto"]["partstat"];
+export type RespondResult = Schemas["RespondResultDto"];
 export type Identity = Schemas["IdentityDto"];
 /** A mailbox's signature and when the composer inserts it (TASK-041). */
 export type Signature = Schemas["SignatureDto"];
@@ -242,6 +249,13 @@ export interface MailApi {
   outbox(id: string): Promise<Outbox>;
   /** Undo a scheduled send; 409 `conflict` with issue `expired`, `sending`, `sent`, `failed` or `cancelled`. */
   cancelSend(id: string): Promise<void>;
+  /** The message's meeting invitation (TASK-063); 404 when it has none the api can read (shown as a plain attachment). */
+  invitation(messageId: string): Promise<Invitation>;
+  /**
+   * Answers an invitation (iMIP REPLY to the organizer) through the outbox: undo with `cancelSend(outboxId)`. 409
+   * `conflict` when no answer is asked of the user; 429 as for a send. `remainingMs` as for `sendDraft`.
+   */
+  respondInvitation(messageId: string, partstat: ReplyPartstat, undoSeconds: number, idempotencyKey?: string): Promise<RespondResult & { remainingMs?: number }>;
   /** Announcements (TASK-052): ids of the ones this user closed (any device). */
   dismissedAnnouncements(): Promise<string[]>;
   /** Idempotent; the first closing time stays. 400 `validation_failed` for a bad id or after 200 of them. */
