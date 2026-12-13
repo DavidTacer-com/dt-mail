@@ -2217,3 +2217,76 @@ Consequences: A new message can show in the Inbox for a moment before the rule m
 seconds; a client may see it via live sync). Rules act on mail DT Mail's worker sees: while the worker is down, mail read
 in other clients is filtered late (when the worker catches up) — the decision is still once per message. Conditions on
 the body are not offered (bodies are fetched after the envelope).
+## ADR-082 — Reply reminders: judged once per own sent message by the worker, shown on top of the Inbox, closed by an answer, Dismiss or taking the conversation out of the Inbox
+Date: 2026-12-13 · Status: Accepted (agent design for TASK-064; the Owner unavailable, Gmail "nudges" as the default)
+
+Context: The Owner asked for Gmail-like reply reminders: a conversation the user wrote last and nobody answered within N
+days comes back to the top of the Inbox with "Sent 3 days ago" and a one-tap follow-up. DT Mail keeps the envelope of each
+message but no other headers (no `Auto-Submitted`, `Precedence`, `List-Unsubscribe`). Snooze (TASK-059) also brings
+conversations back; the two must not depend on each other.
+Decision:
+- **Setting** `users.nudge_days`: 0 (off), 2, 3, 5 or 7; default 3, on for everyone (Gmail's default is on). Settings →
+  "Opomniki za odgovor". Turning it off clears the reminders shown.
+- **Own state** `reply_nudges`, one row per own sent message the worker judged (`unique (message_id)`): `active`,
+  `skipped` + reason, `dismissed`, `cleared`. Once per message: a closed reminder never comes back, also not after undo.
+  Nothing shared with snooze.
+- **Worker pass** every 5 minutes (`startNudges`): candidates are the newest non-draft message of a conversation, in a Sent
+  folder of its mailbox (own by location, as TASK-050), between N and N + 2 days old (bounded, indexed by
+  `threads_mailbox_list`; older mail is never nudged, so the feature's start does not flood the Inbox, and a worker outage
+  of up to 2 days is caught up), conversation not in Trash or Spam (any non-draft message there), active user and mailbox,
+  not judged before; at most 500 per batch, 10 batches per pass.
+- **Not reminded** (from the envelope, `nudgeSkipReason`): only own addresses; every recipient a no-reply/mailer address
+  (the contacts list's `isAutomatedAddress`); more than 10 recipients (a mailing); an automatic answer (subject: out of
+  office, automatic reply, odsoten, samodejni odgovor, …) or an answer to a message from a no-reply/mailer address.
+- **Clearing**: any newer non-draft message (an answer, or the user's own follow-up), Trash/Spam, reminders off, or 14 days
+  without action. The api checks the first two at read time, so the list is right at once; the worker's pass keeps the
+  active set small. Archive, delete, spam and move of the conversation dismiss its reminder (archive leaves the Sent copy,
+  so it would otherwise stay on top).
+- **Web**: the reminded conversations on top of the Inbox (not Unread, other views or search), each once, with the line
+  "Poslano pred N dnevi. Odgovora še ni." and two buttons: **Opomni** (reply all to the user's own message: its To and Cc,
+  quote and threading) and **Opusti**.
+- **No push notification** by default: a reminder is not new mail, and the Inbox is where the user acts on it; a
+  notification three days later would be noise. No per-message opt-in in the composer (Gmail has none; the setting is
+  enough). Received mail without an answer from the user ("Received 5 days ago. Reply?") is not part of this.
+Consequences: Migration 0052. Mail sent from another client counts once it is synced into Sent. A conversation whose
+other side answers from an address the thread does not join (no In-Reply-To/References) still gets a reminder. The
+bulk and automatic rules are heuristics from the envelope; a header-based rule can join later without a migration
+(a new reason code needs only the check constraint widened).
+
+## ADR-080 — Unsubscribe: List-Unsubscribe stored by the sync, one-click POST and mail sent by the server behind the SSRF guard, a plain page opened by the client
+Date: 2026-12-13 · Status: Accepted (agent decision for TASK-061; the Owner was unavailable, Gmail-like defaults)
+
+Context: Mailing lists carry `List-Unsubscribe` (RFC 2369) and often `List-Unsubscribe-Post: List-Unsubscribe=One-Click`
+(RFC 8058). Users expect Gmail's "Unsubscribe" next to the sender. A POST made by the server to a URL a sender wrote is a
+server-side request forgery surface; a mail sent by the server goes out in the user's name.
+Decision:
+- **Stored by the sync** (migration 0050): `messages.unsubscribe_url` (first https URI, ≤ 2048 characters; http and other
+  schemes are never kept), `unsubscribe_mailto` (first mailto: URI), `unsubscribe_one_click` (the exact RFC 8058 value in a
+  single field, and an https URI exists), `unsubscribe_checked`, `unsubscribed_at` / `unsubscribed_via`. Rows from before
+  are backfilled by a bounded worker step: mail of the last 90 days, newest first, 500 per batch over one connection, at
+  most once a minute per mailbox, only the two header fields with a read-only SELECT; older rows and rows with no server
+  copy are settled without IMAP and get no button. A row stored before 0050 also takes the headers when the sync stores
+  another copy of it.
+- **Preferred method**: one-click, then mailto, then the https page. The user's own copies (Sent, Drafts) offer nothing.
+- **One-click** (`POST /messages/:id/unsubscribe`): the server POSTs `List-Unsubscribe=One-Click`
+  (`application/x-www-form-urlencoded`) through the image proxy's guard (`target` + `oneHop`): https on port 443 only;
+  every DNS answer must be a public address (one internal answer refuses the host); the socket is pinned to the checked
+  address and the peer checked again on connect; no redirect is followed (a 3xx counts as accepted, since the POST
+  arrived; RFC 8058 senders answer 2xx); 5 s for the whole request; no cookie, credential, referrer or user-agent of the
+  user; the response body is never read and never returned. Every failure is one answer, `502 unsubscribe_failed`, so the
+  endpoint cannot map internal names. The URL is never taken from the request (it has no body) and never logged.
+- **Mail**: the first address of the mailto URI, its `subject` and `body` only (other fields such as cc, bcc, further `to`
+  are ignored; line breaks removed; caps 200/1000 characters; default "unsubscribe"), sent as plain text from the mailbox
+  that received the message through drafts + outbox with no undo wait, so it shows in Sent and passes the send limits.
+- **Page**: the client opens the https URL in a new tab with `noopener,noreferrer` and the call only records it
+  ("Stran za odjavo odprta"); the server never fetches it.
+- **Confirmation and limits**: the web always asks first (per-method text naming the mail's recipient). After success the
+  message records it and a repeat sends nothing. One request per user at a time and 8 per api process; 30 one-click/mail
+  unsubscribes per user per hour and 200 per day (`audit_log` `unsubscribe.one_click` / `unsubscribe.mailto` with
+  `message:<id>`); `429 rate_limited` before any network call.
+- **Not done**: DKIM verification of the header (RFC 8058 asks receivers to check it; no DKIM verifier in the stack), so a
+  forged header can make the server POST once to a public https URL or send one short mail, each only after the user
+  confirmed it for that message; "also archive / move to spam" after unsubscribing; http links.
+Consequences: List mail of the last 90 days gets the button after the backfill (some IMAP traffic per mailbox in the first
+hours after the release, header fields only); older mail does not. The api makes outbound https requests to senders'
+servers, only on the user's confirmation, at most 30 an hour per user. Migration 0050.

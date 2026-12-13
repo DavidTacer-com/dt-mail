@@ -23,6 +23,7 @@ import {
   type CreatableRole,
   type WritableFlag,
   WRITEBACK_EXPUNGE,
+  dismissNudges,
 } from "@dt-mail/db";
 import type { Principal } from "../auth/principal.js";
 import { ApiException } from "../common/errors.js";
@@ -65,6 +66,8 @@ const MOVES: Record<Exclude<MoveAction, "move">, { takes: (role: string | null) 
   notSpam: { takes: (r) => r === "junk", to: "inbox" },
 };
 const isMoveAction = (a: string): a is MoveAction => a === "move" || a in MOVES;
+/** Moves that take a conversation out of the Inbox and close its reply reminder (TASK-064). */
+const DISMISSES_NUDGE: ReadonlySet<string> = new Set(["archive", "trash", "spam", "move"]);
 const isCreatable = (r: string): r is CreatableRole => r === "trash" || r === "archive" || r === "junk";
 
 type FlagAction = "markRead" | "markUnread" | "star" | "unstar";
@@ -104,7 +107,13 @@ export class MailActions {
     const targets = await this.messagesOf(p, { threadIds });
     if (action === "deleteForever") return this.deleteForever(p, targets);
     if (action === "discardDrafts") return this.discardDrafts(p, targets);
-    if (isMoveAction(action)) return this.applyMove(p, action, targets, folderId);
+    if (isMoveAction(action)) {
+      const outcome = await this.applyMove(p, action, targets, folderId);
+      // TASK-064 (ADR-082): taking a conversation out of the Inbox (archive, delete, spam, move) also closes its reply
+      // reminder, which would otherwise bring it back to the top.
+      if (DISMISSES_NUDGE.has(action)) await dismissNudges(this.db, p, { threadIds: [...new Set(targets.map((t) => t.threadId))] });
+      return outcome;
+    }
     if (!isFlagAction(action)) throw new ApiException("validation_failed", "Unknown action", [{ field: "action", issue: "not_supported" }]);
     // Gmail's rules: "unread" and "star" act on the latest message of the conversation, read/unstar on all of them.
     // TASK-058: opening a conversation reads only the messages the reader saw; mail that arrived since stays unread.

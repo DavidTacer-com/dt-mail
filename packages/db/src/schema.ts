@@ -35,6 +35,8 @@ export interface UsersTable {
   push_hide_content: Generated<boolean>;
   /** Connected apps (MCP) with the `mail.send` scope may send only while this is on; off by default (TASK-042c, ADR-076). */
   mcp_send_enabled: Generated<boolean>;
+  /** Reply reminders (TASK-064, ADR-082): days without an answer before a nudge; 0 = off, else 2, 3, 5 or 7 (default 3). */
+  nudge_days: Generated<number>;
 }
 
 export interface SessionsTable {
@@ -221,7 +223,19 @@ export interface MessagesTable {
   body_requested_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
   /** The `drafts` row of this IMAP draft copy (header X-DT-Draft-Id, TASK-031-3); FK added with `drafts` (TASK-018). */
   draft_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** First https URI of List-Unsubscribe (TASK-061, ADR-080). */
+  unsubscribe_url: ColumnType<string | null, string | null | undefined, string | null>;
+  /** First mailto: URI of List-Unsubscribe. */
+  unsubscribe_mailto: ColumnType<string | null, string | null | undefined, string | null>;
+  /** RFC 8058 one-click: List-Unsubscribe-Post is `List-Unsubscribe=One-Click` and `unsubscribe_url` is set. */
+  unsubscribe_one_click: Generated<boolean>;
+  /** The sync read the two headers; false only for rows stored before migration 0050 (backfilled by the worker). */
+  unsubscribe_checked: Generated<boolean>;
+  unsubscribed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  unsubscribed_via: ColumnType<UnsubscribeVia | null, UnsubscribeVia | null | undefined, UnsubscribeVia | null>;
 }
+
+export type UnsubscribeVia = "one_click" | "mailto" | "link";
 
 export type BodyState = "pending" | "fetched" | "failed";
 
@@ -755,6 +769,30 @@ export interface AnnouncementDismissalsTable {
   dismissed_at: Generated<Date>;
 }
 
+export type ReplyNudgeState = "active" | "skipped" | "dismissed" | "cleared";
+export type ReplyNudgeReason = "self" | "no_reply" | "bulk" | "automatic";
+
+/**
+ * Reply reminders (TASK-064, ADR-082): one row per own sent message the worker judged (once per message). `active` is shown
+ * at the top of the Inbox; ids, times and a reason code only.
+ */
+export interface ReplyNudgesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  mailbox_id: string;
+  message_id: string;
+  state: ReplyNudgeState;
+  /** Why a `skipped` row is not shown; null otherwise. */
+  reason: ReplyNudgeReason | null;
+  /** The sent message's time (`messages.received_at`). */
+  sent_at: ColumnType<Date, Date | string, Date | string>;
+  /** When the worker made it active (or judged it). */
+  due_at: ColumnType<Date, Date | string, Date | string>;
+  created_at: CreatedAt;
+  updated_at: Timestamp;
+}
+
 /** Recipient suggestions (TASK-039, ADR-055): one row per mailbox and address, derived from the user's own mail. */
 export interface ContactsTable {
   tenant_id: string;
@@ -935,6 +973,7 @@ export interface Database {
   mail_rules: MailRulesTable;
   blocked_senders: BlockedSendersTable;
   mail_rule_queue: MailRuleQueueTable;
+  reply_nudges: ReplyNudgesTable;
 }
 
 export type Tenant = Selectable<TenantsTable>;
@@ -966,7 +1005,7 @@ type ColumnList<T> = readonly (keyof T & string)[];
 
 export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Database[K]> } = {
   tenants: ["id", "name", "slug", "primary_domain", "is_default", "theme", "status", "created_at", "updated_at"],
-  users: ["id", "tenant_id", "primary_mailbox_id", "locale", "status", "created_at", "updated_at", "push_hide_content", "mcp_send_enabled"],
+  users: ["id", "tenant_id", "primary_mailbox_id", "locale", "status", "created_at", "updated_at", "push_hide_content", "mcp_send_enabled", "nudge_days"],
   sessions: [
     "id",
     "tenant_id",
@@ -1058,6 +1097,12 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "body_version",
     "search_version",
     "contacts_version",
+    "unsubscribe_url",
+    "unsubscribe_mailto",
+    "unsubscribe_one_click",
+    "unsubscribe_checked",
+    "unsubscribed_at",
+    "unsubscribed_via",
   ],
   message_bodies: ["message_id", "tenant_id", "text_body", "html_body", "remote_images", "truncated", "fetched_at"],
   message_search: ["message_id", "tenant_id", "mailbox_id", "tsv", "indexed_at"],
@@ -1076,6 +1121,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   mail_rules: ["id", "tenant_id", "user_id", "mailbox_id", "position", "enabled", "from_contains", "to_contains", "subject_contains", "has_attachment", "mark_read", "star", "move_to", "folder_id", "created_at", "updated_at"],
   blocked_senders: ["id", "tenant_id", "user_id", "kind", "value", "created_at"],
   mail_rule_queue: ["message_id", "tenant_id", "mailbox_id", "reason", "mark_read", "star", "move_to", "folder_id", "created_at"],
+  reply_nudges: ["id", "tenant_id", "user_id", "mailbox_id", "message_id", "state", "reason", "sent_at", "due_at", "created_at", "updated_at"],
   mcp_usage: ["id", "tenant_id", "user_id", "grant_id", "tool", "outcome", "result_count", "duration_ms", "created_at"],
   oauth_tokens: ["token_hash", "tenant_id", "grant_id", "kind", "scopes", "resource", "expires_at", "created_at", "rotated_at", "revoked_at"],
   oauth_assertion_jtis: ["tenant_id", "client_id", "jti_hash", "expires_at"],

@@ -317,6 +317,14 @@ Three new tables (expand-only; an older image ignores them):
   rule | blocked; the decided `mark_read`, `star`, `move_to`, `folder_id` (set null)). Rows live from the Inbox batch that
   created the message until the worker applied them (milliseconds). Index `(mailbox_id, created_at)`.
 Personal data: the condition text and blocked addresses are the user's own words; never logged. Status: Built.
+## `0050_list_unsubscribe` (TASK-061, ADR-080)
+On `messages`: `unsubscribe_url` (text, ≤ 2048 characters: the first https URI of List-Unsubscribe), `unsubscribe_mailto`
+(text, ≤ 2048: the first mailto: URI), `unsubscribe_one_click` (boolean, default false: RFC 8058 Post value and an https
+URI), `unsubscribe_checked` (boolean, default false: the sync read the headers; false only for rows stored before),
+`unsubscribed_at` (timestamptz) and `unsubscribed_via` (`one_click` | `mailto` | `link`), set together (check
+`messages_unsubscribed_pair`). Partial index `messages_unsubscribe_unchecked (mailbox_id, received_at desc) where not
+unsubscribe_checked` for the worker's backfill. Expand-only: an older image does not read or write the columns (its rows
+stay unchecked and are backfilled). Status: Built.
 
 ## `0046_sent_folders` (TASK-056, ADR-075)
 `folders.special_use_secondary` (boolean, not null, default false): a further Sent folder of the mailbox, listed in the
@@ -325,6 +333,18 @@ Sent view, never written to as the Sent folder. Check `folders_secondary_sent_on
 index `folders_one_special_use` is replaced by `folders_one_main_special_use (mailbox_id, special_use) where special_use
 is not null and not special_use_secondary`. Expand-only: an older image writes one holder per role and clears the
 secondaries' roles at its next discovery. Down drops the secondaries' roles first. Status: Built.
+
+## `0052_reply_nudges` (TASK-064, ADR-082)
+`users.nudge_days smallint not null default 3`, check `in (0, 2, 3, 5, 7)` (0 = reply reminders off). `reply_nudges (id,
+tenant_id, user_id, mailbox_id, message_id unique, state, reason, sent_at, due_at, created_at, updated_at)`: one row per own
+sent message the worker judged, so each message gets at most one reminder. `state` `active` (shown), `skipped` (with
+`reason` `self` | `no_reply` | `bulk` | `automatic`; a check ties the two), `dismissed` (the user closed it or archived,
+deleted, marked as spam or moved the conversation), `cleared` (an answer came, Trash/Spam, reminders off, or 14 days
+old). Foreign keys `(tenant_id, user_id)`, `(tenant_id, mailbox_id)` and `(tenant_id, message_id)` on delete cascade, so a
+reminder goes with its message, mailbox and user. Partial index `reply_nudges_active (user_id, due_at desc) where state =
+'active'` for the list and the clearing pass; `reply_nudges_mailbox (mailbox_id)` for the cascade. Ids, times and a reason
+code only, no address or text. SQL in `packages/db/src/reply-nudges.ts` (`nudgeCandidates`, `storeNudgeVerdicts`,
+`clearStaleNudges`, `dismissNudges`, `nudgeGone`). Expand-only. Status: Built.
 
 ## `0045_announcement_dismissals` (TASK-052, ADR-073)
 `announcement_dismissals (tenant_id, user_id, announcement_id text, dismissed_at timestamptz default now())`, primary key

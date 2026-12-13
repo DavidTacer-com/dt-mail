@@ -84,7 +84,7 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   pass restarts (`resets` in the result).
 - **Batches**: `UID SEARCH 1:<floor-1>` (imapflow `strict`, so a truncated or garbled answer fails instead of
   silently skipping UIDs), newest first, 500 UIDs per batch (max 1000), `UID FETCH low:high` (envelope, flags,
-  BODYSTRUCTURE, INTERNALDATE, RFC822.SIZE, `References` and `X-DT-Draft-Id` headers). Rows without an envelope (unsolicited FETCH flag
+  BODYSTRUCTURE, INTERNALDATE, RFC822.SIZE, `References`, `X-DT-Draft-Id`, `List-Unsubscribe` and `List-Unsubscribe-Post` headers). Rows without an envelope (unsolicited FETCH flag
   updates from another client) are ignored; one row per UID. Each batch commits in one transaction together with the
   new floor (= lowest UID of the batch, the floor only ever goes down), under the shared mailbox lock and the folder
   lock, and only if the folder's UIDVALIDITY is still the one the batch was read with. The inbox is usable after its
@@ -94,6 +94,11 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   mailbox (any sender can write the header; a sent copy still carrying it never becomes editable). The row always
   exists first: TASK-018's `draft.append` job is enqueued in the transaction that writes it. A message without the
   header keeps its link; deleting the draft clears it (FK); a changed link is recorded like a flag change.
+- **List-Unsubscribe** (TASK-061, ADR-080, `envelopes/unsubscribe.ts`): the first https URI (≤ 2048 characters, no
+  credentials; http and other schemes dropped), the first `mailto:` URI and the RFC 8058 one-click flag (exactly one
+  `List-Unsubscribe-Post: List-Unsubscribe=One-Click` and an https URI) go to `messages.unsubscribe_*`, with
+  `unsubscribe_checked = true`. URIs with control characters are dropped. A row stored before migration 0050 takes them
+  when the batch upsert meets it again (another folder's copy).
 - **Hostile headers**: every string is cleaned (NUL removed, lone UTF-16 surrogates → U+FFFD), ids over 500 UTF-8
   bytes are not stored (a too long Message-ID becomes the key `m#<sha256>`), size is clamped to the integer column.
   If the database still refuses a batch with a data error (SQLSTATE class 22 or 54), the batch is stored message by
@@ -422,6 +427,16 @@ mailbox (`RESANITIZE_GAP_MS`) until `remaining` is 0. Only changed bodies get ch
 error kinds: `{"msg":"bodies resanitized","mailboxId":"…","settled":12,"refetched":25,"changed":21,"kept":1,"retried":0,"remaining":840,"ms":2300}`,
 `{"msg":"body kept","mailboxId":"…","kind":"gone"}`.
 
+### List-Unsubscribe backfill (TASK-061, ADR-080)
+`backfillUnsubscribe` (`envelopes/unsubscribe-backfill.ts`) reads the two headers for rows with `unsubscribe_checked =
+false` (stored before migration 0050). Per batch: database only, up to 5000 rows older than `UNSUBSCRIBE_BACKFILL_DAYS`
+(90) or without a location on the server are marked checked (no button for them); then up to 500 recent rows, newest
+first, one location each (INBOX first), are read with one `UID FETCH <uids> (BODY.PEEK[HEADER.FIELDS (LIST-UNSUBSCRIBE
+LIST-UNSUBSCRIBE-POST)])` per folder over one connection, folders read-only, UIDVALIDITY checked; a UID gone from the
+server is marked checked with nothing. The runner runs one batch per cycle at most every 60 s per mailbox
+(`UNSUBSCRIBE_BACKFILL_GAP_MS`) until `remaining` is 0. Log: `{"msg":"unsubscribe headers backfilled","mailboxId":"…",
+"settled":0,"read":500,"found":37,"remaining":1200,"ms":800}` (counts only).
+
 ### Search indexing (TASK-020, ADR-043)
 `indexSearch` writes the search documents (`message_search`, `database.md` §0025) of messages with
 `search_version < SEARCH_VERSION`, newest first, 250 per transaction, rows locked `for update skip locked`: a row whose
@@ -636,6 +651,20 @@ messages in a Sent folder as sent, the From of other mail as received; drafts an
 skipped. It is also the backfill (resumable through `messages.contacts_version`). `markSent` calls `recordSendContacts`
 so a completed send is counted at once and its later Sent copy is not counted twice (matched by Message-ID). Logs counts
 only. Backfill of 70 000 messages: 16 s in 140 batches (`pnpm test:load:contacts`). Status: Built.
+
+## Reply reminders (TASK-064, ADR-082)
+`startNudges` (`apps/worker/src/nudges/nudges.ts`, started by `main.ts` next to the maintenance loop, every 5 minutes, on
+every worker) runs `runNudges`: `nudgeCandidates` (`@dt-mail/db`) reads up to 500 own messages that just became due —
+the newest non-draft message of a conversation, located in a Sent folder of its mailbox, between `nudge_days` and
+`nudge_days + 2` days old (`threads_mailbox_list` range per active mailbox), conversation not in Trash or Spam, no
+`reply_nudges` row yet, user active with reminders on. `nudgeSkipReason` (`@dt-mail/core`) judges each from the envelope:
+only own addresses → `self`; every recipient a no-reply/mailer address (`isAutomatedAddress`) → `no_reply`; more than 10
+recipients → `bulk`; an automatic subject (out of office, …) or an answer to a no-reply/mailer sender → `automatic`.
+`storeNudgeVerdicts` inserts one row per message (`on conflict do nothing`, so two workers judge a message once) and a
+`thread` change per new active reminder (live clients refetch). Full batches repeat up to 10 times. Then
+`clearStaleNudges` sets `cleared` on active rows whose conversation got a newer message or went to Trash/Spam, whose user
+turned reminders off, or older than 14 days (with a change record each). Log line `reply nudges` with counts only. A
+worker down for more than two days skips the messages that fell out of the window (never nudged late). Status: Built.
 
 ## Web Push queue and sender (TASK-022-3, ADR-058)
 `storeEnvelopeBatch` takes an optional `hooks.created(trx, ids)` that runs last in its transaction with the ids of the
