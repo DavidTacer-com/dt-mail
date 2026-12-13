@@ -59,7 +59,7 @@ None.
 ## Test results (this session, 2026-12-13)
 - `pnpm lint` clean; `pnpm typecheck` clean; `pnpm test`: 93 files, 1166 tests passed; `pnpm api:check`: current.
 - `scheduled.int.test.ts`: 6 passed; `scheduled-send.int.test.ts`: 2 passed.
-- `pnpm test:int` (whole suite): see the PR / below.
+- `pnpm test:int` (whole suite, before merging dev): 86 files, 827 tests passed.
 - E2E `scheduled-send.spec.ts`: 7 passed (desktop 4, mobile 3; the sidebar test is desktop only), and 28/28 with
   `--repeat-each 4`. Neighbouring specs `send`, `compose`, `shell`, `drafts-discard` (desktop + mobile): 94 passed.
 - Schedule unit tests also pass with `TZ=America/Los_Angeles`.
