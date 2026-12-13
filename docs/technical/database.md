@@ -304,6 +304,15 @@ default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index
 aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
 Expand-only. Status: Built.
 
+## `0050_list_unsubscribe` (TASK-061, ADR-080)
+On `messages`: `unsubscribe_url` (text, ≤ 2048 characters: the first https URI of List-Unsubscribe), `unsubscribe_mailto`
+(text, ≤ 2048: the first mailto: URI), `unsubscribe_one_click` (boolean, default false: RFC 8058 Post value and an https
+URI), `unsubscribe_checked` (boolean, default false: the sync read the headers; false only for rows stored before),
+`unsubscribed_at` (timestamptz) and `unsubscribed_via` (`one_click` | `mailto` | `link`), set together (check
+`messages_unsubscribed_pair`). Partial index `messages_unsubscribe_unchecked (mailbox_id, received_at desc) where not
+unsubscribe_checked` for the worker's backfill. Expand-only: an older image does not read or write the columns (its rows
+stay unchecked and are backfilled). Status: Built.
+
 ## `0048_snooze` (TASK-059, ADR-078)
 `threads.snoozed_until`, `snoozed_at`, `woke_at` (timestamptz, null); check `threads_snooze_pair` (`snoozed_until` and
 `snoozed_at` both set or both null). Indexes: `threads_snoozed (mailbox_id, snoozed_until, id) where snoozed_until is not

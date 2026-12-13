@@ -8,6 +8,7 @@ import { indexSearch, SEARCH_INDEX_BATCH } from "../search/index-messages.js";
 import { syncBodies } from "../bodies/sync.js";
 import { syncMailboxIncremental } from "../envelopes/incremental.js";
 import { syncEnvelopes } from "../envelopes/sync.js";
+import { backfillUnsubscribe, UNSUBSCRIBE_BACKFILL_GAP_MS } from "../envelopes/unsubscribe-backfill.js";
 import { describeError, syncFolders } from "../folders/sync.js";
 import { connectMailbox, isRefusedPassword } from "../imap/connect.js";
 import { MailboxNotFoundError, type MailboxAccount, type MailboxDirectory } from "../mailbox/account.js";
@@ -92,6 +93,9 @@ class MailboxLoop {
   /** TASK-016e: last re-sanitise batch, and whether this mailbox had none left (until the worker restarts). */
   private lastResanitize = 0;
   private resanitizeDone = false;
+  /** TASK-061: last List-Unsubscribe backfill batch, and whether this mailbox had none left (until the worker restarts). */
+  private lastUnsubscribeBackfill = 0;
+  private unsubscribeBackfillDone = false;
   /** The one-time sender-name seed (TASK-037) has run or is not needed for this mailbox. */
   private senderNameDone = false;
   private idleFailures = 0;
@@ -243,6 +247,12 @@ class MailboxLoop {
       this.lastResanitize = Date.now();
       const r = await this.step(() => resanitizeBodies(deps, this.mailboxId));
       if (r && r.remaining === 0) this.resanitizeDone = true;
+    }
+    // List-Unsubscribe of mail stored before it was read (TASK-061, ADR-080): one bounded batch a minute, until none left.
+    if (!this.stopped && !this.unsubscribeBackfillDone && Date.now() - this.lastUnsubscribeBackfill >= UNSUBSCRIBE_BACKFILL_GAP_MS) {
+      this.lastUnsubscribeBackfill = Date.now();
+      const r = await this.step(() => backfillUnsubscribe(deps, this.mailboxId));
+      if (r && r.remaining === 0) this.unsubscribeBackfillDone = true;
     }
   }
 

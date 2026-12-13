@@ -12,6 +12,7 @@ import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 import { PersonPopover } from "./PersonPopover";
 import { DraftBadge } from "./DraftBadge";
+import { UnsubscribeButton } from "./UnsubscribeButton";
 import { MailFrame } from "./MailFrame";
 import { AttachmentPreview, canPreview } from "./AttachmentPreview";
 import { prefersOriginal, rememberOriginal } from "../_lib/colour-pref";
@@ -511,6 +512,7 @@ export function MessageCard({
                 </>
               )}
             </p>
+            {!meta.draft && <UnsubscribeButton meta={meta} name={sender} />}
             <button
               type="button"
               aria-expanded={details}

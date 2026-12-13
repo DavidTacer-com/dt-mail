@@ -54,8 +54,8 @@ const UPSTREAM_HEADERS = {
   "user-agent": "DT-Mail-Image-Proxy/1",
 };
 
-/** The checked address to connect to for this URL, or ImageFetchError("blocked"). */
-async function target(url: URL, policy: FetchPolicy): Promise<ResolvedAddress> {
+/** The checked address to connect to for this URL, or ImageFetchError("blocked"). Also the one-click unsubscribe POST's guard (TASK-061). */
+export async function target(url: URL, policy: FetchPolicy): Promise<ResolvedAddress> {
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new ImageFetchError("blocked");
   if (url.username || url.password) throw new ImageFetchError("blocked");
   const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
@@ -87,10 +87,11 @@ function pinnedLookup(pinned: ResolvedAddress): LookupFunction {
   }) as LookupFunction;
 }
 
-function oneHop(url: URL, pinned: ResolvedAddress, policy: FetchPolicy, idleMs: number, signal: AbortSignal, headers: Record<string, string>): Promise<IncomingMessage> {
+/** One request to the pinned address; a GET, or a POST of `body` (the one-click unsubscribe, TASK-061). Never follows redirects. */
+export function oneHop(url: URL, pinned: ResolvedAddress, policy: FetchPolicy, idleMs: number, signal: AbortSignal, headers: Record<string, string>, body?: string): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const req = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
-      method: "GET",
+      method: body === undefined ? "GET" : "POST",
       headers,
       lookup: pinnedLookup(pinned),
       agent: false,
@@ -107,7 +108,7 @@ function oneHop(url: URL, pinned: ResolvedAddress, policy: FetchPolicy, idleMs: 
     req.on("timeout", () => req.destroy(new ImageFetchError("timeout")));
     req.on("response", resolve);
     req.on("error", reject);
-    req.end();
+    req.end(body);
   });
 }
 
