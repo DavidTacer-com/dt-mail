@@ -177,6 +177,13 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         check(r === "sending" ? r : r ? true : "not_found");
       }),
     upload: (file) => respond(() => drafts.upload(file.name, file.type, file.size)),
+    unsubscribe: (messageId) =>
+      respond(() => {
+        const r = store.unsubscribe(messageId, now());
+        if (r === "none") throw new ApiError(409, "conflict", [{ field: "id", issue: "no_unsubscribe" }]);
+        if (!r) throw new ApiError(404, "not_found");
+        return r;
+      }),
     forwardMessage: (messageId) =>
       respond(() => {
         const m = store.message(messageId);

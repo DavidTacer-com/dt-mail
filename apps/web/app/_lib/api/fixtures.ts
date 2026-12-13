@@ -1,6 +1,6 @@
 import { signatureBlock, signatureText } from "@dt-mail/mail-html/signature-shared";
 import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Unsubscribe, UnsubscribeMethod, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -140,14 +140,25 @@ export class ThreadStore {
   }
   detail(id: string): ThreadDetail | null {
     const t = this.threads.find((x) => x.id === id);
-    return t ? fixtureDetail(t) : null;
+    return t ? fixtureDetail(t, this.unsubscribed) : null;
   }
   message(id: string): MessageMeta | null {
     for (const t of this.threads) {
-      const m = fixtureDetail(t).messages.find((x) => x.id === id);
+      const m = fixtureDetail(t, this.unsubscribed).messages.find((x) => x.id === id);
       if (m) return m;
     }
     return null;
+  }
+  /** Messages the user unsubscribed from (TASK-061): message id → when and how. */
+  readonly unsubscribed = new Map<string, { at: string; via: UnsubscribeMethod }>();
+  /** `POST /messages/:id/unsubscribe` as the api answers it; null: unknown message, "none": nothing to unsubscribe from. */
+  unsubscribe(messageId: string, now = Date.now()): { via: UnsubscribeMethod; unsubscribedAt: string } | "none" | null {
+    const m = this.message(messageId);
+    if (!m) return null;
+    if (!m.unsubscribe) return "none";
+    const done = this.unsubscribed.get(messageId) ?? { at: new Date(now).toISOString(), via: m.unsubscribe.method };
+    this.unsubscribed.set(messageId, done);
+    return { via: done.via, unsubscribedAt: done.at };
   }
   /** Undo snapshots (ADR-031): token → the earlier value of each field the action changed; single use. */
   readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> }[]>();
@@ -308,16 +319,26 @@ const ME_ADDR = { name: "Eva Zgled", address: "info@zgled-studio.si" };
 /** Cc of the middle messages of the long fixture thread. */
 const ccOf = (k: number) => (k === 1 ? [{ name: "Peter Novak", address: "peter@primer.si" }] : k === 2 ? [{ name: "Peter Novak", address: "peter@primer.si" }, { name: null, address: "ana@primer.si" }] : []);
 
+/** List-Unsubscribe of the senders that are mailing lists (TASK-061): one of each method. */
+const UNSUBSCRIBE_OF: Record<string, Pick<Unsubscribe, "method" | "url" | "address">> = {
+  "narocila@polica-primer.si": { method: "one_click", url: null, address: null },
+  "obvestila@kurir-primer.si": { method: "mailto", url: null, address: "odjava@kurir-primer.si" },
+  "info@kd-primer.si": { method: "link", url: "https://kd-primer.si/odjava?u=fixture", address: null },
+};
+
 /** Messages of a stored thread, oldest first; the last one carries the thread's snippet. Synthetic. */
-export function fixtureDetail(t: StoredThread): ThreadDetail {
+export function fixtureDetail(t: StoredThread, unsubscribed: ReadonlyMap<string, { at: string; via: UnsubscribeMethod }> = new Map()): ThreadDetail {
   const from = t.participants[0]!;
   const messages: MessageMeta[] = Array.from({ length: t.messageCount }, (_, k) => {
     const last = k === t.messageCount - 1;
     const draft = last && t.draftCount > 0;
     const self = draft || (!last && k % 2 === 1);
     const at = new Date(Date.parse(t.lastMessageAt) - (t.messageCount - 1 - k) * 86_400_000).toISOString();
+    const id = `10000000-0000-4000-8000-${t.id.slice(-8)}${String(k).padStart(4, "0")}`;
+    const list = self ? undefined : UNSUBSCRIBE_OF[from.address];
+    const done = unsubscribed.get(id);
     return {
-      id: `10000000-0000-4000-8000-${t.id.slice(-8)}${String(k).padStart(4, "0")}`,
+      id,
       threadId: t.id,
       from: self ? ME_ADDR : { name: from.name, address: from.address },
       to: [self ? { name: from.name, address: from.address } : ME_ADDR],
@@ -333,6 +354,7 @@ export function fixtureDetail(t: StoredThread): ThreadDetail {
       draftId: draft ? (t.draftId ?? FIXTURE_DRAFT_ID) : null,
       isSelf: self,
       ownCopy: self,
+      unsubscribe: list ? { ...list, unsubscribedAt: done?.at ?? null, unsubscribedVia: done?.via ?? null } : null,
       snippet: draft ? "Hvala za zapisnik. Dodala bi še …" : last ? t.snippet : self ? "Hvala, se slišimo." : "Pošiljam še nekaj podrobnosti.",
       bodyState: "fetched",
       hasRemoteImages: last && t.id.endsWith("1000"),

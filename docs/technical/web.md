@@ -714,6 +714,18 @@ Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.a
   Ctrl/Cmd+C then copies `Name <address>` (the bare address without a name), Backspace/Delete removes it, ←/→ move, Escape
   or typing drops the selection. Before, Backspace removed the last chip at once.
 
+## Unsubscribe (TASK-061, ADR-080) — Built
+`UnsubscribeButton` sits in the message header after the sender's address (not on drafts; the api gives no offer for the
+user's own copies). It shows "Odjava od prejemanja" while `meta.unsubscribe.unsubscribedAt` is null, else "Odjavljeno od
+prejemanja" (one-click, mail) or "Stran za odjavo odprta" (link). A click always opens the confirm dialog
+(`useConfirm`, plain tone) with the method's text (`_lib/unsubscribe.ts` `unsubscribeCopy`; mail names the recipient
+address). Confirm calls `api.unsubscribe(id)` (`POST /messages/:id/unsubscribe`, no body), writes the answer into the
+`["thread", id]` cache (`withUnsubscribed`) and toasts; `unsubscribe_failed` and `rate_limited` have their own error
+toasts and the button stays. For `link` the client first opens the https page (`safeUnsubscribeUrl`; anything else is
+never opened and no button shows) with `window.open(url, "_blank", "noopener,noreferrer")` in the confirm click, then
+records it. Fixtures: three list senders, one per method (`UNSUBSCRIBE_OF` in `_lib/api/fixtures.ts`); the store keeps
+the state (`ThreadStore.unsubscribe`). E2E `unsubscribe.spec.ts`, unit `unsubscribe.test.ts`.
+
 ## Announcements (TASK-052, ADR-073) — Built
 Catalogue and date logic: `app/_lib/announcements.ts` (`ANNOUNCEMENTS`, `zonedInstant`, `pickAnnouncement`,
 `previewAnnouncement`). Host: `_components/AnnouncementHost.tsx`, mounted in `MailShell` (so never on the sign-in page);

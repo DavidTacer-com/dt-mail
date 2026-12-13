@@ -645,6 +645,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/messages/{id}/unsubscribe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["UnsubscribeController_unsubscribe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/oauth/requests/{id}": {
         parameters: {
             query?: never;
@@ -1027,7 +1043,7 @@ export interface components {
         };
         ApiErrorBodyDto: {
             /** @enum {string} */
-            code: "validation_failed" | "unauthenticated" | "forbidden" | "not_found" | "conflict" | "idempotency_in_progress" | "idempotency_key_reuse" | "rate_limited" | "internal" | "unavailable" | "ai_off" | "ai_input_too_large" | "ai_key_invalid" | "ai_quota_exceeded" | "ai_provider_error" | "preview_unavailable" | "preview_too_large";
+            code: "validation_failed" | "unauthenticated" | "forbidden" | "not_found" | "conflict" | "idempotency_in_progress" | "idempotency_key_reuse" | "rate_limited" | "internal" | "unavailable" | "ai_off" | "ai_input_too_large" | "ai_key_invalid" | "ai_quota_exceeded" | "ai_provider_error" | "preview_unavailable" | "preview_too_large" | "unsubscribe_failed";
             details?: components["schemas"]["ErrorDetailDto"][];
             /** @description English, for developers; clients show text by code */
             message: string;
@@ -1509,6 +1525,8 @@ export interface components {
             /** Format: uuid */
             threadId: string;
             to: components["schemas"]["AddrDto"][];
+            /** @description List-Unsubscribe of a received message (TASK-061); null: none, or the user's own copy */
+            unsubscribe: components["schemas"]["UnsubscribeDto"] | null;
         };
         NativeSignInDto: {
             /** @description Shown in the device list; default "Web browser" */
@@ -1864,6 +1882,30 @@ export interface components {
             expiresAt: string;
             /** @description Opaque; send it with action `restore` to undo exactly this action (single use) */
             token: string;
+        };
+        UnsubscribeDto: {
+            /** @description Where the unsubscribe mail goes; only for `mailto` */
+            address: string | null;
+            /** @description one_click: the server POSTs to the sender (RFC 8058); mailto: the server sends an unsubscribe mail from this mailbox; link: the client opens `url` in a new tab and then records it */
+            method: components["schemas"]["UnsubscribeMethod"];
+            /**
+             * Format: date-time
+             * @description When the user unsubscribed from this message; null: not yet
+             */
+            unsubscribedAt: string | null;
+            unsubscribedVia: components["schemas"]["UnsubscribeMethod"] | null;
+            /** @description The sender's https unsubscribe page; only for `link` */
+            url: string | null;
+        };
+        /**
+         * @description one_click: the server POSTs to the sender (RFC 8058); mailto: the server sends an unsubscribe mail from this mailbox; link: the client opens `url` in a new tab and then records it
+         * @enum {string}
+         */
+        UnsubscribeMethod: "one_click" | "mailto" | "link";
+        UnsubscribeResultDto: {
+            /** Format: date-time */
+            unsubscribedAt: string;
+            via: components["schemas"]["UnsubscribeMethod"];
         };
         UpdateAiSettingsDto: {
             /** @description A new own key; checked with the provider before it is stored (sealed). Never returned. */
@@ -5454,6 +5496,102 @@ export interface operations {
             };
             /** @description internal */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    UnsubscribeController_unsubscribe: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnsubscribeResultDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unsubscribe_failed */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

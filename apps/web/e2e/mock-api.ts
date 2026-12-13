@@ -164,6 +164,9 @@ export interface MockState {
   draftWrites: { method: string; id: string | null; body: (DraftInput & { version?: number }) | null; csrf: string | null; key: string | null }[];
   /** POST /messages/:id/forward requests (TASK-018d). */
   forwards: { messageId: string; body: Record<string, unknown>; csrf: string | null; key: string | null }[];
+  /** POST /messages/:id/unsubscribe requests (TASK-061); `unsubscribeFails`: answer the next ones with 502 unsubscribe_failed. */
+  unsubscribes: { messageId: string; csrf: string | null }[];
+  unsubscribeFails: number;
   /** Multipart uploads: filename, size, CSRF header. */
   uploads: { filename: string; size: number; csrf: string | null }[];
   draftsFail: number | null;
@@ -250,7 +253,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], signaturePreviews: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
-    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
+    drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], unsubscribes: [], unsubscribeFails: 0, uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     changes: [],
     change(entity, entityId) {
@@ -688,6 +691,18 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         return error(route, 502, "unavailable");
       }
       return reply.json ? route.fulfill({ status: reply.status, json: reply.json }) : error(route, reply.status, reply.status === 409 ? "conflict" : "not_found");
+    }
+    const unsubscribeMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/unsubscribe$/);
+    if (unsubscribeMatch && req.method() === "POST") {
+      state.unsubscribes.push({ messageId: unsubscribeMatch[1]!, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (state.unsubscribeFails > 0) {
+        state.unsubscribeFails--;
+        return error(route, 502, "unsubscribe_failed");
+      }
+      const r = state.threads.unsubscribe(unsubscribeMatch[1]!);
+      if (r === "none") return error(route, 409, "conflict");
+      if (!r) return error(route, 404, "not_found");
+      return route.fulfill({ json: r });
     }
     const forwardMatch = path.match(/^\/api\/v1\/messages\/([0-9a-f-]{36})\/forward$/);
     if (forwardMatch && req.method() === "POST") {
