@@ -834,6 +834,23 @@ export interface DraftsTable {
   updated_at: Timestamp;
   /** The connected app (MCP grant) that created it, TASK-042; null for drafts made in DT Mail. */
   mcp_grant_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** TASK-063: the iMIP REPLY of an invitation answer; set only on the hidden drafts that carry one (never in Drafts). */
+  calendar_reply: ColumnType<string | null, string | null | undefined, string | null>;
+}
+
+/** TASK-063 (ADR-081): an answer to a meeting invitation, carried by one send; the latest that was not undone counts. */
+export interface InvitationResponsesTable {
+  id: Generated<string>;
+  tenant_id: string;
+  user_id: string;
+  mailbox_id: string;
+  event_uid: string;
+  /** RECURRENCE-ID as ISO (instant or date); '' for the whole event. */
+  recurrence_id: Generated<string>;
+  partstat: "ACCEPTED" | "TENTATIVE" | "DECLINED";
+  sequence: number;
+  outbox_id: string;
+  created_at: CreatedAt;
 }
 
 export type MailJobState = "queued" | "running" | "done" | "failed";
@@ -925,6 +942,7 @@ export interface Database {
   oauth_assertion_jtis: OauthAssertionJtisTable;
   mcp_usage: McpUsageTable;
   announcement_dismissals: AnnouncementDismissalsTable;
+  invitation_responses: InvitationResponsesTable;
   reply_nudges: ReplyNudgesTable;
 }
 
@@ -1069,6 +1087,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   oauth_grants: ["id", "tenant_id", "user_id", "client_id", "client_name", "redirect_host", "scopes", "created_at", "last_used_at", "revoked_at", "revoked_reason"],
   oauth_codes: ["code_hash", "tenant_id", "grant_id", "redirect_uri", "code_challenge", "resource", "expires_at", "used_at"],
   announcement_dismissals: ["tenant_id", "user_id", "announcement_id", "dismissed_at"],
+  invitation_responses: ["id", "tenant_id", "user_id", "mailbox_id", "event_uid", "recurrence_id", "partstat", "sequence", "outbox_id", "created_at"],
   reply_nudges: ["id", "tenant_id", "user_id", "mailbox_id", "message_id", "state", "reason", "sent_at", "due_at", "created_at", "updated_at"],
   mcp_usage: ["id", "tenant_id", "user_id", "grant_id", "tool", "outcome", "result_count", "duration_ms", "created_at"],
   oauth_tokens: ["token_hash", "tenant_id", "grant_id", "kind", "scopes", "resource", "expires_at", "created_at", "rotated_at", "revoked_at"],
@@ -1202,6 +1221,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "forwarded_html",
     "forwarded_text",
     "mcp_grant_id",
+    "calendar_reply",
   ],
   mail_jobs: ["id", "tenant_id", "mailbox_id", "kind", "payload", "dedupe_key", "state", "attempts", "run_after", "last_error_code", "created_at", "updated_at"],
   outbox: ["id", "tenant_id", "user_id", "mailbox_id", "draft_id", "state", "send_at", "message_id", "smtp_accepted_at", "sent_at", "last_error_code", "recipients", "created_at", "updated_at", "submit_started_at", "mcp_grant_id", "scheduled"],

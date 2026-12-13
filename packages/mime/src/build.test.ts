@@ -35,6 +35,19 @@ describe("buildMessage", () => {
     expect(raw.toString("latin1")).toMatch(/\r\n/);
   });
 
+  it("adds an iMIP calendar as a text/calendar; method=REPLY alternative and an invite.ics attachment (TASK-063)", async () => {
+    const ics = "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:u@dt-mail.test\r\nSUMMARY:Sestanek čez\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const raw = await buildMessage({ ...base, html: "", attachments: [], calendar: { method: "REPLY", content: ics } });
+    const text = raw.toString("latin1");
+    expect(text).toMatch(/Content-Type: multipart\/alternative/);
+    expect(text).toMatch(/Content-Type: text\/calendar; charset=utf-8; method=REPLY/i);
+    const m = await simpleParser(raw);
+    expect(m.text?.trim()).toBe("Hi there");
+    const parts = m.attachments.map((a) => [a.contentType, a.content.toString("utf8")]);
+    expect(parts).toContainEqual(["text/calendar", ics]);
+    expect(m.attachments.some((a) => a.filename === "invite.ics")).toBe(true);
+  });
+
   it("keeps Bcc for drafts only", async () => {
     expect((await simpleParser(await buildMessage(base))).bcc).toBeDefined();
     const send = await buildMessage({ ...base, keepBcc: false });

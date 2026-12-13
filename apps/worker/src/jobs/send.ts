@@ -219,10 +219,12 @@ async function markSent(trx: Transaction<Database>, outboxId: string, code: stri
     .set({ deleted_at: sql`now()`, updated_at: sql`now()` })
     .where("id", "=", row.draft_id)
     .where("deleted_at", "is", null)
-    .returning(["tenant_id", "user_id"])
+    .returning(["tenant_id", "user_id", "calendar_reply"])
     .executeTakeFirst();
   // The draft is gone from Osnutki on every device (TASK-038); ids only.
   if (gone) await recordChange(trx, { tenantId: gone.tenant_id, userId: gone.user_id, entity: "draft", entityId: row.draft_id, op: "delete" });
+  // An invitation answer's draft was never saved to the Drafts folder (TASK-063): nothing to remove there.
+  if (gone?.calendar_reply) return;
   await enqueueMailJob(trx, { tenantId: row.tenant_id, mailboxId: row.mailbox_id, kind: "draft.remove", payload: { draftId: row.draft_id, mailboxId: row.mailbox_id }, dedupeKey: `draft:${row.draft_id}` });
 }
 
@@ -281,7 +283,7 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
 
   const draft = await db
     .selectFrom("drafts")
-    .select(["id", "tenant_id", "user_id", "reply_to_message_id", "to_addrs", "cc_addrs", "bcc_addrs", "subject", "html", "text", "attachment_ids", "forwarded_html", "forwarded_text"])
+    .select(["id", "tenant_id", "user_id", "reply_to_message_id", "to_addrs", "cc_addrs", "bcc_addrs", "subject", "html", "text", "attachment_ids", "forwarded_html", "forwarded_text", "calendar_reply"])
     .where("id", "=", started.draft_id)
     .where("tenant_id", "=", account.tenantId)
     .where("mailbox_id", "=", account.mailboxId)
@@ -323,6 +325,8 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
     references,
     // One Date for both copies and for every retry: when the user pressed Pošlji, or the time a scheduled send was due.
     date: new Date(started.scheduled ? started.send_at : started.created_at),
+    // An invitation answer (TASK-063, ADR-081): the iMIP REPLY goes with it.
+    calendar: draft.calendar_reply ? { method: "REPLY" as const, content: draft.calendar_reply } : null,
   };
   // On the wire Bcc recipients are envelope recipients only; the user's Sent copy keeps the Bcc header (as other
   // clients do), so the user still sees whom they sent a blind copy to.

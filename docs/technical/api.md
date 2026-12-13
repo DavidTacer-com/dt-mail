@@ -534,6 +534,42 @@ for `link` (an https page), `address` only for `mailto`; the one-click URL is ne
   day per user for one_click + mailto, counted in `audit_log` (`unsubscribe.one_click`/`unsubscribe.mailto`,
   `message:<id>`) under a per-user advisory lock.
 
+## Meeting invitations (TASK-063, ADR-081)
+`apps/api/src/invitations/`; the iCalendar reader and the REPLY writer are `@dt-mail/core` (`ical.ts`, `ical-time.ts`,
+`invitation.ts`). Both endpoints need a principal; the message must be in one of the caller's mailboxes (else 404).
+| Endpoint | What |
+|---|---|
+| `GET /api/v1/messages/:id/invitation` | the parsed invitation (`InvitationDto`): `method` (REQUEST, CANCEL, REPLY, PUBLISH, OTHER), `attachmentId`, `summary`, `location`, `start`/`end` (`allDay`, `at` = UTC instant when the zone is known, `local` = wall time as written, `timeZone` = TZID, `iana`), `cancelled`, `organizer`, `attendeeCount` (rooms and resources not counted), `recurrence` (`simple` with freq/interval/byDay/count/until, or `complex`), `occurrence`, `answers` (REPLY only, ≤ 50), `canRespond`, `respondAs` `{ mailboxId, address }`, `response` `{ partstat, state: scheduled \| sending \| sent \| invitation, outboxId }`. 404 `not_found` with `issue` `none` (no calendar part), `too_large`, `invalid` |
+| `POST /api/v1/messages/:id/invitation/respond` | `{ partstat: ACCEPTED \| TENTATIVE \| DECLINED, undoSeconds: 0..30 }` → 201 `{ outboxId, sendAt, partstat }`; undo with `DELETE /outbox/:id`. 409 `conflict` with `issue` `not_request`, `cancelled`, `no_organizer`, `not_invited`, `organizer`, `no_rsvp`; 429 as for a send |
+- The calendar part: the message's attachment with type `text/calendar` (preferred), `application/ics`, `text/x-vcalendar`
+  or `application/x-ics`, or `application/octet-stream`/`text/plain` named `*.ics`. It is fetched from IMAP on demand
+  through the attachment path (read-only SELECT, `BODY.PEEK`, the shared per-mailbox `PART_LIMITER`), at most
+  `MAX_ICS_BYTES` (256 KiB) decoded, decoded by its charset, parsed, and kept parsed for 10 minutes in a 200-entry memory
+  cache keyed by attachment id (after the ownership check). Nothing of it is stored or logged.
+- Parser limits (`ICS_LIMITS`): 256 Ki characters, 10 000 content lines, 16 Ki characters per unfolded line, 200
+  components, depth 4, 2 000 properties per component, 20 parameters per property; a repeated parameter, a quote inside
+  a bare parameter value, control characters, unbalanced BEGIN/END or content after END:VCALENDAR refuse the whole object.
+  Text is unescaped, cleaned of controls and capped (summary and location 500, names 200, UID 1 000 characters); at most
+  500 attendees are kept (all counted). Dates from 1900 to 2200 only.
+- Time zones: an IANA TZID (or the VTIMEZONE's `X-LIC-LOCATION`) through `Intl`; else the VTIMEZONE's own yearly
+  STANDARD/DAYLIGHT rules (`FREQ=YEARLY;BYMONTH;BYDAY=±nDD`, `RDATE`, Outlook's Windows names); else floating (`at` null,
+  shown as written with the name). A time in a DST gap moves forward; a repeated time takes the first.
+- Who answers: the attendee whose address is one of the caller's active mailboxes (the message's own mailbox first).
+  `canRespond` needs METHOD:REQUEST, not cancelled, an organizer that is not that mailbox, and `RSVP=TRUE` on the attendee.
+- An answer (one transaction, per user and event under an advisory lock): earlier answers for the same event and
+  occurrence still `scheduled` before `send_at` are cancelled (their hidden drafts soft-deleted); a hidden draft is made
+  from the invited mailbox to the organizer (subject/text in the user's locale from `@dt-mail/i18n`, `reply_to_message_id`
+  = the invitation when it is in that mailbox, `drafts.calendar_reply` = the REPLY); `scheduleSend` queues it like
+  `POST /drafts/:id/send` (same limits, undo window, idempotency); `invitation_responses` records it. The hidden draft
+  is never appended to the Drafts folder, is not returned by `GET/PUT/DELETE /drafts/:id` or MCP `list_drafts`, and is
+  soft-deleted when its send is undone (`cancelScheduled`) or sent.
+- The REPLY (RFC 5546 §3.2.3): `METHOD:REPLY`, the same UID, SEQUENCE and RECURRENCE-ID, DTSTAMP now, DTSTART/DTEND in
+  UTC (or as dates), SUMMARY, the ORGANIZER, and only this ATTENDEE with its PARTSTAT. The worker sends it as a
+  `text/calendar; method=REPLY` alternative plus `invite.ics` (nodemailer `icalEvent`, RFC 6047).
+- `response`: the latest `invitation_responses` row whose outbox row is `scheduled`, `sending` or `sent` (undone and
+  failed answers do not count); without one, the attendee's PARTSTAT in the invitation when it is an answer (`state:
+  invitation`, given elsewhere).
+
 ## Pagination
 Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last
 page. Keyset only: `where (sort_key, id) < (…)` with an index on the same columns, never `OFFSET`.
