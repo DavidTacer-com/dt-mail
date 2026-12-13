@@ -4,6 +4,11 @@ Status: DONE (waiting for CI)
 ## Models used
 Lead only (no subagents).
 
+## Pipeline
+About 4 000 changed lines in all, so three PRs into `dev`, merged in order: #214 parser (`@dt-mail/core`, ADR-081,
+spec), #215 backend (migration 0051, worker, api, regenerated client), #216 web (this file). Each later PR contains the
+earlier ones' commits until they are merged (CI runs only for PRs into `dev`/`main`, so they are not based on each other).
+
 ## Product decisions (Owner unavailable; Gmail-like defaults)
 | Question | Decision |
 |---|---|
