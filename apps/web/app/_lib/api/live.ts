@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Signature, type Upload, type ViewActionResult } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type BlockedSender, type CreatedRule, type Rule, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Signature, type Upload, type ViewActionResult } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
 
@@ -246,6 +246,14 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     },
     connectedApps: () => unwrap(client.GET("/api/v1/connected-apps")),
     revokeConnectedApp: (id) => send<void>("DELETE", `/api/v1/connected-apps/${encodeURIComponent(id)}`),
+    rules: async () => (await unwrap(client.GET("/api/v1/rules"))).items,
+    createRule: (input, applyToExisting) => send<CreatedRule>("POST", "/api/v1/rules", { ...input, ...(applyToExisting ? { applyToExisting: true } : {}) }),
+    updateRule: (id, input) => send<Rule>("PUT", `/api/v1/rules/${encodeURIComponent(id)}`, input),
+    deleteRule: (id) => send<void>("DELETE", `/api/v1/rules/${encodeURIComponent(id)}`),
+    reorderRules: async (ids) => (await send<{ items: Rule[] }>("PUT", "/api/v1/rules/order", { ids })).items,
+    blockedSenders: async () => (await unwrap(client.GET("/api/v1/blocked-senders"))).items,
+    blockSender: (address, wholeDomain) => send<BlockedSender>("POST", "/api/v1/blocked-senders", { address, ...(wholeDomain ? { wholeDomain: true } : {}) }),
+    unblockSender: (id) => send<void>("DELETE", `/api/v1/blocked-senders/${encodeURIComponent(id)}`),
     removeConnectedAppScope: (id, scope) => send<void>("DELETE", `/api/v1/connected-apps/${encodeURIComponent(id)}/scopes/${encodeURIComponent(scope)}`),
     setAppSendEnabled: (enabled) => send<void>("PUT", "/api/v1/connected-apps/send", { enabled }),
     async appSends() {

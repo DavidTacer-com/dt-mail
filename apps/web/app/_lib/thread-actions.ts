@@ -6,6 +6,8 @@ import { useT } from "./i18n";
 import type { MessageKey } from "@dt-mail/i18n";
 import { useToast } from "./toast";
 import { useKept } from "./unread-view";
+import { blockCandidate, blockingEntry } from "./rules";
+import type { BlockedSender } from "./api/types";
 
 export type ThreadPages = InfiniteData<Page<ThreadSummary>, string | null>;
 
@@ -181,17 +183,30 @@ export function useThreadAction(view: View, list?: ActionList) {
         queryClient.setQueryData<ViewCount[]>(["views"], (counts) =>
           counts?.map((c) => (c.view === countView(view) ? { ...c, unreadCount: Math.max(0, c.unreadCount + delta) } : c)),
         );
+      return { touched };
     },
     onError: (error, { silent }) => {
       if (!silent) toast.show({ message: t(actionErrorKey(error)), error: true });
     },
-    onSuccess: (result, { action, undoable, silent }) => {
+    onSuccess: (result, { action, undoable, silent }, context) => {
       replace(result.items);
       if (silent) return;
       // Undo only by the server's token, which puts back exactly what this action changed (ADR-031). No token: the
       // server changed nothing (e.g. already archived elsewhere), so an inverse action could only undo someone else's.
       const token = result.undo?.token;
-      toast.show({ message: t(`done.${action}`), ...(undoable && token ? { undo: () => void restore(token) } : {}) });
+      const undo = undoable && token ? { undo: () => void restore(token) } : {};
+      // TASK-060 (ADR-079, the Owner's request): after Spam, block the sender in one tap (one sender only); after "Ni
+      // vsiljena pošta" on a blocked sender's mail, unblock.
+      const sender = action === "spam" || action === "notSpam" ? blockCandidate(context?.touched ?? []) : null;
+      const id = toast.show({ message: t(`done.${action}`), ...undo, ...(action === "spam" && sender ? { action: { label: t("blocked.block"), run: () => void block(sender) } } : {}) });
+      if (action === "notSpam" && sender)
+        void queryClient
+          .fetchQuery({ queryKey: ["blocked-senders"], queryFn: () => api.blockedSenders(), staleTime: 30_000 })
+          .then((list) => {
+            const entry = blockingEntry(list, sender);
+            if (entry && useToast.getState().toast?.id === id) toast.show({ message: t(`done.${action}`), ...undo, action: { label: t("blocked.unblock"), run: () => void unblock(entry) } });
+          })
+          .catch(() => undefined);
     },
     // Other views (and this one, after an undo or a failure) catch up with the server.
     onSettled: () => refetchMail(queryClient),
@@ -204,6 +219,29 @@ export function useThreadAction(view: View, list?: ActionList) {
     queryClient.setQueriesData<ThreadPages>({ queryKey: key }, (data) =>
       data && { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.map((th) => byId.get(th.id) ?? th) })) },
     );
+  }
+
+  async function block(address: string) {
+    try {
+      await api.blockSender(address);
+      toast.show({ message: t("blocked.done", { address }) });
+    } catch (error) {
+      const issue = error instanceof ApiError ? error.details[0]?.issue : undefined;
+      toast.show({ message: t(issue === "own_address" || issue === "own_domain" ? "blocked.own" : "toast.failed"), error: true });
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: ["blocked-senders"] });
+    }
+  }
+
+  async function unblock(entry: BlockedSender) {
+    try {
+      await api.unblockSender(entry.id);
+      toast.show({ message: t("blocked.undone", { address: entry.value }) });
+    } catch {
+      toast.show({ message: t("toast.failed"), error: true });
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: ["blocked-senders"] });
+    }
   }
 
   /** Undo by token; threads that come back into the view appear with the refetch that follows. */

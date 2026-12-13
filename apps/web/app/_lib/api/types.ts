@@ -63,6 +63,11 @@ export type OauthRequest = Schemas["OauthRequestDto"];
 export type ConnectedApp = Schemas["ConnectedAppDto"];
 export type ConnectedApps = Schemas["ConnectedAppListDto"];
 export type AppSend = Schemas["AppSendDto"];
+/** Rules and blocked senders (TASK-060, ADR-079). */
+export type Rule = Schemas["RuleDto"];
+export type RuleInput = Schemas["RuleInputDto"];
+export type CreatedRule = Schemas["CreatedRuleDto"];
+export type BlockedSender = Schemas["BlockedSenderDto"];
 export type PushSubscriptionInput = Schemas["SubscribeDto"];
 export type AddMailboxInput = Schemas["AddMailboxDto"];
 export type ManualServer = Schemas["ManualServerDto"];
@@ -290,6 +295,20 @@ export interface MailApi {
   setAppSendEnabled(enabled: boolean): Promise<void>;
   /** Sends connected apps asked for that are still in their undo window (cancel with `cancelSend`). */
   appSends(): Promise<AppSend[]>;
+  /** The caller's rules in order (TASK-060). */
+  rules(): Promise<Rule[]>;
+  /** A new rule, last in the order; `applyToExisting` also queues the newest Inbox mail for it. 400 with field/issue. */
+  createRule(input: RuleInput, applyToExisting?: boolean): Promise<CreatedRule>;
+  /** Replaces a rule (its place stays); 404 when it is not the caller's. */
+  updateRule(id: string, input: RuleInput): Promise<Rule>;
+  deleteRule(id: string): Promise<void>;
+  /** Every rule id once, in the new order. */
+  reorderRules(ids: string[]): Promise<Rule[]>;
+  /** Blocked senders, newest first. */
+  blockedSenders(): Promise<BlockedSender[]>;
+  /** Blocks the address (or its whole domain); idempotent. 400 `own_address` / `own_domain` / `invalid`. */
+  blockSender(address: string, wholeDomain?: boolean): Promise<BlockedSender>;
+  unblockSender(id: string): Promise<void>;
 }
 
 /** The `issue` of a 409 on a draft or outbox row (`details: [{ field: "id", issue }]`), if any. */
