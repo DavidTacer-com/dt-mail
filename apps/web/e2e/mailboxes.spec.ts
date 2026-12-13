@@ -164,7 +164,11 @@ test.describe("a mailbox whose password the server refused", () => {
     const side = await sidebar(page, isMobile);
     const nav = switcher(side);
     const viewport = page.viewportSize()!;
-    for (const target of [nav.getByText("Potrebno je novo geslo"), nav.getByRole("button", { name: /^Vnesi novo geslo/ })]) {
+    const action = nav.getByRole("button", { name: /^Vnesi novo geslo/ });
+    // Odloženo (TASK-059) and Načrtovano (TASK-065) add two rows above the mailboxes: in the phone drawer the state line and
+    // its action are reached by scrolling (like "Dodaj nabiralnik" below).
+    if (isMobile) await action.scrollIntoViewIfNeeded();
+    for (const target of [nav.getByText("Potrebno je novo geslo"), action]) {
       const box = (await target.boundingBox())!;
       expect(box.y + box.height, await target.innerText()).toBeLessThanOrEqual(viewport.height);
     }
