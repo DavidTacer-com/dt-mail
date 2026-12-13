@@ -2219,6 +2219,53 @@ snoozed conversation into another, the merged-away thread's snooze is lost (rare
 wakes it anyway). The Inbox's sort needs one more index on `threads`, kept on every aggregate update. Two sibling streams
 may add `push_events` kinds in parallel; the later migration must list every kind in `push_events_kind_check`.
 
+## ADR-079 — Rules and blocked senders: decided once when new mail is stored in the Inbox, applied through the user's own move / flag write-back
+Date: 2026-12-13 · Status: Accepted (agent design for TASK-060; Part B is the Owner's explicit request, relayed by the
+coordinator: "when the user marks a mail as spam, mail from that sender must not land in the Inbox any more")
+
+Context: Users want Gmail-like filters (from / to / subject / attachment → archive, read, star, spam, trash, a folder) and,
+per the Owner, a spam mark that keeps a sender out of the Inbox. DT Mail is a client of the user's IMAP server (ADR-001):
+server-side Sieve is not available on every server and was parked; the worker already sees every new Inbox message as it
+is stored (the push hook, ADR-058) and already writes the user's moves and flags back to IMAP (ADR-031, ADR-033). No new
+dependency.
+Decision:
+- **Data** (migration 0049, expand-only): `mail_rules` (per user; `mailbox_id` null = every mailbox; `position`;
+  `enabled`; conditions `from_contains`, `to_contains`, `subject_contains`, `has_attachment`; actions `mark_read`, `star`,
+  `move_to` ∈ archive / junk / trash / folder with `folder_id`, set null when the folder goes); `blocked_senders` (per
+  user, `kind` address | domain, lower case, unique); `mail_rule_queue` (one row per message: the decision still to apply).
+- **When**: only when the incremental sync creates a message's row in the Inbox (`storeNewMail`, the transaction of the
+  push hook; never the initial pass, a UIDVALIDITY reset, other folders, or a message whose row already existed — e.g.
+  moved back to the Inbox by the user or another client, or the same Message-ID already stored elsewhere). The decision is
+  written to `mail_rule_queue` in that transaction; mail it takes out of the Inbox or marks read gets no push. Right after
+  the batch is threaded the worker applies the queue (`applyRuleQueue`), and every cycle has a step that applies whatever
+  a crash or failure left. Optional "also apply to existing mail" on create queues the newest ≤ 1000 Inbox messages per
+  mailbox for that one rule (no block list) and a database-only `rules.apply` mail job.
+- **What**: conditions are all-of, case-insensitive "contains" over `name <address>` of From, of To + Cc, and the subject;
+  `has_attachment` needs an attachment. A rule needs ≥ 1 condition and ≥ 1 action. Matching rules run in order: flags add
+  up, the first rule with a usable move decides the move. Never for drafts or mail from any of the user's own mailbox
+  addresses (also not when the block list names one). A blocked sender (the From address, or its domain or a parent
+  domain) goes to Spam and no rule runs.
+- **How**: exactly a user's action: flags on every location of the message (`applyLocalFlagChanges`), then the Inbox
+  location moved (`applyLocalMoves`), with `writeback.flags` / `writeback.moves` queued, so other clients see the result. A
+  missing Archive / Spam / Trash is created as for a user's action (ADR-044). A message no longer in the Inbox when the
+  decision is applied gets nothing; a target that cannot be used (refused, gone) only drops the move.
+- **No loop**: a decision is taken once per message row (the queue's key, rows deleted when applied), only on row
+  creation in the Inbox, and no action targets the Inbox; a move that comes back as new mail of its target (no COPYUID)
+  is in that folder, not the Inbox.
+- **Spam → block (Part B)**: after "Spam" the web offers "Blokiraj pošiljatelja" in the toast (one sender selected); "Ni
+  vsiljena pošta" on mail from a blocked sender offers "Odblokiraj". Settings → Pravila lists rules and blocked senders.
+  The api refuses to block an own address (`own_address`) or a domain that is (a parent of) an own address's
+  (`own_domain`). Limits: 100 rules, 1000 blocked entries per user; condition text ≤ 200 characters.
+- **Spoofing**: the From header is chosen by the sender. Blocking is a convenience against unwanted mail, not a security
+  control: a spammer can use another address, and someone can forge a blocked address (then their mail goes to Spam,
+  only for this user). A forged own address is never blocked or filtered, so it reaches the Inbox; the server's own spam
+  filtering (SPF/DKIM/DMARC) remains the defence.
+- **Records**: `audit_log` `rule.created|updated|deleted|reordered`, `sender.blocked|unblocked` with ids; worker log
+  `rules applied` with counts. No condition text, address or subject in any log.
+Consequences: A new message can show in the Inbox for a moment before the rule moves it (same pass, milliseconds to a few
+seconds; a client may see it via live sync). Rules act on mail DT Mail's worker sees: while the worker is down, mail read
+in other clients is filtered late (when the worker catches up) — the decision is still once per message. Conditions on
+the body are not offered (bodies are fetched after the envelope).
 ## ADR-082 — Reply reminders: judged once per own sent message by the worker, shown on top of the Inbox, closed by an answer, Dismiss or taking the conversation out of the Inbox
 Date: 2026-12-13 · Status: Accepted (agent design for TASK-064; the Owner unavailable, Gmail "nudges" as the default)
 

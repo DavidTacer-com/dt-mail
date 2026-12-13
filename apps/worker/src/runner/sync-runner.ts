@@ -6,7 +6,7 @@ import { rebuildSnippets, SNIPPET_REBUILD_BATCH } from "../bodies/snippets.js";
 import { CONTACTS_BATCH, indexContacts } from "../contacts/index-contacts.js";
 import { indexSearch, SEARCH_INDEX_BATCH } from "../search/index-messages.js";
 import { syncBodies } from "../bodies/sync.js";
-import { syncMailboxIncremental } from "../envelopes/incremental.js";
+import { applyQueuedRules, syncMailboxIncremental } from "../envelopes/incremental.js";
 import { syncEnvelopes } from "../envelopes/sync.js";
 import { backfillUnsubscribe, UNSUBSCRIBE_BACKFILL_GAP_MS } from "../envelopes/unsubscribe-backfill.js";
 import { describeError, syncFolders } from "../folders/sync.js";
@@ -212,6 +212,8 @@ class MailboxLoop {
     const inc = await this.step(() => syncMailboxIncremental(deps, this.mailboxId));
     // A folder reset by UIDVALIDITY runs its initial pass again right away.
     if (inc?.resets) await this.step(() => syncEnvelopes(deps, this.mailboxId));
+    // Rule decisions still queued (a crash or failure after the Inbox batch, TASK-060); database only.
+    await this.step(() => this.applyRules());
     for (let i = 0; i < BODY_RUNS && !this.stopped; i++) {
       const b = await this.step(() => syncBodies(deps, this.mailboxId));
       if (!b || b.fetched + b.failed + b.retried < 500) break;
@@ -254,6 +256,14 @@ class MailboxLoop {
       const r = await this.step(() => backfillUnsubscribe(deps, this.mailboxId));
       if (r && r.remaining === 0) this.unsubscribeBackfillDone = true;
     }
+  }
+
+  private async applyRules(): Promise<void> {
+    const db = this.runner.deps.db;
+    const row = await db.selectFrom("mailboxes").select("tenant_id").where("id", "=", this.mailboxId).executeTakeFirst();
+    if (!row) return;
+    const r = await applyQueuedRules(db, { tenantId: row.tenant_id, mailboxId: this.mailboxId });
+    if (r.moved + r.flagged + r.skipped > 0) this.runner.deps.log({ msg: "rules applied", mailboxId: this.mailboxId, ...r });
   }
 
   private async hasRequestedBodies(): Promise<boolean> {
