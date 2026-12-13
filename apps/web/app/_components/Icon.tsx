@@ -31,6 +31,7 @@ const paths = {
   chevronUp: ["M6 15l6-6 6 6"],
   filter: ["M3 5h18", "M6 12h12", "M10 19h4"],
   image: ["M3 5h18v14H3z", "M3 16l5-5 4 4 3-3 6 6"],
+  calendar: ["M4 6h16v14H4z", "M4 10h16", "M8 3v5", "M16 3v5"],
   folder: ["M3 7h7l2 2h9v10H3z"],
   download: ["M12 4v11", "M7 10l5 5 5-5", "M5 20h14"],
   bold: ["M7 5h6a3.5 3.5 0 0 1 0 7H7z", "M7 12h7a3.5 3.5 0 0 1 0 7H7z"],

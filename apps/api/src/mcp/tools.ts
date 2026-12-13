@@ -183,6 +183,8 @@ export const MCP_TOOLS: McpTool[] = [
         .where("tenant_id", "=", p.tenantId)
         .where("user_id", "=", p.userId)
         .where("deleted_at", "is", null)
+        // An invitation answer in its undo window is not a draft the user sees (TASK-063).
+        .where("calendar_reply", "is", null)
         .orderBy("updated_at", "desc")
         .orderBy("id")
         .limit(check.int(a.limit, "limit", 1, 50, 25))

@@ -75,6 +75,9 @@ async function fill(mb: string, messages: number): Promise<Set<string>> {
   ids.add(sendDraft.id);
   const out = await t.db.insertInto("outbox").values({ tenant_id: T, user_id: user, mailbox_id: mb, draft_id: sendDraft.id, send_at: new Date(), recipients: 1 }).returning("id").executeTakeFirstOrThrow();
   ids.add(out.id);
+  // An invitation answer (TASK-063) goes with its send and its mailbox.
+  const answer = await t.db.insertInto("invitation_responses").values({ tenant_id: T, user_id: user, mailbox_id: mb, event_uid: "synthetic@x", partstat: "ACCEPTED", sequence: 0, outbox_id: out.id }).returning("id").executeTakeFirstOrThrow();
+  ids.add(answer.id);
   for (const kind of ["writeback.flags", "writeback.moves", "draft.append"]) {
     const j = await t.db.insertInto("mail_jobs").values({ tenant_id: T, mailbox_id: mb, kind, payload: "{}" }).returning("id").executeTakeFirstOrThrow();
     ids.add(j.id);
