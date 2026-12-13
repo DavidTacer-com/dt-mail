@@ -48,6 +48,7 @@ import * as m0046 from "./0046_sent_folders.js";
 import * as m0047 from "./0047_mcp_send.js";
 import * as m0049 from "./0049_mail_rules.js";
 import * as m0050 from "./0050_list_unsubscribe.js";
+import * as m0051 from "./0051_invitations.js";
 import * as m0052 from "./0052_reply_nudges.js";
 import * as m0053 from "./0053_scheduled_send.js";
 
@@ -102,6 +103,7 @@ export const migrations: Readonly<Record<string, Migration>> = {
   "0047_mcp_send": m0047,
   "0049_mail_rules": m0049,
   "0050_list_unsubscribe": m0050,
+  "0051_invitations": m0051,
   "0052_reply_nudges": m0052,
   "0053_scheduled_send": m0053,
 };

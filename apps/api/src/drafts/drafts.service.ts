@@ -142,7 +142,8 @@ export class DraftsService {
   }
 
   async get(p: Principal, id: string): Promise<DraftDto> {
-    const row = await this.db.selectFrom("drafts").selectAll().where("id", "=", id).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("deleted_at", "is", null).executeTakeFirst();
+    // An invitation answer's hidden draft (TASK-063) is not a draft to open or edit.
+    const row = await this.db.selectFrom("drafts").selectAll().where("id", "=", id).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("deleted_at", "is", null).where("calendar_reply", "is", null).executeTakeFirst();
     if (!row) throw NOT_FOUND();
     return this.toDto(p, row);
   }
@@ -175,6 +176,7 @@ export class DraftsService {
         .where("tenant_id", "=", p.tenantId)
         .where("user_id", "=", p.userId)
         .where("deleted_at", "is", null)
+        .where("calendar_reply", "is", null)
         .forUpdate()
         .executeTakeFirst();
       if (!current) throw NOT_FOUND();
@@ -301,7 +303,7 @@ export class DraftsService {
 
   async remove(p: Principal, id: string): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
-      const own = await trx.selectFrom("drafts").select("id").where("id", "=", id).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("deleted_at", "is", null).forUpdate().executeTakeFirst();
+      const own = await trx.selectFrom("drafts").select("id").where("id", "=", id).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("deleted_at", "is", null).where("calendar_reply", "is", null).forUpdate().executeTakeFirst();
       if (!own) throw NOT_FOUND();
       await assertNotSending(trx, id);
       const row = await trx
