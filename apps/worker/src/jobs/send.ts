@@ -256,7 +256,7 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
   const started = await db.transaction().execute(async (trx) => {
     const row = await trx
       .selectFrom("outbox")
-      .select(["id", "draft_id", "state", "message_id", "smtp_accepted_at", "submit_started_at", "created_at", "mcp_grant_id", "user_id", sql<number>`extract(epoch from (send_at - now())) * 1000`.as("due_in")])
+      .select(["id", "draft_id", "state", "message_id", "smtp_accepted_at", "submit_started_at", "created_at", "send_at", "scheduled", "mcp_grant_id", "user_id", sql<number>`extract(epoch from (send_at - now())) * 1000`.as("due_in")])
       .where("id", "=", outboxId)
       .where("tenant_id", "=", account.tenantId)
       .where("mailbox_id", "=", account.mailboxId)
@@ -321,8 +321,8 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
     messageId,
     inReplyTo,
     references,
-    // One Date for both copies and for every retry.
-    date: new Date(started.created_at),
+    // One Date for both copies and for every retry: when the user pressed Pošlji, or the time a scheduled send was due.
+    date: new Date(started.scheduled ? started.send_at : started.created_at),
   };
   // On the wire Bcc recipients are envelope recipients only; the user's Sent copy keeps the Bcc header (as other
   // clients do), so the user still sees whom they sent a blind copy to.
@@ -382,11 +382,47 @@ export async function runSendJob(deps: SendDeps, client: ImapFlow, account: Mail
 export async function finishFailedSend(db: Kysely<Database>, outboxId: unknown, code: string): Promise<void> {
   if (typeof outboxId !== "string") return;
   const run = async (trx: Transaction<Database>) => {
-    const row = await trx.selectFrom("outbox").select(["state", "smtp_accepted_at"]).where("id", "=", outboxId).where("state", "in", ["scheduled", "sending"]).forUpdate().executeTakeFirst();
+    const row = await trx.selectFrom("outbox").select(["state", "smtp_accepted_at", "tenant_id", "user_id", "draft_id"]).where("id", "=", outboxId).where("state", "in", ["scheduled", "sending"]).forUpdate().executeTakeFirst();
     if (!row) return;
     if (row.smtp_accepted_at) await markSent(trx, outboxId, code.slice(0, 100));
-    else await trx.updateTable("outbox").set({ state: "failed", last_error_code: code.slice(0, 100), updated_at: sql`now()` }).where("id", "=", outboxId).execute();
+    else {
+      await trx.updateTable("outbox").set({ state: "failed", last_error_code: code.slice(0, 100), updated_at: sql`now()` }).where("id", "=", outboxId).execute();
+      // The draft is back in Osnutki and Načrtovano shows the failure on every device (TASK-065); ids only.
+      await recordChange(trx, { tenantId: row.tenant_id, userId: row.user_id, entity: "draft", entityId: row.draft_id, op: "upsert" });
+    }
   };
   if (db.isTransaction) await run(db as Transaction<Database>);
   else await db.transaction().execute(run);
+}
+
+/**
+ * Scheduled sends (TASK-065, ADR-083) that are due while their mailbox is paused for a refused password (ADR-012): the
+ * sync runner holds no lease on such a mailbox, so its jobs would wait for a sign-in and the message would leave hours
+ * or days late. They fail now (`mailbox_paused`, the draft back in Osnutki, the failure in Načrtovano). An undo-window
+ * send keeps waiting, as before. Returns how many failed.
+ */
+export async function failPausedScheduledSends(db: Kysely<Database>, max = 50): Promise<string[]> {
+  const due = await db
+    .selectFrom("outbox as o")
+    .innerJoin("mailboxes as m", "m.id", "o.mailbox_id")
+    .select(["o.id", "o.mailbox_id"])
+    .where("o.scheduled", "=", true)
+    .where("o.state", "=", "scheduled")
+    .where("o.send_at", "<=", sql<Date>`now()`)
+    .where("m.status", "=", "auth_failed")
+    .orderBy("o.send_at")
+    .limit(max)
+    .execute();
+  const failed: string[] = [];
+  for (const row of due) {
+    await db.transaction().execute(async (trx) => {
+      // The same row lock as a cancel or a worker start; a row no longer `scheduled` is left alone.
+      const locked = await trx.selectFrom("outbox").select("id").where("id", "=", row.id).where("state", "=", "scheduled").forUpdate().executeTakeFirst();
+      if (!locked) return;
+      await finishFailedSend(trx, row.id, "mailbox_paused");
+      await trx.updateTable("mail_jobs").set({ state: "done", last_error_code: "mailbox_paused", updated_at: sql`now()` }).where("mailbox_id", "=", row.mailbox_id).where("dedupe_key", "=", `outbox:${row.id}`).where("state", "=", "queued").execute();
+      failed.push(row.id);
+    });
+  }
+  return failed;
 }
