@@ -1,6 +1,22 @@
-# Handoff — state as of 2026-12-01
+# Handoff — state as of 2026-12-13
 
-## Current state (2026-12-01)
+## Current state (2026-12-13)
+- **Prod:** `main` at `d4a9c9f` (release PR #220), deployed 2026-12-13, smoke OK. Migrations up to **0053**, ADRs up to
+  **ADR-083**. `dev` has nothing that is not in `main` except this docs update. Next free: migration **0054**, **ADR-084**.
+- **Released 2026-12-02 … 2026-12-13 (all Live):** TASK-041/041b signatures, TASK-042 MCP server (+ ChatGPT
+  private_key_jwt #181, one grant per app #174), TASK-043, TASK-044, TASK-045…047, TASK-048 Gmail-like push, TASK-049/049b
+  toolbar, TASK-040b/c CI skip for tested trees, TASK-050, TASK-051 threads in the list, TASK-052 holiday greeting (0045),
+  TASK-053 attachment preview, TASK-054/055 drafts badge and count, TASK-056 other clients' Sent (0046, ADR-075), TASK-057
+  header addresses, TASK-042c MCP send behind opt-in (0047, ADR-076), TASK-058 no implicit mark-read (#207, ADR-077), and
+  release #220: TASK-059 snooze (0048, ADR-078), TASK-060 rules + block sender (0049, ADR-079), TASK-061 one-click
+  unsubscribe (0050, ADR-080), TASK-062 swipe left on the phone, TASK-063 meeting invitations (0051, ADR-081), TASK-064
+  reply reminder (0052, ADR-082), TASK-065 scheduled send (0053, ADR-083). Product decisions the streams took without the
+  Owner are in each `docs/tasks/TASK-0xx.feedback.md`.
+- **Open after #220:** swipe is verified by touch emulation only (Owner tries it on the iPhone); in the phone drawer the
+  action of a refused mailbox is now reached by scrolling (two new navigation rows); OpenAI-compatible AI adapter still
+  not built (ADR-059); TASK-024 stays last (needs server work by the Owner).
+
+## State on 2026-12-01 (history)
 - **Prod:** `main` at `530ea7a` (release PR #154), deployed 2026-12-01 at `https://dtmail.davidtacer.com`.
   Migrations up to **0038**, ADRs up to **ADR-065**. `dev` has nothing that is not in `main`.
 - **How a release works:** the agent opens the PR `dev → main` (release checks + rollback in the body); the Owner merges
@@ -37,7 +53,7 @@
   redundant index `mailboxes_tenant_primary_address` in a later contract migration; OpenAI-compatible AI adapter not built
   (ADR-059); snippet builder keeps the attribution line of a sent reply with no own text (TASK-018f feedback); old tabs
   loaded before #154 still send `trash` from Drafts until reloaded (TASK-018h).
-- Next free: migration **0039**, ADR-066.
+- (2026-12-01) Next free was migration 0039, ADR-066; see the top for the current numbers.
 
 ## Working mode
 **Mode B — autonomous.** Chosen by the Owner on 2026-11-25, his words: "izbiram B (avtonomno)".
