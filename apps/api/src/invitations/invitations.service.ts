@@ -264,7 +264,7 @@ export class InvitationsService {
         })
         .returning("id")
         .executeTakeFirstOrThrow();
-      const sent = await scheduleSend(trx, p, draft.id, undoSeconds);
+      const sent = await scheduleSend(trx, p, draft.id, { undoSeconds });
       await trx
         .insertInto("invitation_responses")
         .values({ tenant_id: p.tenantId, user_id: p.userId, mailbox_id: me.mailboxId, event_uid: invitation.uid, recurrence_id: rid, partstat, sequence: invitation.sequence, outbox_id: sent.outboxId })

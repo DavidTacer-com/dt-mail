@@ -2,10 +2,12 @@
 import { useCallback } from "react";
 import { create } from "zustand";
 import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { ApiError, conflictIssue, type ReplyPartstat } from "./api";
 import { useApi } from "./api-context";
 import { useCompose } from "./compose-store";
 import { useT } from "./i18n";
+import { scheduleLabel } from "./schedule";
 import { useToast } from "./toast";
 
 /** Default undo window (seconds, api range 0–30). A user setting can replace it later. */
@@ -138,6 +140,8 @@ export function failureKey(errorCode: string | null) {
       return "send.failed.rejected" as const;
     case "smtp_auth":
       return "send.failed.auth" as const;
+    case "mailbox_paused":
+      return "send.failed.paused" as const;
     case "message_too_large":
       return "send.failed.tooLarge" as const;
     case "smtp_unknown":
@@ -216,13 +220,31 @@ export function useUndoSend() {
  */
 export function useSendDraft() {
   const api = useApi();
-  const { t, tn } = useT();
+  const { t, tn, locale } = useT();
   const show = useToast((s) => s.show);
   const add = useSends((s) => s.add);
   const undo = useUndoSend();
+  const cancelScheduled = useCancelScheduled();
+  const router = useRouter();
+  const queryClient = useQueryClient();
   return useCallback(
-    async (draftId: string, opts: { key: string; onRetry?: (attempt: number) => void; budgetMs?: number }) => {
-      const result = await withRetries(() => api.sendDraft(draftId, UNDO_SECONDS, opts.key), { ...(opts.onRetry ? { onRetry: opts.onRetry } : {}), ...(opts.budgetMs !== undefined ? { budgetMs: opts.budgetMs } : {}) });
+    async (draftId: string, opts: { key: string; onRetry?: (attempt: number) => void; budgetMs?: number; at?: Date }) => {
+      const retry = { ...(opts.onRetry ? { onRetry: opts.onRetry } : {}), ...(opts.budgetMs !== undefined ? { budgetMs: opts.budgetMs } : {}) };
+      if (opts.at) {
+        // Scheduled send (TASK-065): nothing to count down; Načrtovano lists it and the worker sends it at its time.
+        const at = opts.at.toISOString();
+        const scheduled = await withRetries(() => api.sendDraft(draftId, { sendAt: at }, opts.key), retry);
+        // Osnutki, its count and the open conversation no longer show the draft.
+        for (const key of ["scheduled", "threads", "views", "thread"]) void queryClient.invalidateQueries({ queryKey: [key] });
+        show({
+          message: t("send.scheduledFor", { time: scheduleLabel(scheduled.sendAt, locale) }),
+          undo: () => void cancelScheduled({ id: scheduled.outboxId, draftId }),
+          undoLabel: t("send.undoLabel"),
+          action: { label: t("send.viewScheduled"), run: () => router.push("/mail/scheduled") },
+        });
+        return scheduled;
+      }
+      const result = await withRetries(() => api.sendDraft(draftId, { undoSeconds: UNDO_SECONDS }, opts.key), retry);
       const now = Date.now();
       // Never longer than the window asked for; shorter when the server says less is left (a replayed answer).
       const windowMs = Math.min(UNDO_SECONDS * 1000, result.remainingMs ?? Infinity);
@@ -243,7 +265,35 @@ export function useSendDraft() {
       else show({ message: t("send.sending"), sticky: true });
       return result;
     },
-    [add, api, show, t, tn, undo],
+    [add, api, cancelScheduled, locale, queryClient, router, show, t, tn, undo],
+  );
+}
+
+/**
+ * Cancels a scheduled send (TASK-065: the toast after scheduling, Načrtovano): the draft opens again in a composer, or
+ * is in Osnutki when no window can open. Too late (its time came): said so. Returns whether it was cancelled.
+ */
+export function useCancelScheduled() {
+  const api = useApi();
+  const { t } = useT();
+  const show = useToast((s) => s.show);
+  const reopen = useReopen();
+  const queryClient = useQueryClient();
+  return useCallback(
+    async (s: { id: string; draftId: string }): Promise<boolean> => {
+      try {
+        await api.cancelSend(s.id);
+      } catch (error) {
+        const issue = conflictIssue(error);
+        show({ message: t(issue === "expired" || issue === "sending" || issue === "sent" ? "scheduled.tooLate" : "scheduled.actionFailed"), error: true });
+        void queryClient.invalidateQueries({ queryKey: ["scheduled"] });
+        return false;
+      }
+      for (const key of ["scheduled", "threads", "views", "thread"]) void queryClient.invalidateQueries({ queryKey: [key] });
+      show({ message: reopen(s) ? t("send.undone") : t("send.undoneInDrafts") });
+      return true;
+    },
+    [api, queryClient, reopen, show, t],
   );
 }
 

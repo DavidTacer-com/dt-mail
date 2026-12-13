@@ -59,10 +59,10 @@ describe("invalidationKeys", () => {
   it("maps entities to the query prefixes they touch, without duplicates", () => {
     expect(invalidationKeys([])).toEqual([]);
     expect(invalidationKeys([ch("message", 1), ch("thread", 2), ch("message", 3)])).toEqual([["threads"], ["views"], ["folders"], ["thread"]]);
-    expect(invalidationKeys([ch("mailbox", 1)])).toEqual([["mailboxes"], ["identities"], ["views"], ["folders"]]);
-    // A draft saved elsewhere refreshes Osnutki and its count (TASK-038).
-    expect(invalidationKeys([ch("draft", 1)])).toEqual([["threads"], ["views"], ["folders"], ["app-sends"]]);
-    expect(invalidationKeys("all")).toEqual([["threads"], ["views"], ["folders"], ["thread"], ["mailboxes"], ["identities"], ["app-sends"]]);
+    expect(invalidationKeys([ch("mailbox", 1)])).toEqual([["mailboxes"], ["identities"], ["views"], ["folders"], ["scheduled"]]);
+    // A draft saved elsewhere refreshes Osnutki and its count (TASK-038), and Načrtovano (TASK-065).
+    expect(invalidationKeys([ch("draft", 1)])).toEqual([["threads"], ["views"], ["folders"], ["app-sends"], ["scheduled"]]);
+    expect(invalidationKeys("all")).toEqual([["threads"], ["views"], ["folders"], ["thread"], ["mailboxes"], ["identities"], ["scheduled"], ["app-sends"]]);
   });
 });
 

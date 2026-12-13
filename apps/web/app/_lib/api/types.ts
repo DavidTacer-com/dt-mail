@@ -102,6 +102,10 @@ export type Upload = Schemas["UploadDto"];
 export type DraftAttachment = Schemas["DraftAttachmentDto"];
 export type SendResult = Schemas["SendResultDto"];
 export type Outbox = Schemas["OutboxDto"];
+/** A row of Načrtovano (TASK-065). */
+export type ScheduledSend = Schemas["ScheduledSendDto"];
+/** When a send goes: after the undo window, or at a time the user chose (a scheduled send, TASK-065). */
+export type SendWhen = { undoSeconds: number } | { sendAt: string };
 export type Undo = Schemas["UndoDto"];
 export type EmptyTrashResult = Schemas["EmptyTrashResponseDto"];
 /** How many threads a view lists over all pages, and as of when (`GET /threads/count`, TASK-045). */
@@ -255,8 +259,12 @@ export interface MailApi {
    * issue `sending`/`sent`, 400 `to: required`, 429 `rate_limited` with `retryAfter`. `remainingMs`: time left until
    * `sendAt` by the server's clock (`Date` header), when known: a replayed answer can be past its window.
    */
-  sendDraft(id: string, undoSeconds: number, idempotencyKey?: string): Promise<SendResult & { remainingMs?: number }>;
+  sendDraft(id: string, when: SendWhen, idempotencyKey?: string): Promise<SendResult & { remainingMs?: number }>;
   outbox(id: string): Promise<Outbox>;
+  /** Načrtovano: scheduled sends waiting or being sent, and recent failures (TASK-065). */
+  scheduledSends(): Promise<ScheduledSend[]>;
+  /** A new time for a scheduled send still waiting; `"now"`: Pošlji zdaj. */
+  rescheduleSend(id: string, sendAt: string | "now"): Promise<Outbox>;
   /** Undo a scheduled send; 409 `conflict` with issue `expired`, `sending`, `sent`, `failed` or `cancelled`. */
   cancelSend(id: string): Promise<void>;
   /** The message's meeting invitation (TASK-063); 404 when it has none the api can read (shown as a plain attachment). */
