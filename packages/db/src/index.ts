@@ -21,6 +21,7 @@ export * from "./expunge.js";
 export * from "./mailbox-purge.js";
 export * from "./upload-cleanup.js";
 export * from "./snooze.js";
+export * from "./rules.js";
 export * from "./reply-nudges.js";
 export * from "./schema.js";
 // Re-exported so consumers use the same Kysely as this package (one version in the tree).

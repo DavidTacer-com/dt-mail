@@ -29,6 +29,7 @@ Design: `docs/02-ARCHITECTURE.md` §4.
 | `src/threads/subject.ts` | `normalizeSubject(subject)` |
 | `src/threads/assign.ts` | `threadMessages(db, mailbox, { touched? })`, `refreshThreads`, `threadsOf`, `lockThreads` |
 | `src/changes.ts` | `recordMailChanges(trx, mailbox, { messageUpserts, …, labelDeletes })`: change records for the mailbox's user (TASK-031-2) |
+| `@dt-mail/db` `rules.ts` | Rules and blocked senders (TASK-060, ADR-079): `decide`, `queueRuleDecisions`, `queueRuleBackfill`, `applyRuleQueue` |
 | `src/runner/lease.ts`, `src/runner/sync-runner.ts` | Mailbox leases; `startSyncRunner(deps, options)` → `{ owner, owned(), withMailbox(), wake(), stop() }` (TASK-012-2) |
 | `src/sync.test-util.ts` | Test-only: `freshUser(prefix)` (a new empty Dovecot user), `testAccount(user)` |
 
@@ -690,3 +691,25 @@ worker down for more than two days skips the messages that fell out of the windo
 the user's own addresses, received within 24 h, for a switched-on mailbox of an active user with a device (`on conflict do
 nothing`: once per message). The initial pass and a UIDVALIDITY reset never call it. `startPushDispatcher` (in `main.ts`,
 every 2 s) sends them (`apps/worker/src/push/dispatch.ts`, rules in `push.md`). Logs `push sent` with ids and counts only.
+
+## Rules and blocked senders (TASK-060, ADR-079)
+- **Decision** (`queueRuleDecisions`, `@dt-mail/db` `rules.ts`): in `storeNewMail`'s Inbox hook, the same transaction that
+  creates the messages' rows, before the push hook. Loads the user's enabled rules for the mailbox (its own and the
+  all-mailbox ones, by `position`), the block list and the user's own addresses (every mailbox's `address`); nothing to do
+  when the user has neither rules nor blocks. Per message (drafts skipped): own sender → nothing; a blocked From address
+  or domain (subdomains included) → Spam, no rules; else matching rules in order add `mark_read` / `star` and the first
+  usable move wins. One `mail_rule_queue` row per message (`on conflict do nothing`). Messages moved out of the Inbox or
+  marked read are left out of `queueNewMailPush`.
+- **Apply** (`applyRuleQueue`, 200 rows per transaction, `for update skip locked`): right after the batch is threaded
+  (`applyQueuedRules` in `storeNewMail`; a failure there leaves the rows queued) and as a step of every cycle after the
+  incremental pass. Role targets via `ensureRoleFolder` (created when missing, ADR-044), folder targets only when still
+  the mailbox's, selectable and not Inbox / Drafts / Sent; then the thread lock, flags on every location of the message
+  (`applyLocalFlagChanges`), the Inbox location moved (`applyLocalMoves`), `writeback.flags` / `writeback.moves` queued
+  (dedupe as the api's), the rows deleted. A message with no Inbox location any more is skipped. Logs `rules applied`
+  with counts (cycle step) and the pass's `ruleMoves` / `ruleFlags` in `incremental sync`.
+- **Backfill**: the api's `queueRuleBackfill` queues the newest ≤ 1000 Inbox messages of a mailbox for one rule and a
+  `rules.apply` mail job; the job runner runs it without an IMAP connection (`applyQueuedRules`), failures are retried.
+- **Once, no loop**: only rows created in the Inbox by the incremental pass are decided (never the initial pass, a reset,
+  another folder, an existing row moved back to the Inbox by the user or another client); no action targets the Inbox.
+- Tests: `apps/worker/src/rules/rules.int.test.ts` (Dovecot; server state checked with a second client),
+  `packages/db/src/rules.test.ts`. Status: Built.

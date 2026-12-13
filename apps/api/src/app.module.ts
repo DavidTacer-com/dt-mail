@@ -17,9 +17,10 @@ import { NudgesModule } from "./nudges/nudges.module.js";
 import { OauthModule } from "./oauth/oauth.module.js";
 import { ContactsModule } from "./contacts/contacts.module.js";
 import { PushModule } from "./push/push.module.js";
+import { RulesModule } from "./rules/rules.module.js";
 import { SearchModule } from "./search/search.module.js";
 import { SyncModule } from "./sync/sync.module.js";
 import { UnsubscribeModule } from "./unsubscribe/unsubscribe.module.js";
 
-@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, AccountModule, MediaModule, MailModule, SearchModule, ContactsModule, PushModule, DraftsModule, InvitationsModule, AiModule, OauthModule, McpModule, AnnouncementsModule, NudgesModule, UnsubscribeModule] })
+@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, AccountModule, MediaModule, MailModule, SearchModule, ContactsModule, PushModule, DraftsModule, InvitationsModule, AiModule, OauthModule, McpModule, AnnouncementsModule, NudgesModule, UnsubscribeModule, RulesModule] })
 export class AppModule {}

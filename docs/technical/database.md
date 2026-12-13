@@ -306,6 +306,19 @@ default 0; rules version of the list columns, `THREAD_AGGREGATE_VERSION`), index
 aggregate_version)` for the worker's backfill. `last_message_at` and `snippet` now follow the newest non-draft message.
 Expand-only. Status: Built.
 
+## `0049_mail_rules` (TASK-060, ADR-079)
+Three new tables (expand-only; an older image ignores them):
+- `mail_rules` (id, tenant/user FK to `users` on delete cascade, `mailbox_id` FK to `mailboxes` on delete cascade, null =
+  every mailbox of the user; `position` ≥ 0; `enabled`; `from_contains`, `to_contains`, `subject_contains` (1–200
+  characters or null); `has_attachment`; `mark_read`; `star`; `move_to` ∈ archive / junk / trash / folder or null;
+  `folder_id` FK to `folders` on delete set null). Checks: at least one condition, at least one action, a folder move only
+  on a rule for one mailbox, `folder_id` only with a folder move. Index `(tenant_id, user_id, position)`.
+- `blocked_senders` (id, tenant/user FK on delete cascade, `kind` address | domain, `value` lower case 1–254 characters),
+  unique `(user_id, kind, value)`.
+- `mail_rule_queue` (`message_id` primary key, FK to `messages` on delete cascade; mailbox FK on delete cascade; `reason`
+  rule | blocked; the decided `mark_read`, `star`, `move_to`, `folder_id` (set null)). Rows live from the Inbox batch that
+  created the message until the worker applied them (milliseconds). Index `(mailbox_id, created_at)`.
+Personal data: the condition text and blocked addresses are the user's own words; never logged. Status: Built.
 ## `0050_list_unsubscribe` (TASK-061, ADR-080)
 On `messages`: `unsubscribe_url` (text, ≤ 2048 characters: the first https URI of List-Unsubscribe), `unsubscribe_mailto`
 (text, ≤ 2048: the first mailto: URI), `unsubscribe_one_click` (boolean, default false: RFC 8058 Post value and an https
