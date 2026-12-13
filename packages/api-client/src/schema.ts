@@ -677,6 +677,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/outbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["OutboxController_scheduled"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/outbox/{id}": {
         parameters: {
             query?: never;
@@ -688,6 +704,22 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["OutboxController_cancel"];
+        options?: never;
+        head?: never;
+        patch: operations["OutboxController_reschedule"];
+        trace?: never;
+    };
+    "/api/v1/outbox/{id}/send-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["OutboxController_sendNow"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1650,6 +1682,13 @@ export interface components {
         RefreshDto: {
             refreshToken: string;
         };
+        RescheduleDto: {
+            /**
+             * Format: date-time
+             * @description The new time, at most 365 days ahead
+             */
+            sendAt: string;
+        };
         RewriteDto: {
             /** @enum {string} */
             action: "shorten" | "expand" | "formal" | "friendly" | "fix" | "translate";
@@ -1661,9 +1700,43 @@ export interface components {
             /** @description The composer's selection, or its whole body, as plain text */
             text: string;
         };
+        ScheduledAddrDto: {
+            address: string;
+            name: string | null;
+        };
+        ScheduledSendDto: {
+            /** Format: uuid */
+            draftId: string;
+            /** @description Why it failed (a code, e.g. smtp_auth) */
+            errorCode: string | null;
+            /**
+             * Format: uuid
+             * @description The outbox row (PATCH/DELETE /outbox/:id)
+             */
+            id: string;
+            /** Format: uuid */
+            mailboxId: string;
+            /** @description All recipients */
+            recipients: number;
+            /** Format: date-time */
+            sendAt: string;
+            /** @enum {string} */
+            state: "scheduled" | "sending" | "failed";
+            subject: string;
+            /** @description The first recipients (To, Cc, Bcc), at most 3 */
+            to: components["schemas"]["ScheduledAddrDto"][];
+        };
+        ScheduledSendListDto: {
+            items: components["schemas"]["ScheduledSendDto"][];
+        };
         SendDraftDto: {
-            /** @description Undo window in seconds; DELETE /outbox/:id cancels until it ends */
-            undoSeconds: number;
+            /**
+             * Format: date-time
+             * @description Scheduled send (TASK-065): when to send, at most 365 days ahead (a time up to 60 s past sends at once). Give this or undoSeconds.
+             */
+            sendAt?: string;
+            /** @description Undo window in seconds; DELETE /outbox/:id cancels until it ends. Give this or sendAt. */
+            undoSeconds?: number;
         };
         SendResultDto: {
             /** Format: uuid */
@@ -5622,6 +5695,43 @@ export interface operations {
             };
         };
     };
+    OutboxController_scheduled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledSendListDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
     OutboxController_get: {
         parameters: {
             query?: never;
@@ -5720,6 +5830,166 @@ export interface operations {
             };
             /** @description forbidden */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    OutboxController_reschedule: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RescheduleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutboxDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    OutboxController_sendNow: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutboxDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

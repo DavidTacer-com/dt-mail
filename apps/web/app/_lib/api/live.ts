@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Signature, type Upload, type ViewActionResult } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type Outbox, type PushSettings, type PushTarget, type SendResult, type Signature, type Upload, type ViewActionResult } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
 
@@ -209,9 +209,9 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       form.append("file", file, file.name);
       return send<Upload>("POST", "/api/v1/uploads", form);
     },
-    async sendDraft(id, undoSeconds, key) {
+    async sendDraft(id, when, key) {
       let serverNow: number | null = null;
-      const result = await send<SendResult>("POST", `/api/v1/drafts/${encodeURIComponent(id)}/send`, { undoSeconds }, key, (r) => {
+      const result = await send<SendResult>("POST", `/api/v1/drafts/${encodeURIComponent(id)}/send`, when, key, (r) => {
         const date = Date.parse(r.headers.get("date") ?? "");
         serverNow = Number.isNaN(date) ? null : date;
       });
@@ -222,6 +222,11 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       return unwrap(client.GET("/api/v1/outbox/{id}", { params: { path: { id } } }));
     },
     cancelSend: (id) => send<void>("DELETE", `/api/v1/outbox/${encodeURIComponent(id)}`),
+    async scheduledSends() {
+      return (await unwrap(client.GET("/api/v1/outbox"))).items;
+    },
+    rescheduleSend: (id, sendAt) =>
+      sendAt === "now" ? send<Outbox>("POST", `/api/v1/outbox/${encodeURIComponent(id)}/send-now`) : send<Outbox>("PATCH", `/api/v1/outbox/${encodeURIComponent(id)}`, { sendAt }),
     async dismissedAnnouncements() {
       return (await unwrap(client.GET("/api/v1/announcements/dismissed"))).ids;
     },

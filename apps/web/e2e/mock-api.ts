@@ -703,7 +703,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     }
     const sendMatch = path.match(/^\/api\/v1\/drafts\/([0-9a-f-]{36})\/send$/);
     if (sendMatch && req.method() === "POST") {
-      const body = req.postDataJSON() as { undoSeconds?: unknown };
+      const body = req.postDataJSON() as { undoSeconds?: unknown; sendAt?: unknown };
       const key = req.headers()["idempotency-key"] ?? null;
       state.sends.push({ draftId: sendMatch[1]!, body, csrf: req.headers()["x-csrf-token"] ?? null, key });
       const seen = key ? sendReplies.get(key) : undefined;
@@ -718,8 +718,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (state.sendLimited !== null)
         return route.fulfill({ status: 429, headers: { "retry-after": String(state.sendLimited) }, json: { error: { code: "rate_limited", message: "rate_limited", requestId: "00000000-0000-4000-8000-000000000000" } } });
       const undo = body.undoSeconds;
-      if (typeof undo !== "number" || !Number.isInteger(undo) || undo < 0 || undo > 30) return error(route, 400, "validation_failed");
-      const r = state.drafts.send(sendMatch[1]!, undo);
+      // Exactly one of them (TASK-065): an undo window or a chosen time.
+      if (typeof body.sendAt === "string" ? undo !== undefined : typeof undo !== "number" || !Number.isInteger(undo) || undo < 0 || undo > 30) return error(route, 400, "validation_failed");
+      const r = state.drafts.send(sendMatch[1]!, typeof body.sendAt === "string" ? { sendAt: body.sendAt } : { undoSeconds: undo as number });
+      if (r === "past" || r === "too_far") return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "sendAt", issue: r }] } } });
       if (r === "not_found") return error(route, 404, "not_found");
       if (r === "required") return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "to", issue: "required" }] } } });
       if (r === "sending" || r === "sent") return conflict(route, r);
@@ -734,6 +736,15 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       }
       if (failure?.applied) return failure.fail === "network" ? route.abort("connectionreset") : error(route, failure.fail as number, "unavailable");
       return route.fulfill({ status: 201, headers: date, json: r });
+    }
+    // Načrtovano (TASK-065): the list, a new time, send now.
+    if (path === "/api/v1/outbox" && req.method() === "GET") return route.fulfill({ json: { items: state.drafts.scheduledList() } });
+    const outboxChange = path.match(/^\/api\/v1\/outbox\/([0-9a-f-]{36})(\/send-now)?$/);
+    if (outboxChange && (req.method() === "PATCH" || (req.method() === "POST" && outboxChange[2]))) {
+      const r = state.drafts.reschedule(outboxChange[1]!, outboxChange[2] ? "now" : String((req.postDataJSON() as { sendAt?: unknown }).sendAt));
+      if (r === "not_found") return error(route, 404, "not_found");
+      if (r === "past" || r === "too_far") return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "sendAt", issue: r }] } } });
+      return typeof r === "string" ? conflict(route, r) : route.fulfill({ json: r });
     }
     const outboxMatch = path.match(/^\/api\/v1\/outbox\/([0-9a-f-]{36})$/);
     if (outboxMatch) {

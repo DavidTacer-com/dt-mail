@@ -50,6 +50,8 @@ const paths = {
   // The AI assistant (TASK-028): a four-point spark and a small one.
   sparkle: ["M10 3.5l1.6 4.9 4.9 1.6-4.9 1.6L10 16.5l-1.6-4.9L3.5 10l4.9-1.6z", "M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"],
   check: ["M5 12.5l4.5 4.5L19 7.5"],
+  // Načrtovano (scheduled send, TASK-065): a clock.
+  scheduled: ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z", "M12 7v5l3.5 2"],
   copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"],
 } as const;
 

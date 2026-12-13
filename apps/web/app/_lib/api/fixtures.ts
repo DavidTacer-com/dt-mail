@@ -1,6 +1,6 @@
 import { signatureBlock, signatureText } from "@dt-mail/mail-html/signature-shared";
 import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Upload, ViewCount } from "./types";
+import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, ScheduledSend, SendResult, SendWhen, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -664,7 +664,7 @@ export class DraftStore {
   sendOutcome: { state: "sent" } | { state: "failed"; errorCode: string } = { state: "sent" };
   /** How long a due send stays `sending` before its outcome. */
   sendingMs = 600;
-  readonly outbox = new Map<string, { id: string; draftId: string; sendAt: number; cancelled: boolean; outcome: { state: "sent" } | { state: "failed"; errorCode: string } }>();
+  readonly outbox = new Map<string, { id: string; draftId: string; sendAt: number; cancelled: boolean; outcome: { state: "sent" } | { state: "failed"; errorCode: string }; scheduled?: boolean }>();
   /** The outbox row as the api would report it now; a sent draft is removed (the worker deletes it). */
   outboxRow(id: string): Outbox | "not_found" {
     const row = this.outbox.get(id);
@@ -688,7 +688,41 @@ export class DraftStore {
     }
     return null;
   }
-  send(draftId: string, undoSeconds: number): SendResult | "not_found" | "required" | "sending" | "sent" | "attachments_pending" | "attachments_failed" | "attachments_too_large" {
+  /** A chosen send time as the api checks it (TASK-065): up to 60 s past is now, at most 365 days ahead. */
+  private scheduleTime(at: string): number | "past" | "too_far" {
+    const t = Date.parse(at);
+    if (t < this.now() - 60_000) return "past";
+    if (t > this.now() + 365 * 86_400_000) return "too_far";
+    return Math.max(t, this.now());
+  }
+  /** Načrtovano: scheduled rows waiting, being sent, or failed with the draft still there and not sent again. */
+  scheduledList(): ScheduledSend[] {
+    const rows = [...this.outbox.values()].filter((r) => r.scheduled);
+    const out: ScheduledSend[] = [];
+    for (const row of rows) {
+      const r = this.outboxRow(row.id);
+      const d = this.drafts.get(row.draftId);
+      if (r === "not_found" || !d || (r.state !== "scheduled" && r.state !== "sending" && r.state !== "failed")) continue;
+      if (r.state === "failed" && rows.some((x) => x.draftId === row.draftId && x.id > row.id)) continue;
+      const to = [...d.to, ...d.cc, ...d.bcc];
+      out.push({ id: row.id, draftId: row.draftId, mailboxId: d.mailboxId, state: r.state, sendAt: r.sendAt, errorCode: r.errorCode, subject: d.subject, to: to.slice(0, 3).map((a) => ({ name: a.name ?? null, address: a.address })), recipients: to.length });
+    }
+    return out.sort((a, b) => Date.parse(a.sendAt) - Date.parse(b.sendAt));
+  }
+  /** A new time (or now) for a scheduled send still waiting. */
+  reschedule(id: string, at: string | "now"): Outbox | "not_found" | "past" | "too_far" | "not_scheduled" | "expired" | "sending" | "sent" | "failed" | "cancelled" {
+    const r = this.outboxRow(id);
+    if (r === "not_found") return r;
+    const time = at === "now" ? this.now() : this.scheduleTime(at);
+    if (typeof time !== "number") return time;
+    if (r.state !== "scheduled") return r.state;
+    if (this.now() >= Date.parse(r.sendAt)) return "expired";
+    const row = this.outbox.get(id)!;
+    if (!row.scheduled) return "not_scheduled";
+    row.sendAt = time;
+    return this.outboxRow(id) as Outbox;
+  }
+  send(draftId: string, when: SendWhen): SendResult | "not_found" | "required" | "sending" | "sent" | "attachments_pending" | "attachments_failed" | "attachments_too_large" | "past" | "too_far" {
     const stored = this.drafts.get(draftId);
     if (!stored) return "not_found";
     const draft = this.withAttachments(stored);
@@ -698,9 +732,10 @@ export class DraftStore {
     if (draft.attachments.some((a) => a.state === "pending")) return "attachments_pending";
     if (draft.attachments.some((a) => a.state === "failed")) return "attachments_failed";
     if (draft.attachments.reduce((n, a) => n + a.size, 0) > 25 * 1024 * 1024) return "attachments_too_large";
+    const sendAt = "sendAt" in when ? this.scheduleTime(when.sendAt) : this.now() + when.undoSeconds * 1000;
+    if (typeof sendAt !== "number") return sendAt;
     const id = `60000000-0000-4000-8000-${String(++this.seq).padStart(12, "0")}`;
-    const sendAt = this.now() + undoSeconds * 1000;
-    this.outbox.set(id, { id, draftId, sendAt, cancelled: false, outcome: this.sendOutcome });
+    this.outbox.set(id, { id, draftId, sendAt, cancelled: false, outcome: this.sendOutcome, scheduled: "sendAt" in when });
     return { outboxId: id, sendAt: new Date(sendAt).toISOString() };
   }
   /** Undo: only while scheduled and before sendAt, else the current state as the 409 issue. */
