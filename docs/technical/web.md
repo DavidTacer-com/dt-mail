@@ -720,6 +720,16 @@ Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.a
   Ctrl/Cmd+C then copies `Name <address>` (the bare address without a name), Backspace/Delete removes it, ←/→ move, Escape
   or typing drops the selection. Before, Backspace removed the last chip at once.
 
+## Reply reminders (TASK-064, ADR-082) — Built
+`ThreadList` in the Inbox (not Unread, not search) asks `api.nudges(scope)` (key `["threads", "nudges", scope]`, so every
+refetch of the lists, live sync included, refetches it; a failure shows none). `withNudges` (`_lib/nudges.ts`) puts the
+reminded conversations on top, once each (the list's own row when it has one). The row (`data-nudged`) gets `NudgeLine`
+(`_components/Nudges.tsx`): "Poslano pred 3 dnevi. Odgovora še ni." (plural forms), **Opomni** (reply all to the reminded
+message via `replyInit`: same recipients, quote, threading) and **Opusti** (`PUT …/dismissal`, optimistic, toast). Thread
+actions update the reminders optimistically (`nudgesAfter`: archive, delete, spam drop them). Settings → "Opomniki za
+odgovor": Izklopljeno / 2 / 3 / 5 / 7 dneh (`NudgesSection`). No push notification. Tests: `nudges.test.ts`,
+`e2e/nudges.spec.ts`.
+
 ## Announcements (TASK-052, ADR-073) — Built
 Catalogue and date logic: `app/_lib/announcements.ts` (`ANNOUNCEMENTS`, `zonedInstant`, `pickAnnouncement`,
 `previewAnnouncement`). Host: `_components/AnnouncementHost.tsx`, mounted in `MailShell` (so never on the sign-in page);

@@ -569,6 +569,15 @@ being removed is out). Neither `q` nor the result is logged. Tests: `contacts.in
 `PUT /api/v1/announcements/:id/dismissal` → 204, idempotent (the first closing time stays); `id` matches
 `^[a-z0-9][a-z0-9-]{0,63}$` (else 400), at most 200 per user (400 `too_many`), cross-site write 403. Status: Built.
 
+## Reply reminders (TASK-064, ADR-082)
+`GET /api/v1/nudges[?mailboxId=|?domain=]` → `{ items: [{ id, messageId, sentAt, dueAt, thread: ThreadSummary }] }`: the
+caller's active reminders, newest first, at most 20; checked at read time too (the user's message is still the
+conversation's newest non-draft message, nothing of it in Trash or Spam, reminders on). Scope as `GET /threads` (foreign
+mailbox or unknown domain 404). `PUT /api/v1/nudges/:id/dismissal` → 204, idempotent, 404 when not the caller's, cross-site
+403; records a `thread` change. `GET /api/v1/nudges/settings` → `{ days }`; `PUT` the same body (`days` ∈ 0, 2, 3, 5, 7,
+else 400; JSON only; 0 clears the active reminders). `POST /threads/actions` `archive`, `trash`, `spam` and `move` also
+dismiss the reminders of those threads. Status: Built.
+
 ## Web Push (TASK-022-4, ADR-058)
 `apps/api/src/push`, all `Cache-Control: no-store`, the caller's own data only (another user's device or mailbox → 404),
 mutations with CSRF (cookies) and same-origin checks:

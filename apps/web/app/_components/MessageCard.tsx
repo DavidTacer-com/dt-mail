@@ -20,7 +20,7 @@ import { useAppTheme } from "../_lib/use-app-theme";
 /** A pending body is asked for again with growing gaps; after this many tries it counts as failed. */
 const MAX_PENDING_TRIES = 8;
 
-const fullDate = (iso: string, locale: string) =>
+export const fullDate = (iso: string, locale: string) =>
   new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 
 /** The details block's date: weekday, date and time down to the second. */

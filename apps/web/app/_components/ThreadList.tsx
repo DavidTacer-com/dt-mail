@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listDate } from "@dt-mail/core";
-import { ApiError, isFinal, isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type ThreadSummary, type View, type ViewAction } from "../_lib/api";
+import { ApiError, isFinal, isUnauthenticated, staysInSearch, staysInView, type Nudge, type ThreadAction, type ThreadSummary, type View, type ViewAction } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { actionsFor, canStar, deleteAction, quickActions, useEmptyTrash, useThreadAction, useViewAction } from "../_lib/thread-actions";
@@ -25,6 +25,8 @@ import { lockDirection, settle, startsAwayFromEdge, swipeActions, swipeOffset, s
 import { listKey, moveTo, nearEnd, whereIs } from "../_lib/list-keys";
 import { extendSelect, rangeSelect, toggleOne } from "../_lib/range-select";
 import { localPartOf } from "../_lib/mailboxes";
+import { nudgesKey, withNudges } from "../_lib/nudges";
+import { NudgeLine } from "./Nudges";
 import type { OnRemove } from "./MailShell";
 
 const ACTION_ICON: Record<ThreadAction, IconName> = {
@@ -105,7 +107,9 @@ function SearchState({ title, children, live = false }: { title: string; childre
   );
 }
 
-function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, stays, onRemove, words = [], roving, expanded, onToggle, swipeOpen, onSwipe }: {
+function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, stays, onRemove, words = [], roving, expanded, onToggle, swipeOpen, onSwipe, nudge }: {
+  /** A reply reminder (TASK-064): the row is on top of the Inbox with "Sent 3 days ago" and Follow up / Dismiss. */
+  nudge?: Nudge | undefined;
   onRemove: OnRemove;
   /** Swipe left on a phone (TASK-062): this row shows its buttons; `onSwipe` opens it (closing any other) or closes it. */
   swipeOpen: boolean;
@@ -209,6 +213,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
       style={offset !== 0 ? ({ "--dt-swipe": `${offset}px` } as React.CSSProperties) : undefined}
       data-open={open || undefined}
       data-expanded={onToggle ? expanded : undefined}
+      data-nudged={nudge ? true : undefined}
       // A Shift-click would extend the browser's text selection over the rows: it never starts (TASK-015c). The clicked
       // checkbox or link still takes focus, so Shift+↑/↓ go on from this row.
       onMouseDown={(e) => {
@@ -310,6 +315,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
           <span className="min-w-0 flex-1 truncate"><Marked text={th.snippet ?? ""} words={words} /></span>
         </p>
       </Link>
+      {nudge && <NudgeLine nudge={nudge} th={th} />}
       {/* The starred mark unstars in one click (TASK-034c). A 36 px square over the mark, outside the link, so a click
           neither opens the thread nor touches the selection or the range anchor; kept out of the Tab order (the hover
           bar's star and the "s" key are the keyboard way). Where starring is not offered (Trash, Junk) it is not a button. */}
@@ -708,6 +714,11 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
     // While the next query's results load, the previous ones stay (no flash of "Loading" on every keystroke).
     ...(searching ? { placeholderData: keepPreviousData } : {}),
   });
+  // Reply reminders (TASK-064): only in the Inbox itself (not Unread, not search); a failure just shows none.
+  const nudging = view === "inbox" && !searching;
+  const nudgeQuery = useQuery({ queryKey: nudgesKey(scopeKey), queryFn: () => api.nudges({ mailboxId, domain }), enabled: nudging, retry: false });
+  const nudges = useMemo(() => (nudging ? (nudgeQuery.data ?? []) : []), [nudging, nudgeQuery.data]);
+  const nudgeOf = useMemo(() => new Map(nudges.map((n) => [n.thread.id, n])), [nudges]);
   // Results act like the Inbox's rows, but only Trash and Spam take a thread out of them (ADR-043).
   const actionView: View = searching ? "inbox" : view;
   const act = useThreadAction(actionView, searching ? SEARCH_LIST : undefined);
@@ -747,8 +758,8 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
   }, [sticky, queryClient]);
   const items = useMemo(() => {
     const loaded = query.data?.pages.flatMap((p) => p.items) ?? [];
-    return sticky ? withKept(loaded, kept, !query.hasNextPage) : loaded;
-  }, [query.data, query.hasNextPage, kept, sticky]);
+    return withNudges(sticky ? withKept(loaded, kept, !query.hasNextPage) : loaded, nudges);
+  }, [query.data, query.hasNextPage, kept, sticky, nudges]);
   const { list: mailboxes, byId } = useMailboxes();
   const cues = !mailboxId && mailboxes.length > 1;
   // In a domain group the header names the domain: the chips show the local part, as the sidebar rows do (TASK-035-2,
@@ -1149,7 +1160,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
           const messageOpen = expanded && th.id === openId && !!openMessageId;
           return (
             <Fragment key={th.id}>
-              <Row swipeOpen={swiped === th.id} onSwipe={(open) => setSwiped(open ? th.id : swiped === th.id ? null : swiped)} roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} />
+              <Row swipeOpen={swiped === th.id} onSwipe={(open) => setSwiped(open ? th.id : swiped === th.id ? null : swiped)} roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} nudge={nudgeOf.get(th.id)} />
               {expanded && <SubRows th={th} hrefFor={hrefFor} openMessageId={openMessageId} openThread={th.id === openId} activeSub={activeSub} />}
             </Fragment>
           );

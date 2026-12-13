@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { DraftStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
-import type { AttachmentMeta, ContactSuggestion, DraftInput, Identity, Mailbox } from "../app/_lib/api/types";
+import type { AttachmentMeta, ContactSuggestion, DraftInput, Identity, Mailbox, NudgeDays } from "../app/_lib/api/types";
 import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
 import { sanitizeHtmlSignature } from "@dt-mail/mail-html";
 import type { SignatureCleaner } from "../app/_lib/api/fixtures";
@@ -110,6 +110,8 @@ export interface MockState {
     /** Stored summaries by thread id (TASK-028b): written by a finished summarize, read by GET /ai/summary; tests may set them. */
     summaries: Map<string, { text: string; createdAt: string; language: "sl" | "en"; basedOnMessageId: string; omittedBlocks: number; newMessages: number }>;
   };
+  /** Reply reminders (TASK-064): the user's days setting and every write (set reminders in `threads.nudged`). */
+  nudges: { days: NudgeDays; puts: { path: string; body: unknown; csrf: string | null }[]; reads: URLSearchParams[] };
   /** Closed announcements and the calls that touched them (TASK-052). */
   announcements: { dismissed: Set<string>; reads: number; puts: { id: string; csrf: string | null }[] };
   /** Web Push state and the calls that changed it (TASK-022-5). */
@@ -247,6 +249,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     signedIn: options.signedIn ?? true, signOutCsrf: [],
     ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [], summaries: new Map() },
     announcements: { dismissed: new Set(options.dismissed ?? []), reads: 0, puts: [] },
+    nudges: { days: 3, puts: [], reads: [] },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], signaturePreviews: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
@@ -540,6 +543,33 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       }
     }
     // Announcements (TASK-052).
+    if (path === "/api/v1/nudges" && req.method() === "GET") {
+      const q = new URL(req.url()).searchParams;
+      state.nudges.reads.push(q);
+      if (!knownScope(q.get("mailboxId"), q.get("domain"))) return error(route, 404, "not_found");
+      const items = state.nudges.days ? state.threads.nudges({ mailboxId: q.get("mailboxId") ?? undefined, domain: q.get("domain") ?? undefined }) : [];
+      return route.fulfill({ json: { items } });
+    }
+    if (path === "/api/v1/nudges/settings") {
+      if (req.method() === "GET") return route.fulfill({ json: { days: state.nudges.days } });
+      if (req.method() === "PUT") {
+        const csrf = req.headers()["x-csrf-token"] ?? null;
+        const body = req.postDataJSON() as { days: number };
+        state.nudges.puts.push({ path, body, csrf });
+        if (csrf !== fixtureMe.csrfToken) return error(route, 403, "forbidden");
+        if (![0, 2, 3, 5, 7].includes(body.days)) return error(route, 400, "validation_failed");
+        state.nudges.days = body.days as NudgeDays;
+        if (!body.days) state.threads.nudged.clear();
+        return route.fulfill({ json: { days: state.nudges.days } });
+      }
+    }
+    const nudgeDismissal = /^\/api\/v1\/nudges\/([0-9a-f-]{36})\/dismissal$/.exec(path);
+    if (nudgeDismissal && req.method() === "PUT") {
+      const csrf = req.headers()["x-csrf-token"] ?? null;
+      state.nudges.puts.push({ path, body: null, csrf });
+      if (csrf !== fixtureMe.csrfToken) return error(route, 403, "forbidden");
+      return state.threads.dismissNudge(nudgeDismissal[1]!) ? route.fulfill({ status: 204, body: "" }) : error(route, 404, "not_found");
+    }
     if (path === "/api/v1/announcements/dismissed" && req.method() === "GET") {
       state.announcements.reads++;
       if (options.announcementsDelayMs) await new Promise((r) => setTimeout(r, options.announcementsDelayMs));

@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type PushSettings, type PushTarget, type SendResult, type Signature, type Upload, type ViewActionResult } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type NudgeDays, type PushSettings, type PushTarget, type SendResult, type Signature, type Upload, type ViewActionResult } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
 
@@ -226,6 +226,19 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       return (await unwrap(client.GET("/api/v1/announcements/dismissed"))).ids;
     },
     dismissAnnouncement: (id) => send<void>("PUT", `/api/v1/announcements/${encodeURIComponent(id)}/dismissal`),
+    async nudges({ mailboxId, domain }) {
+      const query: { mailboxId?: string; domain?: string } = {};
+      if (mailboxId) query.mailboxId = mailboxId;
+      else if (domain) query.domain = domain;
+      return (await unwrap(client.GET("/api/v1/nudges", { params: { query } }))).items;
+    },
+    dismissNudge: (id) => send<void>("PUT", `/api/v1/nudges/${encodeURIComponent(id)}/dismissal`),
+    async nudgeDays() {
+      return (await unwrap(client.GET("/api/v1/nudges/settings"))).days;
+    },
+    async setNudgeDays(days) {
+      return (await send<{ days: NudgeDays }>("PUT", "/api/v1/nudges/settings", { days })).days;
+    },
     pushSettings: () => unwrap(client.GET("/api/v1/push/settings")),
     updatePushSettings: (input) => send<PushSettings>("PATCH", "/api/v1/push/settings", input),
     async pushTargets() {
