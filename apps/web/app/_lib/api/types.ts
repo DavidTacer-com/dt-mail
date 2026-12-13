@@ -23,6 +23,10 @@ export type Mailbox = Schemas["MailboxDto"];
 export type ViewCount = Schemas["ViewDto"];
 export type Folder = Schemas["FolderDto"];
 export type AiSettings = Schemas["AiSettingsDto"];
+/** A reply reminder (TASK-064): the user's own message nobody answered, with its conversation. */
+export type Nudge = Schemas["NudgeDto"];
+/** Days without an answer before a reminder; 0 = off. */
+export type NudgeDays = Schemas["NudgeSettingsDto"]["days"];
 export type AiSettingsInput = Schemas["UpdateAiSettingsDto"];
 export type AiTestResult = Schemas["AiTestResultDto"];
 /** A thread's stored AI summary (TASK-028b); `newMessages` > 0 = newer mail than it covered. */
@@ -70,6 +74,10 @@ export type UpdateMailboxInput = Schemas["UpdateMailboxDto"];
 export type SignInResult = Schemas["SignInResponseDto"];
 export type ThreadDetail = Schemas["ThreadDetailDto"];
 export type MessageMeta = Schemas["MessageMetaDto"];
+/** List-Unsubscribe of a received message (TASK-061). */
+export type Unsubscribe = Schemas["UnsubscribeDto"];
+export type UnsubscribeMethod = Schemas["UnsubscribeDto"]["method"];
+export type UnsubscribeResult = Schemas["UnsubscribeResultDto"];
 export type MessageBody = Schemas["MessageBodyDto"];
 export type AttachmentMeta = Schemas["AttachmentMetaDto"];
 export type Identity = Schemas["IdentityDto"];
@@ -228,6 +236,12 @@ export interface MailApi {
    * its body is not downloaded yet. `timeZone`: for the date in the forwarded header.
    */
   forwardMessage(messageId: string, timeZone: string, idempotencyKey?: string): Promise<Draft>;
+  /**
+   * Unsubscribe from the list that sent the message (TASK-061), the way its `unsubscribe.method` says: the server POSTs
+   * (one_click) or sends the mail (mailto); for `link` the client opened the page and this only records it. 502
+   * `unsubscribe_failed` when the sender did not accept it, 429 `rate_limited`, 409 `conflict` when there is nothing.
+   */
+  unsubscribe(messageId: string): Promise<UnsubscribeResult>;
   upload(file: File): Promise<Upload>;
   /**
    * Schedules the draft's send after `undoSeconds` (TASK-019); the draft is frozen until then. 409 `conflict` with
@@ -242,6 +256,13 @@ export interface MailApi {
   dismissedAnnouncements(): Promise<string[]>;
   /** Idempotent; the first closing time stays. 400 `validation_failed` for a bad id or after 200 of them. */
   dismissAnnouncement(id: string): Promise<void>;
+  /** Reply reminders (TASK-064): conversations nobody answered, newest first; the same scope as the list (404 foreign). */
+  nudges(scope: { mailboxId?: string | undefined; domain?: string | undefined }): Promise<Nudge[]>;
+  /** Closes a reminder for good; 404 when it is not the caller's. */
+  dismissNudge(id: string): Promise<void>;
+  nudgeDays(): Promise<NudgeDays>;
+  /** 0 turns reminders off (the ones shown go). */
+  setNudgeDays(days: NudgeDays): Promise<NudgeDays>;
   /** Web Push (TASK-022): server key (null = not set up), hide content, per-mailbox switches. */
   pushSettings(): Promise<PushSettings>;
   /** 404 for a mailbox that is not the caller's (nothing changes then). */

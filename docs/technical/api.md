@@ -498,6 +498,30 @@ createdAt, updatedAt }`. `state` is `ready` for uploads; forwarded copies start 
   that job done (`cancelled`). The worker moves the row `scheduled → sending` under the row lock (TASK-019-2), so an
   undo and a start never both succeed.
 
+## Unsubscribe (TASK-061, ADR-080)
+`apps/api/src/unsubscribe/`. `MessageMeta.unsubscribe` = `{ method: one_click | mailto | link, url, address,
+unsubscribedAt, unsubscribedVia }` or null (no List-Unsubscribe, or the user's own copy in Sent/Drafts). `url` is set only
+for `link` (an https page), `address` only for `mailto`; the one-click URL is never sent to the client.
+
+| Endpoint | What |
+|---|---|
+| `POST /api/v1/messages/:id/unsubscribe` | no body → 200 `{ via, unsubscribedAt }`; 404 another user's/unknown message; 409 `conflict` `id: no_unsubscribe`; 429 `rate_limited`; 502 `unsubscribe_failed` |
+
+- The target is always the stored header of a message in the caller's mailboxes; a body is ignored. After success the
+  message records `unsubscribed_at`/`via`, a `message` change record goes out, and a repeat answers the stored result
+  without sending anything.
+- `one_click` (`one-click.ts`): POST `List-Unsubscribe=One-Click` through the image proxy's guard (`media/safe-fetch.ts`
+  `target` + `oneHop`; policy token `ONE_CLICK_POLICY`): https, port 443, public addresses only (every DNS answer; pinned
+  connection; peer re-checked), no redirects (a 3xx counts as accepted), 5 s total, no user data, the answer's body is
+  never read. Any failure is the same 502 (only the reason and status are logged, with the message id; never the URL).
+- `mailto` (`mailto.ts`): first address, `subject` and `body` only (≤ 200/1000 characters, no line breaks, default
+  "unsubscribe"); a draft from the receiving mailbox (text only) is created and sent with `undoSeconds: 0`
+  (`DraftsService.create` + `OutboxService.send`, so the send limits apply and it lands in Sent).
+- `link`: records only; the client opens the page.
+- Limits: one request per user at a time (`KeyedLimiter(1, 2)`), 8 per process; `UNSUBSCRIBE_LIMITS` 30 per hour, 200 per
+  day per user for one_click + mailto, counted in `audit_log` (`unsubscribe.one_click`/`unsubscribe.mailto`,
+  `message:<id>`) under a per-user advisory lock.
+
 ## Pagination
 Query `limit` 1–100 (default 50), `cursor` ≤ 512 chars. Response `{ items, nextCursor }`, `nextCursor` null on the last
 page. Keyset only: `where (sort_key, id) < (…)` with an index on the same columns, never `OFFSET`.
@@ -590,6 +614,14 @@ responses `no-store`; writes need JSON and are refused cross-site (403); another
   of, any of the caller's mailbox addresses) | `too_many` (1000). `DELETE /api/v1/blocked-senders/{id}` → 204.
 - Audit: `rule.created|updated|deleted|reordered`, `sender.blocked|unblocked` with `rule:<id>` / `sender:<id>`. Status:
   Built.
+## Reply reminders (TASK-064, ADR-082)
+`GET /api/v1/nudges[?mailboxId=|?domain=]` → `{ items: [{ id, messageId, sentAt, dueAt, thread: ThreadSummary }] }`: the
+caller's active reminders, newest first, at most 20; checked at read time too (the user's message is still the
+conversation's newest non-draft message, nothing of it in Trash or Spam, reminders on). Scope as `GET /threads` (foreign
+mailbox or unknown domain 404). `PUT /api/v1/nudges/:id/dismissal` → 204, idempotent, 404 when not the caller's, cross-site
+403; records a `thread` change. `GET /api/v1/nudges/settings` → `{ days }`; `PUT` the same body (`days` ∈ 0, 2, 3, 5, 7,
+else 400; JSON only; 0 clears the active reminders). `POST /threads/actions` `archive`, `trash`, `spam` and `move` also
+dismiss the reminders of those threads. Status: Built.
 
 ## Web Push (TASK-022-4, ADR-058)
 `apps/api/src/push`, all `Cache-Control: no-store`, the caller's own data only (another user's device or mailbox → 404),

@@ -12,6 +12,7 @@ import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 import { PersonPopover } from "./PersonPopover";
 import { DraftBadge } from "./DraftBadge";
+import { UnsubscribeButton } from "./UnsubscribeButton";
 import { MailFrame } from "./MailFrame";
 import { AttachmentPreview, canPreview } from "./AttachmentPreview";
 import { prefersOriginal, rememberOriginal } from "../_lib/colour-pref";
@@ -20,7 +21,7 @@ import { useAppTheme } from "../_lib/use-app-theme";
 /** A pending body is asked for again with growing gaps; after this many tries it counts as failed. */
 const MAX_PENDING_TRIES = 8;
 
-const fullDate = (iso: string, locale: string) =>
+export const fullDate = (iso: string, locale: string) =>
   new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 
 /** The details block's date: weekday, date and time down to the second. */
@@ -511,6 +512,7 @@ export function MessageCard({
                 </>
               )}
             </p>
+            {!meta.draft && <UnsubscribeButton meta={meta} name={sender} />}
             <button
               type="button"
               aria-expanded={details}

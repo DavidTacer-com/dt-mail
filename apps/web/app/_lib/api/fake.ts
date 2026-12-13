@@ -1,7 +1,7 @@
 import { DraftStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
-import type { AiAssistRequest, AiSettings, ConnectedApp, MailApi, OauthRequest, PushTarget, StoredSummary } from "./types";
+import type { AiAssistRequest, AiSettings, ConnectedApp, MailApi, NudgeDays, OauthRequest, PushTarget, StoredSummary } from "./types";
 
 export interface FakeOptions {
   /** Artificial latency in ms (default 0). */
@@ -37,6 +37,8 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     );
   const store = new ThreadStore(now());
   const boxes = new MailboxStore(fixtureMailboxes(now()));
+  // One reply reminder to look at (TASK-064): "Kosilo naslednji teden?", sent three days ago.
+  store.nudged.set("00000000-0000-4000-8000-000000001008", { id: "50000000-0000-4000-8000-000000000001", days: 3 });
   store.domainOf = (id) => {
     const address = boxes.mailboxes.find((m) => m.id === id)?.address;
     return address === undefined ? undefined : domainOf(address);
@@ -58,6 +60,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     return result;
   };
   const announcementsClosed = new Set<string>();
+  const nudgeDays = { value: 3 as NudgeDays };
   // Web Push (TASK-022): no server key in the fake, so the settings say push is not set up.
   const push = {
     hideContent: false,
@@ -177,6 +180,13 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         check(r === "sending" ? r : r ? true : "not_found");
       }),
     upload: (file) => respond(() => drafts.upload(file.name, file.type, file.size)),
+    unsubscribe: (messageId) =>
+      respond(() => {
+        const r = store.unsubscribe(messageId, now());
+        if (r === "none") throw new ApiError(409, "conflict", [{ field: "id", issue: "no_unsubscribe" }]);
+        if (!r) throw new ApiError(404, "not_found");
+        return r;
+      }),
     forwardMessage: (messageId) =>
       respond(() => {
         const m = store.message(messageId);
@@ -234,6 +244,18 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         const i = oauth.apps.findIndex((a) => a.id === id);
         if (i < 0) throw new ApiError(404, "not_found");
         oauth.apps.splice(i, 1);
+      }),
+    nudges: (scope) => respond(() => store.nudges(scope, now())),
+    dismissNudge: (id) =>
+      respond(() => {
+        if (!store.dismissNudge(id)) throw new ApiError(404, "not_found");
+      }),
+    nudgeDays: () => respond(() => nudgeDays.value),
+    setNudgeDays: (days) =>
+      respond(() => {
+        nudgeDays.value = days;
+        if (days === 0) store.nudged.clear();
+        return days;
       }),
     dismissedAnnouncements: () => respond(() => [...announcementsClosed]),
     dismissAnnouncement: (id) =>

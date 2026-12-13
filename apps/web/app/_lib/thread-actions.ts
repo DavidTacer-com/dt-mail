@@ -1,11 +1,12 @@
 "use client";
 import { useMutation, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
-import { ApiError, applyAction, countView, staysInView, type Page, type TrashScope, type ThreadAction, type ThreadSummary, type View, type ViewAction, type ViewCount } from "./api";
+import { ApiError, applyAction, countView, staysInView, type Nudge, type Page, type TrashScope, type ThreadAction, type ThreadSummary, type View, type ViewAction, type ViewCount } from "./api";
 import { useApi } from "./api-context";
 import { useT } from "./i18n";
 import type { MessageKey } from "@dt-mail/i18n";
 import { useToast } from "./toast";
 import { useKept } from "./unread-view";
+import { NUDGES_PREFIX, nudgesAfter } from "./nudges";
 
 export type ThreadPages = InfiniteData<Page<ThreadSummary>, string | null>;
 
@@ -151,6 +152,9 @@ export function useThreadAction(view: View, list?: ActionList) {
     onMutate: async ({ ids, action }) => {
       await queryClient.cancelQueries({ queryKey: key });
       const set = new Set(ids);
+      // Reply reminders (TASK-064) on top of the Inbox follow the action at once; archive, delete, spam and move close them.
+      await queryClient.cancelQueries({ queryKey: NUDGES_PREFIX });
+      queryClient.setQueriesData<Nudge[]>({ queryKey: NUDGES_PREFIX }, (list) => list && nudgesAfter(list, set, action));
       const known = new Map<string, ThreadSummary>();
       for (const [, data] of queryClient.getQueriesData<ThreadPages>({ queryKey: key }))
         data?.pages.forEach((p) => p.items.forEach((th) => set.has(th.id) && known.set(th.id, th)));
