@@ -88,10 +88,18 @@ Built on TASK-026. Can start as soon as thread view (TASK-016) and compose (TASK
 | ID | Title | Scope | Proof |
 |---|---|---|---|
 | TASK-036 | Change the primary mailbox | Owner request 2026-11-29: the account's sign-in mailbox (primary, ADR-037) can be switched to one of its own further mailboxes in settings. Confirm with the target mailbox's password; the old primary becomes a further mailbox and keeps its data; `is_primary` and `users.primary_mailbox_id` move in one transaction. Refused if another account already has that address as its primary (ADR-037 unique primary per address) — the UI explains it. Sessions stay valid; the sidebar footer and group order follow the new primary. | Integration: after the switch, sign-in with the new address enters the same account; another account's primary is never taken over. Owner decision 2026-11-29 (option B): after the switch the old primary address keeps signing in to this same account (both addresses are sign-in identities of the account); the spec records it in an ADR amending ADR-037 |
-| TASK-041 | Signatures | Planned. Per-identity signature, inserted in new drafts and replies, follows a changed From. | |
-| TASK-042 | MCP server | Planned. Connect Claude or other AI clients to dt-mail over MCP, scoped to the user's own mail. | |
-| TASK-043 | Small fixes batch 2 | Planned. Undo toast overlaps the phone assistant sheet; composer too small with the AI panel open. | |
-| TASK-044 | Orphan upload cleanup | Planned. Remove uploads no draft or sent message references (forward copies count toward quota). | |
+| TASK-041 | Signatures | Live. Per-identity signature, inserted in new drafts and replies, follows a changed From. | |
+| TASK-042 | MCP server | Live. Connect Claude or other AI clients to dt-mail over MCP, scoped to the user's own mail. | |
+| TASK-043 | Small fixes batch 2 | Live. Undo toast overlaps the phone assistant sheet; composer too small with the AI panel open. | |
+| TASK-044 | Orphan upload cleanup | Live. Remove uploads no draft or sent message references (forward copies count toward quota). | |
+| TASK-058 | No implicit mark-read | Live 2026-12-10 (#207, ADR-077). Opening marks read only what was shown; auto-advanced threads stay unread. | |
+| TASK-059 | Snooze | Live 2026-12-13 (#217, #219; 0048, ADR-078). | |
+| TASK-060 | Rules and block sender | Live 2026-12-13 (#212, #218; 0049, ADR-079). | |
+| TASK-061 | One-click unsubscribe | Live 2026-12-13 (#210; 0050, ADR-080). | |
+| TASK-062 | Swipe left on the phone | Live 2026-12-13 (#209). Archive / Delete; no swipe right. | |
+| TASK-063 | Meeting invitations (.ics) | Live 2026-12-13 (#216; 0051, ADR-081). | |
+| TASK-064 | Reply reminder | Live 2026-12-13 (#211; 0052, ADR-082). | |
+| TASK-065 | Scheduled send | Live 2026-12-13 (#213; 0053, ADR-083). | |
 
 ## After MVP
 
