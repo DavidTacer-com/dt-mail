@@ -28,6 +28,8 @@ function Tracked({ send }: { send: TrackedSend }) {
       void queryClient.invalidateQueries({ queryKey: ["folders"] });
       void queryClient.invalidateQueries({ queryKey: ["threads"] });
       void queryClient.invalidateQueries({ queryKey: ["thread"] });
+      // Pošlji zdaj in Načrtovano is followed here too (TASK-065).
+      void queryClient.invalidateQueries({ queryKey: ["scheduled"] });
       if (row.state === "sent") {
         queryClient.removeQueries({ queryKey: ["draft", send.draftId] });
         show({ message: t("send.sent") });
