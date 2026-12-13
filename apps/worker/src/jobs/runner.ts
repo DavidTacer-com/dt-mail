@@ -1,4 +1,5 @@
-import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { RULES_APPLY, sql, type Database, type Kysely } from "@dt-mail/db";
+import { applyQueuedRules } from "../envelopes/incremental.js";
 import { MimeBuildError } from "@dt-mail/mime";
 import { connectMailbox, ImapConnectError, isRefusedPassword } from "../imap/connect.js";
 import { type MailboxAccount, type MailboxDirectory, MailboxNotFoundError } from "../mailbox/account.js";
@@ -22,7 +23,7 @@ const HEARTBEAT_MS = 60_000;
 
 export const DRAFT_KINDS = ["draft.append", "draft.remove"] as const;
 export const SEND_KIND = "outbox.send";
-export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS, WRITEBACK_MOVES, WRITEBACK_EXPUNGE, FORWARD_FETCH] as const;
+export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS, WRITEBACK_MOVES, WRITEBACK_EXPUNGE, FORWARD_FETCH, RULES_APPLY] as const;
 
 export interface RunnerDeps {
   db: Kysely<Database>;
@@ -72,6 +73,18 @@ export async function runNextJob(deps: RunnerDeps): Promise<boolean> {
 
 async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
   const { db, log } = deps;
+  // Queued rule decisions (TASK-060): database only, no IMAP login; the move and flag jobs it queues write the server.
+  if (job.kind === RULES_APPLY) {
+    try {
+      const result = await applyQueuedRules(db, { tenantId: job.tenantId, mailboxId: job.mailboxId });
+      await completeJob(db, job);
+      log({ msg: "mail job done", jobId: job.id, kind: job.kind, result });
+    } catch (error) {
+      const outcome = await failOrRetry(db, job, "rules_apply");
+      log({ msg: "mail job failed", jobId: job.id, kind: job.kind, code: "rules_apply", outcome, errorClass: error instanceof Error ? error.name : "unknown" });
+    }
+    return;
+  }
   let account;
   try {
     account = await deps.directory.get(job.mailboxId);

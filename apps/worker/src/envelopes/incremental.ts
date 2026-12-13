@@ -1,4 +1,4 @@
-import { sql, type Database, type Kysely } from "@dt-mail/db";
+import { applyRuleQueue, queueRuleDecisions, sql, type Database, type Kysely, type MailboxRef } from "@dt-mail/db";
 import type { ExpungeEvent, FetchMessageObject, ImapFlow } from "imapflow";
 import { describeError } from "../folders/sync.js";
 import { connectMailbox } from "../imap/connect.js";
@@ -26,6 +26,9 @@ export interface IncrementalFolderResult {
   newMessages: number;
   /** Locations added (new mail in this folder, also of messages already known from another folder). */
   newLocations: number;
+  /** New Inbox messages a rule or the block list moved / flagged (TASK-060). */
+  ruleMoves: number;
+  ruleFlags: number;
   /** Messages whose stored flags changed. */
   flagChanges: number;
   /** Locations removed (expunged on the server) and messages deleted with their last location. */
@@ -40,6 +43,9 @@ export interface IncrementalSyncResult {
   failedFolders: number;
   resets: number;
   newMessages: number;
+  /** New Inbox messages a rule or the block list moved / flagged (TASK-060). */
+  ruleMoves: number;
+  ruleFlags: number;
   flagChanges: number;
   expunged: number;
   threadingFailures: number;
@@ -57,6 +63,25 @@ export interface FolderState {
   fullDiffRequested?: string | null;
   /** `folders.special_use`: new mail in the Inbox is queued for push notifications (TASK-022-2). */
   specialUse?: string | null;
+}
+
+const without = (ids: string[], drop: string[]) => (drop.length ? ids.filter((id) => !drop.includes(id)) : ids);
+
+/** Applies a mailbox's queued rule decisions until none are left (TASK-060). */
+export async function applyQueuedRules(db: Kysely<Database>, mailbox: MailboxRef, result?: { ruleMoves: number; ruleFlags: number }): Promise<{ moved: number; flagged: number; skipped: number }> {
+  const total = { moved: 0, flagged: 0, skipped: 0 };
+  for (;;) {
+    const r = await applyRuleQueue(db, mailbox);
+    total.moved += r.moved;
+    total.flagged += r.flagged;
+    total.skipped += r.skipped;
+    if (r.taken === 0) break;
+  }
+  if (result) {
+    result.ruleMoves += total.moved;
+    result.ruleFlags += total.flagged;
+  }
+  return total;
 }
 
 /** What phase A saw: the SELECT's state, which phase B stores when it has finished. */
@@ -119,10 +144,17 @@ export async function storeNewMail(
         // The floor argument only ever lowers initial_sync_floor; a UID above it leaves it as it is.
         // Only here (new UIDs of an already synced folder), never in the initial pass or after a UIDVALIDITY reset: new
         // Inbox mail is queued for a push notification (TASK-022-2, ADR-058).
-        const stored = await storeEnvelopeBatch(db, mailbox, target, rows, chunk[0]!, folder.specialUse === "inbox" ? { created: async (trx, ids) => void (await queueNewMailPush(trx, mailbox, folder.id, ids)) } : {});
+        // TASK-060 (ADR-079): rules and the block list decide in the same transaction, first; mail they take out of the
+        // Inbox or mark read is not notified.
+        const inbox = folder.specialUse === "inbox";
+        const stored = await storeEnvelopeBatch(db, mailbox, target, rows, chunk[0]!, inbox ? { created: async (trx, ids) => void (await queueNewMailPush(trx, mailbox, folder.id, without(ids, (await queueRuleDecisions(trx, mailbox, ids)).quiet))) } : {});
         result.newMessages += stored.messages;
         result.newLocations += stored.locations;
         await options.touched?.(stored.messageIds);
+        // Applied right after threading, so the mail leaves the Inbox moments after it arrived (the cycle's rules step
+        // picks up whatever a crash left queued).
+        // A failure here does not fail the folder: the rows stay queued for that step, which logs it.
+        if (inbox && stored.messages > 0) await applyQueuedRules(db, mailbox, result).catch(() => undefined);
       }
     }
     return snap;
@@ -217,7 +249,7 @@ export async function applyServerChanges(
   }
 }
 
-const emptyResult = (): IncrementalFolderResult => ({ reset: false, newMessages: 0, newLocations: 0, flagChanges: 0, expunged: 0, deletedMessages: 0, mode: "full" });
+const emptyResult = (): IncrementalFolderResult => ({ reset: false, newMessages: 0, newLocations: 0, ruleMoves: 0, ruleFlags: 0, flagChanges: 0, expunged: 0, deletedMessages: 0, mode: "full" });
 
 /**
  * Incremental pass over every folder of the mailbox whose initial pass is complete (Inbox first): phase A (new mail)
@@ -244,6 +276,8 @@ export async function syncMailboxIncremental(
     failedFolders: 0,
     resets: 0,
     newMessages: 0,
+    ruleMoves: 0,
+    ruleFlags: 0,
     flagChanges: 0,
     expunged: 0,
     threadingFailures: 0,
@@ -302,6 +336,8 @@ export async function syncMailboxIncremental(
       if (s.r.reset) result.resets++;
       else if (!s.failed) result.modes[s.r.mode]++;
       result.newMessages += s.r.newMessages;
+      result.ruleMoves += s.r.ruleMoves;
+      result.ruleFlags += s.r.ruleFlags;
       result.flagChanges += s.r.flagChanges;
       result.expunged += s.r.expunged;
     }
