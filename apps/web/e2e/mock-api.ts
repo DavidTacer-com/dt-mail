@@ -159,7 +159,7 @@ export interface MockState {
   /** Paths of GET /img/<token> (proxied images actually loaded). */
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
-  actions: { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string; messageIds?: string[]; csrf: string | null }[];
+  actions: { threadIds: string[]; action: ThreadAction | "restore" | "snooze" | "unsnooze"; undoToken?: string; view?: string; messageIds?: string[]; until?: string; csrf: string | null }[];
   /** Bodies of POST /threads/actions/all (TASK-045), with their CSRF header. */
   viewActions: { body: Record<string, unknown>; csrf: string | null }[];
   /** Query strings of GET /threads/count, in order. */
@@ -416,6 +416,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     if (path.startsWith("/api/v1/threads")) state.threads.dropDraftThreads((id) => state.drafts.get(id) !== "not_found");
     if (path === "/api/v1/threads" && req.method() === "GET") {
       const q = new URL(req.url()).searchParams;
+      state.threads.wakeDue(Date.now());
       state.listQueries.push(q);
       if (!knownScope(q.get("mailboxId"), q.get("domain"))) return error(route, 404, "not_found");
       if (options.noThreads) return route.fulfill({ json: { items: [], nextCursor: null } });
@@ -674,9 +675,19 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return route.fulfill({ json: state.threads.markAll(body.action, { view: body.view as never, mailboxId: body.mailboxId, domain: body.domain, unread: body.unread === true }) });
     }
     if (path === "/api/v1/threads/actions" && req.method() === "POST") {
-      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore"; undoToken?: string; view?: string; messageIds?: string[] };
+      const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore" | "snooze" | "unsnooze"; undoToken?: string; view?: string; messageIds?: string[]; until?: string };
       state.actions.push({ ...body, csrf: req.headers()["x-csrf-token"] ?? null });
       if (options.actionsFail) return error(route, 500, "internal");
+      // TASK-059: as the api, a wake time must be in the future.
+      if (body.action === "snooze" || body.action === "unsnooze") {
+        if (body.action === "snooze" && !(body.until && Date.parse(body.until) > Date.now()))
+          return route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: "x", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "until", issue: "in_past" }] } } });
+        try {
+          return route.fulfill({ json: state.threads.snooze(body.threadIds, body.action === "snooze" ? body.until! : null, Date.now()) });
+        } catch {
+          return error(route, 404, "not_found");
+        }
+      }
       if (body.action === "restore") {
         const items = state.threads.restore(body.undoToken ?? "");
         return items === "not_found" ? error(route, 404, "not_found") : route.fulfill({ json: { items, undo: null } });

@@ -18,6 +18,7 @@ import { AllMarker, MailboxMarker } from "./MailboxMarker";
 import { MailboxDialog } from "./MailboxDialog";
 import { AnnouncementHost } from "./AnnouncementHost";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { SnoozeDialog } from "./SnoozeDialog";
 import { SettingsDialog } from "./SettingsDialog";
 import { AiSection } from "./AiSection";
 import { AppSendsNotice } from "./AppSendsNotice";
@@ -387,6 +388,7 @@ export function MailShell({ view, scheduled = false }: { view: View; scheduled?:
       <Drawer view={scheduled ? null : view} mailboxId={mailboxId} domain={domain} />
       <MailboxDialog />
       <ConfirmDialog />
+      <SnoozeDialog />
       <ScheduleDialog />
       <ScheduledFailures />
       <AnnouncementHost />

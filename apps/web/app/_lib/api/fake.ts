@@ -134,6 +134,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     threads: (query) =>
       respond(() => {
         knownScope(query);
+        store.wakeDue(now());
         return store.list(query);
       }),
     search: (query) =>
@@ -160,6 +161,14 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
       respond(() => {
         try {
           return store.perform(ids, action, now(), messageIds);
+        } catch {
+          throw new ApiError(404, "not_found");
+        }
+      }),
+    snoozeThreads: (ids, until) =>
+      respond(() => {
+        try {
+          return store.snooze(ids, until, now());
         } catch {
           throw new ApiError(404, "not_found");
         }

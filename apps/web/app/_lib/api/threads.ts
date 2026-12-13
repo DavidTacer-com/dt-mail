@@ -98,11 +98,17 @@ export const MOVES: Partial<Record<ThreadAction, Location>> = {
  * View membership, shared by the optimistic update and the fake store (so they cannot disagree): inbox, archive,
  * trash and junk are locations; starred, sent and drafts are properties of threads outside trash and junk.
  */
-export function inView(view: View, t: { location: Location; flagged: boolean; sent: boolean; draftCount: number; unreadCount: number }): boolean {
+export function inView(view: View, t: { location: Location; flagged: boolean; sent: boolean; draftCount: number; unreadCount: number; snoozedUntil?: string | null }): boolean {
   const live = t.location !== "trash" && t.location !== "junk";
+  // Snoozed (TASK-059): out of the Inbox (and Unread) until it wakes, listed in Snoozed wherever it lives but Trash and Junk.
+  const snoozed = !!t.snoozedUntil;
   switch (view) {
+    case "inbox":
+      return t.location === "inbox" && !snoozed;
     case "unread":
-      return t.location === "inbox" && t.unreadCount > 0;
+      return t.location === "inbox" && !snoozed && t.unreadCount > 0;
+    case "snoozed":
+      return live && snoozed;
     case "starred":
       return live && t.flagged;
     case "sent":

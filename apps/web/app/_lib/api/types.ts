@@ -6,7 +6,7 @@ import type { Page, SearchQuery, ThreadAction, ThreadQuery, ThreadSummary } from
  * The pages of the sidebar, in its order. All are API views except `unread`: the Inbox's unread threads
  * (`view=inbox&unread=true`, ADR-041), which counts with the Inbox.
  */
-export const views = ["inbox", "unread", "starred", "sent", "drafts", "archive", "junk", "trash"] as const;
+export const views = ["inbox", "unread", "starred", "snoozed", "sent", "drafts", "archive", "junk", "trash"] as const;
 export type View = (typeof views)[number];
 /** The views the api knows (`GET /threads?view=`, `GET /views`). */
 export type ApiView = Exclude<View, "unread">;
@@ -214,6 +214,11 @@ export interface MailApi {
   suggestContacts(q: string, limit?: number): Promise<ContactSuggestion[]>;
   /** `view`: the api view the action was taken in (TASK-018h: in Drafts the api refuses moves). */
   threadAction(threadIds: string[], action: ThreadAction, view?: ApiView, /** `markRead` only: just these messages of the threads (TASK-058). */ messageIds?: string[]): Promise<ActionResult>;
+  /**
+   * Snooze (TASK-059): `until` (an absolute ISO instant, computed in the user's time zone) hides the threads from the
+   * Inbox until then; null unsnoozes them (back in the Inbox now). Undo by the token. 400 `until`/`in_past`|`too_far`.
+   */
+  snoozeThreads(threadIds: string[], until: string | null): Promise<ActionResult>;
   /** Moves threads to a folder of their mailbox (`move`, a proposal of the assistant, TASK-029); undo by the token. */
   moveThreads(threadIds: string[], folderId: string): Promise<ActionResult>;
   /** How many threads the list of `query` has over all its pages (cursor and limit are ignored), with the server's time. */

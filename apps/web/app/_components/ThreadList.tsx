@@ -27,6 +27,7 @@ import { extendSelect, rangeSelect, toggleOne } from "../_lib/range-select";
 import { localPartOf } from "../_lib/mailboxes";
 import { nudgesKey, withNudges } from "../_lib/nudges";
 import { NudgeLine } from "./Nudges";
+import { canSnooze, snoozeTime, staysAfterSnooze, useSnooze, useSnoozePicker } from "../_lib/snooze";
 import type { OnRemove } from "./MailShell";
 
 const ACTION_ICON: Record<ThreadAction, IconName> = {
@@ -107,7 +108,45 @@ function SearchState({ title, children, live = false }: { title: string; childre
   );
 }
 
-function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, stays, onRemove, words = [], roving, expanded, onToggle, swipeOpen, onSwipe, nudge }: {
+type Snooze = ReturnType<typeof useSnooze>;
+
+/**
+ * The Snooze control of a row, the bulk bar and the open conversation (TASK-059): in the Inbox and Unread it opens the
+ * picker; in Snoozed it is "Prekliči odložitev" (back to the Inbox now). `ids()` and `before()` run when the user acts
+ * (the rows leaving the view are known then). Nothing elsewhere.
+ */
+export function SnoozeButton({ view, ids, snooze, before, className, size = 18, subject, onDone }: { view: View; ids: () => string[]; snooze: Snooze; before?: (until: Date | null) => void; className: string; size?: number; subject?: string; onDone?: () => void }) {
+  const { t } = useT();
+  const ask = useSnoozePicker((s) => s.ask);
+  const off = view === "snoozed";
+  if (!off && !canSnooze(view)) return null;
+  const label = t(off ? "snooze.unsnooze" : "snooze.action");
+  const run = (until: Date | null) => {
+    const chosen = ids();
+    before?.(until);
+    snooze(chosen, until);
+    onDone?.();
+  };
+  return (
+    <Tooltip {...(size === 18 ? { beside: "[data-row-bar]" } : {})} label={label}>
+      <button
+        type="button"
+        data-snooze={off ? "off" : "on"}
+        aria-haspopup={off ? undefined : "dialog"}
+        aria-label={subject ? `${label}: ${subject}` : label}
+        onClick={() => (off ? run(null) : ask(run))}
+        className={className}
+      >
+        <Icon name={off ? "inbox" : "snoozed"} size={size} />
+      </button>
+    </Tooltip>
+  );
+}
+
+function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, stays, onRemove, words = [], roving, expanded, onToggle, swipeOpen, onSwipe, nudge, snooze, snoozeView }: {
+  snooze: Snooze;
+  /** The view snooze is offered for: the list's own; none on search results. */
+  snoozeView: View;
   /** A reply reminder (TASK-064): the row is on top of the Inbox with "Sent 3 days ago" and Follow up / Dismiss. */
   nudge?: Nudge | undefined;
   onRemove: OnRemove;
@@ -203,6 +242,20 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
         onPointerUp: (e: React.PointerEvent<HTMLLIElement>) => touch.current?.id === e.pointerId && endTouch(false),
         onPointerCancel: (e: React.PointerEvent<HTMLLIElement>) => touch.current?.id === e.pointerId && endTouch(true),
       };
+  const quickButton = (a: ThreadAction) => (
+    <Tooltip key={a} beside="[data-row-bar]" label={t(`action.${a}`)} shortcut={onDeleteKey(a) ? TRASH_KEY : a === "star" || a === "unstar" ? STAR_KEY : undefined}>
+      <button
+        type="button"
+        data-action={a}
+        aria-keyshortcuts={onDeleteKey(a) ? TRASH_ARIA : a === "star" || a === "unstar" ? STAR_ARIA : undefined}
+        aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
+        onClick={(e) => runAction(a, e.currentTarget.closest("li"))}
+        className={`grid size-7 place-items-center rounded-[4px] hover:bg-hover ${dangerOnHover(a)} ${a === "unstar" ? "text-star" : ""}`}
+      >
+        <Icon name={ACTION_ICON[a]} size={18} filled={a === "unstar"} />
+      </button>
+    </Tooltip>
+  );
   return (
     <li
       {...swipeHandlers}
@@ -291,9 +344,17 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
           <span className="flex shrink-0 items-center gap-1.5 self-center text-muted">
             {th.hasAttachments && <Icon name="clip" size={15} label={t("list.attachment")} />}
           </span>
+          {view === "snoozed" && th.snoozedUntil ? (
+            // Snoozed (TASK-059): when it comes back, not when it arrived.
+            <time dateTime={th.snoozedUntil} data-snoozed-until aria-label={t("snooze.until", { time: snoozeTime(th.snoozedUntil, locale) })} className="flex shrink-0 items-center gap-1 text-[13px] font-semibold text-ink tabular-nums">
+              <Icon name="snoozed" size={14} />
+              {snoozeTime(th.snoozedUntil, locale)}
+            </time>
+          ) : (
           <time dateTime={th.lastMessageAt} className={`shrink-0 text-[13px] tabular-nums ${unread ? "font-bold text-ink" : "text-muted"}`}>
             {listDate(th.lastMessageAt, new Date(), locale)}
           </time>
+          )}
           {/* The starred mark's slot at the row's right edge, reserved on every row so the dates stay aligned. The mark
               is drawn here; the button over it (below, outside the link) is its hit area. */}
           <span className="flex w-5 shrink-0 items-center justify-end self-center text-star">
@@ -340,20 +401,19 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
         {/* The snippet fades out under the buttons instead of being cut mid-letter. */}
         <span aria-hidden className="h-8 w-14 bg-gradient-to-r from-transparent to-hover to-70% group-data-selected:to-selected group-data-open:to-selected" />
         <div data-row-bar className="flex gap-0.5 rounded-control border border-line bg-surface p-0.5 shadow-sm">
-        {quick.map((a) => (
-          <Tooltip key={a} beside="[data-row-bar]" label={t(`action.${a}`)} shortcut={onDeleteKey(a) ? TRASH_KEY : a === "star" || a === "unstar" ? STAR_KEY : undefined}>
-          <button
-            type="button"
-            data-action={a}
-            aria-keyshortcuts={onDeleteKey(a) ? TRASH_ARIA : a === "star" || a === "unstar" ? STAR_ARIA : undefined}
-            aria-label={`${t(`action.${a}`)}: ${subjectOf(th, t)}`}
-            onClick={(e) => runAction(a, e.currentTarget.closest("li"))}
-            className={`grid size-7 place-items-center rounded-[4px] hover:bg-hover ${dangerOnHover(a)} ${a === "unstar" ? "text-star" : ""}`}
-          >
-            <Icon name={ACTION_ICON[a]} size={18} filled={a === "unstar"} />
-          </button>
-          </Tooltip>
-        ))}
+        {quick.filter((a) => a !== "star" && a !== "unstar").map(quickButton)}
+        <SnoozeButton
+          view={snoozeView}
+          ids={() => [th.id]}
+          snooze={snooze}
+          subject={subjectOf(th, t)}
+          before={(until) => {
+            const li = document.querySelector<HTMLElement>(`li[data-thread-id="${th.id}"]`);
+            if (!staysAfterSnooze(view, until) && !onRemove([th.id])) focusAfterRemoval(li);
+          }}
+          className="grid size-7 place-items-center rounded-[4px] hover:bg-hover"
+        />
+        {quick.filter((a) => a === "star" || a === "unstar").map(quickButton)}
         </div>
       </div>
       {/* The swipe buttons (TASK-062), under the sliding row at its right edge; only while the row is moved, so the hover
@@ -455,7 +515,7 @@ interface AllInView {
  * The bar over the list header while a selection exists: how many, the view's actions, clear. With the whole view
  * selected (TASK-045) only read and unread work (ADR-069); the others stay in their place, disabled, and say why.
  */
-function BulkBar({ view, items, selected, setSelected, act, stays, onRemove, allInView, onViewAction }: { view: View; items: ThreadSummary[]; selected: Set<string>; setSelected: (s: Set<string>) => void; act: Act; stays: (action: ThreadAction) => boolean; onRemove: OnRemove; allInView: AllInView | null; onViewAction: (action: ViewAction) => void }) {
+function BulkBar({ view, snoozeView, snooze, items, selected, setSelected, act, stays, onRemove, allInView, onViewAction }: { view: View; snoozeView: View; snooze: Snooze; items: ThreadSummary[]; selected: Set<string>; setSelected: (s: Set<string>) => void; act: Act; stays: (action: ThreadAction) => boolean; onRemove: OnRemove; allInView: AllInView | null; onViewAction: (action: ViewAction) => void }) {
   const { t, tn } = useT();
   const confirmFinal = useConfirmFinal();
   const chosen = items.filter((th) => selected.has(th.id));
@@ -501,6 +561,20 @@ function BulkBar({ view, items, selected, setSelected, act, stays, onRemove, all
           </Tooltip>
         );
       })}
+      {!allInView && (
+        <SnoozeButton
+          view={snoozeView}
+          ids={() => [...selected]}
+          snooze={snooze}
+          size={19}
+          before={(until) => {
+            const advanced = !staysAfterSnooze(view, until) && onRemove([...selected]);
+            setSelected(new Set());
+            if (!advanced) requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+          }}
+          className="grid size-10 place-items-center rounded-control hover:bg-hover"
+        />
+      )}
       <Tooltip label={t("list.clearSelection")}>
       <button type="button" aria-label={t("list.clearSelection")} onClick={() => setSelected(new Set())} className="ml-1 grid size-10 place-items-center rounded-control hover:bg-hover">
         <Icon name="close" size={18} />
@@ -722,6 +796,9 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
   // Results act like the Inbox's rows, but only Trash and Spam take a thread out of them (ADR-043).
   const actionView: View = searching ? "inbox" : view;
   const act = useThreadAction(actionView, searching ? SEARCH_LIST : undefined);
+  // Snooze (TASK-059): not on search results (they are not a view the snooze takes a thread out of).
+  const snooze = useSnooze(actionView);
+  const snoozeView: View = searching ? "starred" : actionView;
   const words = useMemo(() => (searching ? matchWords(search) : []), [searching, search]);
   const stays = searching ? staysInSearch : (a: ThreadAction) => staysInView(view, a);
   // The Unread view also lists what was read in it since the user came (ADR-041, TASK-034b); cleared when the view is
@@ -1114,7 +1191,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
         )}
       </SearchState>
     ) : (
-      <p className="border-t border-line px-5 py-10 text-center text-muted">{t("list.empty")}</p>
+      <p className="border-t border-line px-5 py-10 text-center text-muted">{t(view === "snoozed" && !searching ? "snooze.empty" : "list.empty")}</p>
     );
 
   const pick = (id: string, kind: "toggle" | "range") => {
@@ -1130,7 +1207,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
   };
   return (
     <div onScroll={() => swiped && setSwiped(null)} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(7rem+var(--dt-hint-space,0px))] md:pb-[calc(1.5rem+var(--dt-hint-space,0px))]">
-      {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} items={items} selected={current} setSelected={choose} act={act} stays={stays} onRemove={onRemove} allInView={allInView} onViewAction={onViewAction} />, barSlot)}
+      {current.size > 0 && barSlot && createPortal(<BulkBar view={actionView} snoozeView={snoozeView} snooze={snooze} items={items} selected={current} setSelected={choose} act={act} stays={stays} onRemove={onRemove} allInView={allInView} onViewAction={onViewAction} />, barSlot)}
       <ListToolbar check={check} onCheck={onCheck} onMarkAllRead={searching ? null : markAllRead} />
       {banner !== "none" && (
         <SelectBanner
@@ -1160,7 +1237,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
           const messageOpen = expanded && th.id === openId && !!openMessageId;
           return (
             <Fragment key={th.id}>
-              <Row swipeOpen={swiped === th.id} onSwipe={(open) => setSwiped(open ? th.id : swiped === th.id ? null : swiped)} roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} nudge={nudgeOf.get(th.id)} />
+              <Row snooze={snooze} snoozeView={snoozeView} swipeOpen={swiped === th.id} onSwipe={(open) => setSwiped(open ? th.id : swiped === th.id ? null : swiped)} roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} nudge={nudgeOf.get(th.id)} />
               {expanded && <SubRows th={th} hrefFor={hrefFor} openMessageId={openMessageId} openThread={th.id === openId} activeSub={activeSub} />}
             </Fragment>
           );

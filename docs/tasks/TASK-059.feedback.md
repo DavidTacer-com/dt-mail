@@ -47,10 +47,10 @@ Lead only (no subagents).
   `push_events_kind_check` (noted in ADR-078).
 
 ## Proof (real runs in this session)
-- `pnpm lint` clean; `pnpm typecheck` clean; `pnpm api:check` current; `pnpm build` ok; `pnpm test` (this PR's tree):
-  91 files, 1159 tests passed.
-- `pnpm test:int` (local Postgres + Dovecot, full tree): 86 files, 830 passed, 1 failed (`mail.int.test.ts` summary shape,
-  fixed: `snoozedUntil: null`); then `mail.int.test.ts` + `snooze.int.test.ts`: 27 passed.
+- `pnpm lint` clean; `pnpm typecheck` clean; `pnpm api:check` current; `pnpm build` ok; `pnpm test` (TASK-059 tree merged
+  with dev at d1ed348): 94 files, 1183 tests passed.
+- `pnpm test:int` (local Postgres + Dovecot), first run: 86 files, 830 passed, 1 failed (`mail.int.test.ts` summary shape,
+  fixed: `snoozedUntil: null`); after merging dev (d1ed348): 89 files, 847 passed.
 - New: `apps/api/src/mail/snooze.int.test.ts` 6 passed; `apps/worker/src/snooze/wake.int.test.ts` 6 passed (with
   `packages/db` int suites: 13 files, 86 passed).
 - Deliberate breaks:
@@ -60,6 +60,26 @@ Lead only (no subagents).
   - Inbox list without the snooze filter: api suite 2 failed / 4 passed (`expected [ …(3) ] to deeply equal [ Array(1) ]`,
     trash-undo case `expected [ Array(1) ] to deeply equal []`). Restored: 27 passed (with `mail.int.test.ts`).
 - Docker Hub answered 429; images pulled from `mirror.gcr.io` and tagged locally (no repo change).
+
+## TASK-059b (web) — what it adds
+- `_lib/snooze.ts` (presets, labels, `useSnooze`, picker store), `SnoozeDialog.tsx` (native modal, presets with times, own
+  date and time refusing the past), `SnoozeButton` in the row hover bar (between read state and star), the selection bar
+  and the open conversation's toolbar; Odloženo view (`views` gets `snoozed` after `starred`; icon `snoozed`) with wake
+  times, "Prekliči odložitev", empty-state text; "Odloženo do …" under an open snoozed conversation's subject.
+- Fake api / e2e mock: `ThreadStore.snooze`, `wakeDue`, `inView` knows snooze; mock answers 400 for a past `until`.
+- i18n `view.snoozed`, `done.snooze`, `done.unsnooze`, `snooze.*` (sl, en). `web.md` §Snooze.
+- Merged with TASK-062 (swipe) and TASK-064 (reply reminders) from dev: the row keeps the swipe handlers and the nudge
+  line; the hover bar renders through one `quickButton` with the snooze control before the star.
+
+### Proof (web, real runs)
+- After merging dev at d16ca10 (TASK-061 unsubscribe): `pnpm test` 99 files, 1211 passed; `pnpm lint`/`typecheck` clean;
+  `snooze`, `swipe`, `nudges`, `unsubscribe`, `quick-actions`, `row-star`, `thread-view`, `shell` specs, desktop + mobile:
+  100 passed, 54 skipped, 0 failed. Branch A alone on the same dev: `pnpm test:int` 91 files, 858 passed.
+- Full desktop e2e (before the d16ca10 merge): 464 passed, 149 skipped, 1 failed — `compose.spec.ts:131` (draft autosave
+  timing, untouched code); rerun alone 3 × 3 passed.
+- `pnpm test` (with latest dev): 95 files, 1195 passed; `apps/web/app/_lib/snooze.test.ts` 12 passed.
+- `e2e/snooze.spec.ts` desktop + mobile: 8 passed, 2 skipped (hover-only on mobile). With the sibling specs that share the
+  files (`swipe`, `nudges`, `quick-actions`, `row-star`), both projects: 49 passed, 29 skipped, 0 failed.
 
 ## NOT RUN
 - Web Push on a real device (cloud session); the payload is checked by decrypting it from a fake push service.

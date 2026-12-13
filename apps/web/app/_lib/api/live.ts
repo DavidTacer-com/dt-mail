@@ -173,6 +173,10 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action, ...(view ? { view } : {}), ...(messageIds ? { messageIds } : {}) });
       return { items: r.items, undo: r.undo ?? null };
     },
+    async snoozeThreads(threadIds, until) {
+      const r = await send<ActionResult>("POST", "/api/v1/threads/actions", until ? { threadIds, action: "snooze", until } : { threadIds, action: "unsnooze" });
+      return { items: r.items, undo: r.undo ?? null };
+    },
     async moveThreads(threadIds, folderId) {
       const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action: "move", folderId });
       return { items: r.items, undo: r.undo ?? null };

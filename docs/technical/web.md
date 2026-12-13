@@ -785,6 +785,20 @@ calls `PUT /announcements/:id/dismissal` (failure ignored). Texts: `announcement
 `packages/i18n`. To add one: a catalogue entry, three i18n keys in sl and en, an art component if new. Preview in
 development: `?announce=holiday-2026` (stores nothing); not available in a production build. API: see `api.md`.
 
+## Snooze (TASK-059, ADR-078) — Built
+Logic: `app/_lib/snooze.ts` (`snoozePresets` in the browser's time zone: later today 18:00 before 17:00 only, tomorrow
+08:00, this weekend Saturday 08:00 on weekdays, next week Monday 08:00; `snoozeTime` for labels; `useSnooze(view)`: the
+rows leave Inbox/Unread (or Snoozed on unsnooze) at once, the Inbox's unread count drops, toast "Odloženo do <čas>" /
+"Vrnjeno v Prejeto." with Razveljavi by the server's token; `useSnoozePicker` store). Picker: `_components/SnoozeDialog.tsx`,
+a native modal `<dialog>` mounted in `MailShell` (presets with their times, "Izberi datum in čas" with a `datetime-local`
+input refusing a past time, Escape closes, focus returns to the opener, which is marked `data-confirm-opener` so a row's
+hover bar stays shown). Controls (`SnoozeButton` in `ThreadList.tsx`, `data-snooze="on|off"`): a row's hover bar (between
+read state and star), the selection bar, and the open conversation's toolbar (`data-toolbar-snooze`); offered in Prejeto
+and Neprebrano; in Odloženo (`/mail/snoozed`, after Z zvezdico in the sidebar, no count) the same places offer "Prekliči
+odložitev". Rows in Odloženo show the wake time (`time[data-snoozed-until]`); an open snoozed conversation says
+"Odloženo do …" under its subject. Fake api and e2e mock: `ThreadStore.snooze` / `wakeDue` (`fixtures.ts`). Tests:
+`app/_lib/snooze.test.ts`, `e2e/snooze.spec.ts` (desktop and mobile).
+
 ## Rules and blocked senders (TASK-060, ADR-079) — Built
 - **Settings → Pravila** (`_components/RulesSection.tsx`, anchor `rules`): the rules in order with a summary ("pošiljatelj
   vsebuje »…« → arhiviraj, označi kot prebrano"), the mailbox or "Vsi predali", "mapa ne obstaja več" for a folder rule
