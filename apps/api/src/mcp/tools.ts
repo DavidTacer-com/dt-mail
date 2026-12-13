@@ -183,6 +183,8 @@ export const MCP_TOOLS: McpTool[] = [
         .where("tenant_id", "=", p.tenantId)
         .where("user_id", "=", p.userId)
         .where("deleted_at", "is", null)
+        // An invitation answer in its undo window is not a draft the user sees (TASK-063).
+        .where("calendar_reply", "is", null)
         .orderBy("updated_at", "desc")
         .orderBy("id")
         .limit(check.int(a.limit, "limit", 1, 50, 25))
@@ -316,7 +318,7 @@ export const MCP_TOOLS: McpTool[] = [
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     async run({ db, outbox, grantId, sendUndoSeconds, origin }, p, a) {
       const id = await ownDraft(db, p, grantId, a.draftId);
-      const scheduled = await outbox.send(p, id, sendUndoSeconds, { grantId, maxRecipients: APP_SEND_MAX_RECIPIENTS, limits: APP_SEND_LIMITS });
+      const scheduled = await outbox.send(p, id, { undoSeconds: sendUndoSeconds }, { grantId, maxRecipients: APP_SEND_MAX_RECIPIENTS, limits: APP_SEND_LIMITS });
       const d = await db.selectFrom("drafts").select(["to_addrs", "cc_addrs", "bcc_addrs", "reply_to_message_id", "mailbox_id"]).where("id", "=", id).executeTakeFirstOrThrow();
       const newRecipients = await newRecipientsOf(db, p, d);
       return {

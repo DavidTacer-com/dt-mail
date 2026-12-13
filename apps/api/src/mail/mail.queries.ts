@@ -67,6 +67,12 @@ async function liveFolders(db: Kysely<Database>, tenantId: string, mailboxIds: s
 }
 
 /**
+ * A draft copy (`messages m`) whose send the user scheduled (TASK-065, ADR-083): until it goes out it is listed in
+ * Načrtovano only, not in Osnutki, its count or its conversation. Uses the partial index `outbox_draft_active`.
+ */
+export const scheduledCopy = sql<boolean>`(m.draft_id is not null and exists (select 1 from outbox o where o.draft_id = m.draft_id and o.scheduled and o.state in ('scheduled', 'sending')))`;
+
+/**
  * The location condition of a view, as SQL over `message_locations l`: a thread is in the view when one of its
  * messages has a matching location. null = the view is empty for these mailboxes (no such folder).
  */
@@ -81,7 +87,7 @@ export async function viewCondition(db: Kysely<Database>, tenantId: string, mail
   if (view === "drafts") {
     const drafts = role("drafts");
     if (!drafts.length && !usable.length) return null;
-    return sql<boolean>`(l.folder_id = any(${drafts}::uuid[]) or (l.draft and l.folder_id = any(${usable}::uuid[])))`;
+    return sql<boolean>`(l.folder_id = any(${drafts}::uuid[]) or (l.draft and l.folder_id = any(${usable}::uuid[]))) and not ${scheduledCopy}`;
   }
   const ids = role(view);
   return ids.length ? sql<boolean>`l.folder_id = any(${ids}::uuid[])` : null;
@@ -117,7 +123,7 @@ async function extrasOf(db: Kysely<Database>, threadIds: string[]): Promise<Map<
   const rows = await sql<Extras>`
     select t.id,
       (select m.subject from messages m where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id order by m.received_at, m.id limit 1) as subject,
-      (select count(*)::int from messages m where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id and m.draft) as draft_count,
+      (select count(*)::int from messages m where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id and m.draft and not ${scheduledCopy}) as draft_count,
       (select coalesce(array_agg(distinct l.folder_id::text), '{}'::text[])
          from messages m join message_locations l on l.message_id = m.id join folders f on f.id = l.folder_id
          where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id
@@ -221,8 +227,8 @@ export async function messageMetas(
     .where("m.tenant_id", "=", p.tenantId)
     .where("m.mailbox_id", "in", scope.mailboxIds)
     .where("m.thread_id", "is not", null);
-  // A thread's messages are those of its own mailbox only.
-  q = "threadId" in where ? q.where("m.thread_id", "=", where.threadId).where("m.mailbox_id", "=", where.mailboxId) : q.where("m.id", "in", where.messageIds);
+  // A thread's messages are those of its own mailbox only; a scheduled send's draft is not shown until it goes (ADR-083).
+  q = "threadId" in where ? q.where("m.thread_id", "=", where.threadId).where("m.mailbox_id", "=", where.mailboxId).where(sql<boolean>`not ${scheduledCopy}`) : q.where("m.id", "in", where.messageIds);
   const rows = await q.orderBy("m.received_at").orderBy("m.id").execute();
   const attachments = new Map<string, AttachmentMetaDto[]>();
   if (rows.length) {

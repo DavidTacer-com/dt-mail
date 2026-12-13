@@ -2,10 +2,12 @@
 import { useCallback } from "react";
 import { create } from "zustand";
 import { useQueryClient } from "@tanstack/react-query";
-import { ApiError, conflictIssue } from "./api";
+import { useRouter } from "next/navigation";
+import { ApiError, conflictIssue, type ReplyPartstat } from "./api";
 import { useApi } from "./api-context";
 import { useCompose } from "./compose-store";
 import { useT } from "./i18n";
+import { scheduleLabel } from "./schedule";
 import { useToast } from "./toast";
 
 /** Default undo window (seconds, api range 0–30). A user setting can replace it later. */
@@ -68,6 +70,8 @@ export interface TrackedSend {
   /** Local epoch ms when the countdown ends (see UNDO_MARGIN_MS). */
   undoUntil: number;
   startedAt: number;
+  /** An invitation answer (TASK-063): its hidden draft is never opened; the card of this message follows its state. */
+  invitation?: { messageId: string };
 }
 
 interface SendsState {
@@ -86,7 +90,7 @@ export const useSends = create<SendsState>((set) => ({
   sends: [],
   accepted: [],
   add(s) {
-    set(({ sends, accepted }) => ({ sends: [...sends.filter((x) => x.outboxId !== s.outboxId), s], accepted: accepted.includes(s.draftId) ? accepted : [...accepted, s.draftId] }));
+    set(({ sends, accepted }) => ({ sends: [...sends.filter((x) => x.outboxId !== s.outboxId), s], accepted: s.invitation || accepted.includes(s.draftId) ? accepted : [...accepted, s.draftId] }));
   },
   remove(outboxId) {
     set(({ sends }) => ({ sends: sends.filter((x) => x.outboxId !== outboxId) }));
@@ -136,6 +140,8 @@ export function failureKey(errorCode: string | null) {
       return "send.failed.rejected" as const;
     case "smtp_auth":
       return "send.failed.auth" as const;
+    case "mailbox_paused":
+      return "send.failed.paused" as const;
     case "message_too_large":
       return "send.failed.tooLarge" as const;
     case "smtp_unknown":
@@ -166,9 +172,10 @@ export function useReopen() {
 }
 
 /** Undo of one tracked send from the countdown toast (also by "z"). */
-function useUndoSend() {
+export function useUndoSend() {
   const api = useApi();
   const { t } = useT();
+  const queryClient = useQueryClient();
   const show = useToast((s) => s.show);
   const remove = useSends((s) => s.remove);
   const forget = useSends((s) => s.forget);
@@ -192,10 +199,16 @@ function useUndoSend() {
         return;
       }
       remove(s.outboxId);
+      if (s.invitation) {
+        // An answer has nothing to edit: the card goes back to the earlier answer (TASK-063).
+        void queryClient.invalidateQueries({ queryKey: ["invitation", s.invitation.messageId] });
+        show({ message: t("invite.toast.undone") });
+        return;
+      }
       forget(s.draftId);
       show({ message: reopen(s) ? t("send.undone") : t("send.undoneInDrafts") });
     },
-    [api, forget, remove, reopen, show, t],
+    [api, forget, queryClient, remove, reopen, show, t],
   );
   return undo;
 }
@@ -207,13 +220,31 @@ function useUndoSend() {
  */
 export function useSendDraft() {
   const api = useApi();
-  const { t, tn } = useT();
+  const { t, tn, locale } = useT();
   const show = useToast((s) => s.show);
   const add = useSends((s) => s.add);
   const undo = useUndoSend();
+  const cancelScheduled = useCancelScheduled();
+  const router = useRouter();
+  const queryClient = useQueryClient();
   return useCallback(
-    async (draftId: string, opts: { key: string; onRetry?: (attempt: number) => void; budgetMs?: number }) => {
-      const result = await withRetries(() => api.sendDraft(draftId, UNDO_SECONDS, opts.key), { ...(opts.onRetry ? { onRetry: opts.onRetry } : {}), ...(opts.budgetMs !== undefined ? { budgetMs: opts.budgetMs } : {}) });
+    async (draftId: string, opts: { key: string; onRetry?: (attempt: number) => void; budgetMs?: number; at?: Date }) => {
+      const retry = { ...(opts.onRetry ? { onRetry: opts.onRetry } : {}), ...(opts.budgetMs !== undefined ? { budgetMs: opts.budgetMs } : {}) };
+      if (opts.at) {
+        // Scheduled send (TASK-065): nothing to count down; Načrtovano lists it and the worker sends it at its time.
+        const at = opts.at.toISOString();
+        const scheduled = await withRetries(() => api.sendDraft(draftId, { sendAt: at }, opts.key), retry);
+        // Osnutki, its count and the open conversation no longer show the draft.
+        for (const key of ["scheduled", "threads", "views", "thread"]) void queryClient.invalidateQueries({ queryKey: [key] });
+        show({
+          message: t("send.scheduledFor", { time: scheduleLabel(scheduled.sendAt, locale) }),
+          undo: () => void cancelScheduled({ id: scheduled.outboxId, draftId }),
+          undoLabel: t("send.undoLabel"),
+          action: { label: t("send.viewScheduled"), run: () => router.push("/mail/scheduled") },
+        });
+        return scheduled;
+      }
+      const result = await withRetries(() => api.sendDraft(draftId, { undoSeconds: UNDO_SECONDS }, opts.key), retry);
       const now = Date.now();
       // Never longer than the window asked for; shorter when the server says less is left (a replayed answer).
       const windowMs = Math.min(UNDO_SECONDS * 1000, result.remainingMs ?? Infinity);
@@ -232,6 +263,61 @@ export function useSendDraft() {
           until: tracked.undoUntil,
         });
       else show({ message: t("send.sending"), sticky: true });
+      return result;
+    },
+    [add, api, cancelScheduled, locale, queryClient, router, show, t, tn, undo],
+  );
+}
+
+/**
+ * Cancels a scheduled send (TASK-065: the toast after scheduling, Načrtovano): the draft opens again in a composer, or
+ * is in Osnutki when no window can open. Too late (its time came): said so. Returns whether it was cancelled.
+ */
+export function useCancelScheduled() {
+  const api = useApi();
+  const { t } = useT();
+  const show = useToast((s) => s.show);
+  const reopen = useReopen();
+  const queryClient = useQueryClient();
+  return useCallback(
+    async (s: { id: string; draftId: string }): Promise<boolean> => {
+      try {
+        await api.cancelSend(s.id);
+      } catch (error) {
+        const issue = conflictIssue(error);
+        show({ message: t(issue === "expired" || issue === "sending" || issue === "sent" ? "scheduled.tooLate" : "scheduled.actionFailed"), error: true });
+        void queryClient.invalidateQueries({ queryKey: ["scheduled"] });
+        return false;
+      }
+      for (const key of ["scheduled", "threads", "views", "thread"]) void queryClient.invalidateQueries({ queryKey: [key] });
+      show({ message: reopen(s) ? t("send.undone") : t("send.undoneInDrafts") });
+      return true;
+    },
+    [api, queryClient, reopen, show, t],
+  );
+}
+
+/**
+ * Answers a meeting invitation (TASK-063) with the same undo window and tracking as a send: the countdown toast offers
+ * "Razveljavi", then SendTracker reports the outcome and refreshes the card. Transient failures are retried with the
+ * same key; a final failure throws the api's error.
+ */
+export function useRespondInvitation() {
+  const api = useApi();
+  const { t, tn } = useT();
+  const show = useToast((s) => s.show);
+  const add = useSends((s) => s.add);
+  const undo = useUndoSend();
+  return useCallback(
+    async (messageId: string, partstat: ReplyPartstat, key: string) => {
+      const result = await withRetries(() => api.respondInvitation(messageId, partstat, UNDO_SECONDS, key));
+      const now = Date.now();
+      const windowMs = Math.min(UNDO_SECONDS * 1000, result.remainingMs ?? Infinity);
+      const tracked: TrackedSend = { outboxId: result.outboxId, draftId: "", undoUntil: now + Math.max(0, windowMs - UNDO_MARGIN_MS), startedAt: now, invitation: { messageId } };
+      add(tracked);
+      if (windowMs - UNDO_MARGIN_MS >= 1000)
+        show({ message: t("invite.toast.scheduled"), hint: tn("send.undoHint", Math.floor((tracked.undoUntil - now) / 1000)), undo: () => void undo(tracked), undoLabel: t("send.undoLabel"), until: tracked.undoUntil });
+      else show({ message: t("invite.answer.sending"), sticky: true });
       return result;
     },
     [add, api, show, t, tn, undo],

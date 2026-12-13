@@ -21,6 +21,7 @@ import { AiAssist } from "./AiAssist";
 import { useAiReady } from "../_lib/use-ai";
 import { fileSize } from "../_lib/format";
 import { senderLabel } from "../_lib/sender-name";
+import { useSchedule } from "../_lib/schedule";
 
 interface Pending {
   key: string;
@@ -305,8 +306,11 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
    * A save or send that fails on the way (network, 5xx, a deploy) is retried with the same key while "Pošiljanje …"
    * shows (TASK-018c); a final failure keeps the window open with its content, says why and offers "Poskusi znova".
    */
-  const send = async () => {
+  /** `at`: a scheduled send (TASK-065) at that time instead of the undo window; a retry keeps it (never sends early). */
+  const lastAt = useRef<Date | undefined>(undefined);
+  const send = async (at?: Date) => {
     if (closingRef.current) return;
+    lastAt.current = at;
     const all = [...ref.current.to, ...ref.current.cc, ...ref.current.bcc];
     if (all.some((r) => !r.valid)) return setSendError({ kind: "invalid" });
     if (!all.length) return setSendError({ kind: "required" });
@@ -344,7 +348,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
       sendKey.current = { draftId, version, key };
       save.stop();
       try {
-        await sendDraft(draftId, { key, onRetry: () => setRetrying(true), budgetMs: Math.max(0, SEND_RETRY_BUDGET_MS - (Date.now() - started)) });
+        await sendDraft(draftId, { key, onRetry: () => setRetrying(true), budgetMs: Math.max(0, SEND_RETRY_BUDGET_MS - (Date.now() - started)), ...(at ? { at } : {}) });
       } catch (error) {
         const reason = sendErrorOf(error);
         // Already being sent or sent (another tab): nothing here may change it any more; the window may close.
@@ -376,7 +380,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   const retryRef = useRef(send);
   retryRef.current = () => {
     setMinimized(win.key, false);
-    return send();
+    return send(lastAt.current);
   };
   // The failure toast belongs to this window: it goes when the window does (sent, discarded or closed).
   useEffect(() => () => {
@@ -572,10 +576,11 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
               aria-disabled={sending}
               aria-keyshortcuts="Control+Enter Meta+Enter"
               onClick={() => void send()}
-              className="flex items-center gap-2 rounded-control bg-ink px-5 py-2.5 font-semibold text-inverse hover:opacity-90 aria-disabled:cursor-default aria-disabled:opacity-60"
+              className="-mr-2 flex items-center gap-2 rounded-l-control bg-ink px-5 py-2.5 font-semibold text-inverse hover:opacity-90 aria-disabled:cursor-default aria-disabled:opacity-60"
             >
               {sending ? t("send.inProgress") : t("compose.send")}
             </button>
+            <SendOptions disabled={sending} onSchedule={() => useSchedule.getState().ask({ onPick: (at) => void send(at) })} />
             <input ref={fileInput} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} />
             <Tooltip label={t("compose.attach")}><button type="button" aria-label={t("compose.attach")} onClick={() => fileInput.current?.click()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
               <Icon name="clip" />
@@ -752,5 +757,70 @@ export function ComposeDock() {
         </button>
       )}
     </>
+  );
+}
+
+/**
+ * The arrow beside Pošlji (TASK-065): a disclosure with "Načrtuj pošiljanje", which opens the schedule dialog. Escape or
+ * a click outside closes it; Escape returns focus to the arrow.
+ */
+function SendOptions({ disabled, onSchedule }: { disabled: boolean; onSchedule: () => void }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLElement>("[data-schedule]")?.focus();
+    const outside = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [open]);
+  return (
+    <div
+      ref={box}
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !open) return;
+        e.stopPropagation();
+        setOpen(false);
+        button.current?.focus();
+      }}
+    >
+      <Tooltip label={t("compose.sendOptions")}>
+        <button
+          ref={button}
+          type="button"
+          aria-label={t("compose.sendOptions")}
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          aria-disabled={disabled}
+          onClick={() => !disabled && setOpen((o) => !o)}
+          className="grid h-11 w-10 place-items-center rounded-r-control border-l border-[rgb(255_255_255/0.25)] bg-ink text-inverse hover:opacity-90 aria-disabled:opacity-60 dark:border-[rgb(0_0_0/0.25)]"
+        >
+          <Icon name="chevron" size={18} />
+        </button>
+      </Tooltip>
+      {open && (
+        <div id={panelId} className="absolute bottom-full left-0 z-20 mb-1 min-w-56 rounded-control border border-line bg-surface p-1 shadow-lg">
+          <button
+            type="button"
+            data-schedule
+            onClick={() => {
+              setOpen(false);
+              button.current?.focus();
+              onSchedule();
+            }}
+            className="flex min-h-11 w-full items-center gap-2.5 rounded-control px-3 text-left font-semibold text-ink hover:bg-hover"
+          >
+            <Icon name="scheduled" size={18} />
+            {t("schedule.title")}
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

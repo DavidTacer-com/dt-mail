@@ -252,7 +252,9 @@ soft-deleted), `recipients` (to + cc + bcc, for the recipient limit), `state` (`
 a definite refusal) and `smtp_accepted_at` (set by the worker; a retry after an accepted
 submission never submits again), `sent_at`, `last_error_code`. Unique: one `scheduled`/`sending` row per draft. Index
 `(user_id, created_at)` for the send rate limit. `0016_send_followups` adds `submit_started_at` and partial indexes on
-`drafts.reply_to_message_id` / `forward_of_message_id` (message deletes check those foreign keys).
+`drafts.reply_to_message_id` / `forward_of_message_id` (message deletes check those foreign keys). `0053_scheduled_send`
+(TASK-065, ADR-083) adds `scheduled boolean not null default false` (the user chose `send_at`) and the partial index
+`outbox_user_scheduled (user_id, send_at) where scheduled and state in ('scheduled', 'sending', 'failed')` for Načrtovano.
 
 ## Tests
 - Unit (`pnpm test`): `createDb` config errors, registry names unique and sorted, CLI argument parsing.
@@ -312,6 +314,13 @@ URI), `unsubscribe_checked` (boolean, default false: the sync read the headers; 
 `messages_unsubscribed_pair`). Partial index `messages_unsubscribe_unchecked (mailbox_id, received_at desc) where not
 unsubscribe_checked` for the worker's backfill. Expand-only: an older image does not read or write the columns (its rows
 stay unchecked and are backfilled). Status: Built.
+
+## `0051_invitations` (TASK-063, ADR-081)
+`drafts.calendar_reply` (text, ≤ 64 KiB, null = an ordinary draft): the iMIP REPLY an invitation answer carries; such a
+draft is never in the Drafts folder. `invitation_responses (id, tenant_id, user_id, mailbox_id, event_uid ≤ 1000,
+recurrence_id ≤ 40 default '', partstat ACCEPTED|TENTATIVE|DECLINED, sequence, outbox_id, created_at)`, FKs to users,
+mailboxes and outbox on delete cascade; indexes `(user_id, mailbox_id, event_uid, recurrence_id, created_at desc)` and
+`(outbox_id)`. Expand-only (new column and table). Status: Built.
 
 ## `0048_snooze` (TASK-059, ADR-078)
 `threads.snoozed_until`, `snoozed_at`, `woke_at` (timestamptz, null); check `threads_snooze_pair` (`snoozed_until` and

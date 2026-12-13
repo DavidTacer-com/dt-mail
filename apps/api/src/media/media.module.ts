@@ -16,5 +16,7 @@ import { defaultFetchPolicy, IMAGE_FETCH_POLICY } from "./ssrf.js";
     { provide: OPEN_PART, useValue: openImapPart },
     { provide: PART_LIMITER, useFactory: newPartLimiter },
   ],
+  // One part limiter per process: invitations (TASK-063) read calendar parts through the same one.
+  exports: [OPEN_PART, PART_LIMITER],
 })
 export class MediaModule {}

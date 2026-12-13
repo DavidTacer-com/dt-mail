@@ -25,11 +25,15 @@ export function invalidationKeys(changes: readonly Change[] | "all"): string[][]
       add("views");
       add("folders");
       add("app-sends");
+      // A scheduled send made, moved, sent, cancelled or failed (TASK-065): Načrtovano.
+      add("scheduled");
     } else if (entity === "mailbox") {
       add("mailboxes");
       add("identities");
       add("views");
       add("folders");
+      // A removed mailbox's scheduled sends are cancelled (TASK-065).
+      add("scheduled");
     }
   }
   return [...keys.values()];

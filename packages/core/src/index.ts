@@ -28,6 +28,23 @@ export {
   protectedResourceMetadata,
   type OauthScope,
 } from "./oauth.js";
+export { IcsError, ICS_LIMITS, parseIcs, parseContentLine, unescapeText, escapeText, foldLine, serializeIcs, type IcsComponent, type IcsProperty } from "./ical.js";
+export { readTime, readRecurrence, parseDuration, ianaZone, isoLocal, type IcsTime, type LocalTime, type Recurrence, type Weekday } from "./ical-time.js";
+export {
+  buildReply,
+  calendarAddress,
+  readInvitation,
+  INVITATION_METHODS,
+  MAX_ATTENDEES,
+  PARTSTATS,
+  REPLY_PARTSTATS,
+  type Attendee,
+  type CalendarAddress,
+  type Invitation,
+  type InvitationMethod,
+  type Partstat,
+  type ReplyPartstat,
+} from "./invitation.js";
 export {
   DEFAULT_NUDGE_DAYS,
   NUDGE_DAY_OPTIONS,

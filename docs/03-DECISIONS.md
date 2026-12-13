@@ -2292,3 +2292,68 @@ Decision:
 Consequences: List mail of the last 90 days gets the button after the backfill (some IMAP traffic per mailbox in the first
 hours after the release, header fields only); older mail does not. The api makes outbound https requests to senders'
 servers, only on the user's confirmation, at most 30 an hour per user. Migration 0050.
+## ADR-081 — Meeting invitations: our own strict iCalendar reader, parsed on demand, answered by a hidden draft through the outbox
+Date: 2026-12-13 · Status: Accepted (agent design for TASK-063; the Owner was unavailable, Gmail-like defaults, recorded
+in `docs/tasks/TASK-063.feedback.md`)
+
+Context: Mail with a `text/calendar` part or an `.ics` file (iMIP, RFC 6047) should show the event and let the user answer
+(RSVP) like Gmail. No calendar is built into DT Mail. The fixed stack has no iCalendar library and the batch rules forbid
+new runtime dependencies; the content is hostile input. Attachments are not stored (ADR-011). Sends must keep the undo
+window, limits and once-only submission of the outbox (TASK-019).
+Decision:
+- `@dt-mail/core` gets a small strict reader/writer (`ical.ts`: unfolding, parameters with quotes and RFC 6868, TEXT
+  escaping, BEGIN/END tree, limits; `ical-time.ts`: DATE/DATE-TIME, UTC, TZID through `Intl`, X-LIC-LOCATION or the
+  VTIMEZONE's yearly rules, durations, simple RRULEs; `invitation.ts`: the invitation model and the REPLY). Anything
+  malformed or over a limit refuses the whole object; errors carry a kind only.
+- The api reads the calendar part on demand over IMAP like the attachment preview (read-only, the shared part limiter,
+  ≤ 256 KiB) and keeps the parsed result in a small memory cache; nothing is stored. `GET /messages/:id/invitation`.
+- Answers only when asked: METHOD:REQUEST, not cancelled, an organizer that is not the user, the user's mailbox among the
+  attendees with RSVP=TRUE. Else only "Add to calendar" (and nothing for CANCEL and REPLY, which show their state).
+- An answer is a hidden draft (`drafts.calendar_reply` holds the REPLY) from the invited mailbox to the organizer, sent
+  through `scheduleSend` in the same transaction: the undo window, limits, idempotency, retries, Sent copy and `\Answered`
+  of ordinary sends. It is never saved to the Drafts folder, not visible as a draft, and soft-deleted on undo. An earlier
+  answer still in its window is cancelled by a new one; one already sending stays and the newer one follows.
+- `invitation_responses` (migration 0051) remembers each answer with its send; the shown answer is the latest whose send
+  was not undone and did not fail, else the attendee's PARTSTAT the organizer's invitation records.
+- The REPLY carries UID, SEQUENCE, RECURRENCE-ID, DTSTAMP, the organizer and only this attendee; times in UTC so no
+  VTIMEZONE is needed. It goes as `text/calendar; method=REPLY` plus `invite.ics` (nodemailer `icalEvent`).
+- "Add to calendar" downloads the original .ics; the Google Calendar link is built in the browser and sends title, time,
+  place and a simple recurrence to Google only when the user opens it.
+Consequences: No new dependency; the parser is ours to maintain (tests with tricky synthetic fixtures). Each first view
+of an invitation costs one IMAP fetch per api process (cached 10 min). Answers are visible in Sent like any sent mail.
+A recurrence that is not simple shows only "Ponavlja se" and is not passed to Google (the .ics carries it). A zone that
+is neither IANA nor described by a usable VTIMEZONE is shown as written. Counter-proposals, delegation, comments with an
+answer and updating an existing calendar entry are not offered.
+
+## ADR-083 — Scheduled send is an outbox row with a chosen time; its draft leaves Osnutki until it goes; a paused mailbox fails it
+Date: 2026-12-13 · Status: Accepted (agent design for TASK-065; the Owner was unavailable, Gmail-like defaults chosen by the
+agent, recorded in `docs/tasks/TASK-065.feedback.md`)
+
+Context: The composer's Send needs "Schedule send" (presets and a custom time in the user's time zone), a list to cancel,
+reschedule or send now, delivery by the worker with no client open, at most once, across restarts, and failures shown
+like other send failures. The outbox (TASK-019) already freezes a draft and queues `outbox.send` at `send_at` with an
+at-most-once SMTP submission; the undo window is only a short `send_at`.
+Decision:
+- **One mechanism.** A scheduled send is an `outbox` row with `send_at` = the chosen time and `scheduled = true`
+  (migration 0053); the same frozen draft, job, worker, idempotent submission, Sent copy and rate limits (counted when
+  requested). `POST /drafts/:id/send` takes `undoSeconds` or `sendAt` (exactly one). `PATCH /outbox/:id` moves the time
+  and the queued job's `run_after`; `POST /outbox/:id/send-now` makes it due at once; `DELETE /outbox/:id` cancels as
+  undo does. All three only while the row is `scheduled` and before `send_at` (409 `expired` after, `not_scheduled` for an
+  undo-window send). `GET /outbox` lists the caller's scheduled sends (waiting, sending, and failed ones for 7 days while
+  the draft exists and was not sent again).
+- **Limits.** Not more than 60 s in the past (then: now; further back is 400 `past`), at most 365 days ahead (400
+  `too_far`), on the database clock. The client offers tomorrow 08:00, tomorrow 13:00 and next Monday 08:00 (not when
+  that is tomorrow) and a custom date and time in the browser's time zone, which the dialog names.
+- **Where it shows.** While it waits, the draft's IMAP copy stays in the server's Drafts folder (other clients see a
+  draft, never a sent message), but DT Mail lists it only in Načrtovano: not in Osnutki, its count, the conversation
+  or a thread's draft badge. Cancel (or a failure) puts it back. The sent message's Date is the time it went.
+- **Failures.** A worker failure ends the row `failed` as before and records a `draft` change; Načrtovano shows it with the
+  reason and Odpri osnutek, and a tab that saw it fail shows the sticky failed-send toast. A scheduled send due while its
+  mailbox is paused for a refused password fails at once (`mailbox_paused`, maintenance loop): a paused mailbox has no
+  worker lease, so its job would otherwise wait for a sign-in and leave late. No Web Push for a failure (in-app only).
+- **Mailbox removal** cancels the mailbox's waiting sends in the same transaction (`mailbox_removed`).
+- **Connected apps** (MCP `send_draft`) keep the undo window; they cannot schedule.
+Consequences: No second scheduler. A scheduled draft is frozen like any send: to edit it the user cancels it (it opens
+again) and schedules again. Other IMAP clients show the scheduled message as a draft in Drafts until it goes (deleting
+it there does not cancel the send; DT Mail's draft row is what is sent). An undo-window send keeps waiting through a
+paused mailbox as before.
