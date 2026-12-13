@@ -12,6 +12,7 @@ import { IdempotencyModule } from "./idempotency/idempotency.module.js";
 import { MailModule } from "./mail/mail.module.js";
 import { MediaModule } from "./media/media.module.js";
 import { McpModule } from "./mcp/mcp.module.js";
+import { NudgesModule } from "./nudges/nudges.module.js";
 import { OauthModule } from "./oauth/oauth.module.js";
 import { ContactsModule } from "./contacts/contacts.module.js";
 import { PushModule } from "./push/push.module.js";
@@ -19,5 +20,5 @@ import { SearchModule } from "./search/search.module.js";
 import { SyncModule } from "./sync/sync.module.js";
 import { UnsubscribeModule } from "./unsubscribe/unsubscribe.module.js";
 
-@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, AccountModule, MediaModule, MailModule, SearchModule, ContactsModule, PushModule, DraftsModule, AiModule, OauthModule, McpModule, AnnouncementsModule, UnsubscribeModule] })
+@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, AccountModule, MediaModule, MailModule, SearchModule, ContactsModule, PushModule, DraftsModule, AiModule, OauthModule, McpModule, AnnouncementsModule, NudgesModule, UnsubscribeModule] })
 export class AppModule {}

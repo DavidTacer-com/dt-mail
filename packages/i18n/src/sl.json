@@ -819,5 +819,20 @@
   "unsubscribe.mailSent": "Sporočilo za odjavo je poslano pošiljatelju {name}.",
   "unsubscribe.failed": "Pošiljatelj odjave ni sprejel. Poskusite znova kasneje.",
   "unsubscribe.rateLimited": "Preveč odjav v kratkem času. Poskusite znova kasneje.",
-  "unsubscribe.error": "Odjava od prejemanja ni uspela. Poskusite znova."
+  "unsubscribe.error": "Odjava od prejemanja ni uspela. Poskusite znova.",
+  "nudge.sent.one": "Poslano pred {count} dnevom. Odgovora še ni.",
+  "nudge.sent.two": "Poslano pred {count} dnevoma. Odgovora še ni.",
+  "nudge.sent.few": "Poslano pred {count} dnevi. Odgovora še ni.",
+  "nudge.sent.other": "Poslano pred {count} dnevi. Odgovora še ni.",
+  "nudge.followUp": "Opomni",
+  "nudge.dismiss": "Opusti",
+  "nudge.dismissed": "Opomnik opuščen",
+  "settings.nudges": "Opomniki za odgovor",
+  "settings.nudges.hint": "Ko na sporočilo, ki ste ga poslali, nihče ne odgovori, se pogovor vrne na vrh mape Prejeto. Ne velja za pošto sebi, naslovom »no-reply« ali množici prejemnikov.",
+  "settings.nudges.after": "Opomni me po",
+  "settings.nudges.off": "Izklopljeno",
+  "settings.nudges.days.one": "{count} dnevu",
+  "settings.nudges.days.two": "{count} dneh",
+  "settings.nudges.days.few": "{count} dneh",
+  "settings.nudges.days.other": "{count} dneh"
 }

@@ -819,5 +819,20 @@
   "unsubscribe.mailSent": "Unsubscribe message sent to {name}.",
   "unsubscribe.failed": "The sender did not accept the request. Try again later.",
   "unsubscribe.rateLimited": "Too many unsubscribes in a short time. Try again later.",
-  "unsubscribe.error": "Could not unsubscribe. Try again."
+  "unsubscribe.error": "Could not unsubscribe. Try again.",
+  "nudge.sent.one": "Sent {count} day ago. No reply yet.",
+  "nudge.sent.two": "Sent {count} days ago. No reply yet.",
+  "nudge.sent.few": "Sent {count} days ago. No reply yet.",
+  "nudge.sent.other": "Sent {count} days ago. No reply yet.",
+  "nudge.followUp": "Follow up",
+  "nudge.dismiss": "Dismiss",
+  "nudge.dismissed": "Reminder dismissed",
+  "settings.nudges": "Reply reminders",
+  "settings.nudges.hint": "When nobody answers a message you sent, the conversation comes back to the top of the Inbox. Not for mail to yourself, to no-reply addresses or to many recipients.",
+  "settings.nudges.after": "Remind me after",
+  "settings.nudges.off": "Off",
+  "settings.nudges.days.one": "{count} day",
+  "settings.nudges.days.two": "{count} days",
+  "settings.nudges.days.few": "{count} days",
+  "settings.nudges.days.other": "{count} days"
 }

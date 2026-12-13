@@ -1,6 +1,6 @@
 import { signatureBlock, signatureText } from "@dt-mail/mail-html/signature-shared";
 import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Outbox, SendResult, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Unsubscribe, UnsubscribeMethod, Upload, ViewCount } from "./types";
+import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Mailbox, MessageBody, MessageMeta, Me, Nudge, Outbox, SendResult, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Unsubscribe, UnsubscribeMethod, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -160,6 +160,22 @@ export class ThreadStore {
     this.unsubscribed.set(messageId, done);
     return { via: done.via, unsubscribedAt: done.at };
   }
+  /** Reply reminders (TASK-064): thread id → reminder id and days since the user's message (fake api and e2e mock). */
+  readonly nudged = new Map<string, { id: string; days: number }>();
+  /** `GET /nudges`: the reminders of threads outside Trash and Spam, in scope, newest first (as the api answers). */
+  nudges(scope: { mailboxId?: string | undefined; domain?: string | undefined }, now = Date.now()): Nudge[] {
+    return [...this.nudged].flatMap(([threadId, n], i) => {
+      const t = this.threads.find((x) => x.id === threadId);
+      if (!t || t.location === "trash" || t.location === "junk" || !this.inScope(t, scope)) return [];
+      const last = fixtureDetail(t).messages.filter((m) => !m.draft).at(-1)!;
+      return [{ id: n.id, messageId: last.id, sentAt: new Date(now - n.days * 86_400_000).toISOString(), dueAt: new Date(now - i * 60_000).toISOString(), thread: strip(t) }];
+    });
+  }
+  /** `PUT /nudges/:id/dismissal`; false = unknown. */
+  dismissNudge(id: string): boolean {
+    for (const [threadId, n] of this.nudged) if (n.id === id) return this.nudged.delete(threadId);
+    return false;
+  }
   /** Undo snapshots (ADR-031): token → the earlier value of each field the action changed; single use. */
   readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> }[]>();
   private undoSeq = 0;
@@ -169,6 +185,8 @@ export class ThreadStore {
     if (action === "discardDrafts") return { items: this.discard(threadIds), undo: null };
     const before = threadIds.map((id) => this.threads.find((t) => t.id === id)).filter((t): t is StoredThread => !!t).map((t) => ({ ...t }));
     const items = action === "markRead" && messageIds ? this.readMessages(threadIds, messageIds) : this.act(threadIds, action);
+    // As the api (ADR-082): taking a conversation out of the Inbox closes its reply reminder.
+    if (action === "archive" || action === "trash" || action === "spam") for (const id of threadIds) this.nudged.delete(id);
     const changed = before.flatMap((b) => {
       const after = this.threads.find((t) => t.id === b.id)!;
       const fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged">> = {};

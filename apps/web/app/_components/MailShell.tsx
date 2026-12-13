@@ -23,6 +23,7 @@ import { AiSection } from "./AiSection";
 import { AppSendsNotice } from "./AppSendsNotice";
 import { ConnectedAppsSection } from "./ConnectedAppsSection";
 import { NotificationsSection } from "./NotificationsSection";
+import { NudgesSection } from "./Nudges";
 import { PushSync } from "./PushSync";
 import { IosInstallHint } from "./IosInstallHint";
 import { useMailboxes, useScopeCounts, useScopeMailboxes } from "../_lib/use-mailboxes";
@@ -379,6 +380,7 @@ export function MailShell({ view }: { view: View }) {
       <AnnouncementHost />
       <SettingsDialog>
         <NotificationsSection />
+        <NudgesSection />
         <AiSection />
         <ConnectedAppsSection />
       </SettingsDialog>
