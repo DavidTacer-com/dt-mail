@@ -4,6 +4,7 @@ import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, 
 import { CURSOR_MAX_LENGTH } from "../common/cursor.js";
 import { PREVIEW_KINDS, type PreviewKind } from "../media/preview-type.js";
 import { PAGE_LIMIT_DEFAULT, PAGE_LIMIT_MAX } from "../common/page.js";
+import { UnsubscribeDto } from "../unsubscribe/unsubscribe.dto.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A domain as typed in an address: no space, `@` or `/` (ADR-049). */
@@ -130,6 +131,8 @@ export class MessageMetaDto {
   @ApiProperty({ type: String, enum: BODY_STATES }) bodyState!: (typeof BODY_STATES)[number];
   @ApiProperty({ type: Boolean }) hasRemoteImages!: boolean;
   @ApiProperty({ type: () => [AttachmentMetaDto] }) attachments!: AttachmentMetaDto[];
+  @ApiProperty({ type: () => UnsubscribeDto, nullable: true, description: "List-Unsubscribe of a received message (TASK-061); null: none, or the user's own copy" })
+  unsubscribe!: UnsubscribeDto | null;
 }
 
 export class ThreadDetailDto {

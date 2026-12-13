@@ -244,7 +244,8 @@
               "ai_quota_exceeded",
               "ai_provider_error",
               "preview_unavailable",
-              "preview_too_large"
+              "preview_too_large",
+              "unsubscribe_failed"
             ],
             "type": "string"
           },
@@ -1762,6 +1763,16 @@
               "$ref": "#/components/schemas/AddrDto"
             },
             "type": "array"
+          },
+          "unsubscribe": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnsubscribeDto"
+              }
+            ],
+            "description": "List-Unsubscribe of a received message (TASK-061); null: none, or the user's own copy",
+            "nullable": true,
+            "type": "object"
           }
         },
         "required": [
@@ -1784,7 +1795,8 @@
           "snippet",
           "bodyState",
           "hasRemoteImages",
-          "attachments"
+          "attachments",
+          "unsubscribe"
         ],
         "type": "object"
       },
@@ -2950,6 +2962,79 @@
         "required": [
           "token",
           "expiresAt"
+        ],
+        "type": "object"
+      },
+      "UnsubscribeDto": {
+        "properties": {
+          "address": {
+            "description": "Where the unsubscribe mail goes; only for `mailto`",
+            "nullable": true,
+            "type": "string"
+          },
+          "method": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnsubscribeMethod"
+              }
+            ],
+            "description": "one_click: the server POSTs to the sender (RFC 8058); mailto: the server sends an unsubscribe mail from this mailbox; link: the client opens `url` in a new tab and then records it"
+          },
+          "unsubscribedAt": {
+            "description": "When the user unsubscribed from this message; null: not yet",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "unsubscribedVia": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnsubscribeMethod"
+              }
+            ],
+            "nullable": true
+          },
+          "url": {
+            "description": "The sender's https unsubscribe page; only for `link`",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "url",
+          "address",
+          "unsubscribedAt",
+          "unsubscribedVia"
+        ],
+        "type": "object"
+      },
+      "UnsubscribeMethod": {
+        "description": "one_click: the server POSTs to the sender (RFC 8058); mailto: the server sends an unsubscribe mail from this mailbox; link: the client opens `url` in a new tab and then records it",
+        "enum": [
+          "one_click",
+          "mailto",
+          "link"
+        ],
+        "type": "string"
+      },
+      "UnsubscribeResultDto": {
+        "properties": {
+          "unsubscribedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "via": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UnsubscribeMethod"
+              }
+            ]
+          }
+        },
+        "required": [
+          "via",
+          "unsubscribedAt"
         ],
         "type": "object"
       },
@@ -7886,6 +7971,136 @@
         ],
         "tags": [
           "drafts"
+        ]
+      }
+    },
+    "/api/v1/messages/{id}/unsubscribe": {
+      "post": {
+        "operationId": "UnsubscribeController_unsubscribe",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnsubscribeResultDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "rate_limited"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unsubscribe_failed"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "messages"
         ]
       }
     },
