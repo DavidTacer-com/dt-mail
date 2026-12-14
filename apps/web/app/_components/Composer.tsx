@@ -570,17 +570,20 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
               assist={aiKnown ? (editor, close) => <AiAssist editor={editor} replyToMessageId={fields.replyToMessageId} tail={aiTail} onClose={close} /> : undefined}
               footer={
           <footer className="flex flex-wrap items-center gap-2 px-4 pt-1 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <button
-              ref={sendButton}
-              type="button"
-              aria-disabled={sending}
-              aria-keyshortcuts="Control+Enter Meta+Enter"
-              onClick={() => void send()}
-              className="-mr-2 flex items-center gap-2 rounded-l-control bg-ink px-5 py-2.5 font-semibold text-inverse hover:opacity-90 aria-disabled:cursor-default aria-disabled:opacity-60"
-            >
-              {sending ? t("send.inProgress") : t("compose.send")}
-            </button>
-            <SendOptions disabled={sending} onSchedule={() => useSchedule.getState().ask({ onPick: (at) => void send(at) })} />
+            {/* One split button (TASK-066): Pošlji and its arrow share height and fill, round only the outer corners and meet at a 1 px divider; the focus ring sits inside each half so the shape never breaks. */}
+            <div className="flex h-11 items-stretch">
+              <button
+                ref={sendButton}
+                type="button"
+                aria-disabled={sending}
+                aria-keyshortcuts="Control+Enter Meta+Enter"
+                onClick={() => void send()}
+                className="flex h-11 items-center gap-2 rounded-l-control bg-ink px-5 font-semibold text-inverse hover:opacity-90 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-inverse aria-disabled:cursor-default aria-disabled:opacity-60"
+              >
+                {sending ? t("send.inProgress") : t("compose.send")}
+              </button>
+              <SendOptions disabled={sending} onSchedule={() => useSchedule.getState().ask({ onPick: (at) => void send(at) })} />
+            </div>
             <input ref={fileInput} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} />
             <Tooltip label={t("compose.attach")}><button type="button" aria-label={t("compose.attach")} onClick={() => fileInput.current?.click()} className="grid size-10 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink">
               <Icon name="clip" />
@@ -799,7 +802,7 @@ function SendOptions({ disabled, onSchedule }: { disabled: boolean; onSchedule: 
           aria-controls={open ? panelId : undefined}
           aria-disabled={disabled}
           onClick={() => !disabled && setOpen((o) => !o)}
-          className="grid h-11 w-10 place-items-center rounded-r-control border-l border-[rgb(255_255_255/0.25)] bg-ink text-inverse hover:opacity-90 aria-disabled:opacity-60 dark:border-[rgb(0_0_0/0.25)]"
+          className="grid h-11 w-10 place-items-center rounded-r-control border-l border-inverse/30 bg-ink text-inverse hover:opacity-90 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-inverse aria-disabled:opacity-60"
         >
           <Icon name="chevron" size={18} />
         </button>
