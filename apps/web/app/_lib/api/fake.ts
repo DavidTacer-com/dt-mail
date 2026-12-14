@@ -60,6 +60,10 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     if (result === "sending" || result === "sent") throw new ApiError(409, "conflict", [{ field: "id", issue: result as string }]);
     return result;
   };
+  const folderResult = <T,>(r: T | FixtureError): T => {
+    if (r && typeof r === "object" && "status" in r && "code" in r && "details" in r) throw new ApiError(r.status, r.code, r.details);
+    return r as T;
+  };
   const announcementsClosed = new Set<string>();
   const nudgeDays = { value: 3 as NudgeDays };
   // Web Push (TASK-022): no server key in the fake, so the settings say push is not set up.
@@ -173,10 +177,17 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
           throw new ApiError(404, "not_found");
         }
       }),
-    // The fake has no folders to move into (UI work only).
-    moveThreads: () => respond<never>(() => {
-      throw new ApiError(404, "not_found");
-    }),
+    // User folders (TASK-067): the fixture store's, validated as the api does; a deleted folder turns its rules off.
+    moveThreads: (threadIds, folderId) => respond(() => folderResult(store.moveToFolder(threadIds, folderId, now()))),
+    createFolder: (input) => respond(() => folderResult(store.createFolder(input))),
+    renameFolder: (id, name) => respond(() => folderResult(store.renameFolder(id, name))),
+    deleteFolder: (id) =>
+      respond(() => {
+        folderResult(store.deleteFolder(id));
+        let disabledRules = 0;
+        filters.rules = filters.rules.map((r) => (r.actions.folderId === id ? (r.enabled && disabledRules++, { ...r, enabled: false, folderMissing: true, actions: { ...r.actions, folderId: null } }) : r));
+        return { disabledRules };
+      }),
     threadCount: (query) =>
       respond(() => {
         knownScope(query);

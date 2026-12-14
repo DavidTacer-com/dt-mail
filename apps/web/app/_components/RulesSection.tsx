@@ -1,4 +1,5 @@
 "use client";
+import { folderTree, useFolderDialog } from "../_lib/folders";
 import { useEffect, useId, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, type BlockedSender, type Rule } from "../_lib/api/types";
@@ -165,6 +166,9 @@ export function RulesSection() {
   );
 }
 
+/** The "Ustvari novo mapo" entry of the folder select. */
+const NEW_FOLDER = "__new__";
+
 /** A new rule or changes to one: conditions (all must match), actions, mailbox, and on create "also apply to existing". */
 function RuleForm({ editing, mailboxes, onCancel, onSaved }: { editing: NonNullable<Editing>; mailboxes: { id: string; address: string }[]; onCancel: () => void; onSaved: (rule: Rule, queued: number) => void }) {
   const { t } = useT();
@@ -174,7 +178,10 @@ function RuleForm({ editing, mailboxes, onCancel, onSaved }: { editing: NonNulla
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const folders = useQuery({ queryKey: ["folders", d.mailboxId], queryFn: () => api.folders(d.mailboxId!), enabled: d.move === "folder" && !!d.mailboxId });
-  const targets = (folders.data ?? []).filter((f) => f.specialUse === null || !["inbox", "drafts", "sent"].includes(f.specialUse));
+  // User folders as a tree by name (TASK-067), then any other folder a rule may move into (by path).
+  const own = folderTree(folders.data ?? []);
+  const others = (folders.data ?? []).filter((f) => !f.manageable && (f.specialUse === null || !["inbox", "drafts", "sent"].includes(f.specialUse)));
+  const showFolder = useFolderDialog((s) => s.show);
   const set = (patch: Partial<RuleDraft>) => setD((x) => ({ ...x, ...patch }));
 
   const save = () => {
@@ -250,13 +257,28 @@ function RuleForm({ editing, mailboxes, onCancel, onSaved }: { editing: NonNulla
           (d.mailboxId ? (
             <label className="flex flex-col gap-1">
               <span className="text-sm font-semibold">{t("settings.rules.field.folder")}</span>
-              <select data-testid="rule-folder" value={d.folderId ?? ""} onChange={(e) => set({ folderId: e.target.value || null })} className={field}>
+              <select
+                data-testid="rule-folder"
+                value={d.folderId ?? ""}
+                onChange={(e) => {
+                  if (e.target.value !== NEW_FOLDER) return set({ folderId: e.target.value || null });
+                  // "Ustvari novo mapo": the folder dialog, then the new folder is the rule's (TASK-067).
+                  showFolder({ kind: "create", mailboxId: d.mailboxId!, onCreated: (f) => set({ folderId: f.id }) });
+                }}
+                className={field}
+              >
                 <option value="" />
-                {targets.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.path}
+                {own.map((r) => (
+                  <option key={r.folder.id} value={r.folder.id}>
+                    {`${"\u00a0\u00a0".repeat(r.depth)}${r.folder.name}`}
                   </option>
                 ))}
+                {others.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name === f.path ? f.name : f.path}
+                  </option>
+                ))}
+                <option value={NEW_FOLDER}>{t("settings.rules.createFolder")}</option>
               </select>
             </label>
           ) : (
