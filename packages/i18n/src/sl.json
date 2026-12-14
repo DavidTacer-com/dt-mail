@@ -915,6 +915,7 @@
   "snooze.customLabel": "Datum in čas",
   "snooze.save": "Odloži",
   "snooze.back": "Nazaj",
+  "dialog.close": "Zapri",
   "snooze.inPast": "Izberite čas v prihodnosti.",
   "snooze.unsnooze": "Prekliči odložitev",
   "snooze.until": "Odloženo do {time}",
