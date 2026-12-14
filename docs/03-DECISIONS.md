@@ -2404,3 +2404,53 @@ Consequences: No second scheduler. A scheduled draft is frozen like any send: to
 again) and schedules again. Other IMAP clients show the scheduled message as a draft in Drafts until it goes (deleting
 it there does not cancel the send; DT Mail's draft row is what is sent). An undo-window send keeps waiting through a
 paused mailbox as before.
+
+## ADR-084 — Folder management: the api changes the IMAP server first, then the cache; only empty user folders are deleted
+Date: 2026-12-14 · Status: Accepted (agent design for TASK-067; the Owner was unavailable, Gmail/Outlook-like defaults
+chosen by the agent, recorded in `docs/tasks/TASK-067.feedback.md`)
+
+Context: Users need to create (also nested), rename and delete their own folders, per mailbox, from the sidebar, the
+"Premakni v" picker and the rule form (TASK-060). DT Mail is an IMAP client (ADR-001, ADR-002): the folder must change on
+the server so every other client sees it. The answer a user waits for ("that name is taken", "the server said no") only
+the server has. The worker's write-back (ADR-031, ADR-033, ADR-044) is asynchronous and reverts silently; the api
+already opens its own short IMAP session for attachment content (TASK-030c).
+Decision:
+- **Synchronous, api → IMAP.** `POST /folders`, `PATCH /folders/:id` (rename in place) and `DELETE /folders/:id` open
+  one IMAP session (the mailbox's sealed credential, its pinned server profile, logger off), run CREATE (+ SUBSCRIBE),
+  RENAME (+ UNSUBSCRIBE old / SUBSCRIBE new for the folder and its subfolders) or STATUS + LIST + UNSUBSCRIBE + DELETE,
+  then change the `folders` rows under the mailbox's folders lock (the one discovery takes) and record `label` changes.
+  One operation per mailbox at a time per api process. A paused mailbox or an unreachable server is 503 and nothing
+  changes; a NO of the server is 409 `refused`.
+- **Discovery cannot undo it.** Migration 0054 adds `mailboxes.folders_changed_at`, stamped in the api's transaction.
+  Folder discovery takes the database time before its LIST and drops an answer read before the stamp (result
+  `stale: true`): such an answer could list a renamed folder under its old name or a deleted one again. The api also
+  adopts a row discovery inserted for its new path meanwhile (create: the same row; rename: an empty duplicate is
+  dropped).
+- **Rename keeps the row.** The folder keeps its id, so its message locations, thread folder lists, rules and pending
+  moves stay; the paths of its subfolders follow. The incremental sync goes on by the stored UIDVALIDITY (a server that
+  changes it on RENAME gets the usual reset, TASK-009).
+- **Delete only what is empty.** A folder is deleted only when it holds no message here (locations, pending moves) and
+  STATUS says 0 messages on the server, and it has no subfolders (here or in the server's LIST): 409
+  `folder_not_empty` / `folder_has_subfolders`, nothing changes. The client offers to open the folder so the user moves
+  the mail (e.g. to Arhiv) first. Nothing a user filed is ever deleted with a folder; no Trash round trip that could lose
+  mail between two clients.
+- **Never role folders.** Inbox, Sent (main and other clients' Sent, ADR-075), Drafts, Trash, Junk, Archive, a role
+  folder DT Mail is still creating (ADR-044) and INBOX by name are not `manageable` (`GET /folders` says so) and are
+  refused (`folder_protected`); a subfolder goes only into a user folder (`parent_protected`).
+- **Names.** One shared rule (`@dt-mail/core` `folderNameIssue`): trimmed, NFC, 1–100 characters, full path ≤ 250, not
+  the server's hierarchy delimiter, no `*` `%` or control characters, not `.`/`..`, not INBOX at the top level;
+  duplicates refused case-insensitively against the cached folders of the mailbox (and the server's ALREADYEXISTS). A
+  new top-level folder goes under the personal namespace prefix (`INBOX.` on some servers).
+- **Modified UTF-7.** Some servers (the local Dovecot 2.4) accept ENABLE UTF8=ACCEPT but still list and expect names in
+  modified UTF-7, so imapflow leaves them encoded and the cache stores e.g. `Ra&AQ0-uni`. The api sends a new name as
+  typed and, when the server refuses it without a response code and the name differs in modified UTF-7, sends that form
+  (stored as listed). `GET /folders` shows `name` decoded; `path` stays as listed (it is the key the worker uses).
+- **Rules.** Deleting a folder turns off (`enabled = false`) the rules that moved mail into it; their folder reference
+  becomes null and the rule list shows "folder missing" until the user picks another folder. Folder discovery does the
+  same when it purges a folder deleted in another client. A renamed folder keeps its rules.
+- **Records:** `audit_log` `folder.created|renamed|deleted` with the folder id; no folder name in logs.
+Consequences: A folder change needs the server to be reachable at that moment (as Gmail's and Outlook's web clients
+do). Deleting a folder with mail takes two steps (move the mail, then delete). Another api process can run an operation
+on the same mailbox at the same time (rare); both are serialised by the folders lock in the database and the server's
+own answers. Non-ASCII names created by other clients on such a server were already stored encoded; they are now shown
+decoded by `GET /folders` (other readers, such as the assistant's folder list, still see the stored path).

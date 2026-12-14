@@ -295,4 +295,40 @@ describe("saveFolders", () => {
     expect(await rows(a.mailboxId)).toHaveLength(2);
     expect(await rows(b.mailboxId)).toHaveLength(3);
   });
+
+  it("drops a LIST read before the api changed the folders (TASK-067): nothing undone, a later LIST is saved", async () => {
+    const a = testAccount("unused");
+    await createTestMailbox(t.db, { id: a.mailboxId, tenantId: a.tenantId });
+    await saveFolders(t.db, a, base);
+    const before = await rows(a.mailboxId);
+    const listedAt = (await sql<{ now: Date }>`select now() as now`.execute(t.db)).rows[0]!.now;
+    // The api renames "Sent Items" meanwhile (its row now has the new path) and stamps the mailbox.
+    await t.db.updateTable("folders").set({ path: "Poslano", name: "Poslano" }).where("mailbox_id", "=", a.mailboxId).where("path", "=", "Sent Items").execute();
+    await t.db.updateTable("mailboxes").set({ folders_changed_at: sql<Date>`clock_timestamp()` }).where("id", "=", a.mailboxId).execute();
+    expect(await saveFolders(t.db, a, base, { listedAt, purgeAfterMs: 0 })).toEqual({ added: 0, updated: 0, missing: 0, removed: 0, unchanged: 0, stale: true });
+    expect((await rows(a.mailboxId)).map((r) => r.path)).toEqual(["INBOX", "Poslano", "Sent"]);
+    expect(before).toHaveLength(3);
+    const later = (await sql<{ now: Date }>`select clock_timestamp() as now`.execute(t.db)).rows[0]!.now;
+    const renamed = base.map((f) => (f.path === "Sent Items" ? { ...f, path: "Poslano", name: "Poslano" } : f));
+    expect(await saveFolders(t.db, a, renamed, { listedAt: later })).toMatchObject({ added: 0, missing: 0, removed: 0 });
+  });
+
+  it("a folder deleted in another client turns off the rules that moved mail into it (TASK-067)", async () => {
+    const a = testAccount("unused");
+    await createTestMailbox(t.db, { id: a.mailboxId, tenantId: a.tenantId });
+    await saveFolders(t.db, a, base);
+    const folder = await t.db.selectFrom("folders").select("id").where("mailbox_id", "=", a.mailboxId).where("path", "=", "Sent Items").executeTakeFirstOrThrow();
+    const { user_id } = await t.db.selectFrom("mailboxes").select("user_id").where("id", "=", a.mailboxId).executeTakeFirstOrThrow();
+    const rule = await t.db
+      .insertInto("mail_rules")
+      .values({ tenant_id: a.tenantId, user_id, mailbox_id: a.mailboxId, position: 0, from_contains: "x", move_to: "folder", folder_id: folder.id })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    const gone = base.filter((f) => f.path !== "Sent Items");
+    await saveFolders(t.db, a, gone, { purgeAfterMs: 0 });
+    // Missing for now: the rule still runs (the folder may come back).
+    expect(await t.db.selectFrom("mail_rules").select(["enabled", "folder_id"]).where("id", "=", rule.id).executeTakeFirstOrThrow()).toEqual({ enabled: true, folder_id: folder.id });
+    expect(await saveFolders(t.db, a, gone, { purgeAfterMs: 0 })).toMatchObject({ removed: 1 });
+    expect(await t.db.selectFrom("mail_rules").select(["enabled", "folder_id"]).where("id", "=", rule.id).executeTakeFirstOrThrow()).toEqual({ enabled: false, folder_id: null });
+  });
 });
