@@ -602,7 +602,9 @@ export function fixtureFolders(mailboxId: string, store: ThreadStore): Folder[] 
     name: role === "inbox" ? "INBOX" : role[0]!.toUpperCase() + role.slice(1),
     path: role === "inbox" ? "INBOX" : role[0]!.toUpperCase() + role.slice(1),
     parentPath: null,
+    delimiter: "/",
     specialUse: role,
+    manageable: false,
     unreadCount: role === "drafts" ? 0 : store.list({ view: role, mailboxId, unread: true, limit: 1000 }).items.length,
     totalCount: role === "trash" ? store.trashMessages(mailboxId) : store.list({ view: role, mailboxId, limit: 1000 }).items.length,
   }));

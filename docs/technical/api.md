@@ -158,7 +158,7 @@ All need a principal and filter by tenant and user (`apps/api/src/account/`).
 | `DELETE /api/v1/mailboxes/:id` | TASK-023-2: 204; a further mailbox is gone from every endpoint at once, its cache is purged by the worker, the server is not touched; 409 `id`/`primary_mailbox`; 404 for another user's id or one already removed (`accounts.md` §Remove) |
 | `POST /api/v1/mailboxes/:id/primary` | TASK-036: `{ password }` → 200 the new primary's `MailboxDto`; the old primary keeps signing in; 400 `password`/`invalid_credentials`; 409 `id`/`already_primary`, `not_sign_in_server`, `sign_in_taken` (told only after the password was accepted); 404; 429 + `Retry-After`; 503 (`accounts.md` §Switch) |
 | `PATCH /api/v1/mailboxes/:id` | `{ displayName?, password? }` (at least one) → 200 `MailboxDto`; a password is checked by IMAP login + SMTP AUTH, stored, and resumes an `auth_failed` mailbox; 404 for another user's id; same 400/429/503 as above |
-| `GET /api/v1/folders?mailboxId=` | `{ items: [{ id, mailboxId, name, path, parentPath, specialUse, unreadCount, totalCount }] }`, selectable and present folders only; another user's `mailboxId` → 404 |
+| `GET /api/v1/folders?mailboxId=` | `{ items: [{ id, mailboxId, name, path, parentPath, delimiter, specialUse, manageable, unreadCount, totalCount }] }`, selectable and present folders only; another user's `mailboxId` → 404. `name` is decoded when the server lists it in modified UTF-7, `path`/`parentPath` stay as listed; `manageable` = a user folder (TASK-067: no role, not INBOX) that can be renamed, deleted and hold new subfolders |
 | `GET /api/v1/views` | `{ items: [{ view: inbox \| starred \| drafts \| sent \| archive \| trash \| junk, unreadCount, totalCount }] }` over all the user's mailboxes |
 
 The counts are messages (locations) except the Drafts `totalCount`: the number of conversations `GET /threads?view=drafts` lists (TASK-055, by the same query as `GET /threads/count`). One mailbox or a domain group gets its Osnutki number from `GET /threads/count?view=drafts&mailboxId|domain`; a folder row (`GET /folders`) keeps counting the locations in that folder.
@@ -659,6 +659,26 @@ being removed is out). Neither `q` nor the result is logged. Tests: `contacts.in
 `GET /api/v1/announcements/dismissed` → `{ ids: string[] }` (the caller's closed announcements, oldest first, `no-store`).
 `PUT /api/v1/announcements/:id/dismissal` → 204, idempotent (the first closing time stays); `id` matches
 `^[a-z0-9][a-z0-9-]{0,63}$` (else 400), at most 200 per user (400 `too_many`), cross-site write 403. Status: Built.
+
+## Folder management (TASK-067, ADR-084)
+`apps/api/src/folders/`. Every call changes the IMAP server first, over the api's own short session (sealed credential,
+pinned server profile, imapflow logger off; one operation per mailbox at a time per process), then the `folders` rows
+under the mailbox's folders lock, stamps `mailboxes.folders_changed_at` (folder discovery drops older LIST answers) and
+records `label` changes; audit `folder.created|renamed|deleted` with the id. JSON and same-origin as every write.
+| Endpoint | Behaviour |
+|---|---|
+| `POST /api/v1/folders` | `{ mailboxId, name, parentId? }` → 201 `FolderDto`. CREATE under the personal namespace prefix or inside the user folder `parentId` (same mailbox), then SUBSCRIBE; the row is created (or adopted when discovery listed it meanwhile) with the server's UIDVALIDITY |
+| `PATCH /api/v1/folders/:id` | `{ name }` → 200 `FolderDto`, same id. RENAME in place; the subfolders' paths follow; subscriptions move to the new names; mail, rules, pending moves keep the id. The same name (decoded) is a no-op; a case-only change is allowed |
+| `DELETE /api/v1/folders/:id` | → 200 `{ disabledRules }`. Only an empty user folder without subfolders: no location or pending move here, STATUS 0 messages and no child in the server's LIST. UNSUBSCRIBE + DELETE (NONEXISTENT = already gone), the row is deleted, rules moving into it are turned off |
+
+Errors: 400 `validation_failed` `name`/`blank|too_long|delimiter|invalid_character|reserved` (`folderNameIssue` in
+`@dt-mail/core`: trimmed NFC, ≤ 100 characters, path ≤ 250, not the delimiter, no `*` `%` or control characters, not
+INBOX at the top level), `parentId`/`unknown`; 404 for another user's mailbox or folder; 409 `conflict` with
+`details[0].issue`: `folder_exists` (case-insensitive, also the server's ALREADYEXISTS), `folder_protected` (role folders,
+INBOX), `parent_protected`, `no_hierarchy`, `folder_gone` (renamed while deleted elsewhere), `folder_not_empty`,
+`folder_has_subfolders`, `refused` (any other NO of the server); 429 when five operations wait for one mailbox; 503 for a
+paused mailbox, a missing credential or server profile, or no connection. A name the server refuses as UTF-8 (Dovecot 2.4
+wants modified UTF-7 even after ENABLE UTF8=ACCEPT) is sent once more in modified UTF-7 and stored as such.
 
 ## Rules and blocked senders (TASK-060, ADR-079)
 `apps/api/src/rules/` (`RulesService`; the engine itself is `@dt-mail/db` `rules.ts`, shared with the worker). All

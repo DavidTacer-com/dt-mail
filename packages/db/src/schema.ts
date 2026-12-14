@@ -524,6 +524,8 @@ export interface MailboxesTable {
   signature_on_reply: Generated<boolean>;
   /** How the signature was written: `simple` (the composer's editor) or `html` (pasted HTML code; TASK-041b, ADR-070). */
   signature_mode: ColumnType<"simple" | "html", "simple" | "html" | undefined, "simple" | "html">;
+  /** When the api last created, renamed or deleted one of its folders (TASK-067); folder discovery drops older LISTs. */
+  folders_changed_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export type PushTargetKind = "webpush" | "apns" | "fcm" | "expo";
@@ -1273,6 +1275,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
     "signature_on_new",
     "signature_on_reply",
     "signature_mode",
+    "folders_changed_at",
   ],
   devices: ["id", "tenant_id", "user_id", "name", "platform", "created_at", "last_seen_at", "revoked_at"],
   auth_attempts: ["id", "tenant_id", "scope", "key_hash", "at"],

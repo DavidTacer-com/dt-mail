@@ -72,7 +72,17 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
   sync state. Then roles that move to another folder are cleared, new folders inserted, changed LIST columns updated.
   Sync state (`uidvalidity`, `uidnext`, `highestmodseq`, `last_synced_at`) is never written here. A list without INBOX
   is refused. Readers must ignore rows with `missing_since` set.
-- A rename on the server is a delete + add (IMAP has no folder id); the envelope sync re-reads the new folder.
+- A rename on the server by another client is a delete + add (IMAP has no folder id); the envelope sync re-reads the
+  new folder. A rename in DT Mail (TASK-067, ADR-084) is done by the api, which updates the row in place (same id, mail
+  and rules kept, subfolder paths follow).
+- **Folder changes of the api (TASK-067, ADR-084).** `syncFolders` takes the database time before its LIST and passes it
+  as `listedAt`; `saveFolders` drops the answer (`stale: true`, nothing saved) when `mailboxes.folders_changed_at` is at
+  or after it, so a LIST read before the api created, renamed or deleted a folder cannot undo that change. The next
+  discovery (≤ 10 minutes) saves as usual. When a purge removes a folder (deleted in another client), the rules that
+  moved mail into it are turned off (`disableFolderRules`, `@dt-mail/db`), as the api does for its own delete.
+- Names: imapflow decodes modified UTF-7 only when UTF8=ACCEPT is not enabled. The local Dovecot 2.4 accepts the ENABLE
+  but still lists names in modified UTF-7, so such a path is stored encoded (`Ra&AQ0-uni`) and used as is in commands;
+  `GET /folders` shows the name decoded (ADR-084).
 - Read-only on the IMAP server.
 
 ## Initial envelope sync (TASK-009)
