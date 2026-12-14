@@ -7,7 +7,11 @@ import type { Page, SearchQuery, ThreadAction, ThreadQuery, ThreadSummary } from
  * (`view=inbox&unread=true`, ADR-041), which counts with the Inbox.
  */
 export const views = ["inbox", "unread", "starred", "snoozed", "sent", "drafts", "archive", "junk", "trash"] as const;
-export type View = (typeof views)[number];
+/**
+ * A page of the list: one of the sidebar's views, or `folder`, one user folder (TASK-067, `/mail/folder?folder=`), which
+ * is not in the views list (its name is the folder's).
+ */
+export type View = (typeof views)[number] | "folder";
 /** The views the api knows (`GET /threads?view=`, `GET /views`). */
 export type ApiView = Exclude<View, "unread">;
 /** The api view a page's counts come from: Unread shows the Inbox's unread count. */
@@ -22,6 +26,9 @@ export type Me = Schemas["MeDto"];
 export type Mailbox = Schemas["MailboxDto"];
 export type ViewCount = Schemas["ViewDto"];
 export type Folder = Schemas["FolderDto"];
+/** Folder management (TASK-067). */
+export type CreateFolderInput = Schemas["CreateFolderDto"];
+export type DeletedFolder = Schemas["DeletedFolderDto"];
 export type AiSettings = Schemas["AiSettingsDto"];
 /** A reply reminder (TASK-064): the user's own message nobody answered, with its conversation. */
 export type Nudge = Schemas["NudgeDto"];
@@ -176,6 +183,11 @@ export interface MailApi {
   viewCounts(): Promise<ViewCount[]>;
   /** One mailbox's folders with unread and total counts (per-mailbox view counts, TASK-033). */
   folders(mailboxId: string): Promise<Folder[]>;
+  /** A user folder on the IMAP server (TASK-067); `parentId`: inside a user folder of the same mailbox. */
+  createFolder(input: CreateFolderInput): Promise<Folder>;
+  renameFolder(id: string, name: string): Promise<Folder>;
+  /** Only an empty user folder without subfolders; rules that moved mail into it are turned off. */
+  deleteFolder(id: string): Promise<DeletedFolder>;
   /**
    * Adds a mailbox (TASK-007b): 201 with `syncState: "syncing"`. 400 `server`/`unknown_server` → resend with `manual`;
    * `password`/`invalid_credentials` (generic, no account oracle); 409 `email`/`already_added`; 429 with `retryAfter`;

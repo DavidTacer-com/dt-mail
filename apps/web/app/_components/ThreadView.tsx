@@ -16,7 +16,7 @@ import { closeFocus, useListOrder } from "../_lib/open-next";
 import { mayMarkRead, unreadShown, usePageVisible } from "../_lib/mark-read";
 import { useSends } from "../_lib/send";
 import type { OnRemove } from "./MailShell";
-import { SEARCH_LIST, TRASH_ARIA, TRASH_KEY, useConfirmFinal } from "./ThreadList";
+import { canMoveToFolder, MoveButton, SEARCH_LIST, TRASH_ARIA, TRASH_KEY, useConfirmFinal } from "./ThreadList";
 import { canSnooze, snoozeTime, staysAfterSnooze, useSnooze, useSnoozePicker } from "../_lib/snooze";
 
 const ICON: Partial<Record<ThreadAction, IconName>> = {
@@ -244,6 +244,16 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
         </button>
         {actionView !== "drafts" && <ActionButton action={move} onClick={() => run(move)} />}
         {remove !== "deleteForever" && <ActionButton action={remove} onClick={() => run(remove)} />}
+        {canMoveToFolder(actionView) && (
+          <MoveButton
+            label
+            threads={[{ id, mailboxId: d.mailboxId }]}
+            before={() => {
+              if (!onRemove([id])) onClose();
+            }}
+            className="flex min-h-10 shrink-0 items-center gap-2 rounded-control px-2.5 whitespace-nowrap text-muted hover:bg-hover hover:text-ink"
+          />
+        )}
         {snoozeOffered && (
           <Tooltip label={t(snoozed ? "snooze.unsnooze" : "snooze.action")}>
             <button

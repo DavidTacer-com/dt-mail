@@ -1,0 +1,197 @@
+"use client";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useId, useRef, useState } from "react";
+import type { Folder } from "../_lib/api";
+import { folderHref, folderTree, useDeleteFolder, useFolderDialog, useFolderLists } from "../_lib/folders";
+import { useT } from "../_lib/i18n";
+import { DISMISS_OVERLAYS_EVENT } from "../_lib/outside-nav";
+import type { MailboxInfo } from "../_lib/use-mailboxes";
+import { useConfirm } from "./ConfirmDialog";
+import { Icon } from "./Icon";
+import { Tooltip } from "./Tooltip";
+
+/**
+ * "Moje mape" in the sidebar (TASK-067): the user folders of the mailboxes in scope (one mailbox, a domain group, or all;
+ * under each mailbox's address when there are several), as a tree, with their unread counts, and "Nova mapa". Each
+ * folder has a "⋯" disclosure (Nova podmapa, Preimenuj, Izbriši mapo), shown on hover and focus on desktop and always on
+ * touch screens, like a mailbox row's. Role folders are the views above and are never listed here.
+ */
+const item = "flex min-h-11 w-full items-center gap-2.5 rounded-control px-3 text-left font-semibold text-ink hover:bg-hover md:min-h-10";
+
+export function SidebarFolders({ mailboxes, currentFolder, onNavigate }: { mailboxes: MailboxInfo[]; currentFolder: string | undefined; onNavigate: (() => void) | undefined }) {
+  const { t } = useT();
+  const lists = useFolderLists(mailboxes.map((m) => m.id));
+  const show = useFolderDialog((s) => s.show);
+  const several = mailboxes.length > 1;
+  const groups = mailboxes.map((m) => ({ mailbox: m, rows: folderTree(lists.get(m.id) ?? []) }));
+  return (
+    <nav aria-labelledby="folders-h" data-testid="sidebar-folders">
+      <h2 id="folders-h" className="mb-1.5 px-3 text-sm font-semibold text-muted">
+        {t("folders.heading")}
+      </h2>
+      <ul className="flex flex-col gap-0.5">
+        {groups.map(({ mailbox, rows }) =>
+          several ? (
+            rows.length > 0 && (
+              <li key={mailbox.id}>
+                <p className="truncate px-3 pt-1.5 text-[13px] text-muted" title={mailbox.address}>
+                  {mailbox.address}
+                </p>
+                <ul aria-label={mailbox.address} className="flex flex-col gap-0.5">
+                  {rows.map((r) => (
+                    <FolderRowItem key={r.folder.id} folder={r.folder} depth={r.depth} current={r.folder.id === currentFolder} onNavigate={onNavigate} />
+                  ))}
+                </ul>
+              </li>
+            )
+          ) : (
+            rows.map((r) => <FolderRowItem key={r.folder.id} folder={r.folder} depth={r.depth} current={r.folder.id === currentFolder} onNavigate={onNavigate} />)
+          ),
+        )}
+        <li>
+          <button
+            type="button"
+            data-testid="folder-new"
+            onClick={() => {
+              onNavigate?.();
+              show({ kind: "create", mailboxId: several ? undefined : mailboxes[0]?.id });
+            }}
+            className="flex min-h-11 w-full items-center gap-x-3 rounded-control px-3 py-1.5 text-left text-sm font-semibold hover:bg-hover md:min-h-10"
+          >
+            <span className="flex w-5 shrink-0 justify-center">
+              <Icon name="plus" size={18} />
+            </span>
+            {t("folders.new")}
+          </button>
+        </li>
+      </ul>
+    </nav>
+  );
+}
+
+function FolderRowItem({ folder, depth, current, onNavigate }: { folder: Folder; depth: number; current: boolean; onNavigate: (() => void) | undefined }) {
+  const { tn } = useT();
+  return (
+    <li className="group/folder relative" data-folder-row={folder.id}>
+      <Link
+        href={folderHref(folder)}
+        {...(onNavigate ? { onClick: onNavigate } : {})}
+        aria-current={current ? "page" : undefined}
+        style={{ paddingLeft: `${12 + depth * 18}px` }}
+        className="flex min-h-11 items-center gap-3 rounded-control py-1.5 pr-12 hover:bg-hover aria-[current=page]:bg-selected aria-[current=page]:font-bold md:min-h-10"
+      >
+        <Icon name="folder" />
+        <span className="min-w-0 flex-1 truncate" data-folder-name>
+          {folder.name}
+        </span>
+        {folder.unreadCount > 0 && (
+          <span className="font-bold tabular-nums md:group-hover/folder:invisible md:group-has-[:focus-visible]/folder:invisible md:group-has-[[aria-expanded=true]]/folder:invisible">
+            <span aria-hidden>{folder.unreadCount}</span>
+            <span className="sr-only">{tn("list.unread", folder.unreadCount)}</span>
+          </span>
+        )}
+      </Link>
+      <FolderMenu folder={folder} onNavigate={onNavigate} />
+    </li>
+  );
+}
+
+/** The "⋯" of a folder row: a disclosure, not an ARIA menu (as the mailbox row's). Escape, outside click, blur close it. */
+function FolderMenu({ folder, onNavigate }: { folder: Folder; onNavigate: (() => void) | undefined }) {
+  const { t } = useT();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const show = useFolderDialog((s) => s.show);
+  const ask = useConfirm((s) => s.ask);
+  const remove = useDeleteFolder((f) => router.push(folderHref(f)));
+
+  useEffect(() => {
+    const close = () => setOpen(false);
+    window.addEventListener(DISMISS_OVERLAYS_EVENT, close);
+    return () => window.removeEventListener(DISMISS_OVERLAYS_EVENT, close);
+  }, []);
+  useEffect(() => {
+    if (!open) return;
+    panel.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+    const frame = requestAnimationFrame(() => panel.current?.scrollIntoView({ block: "nearest" }));
+    const outside = (e: PointerEvent) => {
+      const row = button.current?.closest("li");
+      if (row && !row.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("pointerdown", outside, true);
+    };
+  }, [open]);
+
+  const then = (run: () => void) => () => {
+    setOpen(false);
+    onNavigate?.();
+    button.current?.focus();
+    run();
+  };
+  return (
+    <div
+      className="contents"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && open) {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(false);
+          button.current?.focus();
+        }
+      }}
+      onBlur={(e) => {
+        if (open && !e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false);
+      }}
+    >
+      <Tooltip label={t("folders.menu", { name: folder.name })}>
+        <button
+          ref={button}
+          type="button"
+          data-folder-menu
+          aria-label={t("folders.menu", { name: folder.name })}
+          aria-expanded={open}
+          aria-controls={open ? panelId : undefined}
+          onClick={() => setOpen((v) => !v)}
+          className="absolute top-0 right-0 grid size-11 place-items-center rounded-control text-muted opacity-0 group-hover/folder:opacity-100 hover:bg-selected hover:text-ink focus-visible:opacity-100 aria-expanded:bg-selected aria-expanded:text-ink aria-expanded:opacity-100 data-confirm-opener:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100 md:size-10"
+        >
+          <Icon name="more" size={18} />
+        </button>
+      </Tooltip>
+      {open && (
+        <div ref={panel} id={panelId} className="absolute inset-x-0 top-12 z-20 rounded-control border border-line bg-surface p-1 text-sm shadow-lg md:top-11">
+          <button type="button" onClick={then(() => show({ kind: "create", mailboxId: folder.mailboxId, parentId: folder.id }))} className={item}>
+            <Icon name="plus" size={18} />
+            {t("folders.newSub")}
+          </button>
+          <button type="button" onClick={then(() => show({ kind: "rename", folder }))} className={item}>
+            <Icon name="compose" size={18} />
+            {t("folders.rename")}
+          </button>
+          <button
+            type="button"
+            onClick={then(() =>
+              ask({
+                title: t("folders.confirm.title", { name: folder.name }),
+                keepTogether: folder.name,
+                body: t("folders.confirm.body"),
+                confirmLabel: t("folders.confirm.confirm"),
+                onConfirm: () => void remove(folder),
+              }),
+            )}
+            className={item}
+          >
+            <Icon name="trash" size={18} />
+            {t("folders.delete")}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

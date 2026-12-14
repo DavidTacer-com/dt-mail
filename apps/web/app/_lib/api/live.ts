@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type BlockedSender, type CreatedRule, type Rule, type AiTestResult, type AssistantEvent, type Draft, type EmptyTrashResult, type Mailbox, type MailApi, type NudgeDays, type Outbox, type PushSettings, type PushTarget, type RespondResult, type SendResult, type Signature, type UnsubscribeResult, type Upload, type ViewActionResult } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type BlockedSender, type CreatedRule, type Rule, type AiTestResult, type AssistantEvent, type DeletedFolder, type Draft, type Folder, type EmptyTrashResult, type Mailbox, type MailApi, type NudgeDays, type Outbox, type PushSettings, type PushTarget, type RespondResult, type SendResult, type Signature, type UnsubscribeResult, type Upload, type ViewActionResult } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
 
@@ -135,9 +135,10 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       csrfToken = null;
     },
     async threads(page) {
-      const { view, mailboxId, domain, unread, cursor, limit = 50 } = apiQuery(page);
-      const query: { view: typeof view; limit: number; mailboxId?: string; domain?: string; unread?: boolean; cursor?: string } = { view, limit };
-      if (mailboxId) query.mailboxId = mailboxId;
+      const { view, mailboxId, domain, unread, folderId, cursor, limit = 50 } = apiQuery(page);
+      const query: { view: typeof view; limit: number; mailboxId?: string; domain?: string; unread?: boolean; folderId?: string; cursor?: string } = { view, limit };
+      if (view === "folder" && folderId) query.folderId = folderId;
+      else if (mailboxId) query.mailboxId = mailboxId;
       else if (domain) query.domain = domain;
       if (unread) query.unread = true;
       if (cursor) query.cursor = cursor;
@@ -177,21 +178,26 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       const r = await send<ActionResult>("POST", "/api/v1/threads/actions", until ? { threadIds, action: "snooze", until } : { threadIds, action: "unsnooze" });
       return { items: r.items, undo: r.undo ?? null };
     },
+    createFolder: (input) => send<Folder>("POST", "/api/v1/folders", input),
+    renameFolder: (id, name) => send<Folder>("PATCH", `/api/v1/folders/${encodeURIComponent(id)}`, { name }),
+    deleteFolder: (id) => send<DeletedFolder>("DELETE", `/api/v1/folders/${encodeURIComponent(id)}`),
     async moveThreads(threadIds, folderId) {
       const r = await send<ActionResult>("POST", "/api/v1/threads/actions", { threadIds, action: "move", folderId });
       return { items: r.items, undo: r.undo ?? null };
     },
     async threadCount(page) {
-      const { view, mailboxId, domain, unread } = apiQuery(page);
-      const query: { view: typeof view; mailboxId?: string; domain?: string; unread?: boolean } = { view };
-      if (mailboxId) query.mailboxId = mailboxId;
+      const { view, mailboxId, domain, unread, folderId } = apiQuery(page);
+      const query: { view: typeof view; mailboxId?: string; domain?: string; unread?: boolean; folderId?: string } = { view };
+      if (view === "folder" && folderId) query.folderId = folderId;
+      else if (mailboxId) query.mailboxId = mailboxId;
       else if (domain) query.domain = domain;
       if (unread) query.unread = true;
       return unwrap(client.GET("/api/v1/threads/count", { params: { query } }));
     },
     viewAction(action, page, before) {
-      const { view, mailboxId, domain, unread } = apiQuery(page);
-      return send<ViewActionResult>("POST", "/api/v1/threads/actions/all", { action, view, ...(mailboxId ? { mailboxId } : domain ? { domain } : {}), ...(unread ? { unread: true } : {}), ...(before ? { before } : {}) });
+      const { view, mailboxId, domain, unread, folderId } = apiQuery(page);
+      const scope = view === "folder" && folderId ? { folderId } : mailboxId ? { mailboxId } : domain ? { domain } : {};
+      return send<ViewActionResult>("POST", "/api/v1/threads/actions/all", { action, view, ...scope, ...(unread ? { unread: true } : {}), ...(before ? { before } : {}) });
     },
     async restoreThreads(undoToken) {
       return (await send<ActionResult>("POST", "/api/v1/threads/actions", { action: "restore", undoToken })).items;

@@ -28,6 +28,9 @@ export function actionsFor(view: View, anyUnread: boolean, allFlagged: boolean):
   switch (view) {
     case "archive":
       return ["moveToInbox", "trash", read, star];
+    case "folder":
+      // A user folder (TASK-067): back to the Inbox, Trash, read, star, Spam (as an ordinary folder in the api).
+      return ["moveToInbox", "trash", read, star, "spam"];
     case "trash":
       return ["untrash", "deleteForever", read];
     case "junk":
@@ -42,7 +45,7 @@ export function actionsFor(view: View, anyUnread: boolean, allFlagged: boolean):
 
 /** The one move a row offers on hover: out of the view, the way users expect there. */
 export function quickMove(view: View): ThreadAction {
-  return view === "archive" ? "moveToInbox" : view === "trash" ? "untrash" : view === "junk" ? "notSpam" : "archive";
+  return view === "archive" || view === "folder" ? "moveToInbox" : view === "trash" ? "untrash" : view === "junk" ? "notSpam" : "archive";
 }
 
 /**
@@ -302,14 +305,14 @@ export function markedAll(data: ThreadPages, action: ViewAction): ThreadPages {
  * (in Unread they are kept, read, until the view is left, as any row read there); the toast says how many changed and
  * that there is no undo; counts and lists are refetched.
  */
-export function useViewAction(view: View, scope: { mailboxId: string | undefined; domain: string | undefined }) {
+export function useViewAction(view: View, scope: { mailboxId: string | undefined; domain: string | undefined; folderId?: string | undefined }) {
   const api = useApi();
   const queryClient = useQueryClient();
   const { t, tn, locale } = useT();
   const toast = useToast();
-  const key = ["threads", view, scope.mailboxId ?? (scope.domain ? `@${scope.domain}` : "all")];
+  const key = ["threads", view, view === "folder" && scope.folderId ? `folder:${scope.folderId}` : (scope.mailboxId ?? (scope.domain ? `@${scope.domain}` : "all"))];
   const mutation = useMutation({
-    mutationFn: ({ action, before }: { action: ViewAction; before: string | undefined }) => api.viewAction(action, { view, mailboxId: scope.mailboxId, domain: scope.domain }, before),
+    mutationFn: ({ action, before }: { action: ViewAction; before: string | undefined }) => api.viewAction(action, { view, mailboxId: scope.mailboxId, domain: scope.domain, folderId: scope.folderId }, before),
     onMutate: async ({ action }) => {
       await queryClient.cancelQueries({ queryKey: key });
       if (view === "unread" && action === "markRead") {

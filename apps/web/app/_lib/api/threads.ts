@@ -20,6 +20,8 @@ export interface ThreadQuery {
   /** A domain group (ADR-049): the user's mailboxes in this domain; not with `mailboxId`. */
   domain?: string | undefined;
   unread?: boolean | undefined;
+  /** `view: "folder"` only: the user folder (TASK-067). */
+  folderId?: string | undefined;
   cursor?: string | null | undefined;
   limit?: number | undefined;
 }
@@ -87,7 +89,7 @@ export const inverseAction: Record<ReversibleAction, ReversibleAction> = {
 };
 
 /** Where a thread lives (the server keeps this; the list only knows the view it came from). */
-export type Location = "inbox" | "archive" | "trash" | "junk";
+export type Location = "inbox" | "archive" | "trash" | "junk" | "folder";
 
 /** The location each move action leads to. */
 export const MOVES: Partial<Record<ThreadAction, Location>> = {
@@ -134,6 +136,8 @@ export function staysInView(view: View, action: ThreadAction): boolean {
   if (target) {
     if (view === "unread") return target === "inbox";
     if (view === "inbox" || view === "archive" || view === "trash" || view === "junk") return target === view;
+    // A user folder (TASK-067): every move takes the conversation out of it.
+    if (view === "folder") return false;
     return target !== "trash" && target !== "junk"; // starred, sent, drafts: only trash and junk take a thread out
   }
   return !(view === "starred" && action === "unstar");

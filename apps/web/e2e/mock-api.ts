@@ -26,6 +26,8 @@ export interface MockOptions {
   signOutFails?: boolean;
   /** Thread actions and emptying Trash answer 500 (to test rollback). */
   actionsFail?: boolean;
+  /** Folder writes answer 503, as when the mail server cannot be reached (TASK-067). */
+  folderUnavailable?: boolean;
   /** Moves answer 400 `not_supported`, as the api does before TASK-013-2. */
   movesNotSupported?: boolean;
   /** Trash answers 409 `trash_folder_not_created` (the server refused to create the Trash folder, ADR-044). */
@@ -150,6 +152,8 @@ export interface MockState {
   mailboxRemoveFails: number | null;
   /** `mailboxId` of each GET /folders, in order (null = all). */
   folderQueries: (string | null)[];
+  /** Folder writes (TASK-067): POST /folders, PATCH and DELETE /folders/:id, with their CSRF header. */
+  folderWrites: { method: string; id: string | null; body: unknown; csrf: string | null }[];
   /** Query strings of GET /threads, in order. */
   listQueries: URLSearchParams[];
   /** Query strings of GET /search, in order (synthetic fixture words only). */
@@ -262,7 +266,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     announcements: { dismissed: new Set(options.dismissed ?? []), reads: 0, puts: [] },
     nudges: { days: 3, puts: [], reads: [] },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
-    threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [],
+    threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [], folderWrites: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], signaturePreviews: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], unsubscribes: [], unsubscribeFails: 0, uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
@@ -399,6 +403,19 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       return route.fulfill({ json: r });
     }
     if (path === "/api/v1/mailboxes") return route.fulfill({ json: { items: state.mailboxes.list() } });
+    // Folder management (TASK-067): the fixture store validates as the api does; a fixture error is the api's error body.
+    const folderMatch = path.match(/^\/api\/v1\/folders(?:\/([^/]+))?$/);
+    if (folderMatch && req.method() !== "GET") {
+      const id = folderMatch[1] ? decodeURIComponent(folderMatch[1]) : null;
+      const body = req.method() === "DELETE" ? null : (req.postDataJSON() as { mailboxId?: string; name?: string; parentId?: string | null });
+      state.folderWrites.push({ method: req.method(), id, body, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (options.folderUnavailable) return error(route, 503, "unavailable");
+      const r =
+        req.method() === "POST" ? state.threads.createFolder({ mailboxId: body!.mailboxId!, name: body!.name ?? "", parentId: body!.parentId ?? null }) : req.method() === "PATCH" && id ? state.threads.renameFolder(id, body!.name ?? "") : id ? state.threads.deleteFolder(id) : null;
+      if (r === null) return error(route, 404, "not_found");
+      if (typeof r === "object" && "status" in r && "code" in r) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
+      return route.fulfill({ status: req.method() === "POST" ? 201 : 200, json: r === true ? { disabledRules: 0 } : r });
+    }
     if (path === "/api/v1/folders") {
       const id = new URL(req.url()).searchParams.get("mailboxId");
       state.folderQueries.push(id);
@@ -426,6 +443,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         mailboxId: q.get("mailboxId") ?? undefined,
         domain: q.get("domain") ?? undefined,
         unread: q.get("unread") === "true",
+        folderId: q.get("folderId") ?? undefined,
         cursor: q.get("cursor"),
         limit: Number(q.get("limit") ?? 50),
       });
@@ -687,6 +705,10 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         } catch {
           return error(route, 404, "not_found");
         }
+      }
+      if ((body.action as string) === "move") {
+        const r = state.threads.moveToFolder(body.threadIds, (body as { folderId?: string }).folderId ?? "", Date.now());
+        return "status" in r && "code" in r ? error(route, r.status, r.code) : route.fulfill({ json: r });
       }
       if (body.action === "restore") {
         const items = state.threads.restore(body.undoToken ?? "");
