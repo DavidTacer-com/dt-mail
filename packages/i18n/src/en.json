@@ -915,6 +915,7 @@
   "snooze.customLabel": "Date and time",
   "snooze.save": "Snooze",
   "snooze.back": "Back",
+  "dialog.close": "Close",
   "snooze.inPast": "Pick a time in the future.",
   "snooze.unsnooze": "Unsnooze",
   "snooze.until": "Snoozed until {time}",
