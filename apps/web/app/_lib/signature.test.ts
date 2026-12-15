@@ -1,6 +1,6 @@
 import { getSchema } from "@tiptap/core";
 import { describe, expect, it } from "vitest";
-import { imageSource, settled, signatureFor, signatureHead, signatureLink } from "./compose";
+import { imageSource, quoteBlock, quoteStart, settled, signatureFor, signatureHead, signatureLink } from "./compose";
 import { mailExtensions, unmarkPasted } from "./editor-schema";
 import { plainText } from "./plain-text";
 import { removedAnything, removedNames, signatureBytes, SIGNATURE_HTML_MAX_BYTES, SIGNATURE_INPUT_MAX, SIGNATURE_MAX_BYTES } from "./signature";
@@ -129,5 +129,39 @@ describe("HTML signatures", () => {
     expect(removedNames({ ...r, attributes: Array.from({ length: 20 }, (_, i) => `a${i}`) }, 4)).toEqual(["<script>", "<iframe>", "a0", "a1", "…"]);
     expect([removedAnything(r), removedAnything({ tags: [], attributes: [], styles: [], images: 1, links: 0 }), removedAnything({ tags: [], attributes: [], styles: [], images: 0, links: 0 }), removedAnything(null)]).toEqual([true, true, false, false]);
     expect([SIGNATURE_HTML_MAX_BYTES, SIGNATURE_INPUT_MAX]).toEqual([32_768, 200_000]);
+  });
+});
+
+describe("a reply's quoted history in the composer (TASK-068)", () => {
+  const schema = getSchema(mailExtensions);
+  const p = (t?: string) => schema.node("paragraph", null, t ? [schema.text(t)] : []);
+  const history = (...quoted: ReturnType<typeof p>[]) =>
+    schema.node("quotedHistory", null, [
+      schema.node("quoteAttribution", null, [schema.text("On Mon, Ana wrote:")]),
+      schema.node("blockquote", { gmailQuote: true }, quoted),
+    ]);
+
+  it("parses and renders Gmail's structure: div.gmail_quote > div.gmail_attr + blockquote.gmail_quote with its rule", () => {
+    expect(schema.nodes.quotedHistory!.spec.parseDOM?.[0]?.tag).toBe("div.gmail_quote");
+    expect(schema.nodes.quoteAttribution!.spec.parseDOM?.[0]?.tag).toBe("div.gmail_attr");
+    const h = history(p("Q"));
+    expect(h.type.spec.toDOM!(h)).toEqual(["div", { class: "gmail_quote" }, 0]);
+    expect(h.child(0).type.spec.toDOM!(h.child(0))).toEqual(["div", { class: "gmail_attr" }, 0]);
+    expect(h.child(1).type.spec.toDOM!(h.child(1))).toEqual(["blockquote", { class: "gmail_quote", style: "margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex" }, 0]);
+    // A quote the user makes with the toolbar stays a plain blockquote.
+    const own = schema.node("blockquote", null, [p("x")]);
+    expect(own.type.spec.toDOM!(own)).toEqual(["blockquote", {}, 0]);
+  });
+
+  it("the text/plain part: the attribution, then '> ' before every quoted line, '>' on empty ones, '>>' one level down", () => {
+    const d = schema.node("doc", null, [p("Velja."), history(p("Prva"), p("Druga"), schema.node("blockquote", null, [p("Starejše")]))]);
+    expect(plainText(d)).toBe("Velja.\n\nOn Mon, Ana wrote:\n> Prva\n>\n> Druga\n>\n> > Starejše");
+  });
+
+  it("the signature ends where the quote starts (also in a draft made before TASK-068)", () => {
+    const block = quoteBlock("Ana:", "<p>Q</p>");
+    expect(quoteStart(`<p></p><p>S</p>${block}`, 7)).toBe(15);
+    expect(quoteStart("<p></p><p>S</p><blockquote><p>Q</p></blockquote>", 7)).toBe(15);
+    expect(signatureHead(`<p></p><p>S</p>${block}<p></p>`, { html: "<p>S</p>", tail: block })).toBe("<p></p>");
   });
 });

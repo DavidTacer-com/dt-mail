@@ -164,6 +164,8 @@
   "read.bodyPending": "Vsebina sporočila se prenaša s strežnika …",
   "read.bodyFailed": "Vsebine ni bilo mogoče prenesti s strežnika.",
   "read.truncated": "Sporočilo je zelo dolgo, prikazan je le začetek.",
+  "quote.show": "Pokaži citirano besedilo",
+  "quote.hide": "Skrij citirano besedilo",
   "read.attachments": "Priponke",
   "read.colours.original": "Prikaži v izvirnih barvah",
   "read.frameTitle": "Vsebina sporočila od {name}",

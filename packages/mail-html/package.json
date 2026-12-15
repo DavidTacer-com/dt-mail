@@ -23,6 +23,11 @@
       "@dt-mail/source": "./src/signature-shared.ts",
       "types": "./dist/signature-shared.d.ts",
       "default": "./dist/signature-shared.js"
+    },
+    "./quote": {
+      "@dt-mail/source": "./src/quote.ts",
+      "types": "./dist/quote.d.ts",
+      "default": "./dist/quote.js"
     }
   },
   "files": [

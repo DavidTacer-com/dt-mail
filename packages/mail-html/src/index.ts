@@ -16,3 +16,4 @@ export {
   type SignatureMode,
   type SignatureRemoved,
 } from "./signature.js";
+export { GMAIL_QUOTE_STYLE, isAttribution, isForwardSubject, isReplyHeader, QUOTE_ATTR, splitQuotedHtml, splitQuotedText, type QuoteOptions, type QuoteSplit } from "./quote.js";

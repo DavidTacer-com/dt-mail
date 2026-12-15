@@ -75,9 +75,11 @@ describe("replyInit", () => {
     const init = replyInit("reply", meta({ attachments: [{ id: "a1", filename: "x.pdf", mime: "application/pdf", size: 1, inline: false, contentId: null, downloadUrl: "", previewUrl: null, previewKind: null }] }), thread, [], quote);
     expect(init).toMatchObject({ mailboxId: "mb1", subject: "Re: Termin", replyToMessageId: "m1" });
     expect(Object.keys(init)).not.toContain("attachments");
-    expect(init.html).toBe("<p></p><blockquote><p>Ana je napisala:</p><p>Prva &lt;vrstica&gt;<br>Druga</p><p>Nov odstavek</p></blockquote>");
+    // Gmail's structure (TASK-068): the attribution in gmail_attr, the message in blockquote.gmail_quote.
+    expect(init.html).toBe('<p></p><div class="gmail_quote"><div class="gmail_attr">Ana je napisala:</div><blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex"><p>Prva &lt;vrstica&gt;<br>Druga</p><p>Nov odstavek</p></blockquote></div>');
     const html = { ...quote, body: { ...quote.body, html: '<p>A</p><p><img src="x"></p><p> </p><p>B</p>', text: null } };
-    expect(replyInit("reply", meta({}), thread, [], html).html).toBe("<p></p><blockquote><p>Ana je napisala:</p><p>A</p><p>B</p></blockquote>");
+    expect(replyInit("reply", meta({}), thread, [], html).html).toBe('<p></p><div class="gmail_quote"><div class="gmail_attr">Ana je napisala:</div><blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex"><p>A</p><p>B</p></blockquote></div>');
+    expect(replyInit("reply", meta({}), thread, [], { header: "<Ana> & co", body: null }).html).toContain('<div class="gmail_attr">&lt;Ana&gt; &amp; co</div>');
   });
 });
 

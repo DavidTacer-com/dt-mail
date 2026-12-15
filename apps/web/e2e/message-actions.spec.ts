@@ -65,7 +65,7 @@ test("reply to the 2nd message: its To and quote, linked to it; the buttons unde
   await expect(recipients(page, "Za")).toHaveCount(1);
   await expect(c.getByRole("list", { name: "Za" })).toContainText("Marko Jereb");
   await expect(c.getByRole("textbox", { name: "Besedilo sporočila" }).locator("blockquote")).toContainText("Hvala, se slišimo.");
-  await expect(c.getByRole("textbox", { name: "Besedilo sporočila" }).locator("blockquote")).toContainText(/^Dne .+ je Eva Zgled napisal:/);
+  await expect(c.getByRole("textbox", { name: "Besedilo sporočila" }).locator(".gmail_attr")).toHaveText(/^Dne .+ je Eva Zgled napisal:$/);
   await page.keyboard.type("Odgovor na drugo.");
   await expect.poll(() => api.draftWrites.at(-1)?.body?.replyToMessageId).toBe(MESSAGE(1));
   await c.getByRole("button", { name: "Pošlji", exact: true }).click();
@@ -193,7 +193,7 @@ test("opening a reply stores nothing until the user writes, also when the quote 
   // Reply to an earlier message from its own button: the same.
   await expand(page, 1);
   await cards(page).nth(0).getByRole("button", { name: /^Odgovori: / }).click();
-  await expect(composer(page).getByRole("textbox", { name: "Besedilo sporočila" }).locator("blockquote")).toBeVisible();
+  await expect(composer(page).getByRole("textbox", { name: "Besedilo sporočila" }).locator("blockquote")).toHaveCount(1);
   await page.waitForTimeout(2500);
   expect(api.draftWrites).toEqual([]);
   // A real edit is still saved.

@@ -78,8 +78,16 @@ async function openThread(page: Page) {
   await expect(reader(page).getByRole("heading", { level: 2 })).toHaveText("Kosilo naslednji teden? (10)");
 }
 
-/** The editor's blocks in order, as text: what the user sees from top to bottom. */
-const blocks = (editor: Locator) => editor.evaluate((el) => Array.from(el.children, (c) => `${c.tagName.toLowerCase()}:${(c as HTMLElement).innerText.trim()}`));
+/**
+ * The editor's blocks in order, as text: what the user sees from top to bottom. A reply's quote (collapsed behind "⋯",
+ * TASK-068) as `quote:` and its text.
+ */
+const blocks = (editor: Locator) =>
+  editor.evaluate((el) =>
+    Array.from(el.children, (c) =>
+      c.querySelector("[data-quoted-history]") ? `quote:${c.querySelector(".gmail_quote")?.textContent?.trim() ?? ""}` : `${c.tagName.toLowerCase()}:${(c as HTMLElement).innerText.trim()}`,
+    ),
+  );
 
 async function signatureDialog(page: Page, isMobile: boolean, address: string): Promise<Locator> {
   if (isMobile) await page.getByRole("button", { name: "Meni" }).click();
@@ -247,10 +255,10 @@ for (const mode of ["Odgovori", "Odgovori vsem"] as const) {
     const order = await blocks(body(page));
     expect(order[0]).toBe("p:");
     expect(order[1]).toBe(`p:${THIRD_SIG}`);
-    expect(order[2]).toMatch(/^blockquote:Dne .+ napisal:/);
+    expect(order[2]).toMatch(/^quote:Dne .+ napisal:/);
     if (mode === "Odgovori") await shot(page, "composer-reply", info.project.name);
     await page.keyboard.type("Hvala.");
-    await expect.poll(() => api.draftWrites.at(-1)?.body?.html).toMatch(/^<p>Hvala\.<\/p><p>Ekipa Primer<br>Primer d\.o\.o\.<\/p><blockquote>/);
+    await expect.poll(() => api.draftWrites.at(-1)?.body?.html).toMatch(/^<p>Hvala\.<\/p><p>Ekipa Primer<br>Primer d\.o\.o\.<\/p><div class="gmail_quote">/);
   });
 }
 
@@ -260,7 +268,7 @@ test("a message's own reply (an earlier message) gets the signature above its qu
   await reader(page).getByRole("article").nth(0).getByRole("button", { name: /^Odgovori: jaz/ }).click();
   const order = await blocks(body(page));
   expect(order.slice(0, 2)).toEqual(["p:", `p:${THIRD_SIG}`]);
-  expect(order[2]).toMatch(/^blockquote:.*Hvala, se slišimo\./s);
+  expect(order[2]).toMatch(/^quote:.*Hvala, se slišimo\./s);
 });
 
 test("forward: the api's draft starts with the signature above the forwarded part; Od swaps it while unedited", async ({ page, api }, info) => {
@@ -286,7 +294,7 @@ test("Od in a reply swaps the signature and keeps the quote; once edited the blo
   await from.selectOption(SECOND);
   let order = await blocks(body(page));
   expect(order.slice(0, 2)).toEqual(["p:", "p:Eva osebno\nspletna stran"]);
-  expect(order.some((b) => b.startsWith("blockquote:Dne "))).toBe(true);
+  expect(order.some((b) => b.startsWith("quote:Dne "))).toBe(true);
   expect(order.join("|")).not.toContain("Ekipa Primer");
   // Edit the block: changing Od again leaves it as the user made it.
   await body(page).getByText("Eva osebno").click();
@@ -328,7 +336,9 @@ test.describe("options per mailbox", () => {
     await composer(page).getByRole("combobox", { name: /^Od/ }).selectOption(SECOND);
     await expect(body(page)).not.toContainText("Ekipa Primer");
     await expect(body(page)).not.toContainText("Samo nova");
-    await expect(body(page).locator("blockquote")).toBeVisible();
+    // The quote stays, collapsed behind "⋯" (TASK-068).
+    await expect(body(page).locator("blockquote")).toHaveCount(1);
+    await expect(composer(page).getByRole("button", { name: "Pokaži citirano besedilo" })).toBeVisible();
   });
 });
 
