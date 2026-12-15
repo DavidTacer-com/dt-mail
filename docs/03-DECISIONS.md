@@ -2454,3 +2454,40 @@ do). Deleting a folder with mail takes two steps (move the mail, then delete). A
 on the same mailbox at the same time (rare); both are serialised by the folders lock in the database and the server's
 own answers. Non-ASCII names created by other clients on such a server were already stored encoded; they are now shown
 decoded by `GET /folders` (other readers, such as the assistant's folder list, still see the stored path).
+
+## ADR-085 — Quoted history: Gmail's structure in what we send, collapsed in the composer and the reading view; quote markers kept by the sanitiser
+Date: 2026-12-15 · Status: Accepted (agent design for TASK-068; the Owner was unavailable, Gmail-like defaults chosen by
+the agent, recorded in `docs/tasks/TASK-068.feedback.md`). Amends ADR-025 (sanitiser allow-list) and ADR-040 (version 2).
+
+Context: A reply quoted the whole earlier message under the signature, inline and always visible in the composer (the
+Owner: "klobase"). The reading view showed every message's quoted history again under messages the thread already
+shows. Gmail, Apple Mail and Outlook collapse a quote they recognise by its markup; our sent quote was a bare
+`<blockquote>` none of them recognise. The sanitiser dropped every class and id, so the reading view could not see the
+markers mail clients put on quotes either.
+Decision:
+- **What we send** is Gmail's structure: `div.gmail_quote > div.gmail_attr` (the attribution, as before "Dne …, X je
+  napisal:") `+ blockquote.gmail_quote` with Gmail's left rule. The text part: the attribution, then the quoted message
+  with "> " (">" on an empty line, one more ">" a level down). The sanitiser keeps, in the user's own HTML
+  (`remoteImages: "keep"`) only, the classes `gmail_quote` and `gmail_attr` on `div` and `blockquote`, nothing else.
+- **Composer:** the quote is one `quotedHistory` node (`content: block+`, parsed from `div.gmail_quote`) with a
+  `quoteAttribution` node and a blockquote that keeps Gmail's class and rule. Its view is collapsed behind "⋯" whenever a
+  window opens it (new reply or reopened draft); opening is view state only, so the draft, undo and autosave never see it.
+  Older drafts with a bare blockquote stay as they were. A forward keeps its read-only forwarded part visible.
+- **Received mail:** the sanitiser turns quote markup into `data-dt-quote` (`quote`: `gmail_quote`,
+  `gmail_quote_container`, `yahoo_quoted`, `blockquote type="cite"`; `attr`: `gmail_attr`, `moz-cite-prefix`; `header`:
+  Outlook's `divRplyFwdMsg`, `OutlookMessageHeader`); no class or id reaches the stored body, a `data-dt-quote` in the
+  input is dropped. `BODY_VERSION` 2: the worker re-fetches older bodies by ADR-040 (25 per minute per mailbox, newest
+  first); bodies not yet re-fetched are judged by shape and text.
+- **Reading view:** `splitQuotedHtml` / `splitQuotedText` (`@dt-mail/mail-html/quote`, pure string code on the stored
+  body) return the message without its trailing quote; the web shows that with "⋯" under it and the whole body once
+  opened. A quote starts at a marked element, an unmarked blockquote (with the attribution line or `gmail_attr` right
+  before it), an Outlook From/Sent/To header block (with the rule before it) or "-----Original Message-----", in many
+  languages. It is hidden only when nothing the sender wrote follows it outside quote material, the sender wrote
+  something (text or an image) before it, and it is not a forward (Gmail's/Apple's forward markers, or a thread subject
+  starting with Fwd/FW/Posl./WG/TR/RV/I). Plain text: an attribution line followed only by "> " lines, a trailing run of
+  "> " lines, or an Outlook header / Original Message line and everything after it. When unsure, nothing is hidden.
+Consequences: Recipients in Gmail, Apple Mail and Outlook see our quote collapsed as their own. The browser writes the
+quote's style in its normal form (`margin: 0px 0px 0px 0.8ex; border-left: 1px solid rgb(204, 204, 204); …`), the form
+Gmail itself sends. Re-fetching all bodies once costs IMAP traffic spread over hours per large mailbox. Inline replies
+typed into a quote stay fully visible (by design); a reply typed inside an Outlook quote below its header is hidden with
+it (Outlook gives no marker for it), as in Gmail.

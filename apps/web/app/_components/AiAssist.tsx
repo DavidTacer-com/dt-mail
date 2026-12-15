@@ -26,7 +26,7 @@ interface Target {
 
 /**
  * The user's own part of the body: everything before the signature and quote the composer put there (`tail`, HTML, while
- * still intact), else before the reply's quote (the first top-level blockquote).
+ * still intact), else before the reply's quote (the first top-level quoted history, TASK-068, or blockquote).
  */
 function ownRange(editor: Editor, tail: string | null): { from: number; to: number } {
   const doc = editor.state.doc;
@@ -39,7 +39,7 @@ function ownRange(editor: Editor, tail: string | null): { from: number; to: numb
     return { from: 0, to };
   }
   doc.forEach((node, offset) => {
-    if (node.type.name === "blockquote" && to === doc.content.size) to = offset;
+    if ((node.type.name === "quotedHistory" || node.type.name === "blockquote") && to === doc.content.size) to = offset;
   });
   return { from: 0, to };
 }

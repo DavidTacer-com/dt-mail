@@ -2,6 +2,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { Extension, Node } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 import { SIGNATURE_ATTR } from "@dt-mail/mail-html/signature-shared";
+import { GMAIL_QUOTE_STYLE } from "@dt-mail/mail-html/quote";
 import { imageSource, safeLink } from "./compose";
 
 /**
@@ -72,6 +73,49 @@ export const HtmlSignature = Node.create({
 });
 
 /**
+ * A reply's quoted history (TASK-068), in the structure Gmail sends and Gmail, Apple Mail and Outlook collapse:
+ * `<div class="gmail_quote"><div class="gmail_attr">On …, X wrote:</div><blockquote class="gmail_quote" style="…">…`.
+ * The composer's view (`QuotedHistoryView`) shows it collapsed behind "⋯" (also in a reopened draft); the HTML, the
+ * draft and the sent message always carry all of it. The api keeps exactly these two classes (ADR-025 amendment).
+ */
+export const QuotedHistory = Node.create({
+  name: "quotedHistory",
+  group: "block",
+  content: "block+",
+  defining: true,
+  isolating: true,
+  parseHTML: () => [{ tag: "div.gmail_quote", priority: 100 }],
+  renderHTML: () => ["div", { class: "gmail_quote" }, 0],
+});
+
+/** The attribution line of a quote ("On …, X wrote:"), Gmail's `gmail_attr`. */
+export const QuoteAttribution = Node.create({
+  name: "quoteAttribution",
+  group: "block",
+  content: "inline*",
+  defining: true,
+  parseHTML: () => [{ tag: "div.gmail_attr", priority: 100 }],
+  renderHTML: () => ["div", { class: "gmail_attr" }, 0],
+});
+
+/** A blockquote keeps Gmail's class and rule when it had them (the quote of a reply); any other stays plain. */
+const GmailBlockquote = Extension.create({
+  name: "gmailBlockquote",
+  addGlobalAttributes: () => [
+    {
+      types: ["blockquote"],
+      attributes: {
+        gmailQuote: {
+          default: false,
+          parseHTML: (el) => el.classList.contains("gmail_quote"),
+          renderHTML: (attrs) => (attrs.gmailQuote ? { class: "gmail_quote", style: GMAIL_QUOTE_STYLE } : {}),
+        },
+      },
+    },
+  ],
+});
+
+/**
  * The message body (TipTap, Owner-approved 2026-11-27). Mail formatting only: bold, italic, underline, lists, quote,
  * links, https images; no headings, code or rules. The api sanitises the HTML again before it is stored (ADR-025).
  */
@@ -86,6 +130,9 @@ export const mailExtensions = [
   }),
   MailImage,
   HtmlSignature,
+  QuotedHistory,
+  QuoteAttribution,
+  GmailBlockquote,
   // Ctrl/Cmd+Enter sends (the composer handles it); the line break stays on Shift+Enter only.
   Extension.create({ name: "sendShortcut", priority: 1000, addKeyboardShortcuts: () => ({ "Mod-Enter": () => true }) }),
 ];

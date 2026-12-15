@@ -120,10 +120,22 @@ body {
 .dt-editor blockquote > * + * {
   margin-top: 0.65em;
 }
-/* The attribution line ("Od: …, datum") in the UI face, smaller: part of the quote, not of the reply. */
-.dt-editor blockquote > p:first-child {
+/* The attribution line ("Od: …, datum") in the UI face, smaller: part of the quote, not of the reply. Drafts made
+   before TASK-068 have it as the quote's first paragraph; a reply's quote now has it in .gmail_attr. */
+.dt-editor .gmail_attr,
+.dt-editor blockquote:not(.gmail_quote) > p:first-child {
   font-family: var(--dt-font-ui);
   font-size: 14.5px;
+}
+/* A reply's quoted history (TASK-068): "⋯" in its place, the quote under it once opened. */
+.dt-editor .gmail_attr {
+  color: var(--dt-color-muted);
+}
+.dt-editor .dt-quoted .gmail_quote > * + * {
+  margin-top: 0.65em;
+}
+.dt-editor .dt-quoted blockquote.gmail_quote {
+  color: var(--dt-color-muted);
 }
 .dt-editor a {
   text-decoration: underline;

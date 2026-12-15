@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, type AttachmentMeta, type Mailbox, type MessageMeta } from "../_lib/api";
 import { useToast } from "../_lib/toast";
@@ -16,6 +16,8 @@ import { PersonPopover } from "./PersonPopover";
 import { DraftBadge } from "./DraftBadge";
 import { UnsubscribeButton } from "./UnsubscribeButton";
 import { MailFrame } from "./MailFrame";
+import { QuoteToggle } from "./QuoteToggle";
+import { isForwardSubject, splitQuotedHtml, splitQuotedText } from "@dt-mail/mail-html/quote";
 import { AttachmentPreview, canPreview } from "./AttachmentPreview";
 import { InvitationCard } from "./InvitationCard";
 import { hasCalendarPart } from "../_lib/invitation";
@@ -129,8 +131,12 @@ function TextBody({ text }: { text: string }) {
   );
 }
 
-function Body({ meta, original, onColours }: { meta: MessageMeta; original: boolean; onColours: (own: boolean) => void }) {
+function Body({ meta, original, onColours, subject }: { meta: MessageMeta; original: boolean; onColours: (own: boolean) => void; subject: string | null }) {
   const { t } = useT();
+  const quoteId = useId();
+  // Quoted history (TASK-068): hidden behind "⋯" as in Gmail, the thread shows those messages already. Only a quote
+  // that ends the message, never text after it; a forward keeps its forwarded part.
+  const [quoteShown, setQuoteShown] = useState(false);
   const api = useApi();
   // The user's own copy (it sits in this mailbox's Sent or Drafts folder: `ownCopy`, decided by the API from the location)
   // shows its remote images at once: it is their own content, no tracking concern (ADR-028 amendment, TASK-050). Never
@@ -146,8 +152,14 @@ function Body({ meta, original, onColours }: { meta: MessageMeta; original: bool
     refetchInterval: (q) =>
       q.state.data?.state === "pending" && q.state.dataUpdateCount < MAX_PENDING_TRIES ? 2000 * 2 ** Math.min(q.state.dataUpdateCount, 4) : false,
   });
-  if (body.isPending) return <p className="text-muted">{t("read.loading")}</p>;
   const data = body.data;
+  const fetched = data?.state === "fetched" ? data : null;
+  const forward = isForwardSubject(subject);
+  const split = useMemo(
+    () => (!fetched ? null : fetched.html ? splitQuotedHtml(fetched.html, { forward }) : splitQuotedText(fetched.text ?? "", { forward })),
+    [fetched, forward],
+  );
+  if (body.isPending) return <p className="text-muted">{t("read.loading")}</p>;
   const tries = queryClient.getQueryState(["body", meta.id, images])?.dataUpdateCount ?? 0;
   const gaveUp = data?.state === "pending" && tries >= MAX_PENDING_TRIES;
   if (body.isError || !data || data.state === "failed" || gaveUp) return <p role="alert" className="text-danger">{t("read.bodyFailed")}</p>;
@@ -165,11 +177,14 @@ function Body({ meta, original, onColours }: { meta: MessageMeta; original: bool
           </button>
         </div>
       )}
-      {data.html ? (
-        <MailFrame html={data.html} title={t("read.frameTitle", { name })} original={original} onColours={onColours} />
-      ) : (
-        <TextBody text={data.text ?? ""} />
-      )}
+      <div id={quoteId}>
+        {data.html ? (
+          <MailFrame html={split && !quoteShown ? split.head : data.html} title={t("read.frameTitle", { name })} original={original} onColours={onColours} />
+        ) : (
+          <TextBody text={split && !quoteShown ? split.head : (data.text ?? "")} />
+        )}
+      </div>
+      {split && <QuoteToggle expanded={quoteShown} onToggle={() => setQuoteShown((v) => !v)} controls={quoteId} />}
       {data.truncated && <p className="mt-3 text-sm text-muted">{t("read.truncated")}</p>}
     </>
   );
@@ -572,7 +587,7 @@ export function MessageCard({
         </p>
       )}
       {!meta.draft && hasCalendarPart(meta.attachments) && <InvitationCard meta={meta} />}
-      <Body meta={meta} original={original} onColours={onColours} />
+      <Body meta={meta} original={original} onColours={onColours} subject={thread.subject} />
       <Attachments items={meta.attachments} />
       {last && <ReplyBar actions={actions} />}
     </article>

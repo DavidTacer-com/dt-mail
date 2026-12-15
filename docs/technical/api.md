@@ -461,7 +461,8 @@ createdAt, updatedAt }`. `state` is `ready` for uploads; forwarded copies start 
   upload was removed meanwhile is 400 `attachmentIds: unknown`. An `Idempotency-Key` on an upload does not
   cover the file (the hash is taken before multer reads it): reuse a key only to retry the same file.
 - HTML is sanitised with the mail sanitiser (`@dt-mail/mail-html`, ADR-025) before it is stored; the user's own
-  remote images stay in `src` (`remoteImages: "keep"`).
+  remote images stay in `src` (`remoteImages: "keep"`), and of all classes only `gmail_quote` and `gmail_attr` on `div` and
+  `blockquote` stay (a reply's quote in Gmail's structure, TASK-068, ADR-085).
 - IMAP (ADR-002): every create/update queues `draft.append` (`{ draftId, version }`, due 10 s later: autosaves within that
   time merge into one upload) and DELETE `draft.remove`
   (`{ draftId, mailboxId }`) in `mail_jobs`, in the same transaction, key `draft:<id>` (a queued job is merged with the

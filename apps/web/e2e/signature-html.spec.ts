@@ -190,9 +190,11 @@ test("composer: a reply gets the block between the typing line and the quote; Ba
   await reader.getByRole("button", { name: "Odgovori", exact: true }).click();
   await composer(page).getByRole("combobox", { name: /^Od/ }).selectOption(SECOND);
   await expect(sigBlocks(page)).toHaveCount(1);
-  const order = await body(page).evaluate((el) => Array.from(el.children, (c) => (c.querySelector("[data-dt-signature-view]") ? "signature" : c.tagName.toLowerCase())));
-  expect(order.slice(0, 3)).toEqual(["p", "signature", "blockquote"]);
-  await expect.poll(() => lastDraft(api)?.html).toMatch(/^<p><\/p><div data-dt-signature="html">.*<\/div><blockquote>/s);
+  const order = await body(page).evaluate((el) =>
+    Array.from(el.children, (c) => (c.querySelector("[data-dt-signature-view]") ? "signature" : c.querySelector("[data-quoted-history]") ? "quote" : c.tagName.toLowerCase())),
+  );
+  expect(order.slice(0, 3)).toEqual(["p", "signature", "quote"]);
+  await expect.poll(() => lastDraft(api)?.html).toMatch(/^<p><\/p><div data-dt-signature="html">.*<\/div><div class="gmail_quote">/s);
   // A click selects the block (the frame does not take it); Backspace removes it, the quote stays.
   await sigBlocks(page).click();
   await page.keyboard.press("Backspace");

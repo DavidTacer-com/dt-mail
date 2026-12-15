@@ -181,7 +181,7 @@ test("reply quotes the message and links it; reply all is offered only with seve
   await expect(composer(page).getByRole("list", { name: "Za" })).toContainText("Mojca Kranjc");
   await expect(body(page).locator("blockquote")).toContainText("Sejna miza je zdaj krajša");
   // The attribution as other clients write it: "Dne … je … napisal:" (TASK-018d), and never the original's files.
-  await expect(body(page).locator("blockquote")).toContainText(/^Dne .+ je Mojca Kranjc napisal:/);
+  await expect(body(page).locator(".gmail_attr")).toHaveText(/^Dne .+ je Mojca Kranjc napisal:$/);
   await expect(composer(page).getByRole("list", { name: "Priponke" })).toHaveCount(0);
   await expect(body(page)).toBeFocused();
   await page.keyboard.type("Hvala, potrjujem.");
@@ -223,10 +223,12 @@ test("reply opens the docked composer: To, Re: without doubling, signature above
     expect(Math.round(box.width)).toBe(view.width);
     expect(Math.round(box.height)).toBe(view.height);
   }
-  // The caret is in the empty first line: signature below it, then the quote (editable, as before).
+  // The caret is in the empty first line: signature below it, then the quote, collapsed behind "⋯" (TASK-068).
   await expect(body(page)).toBeFocused();
   await page.keyboard.type("Hvala.");
-  await expect.poll(() => api.draftWrites.at(-1)?.body?.html).toMatch(/^<p>Hvala\.<\/p><p>Eva Zgled<br>Zgled studio<\/p><blockquote>/);
+  await expect.poll(() => api.draftWrites.at(-1)?.body?.html).toMatch(/^<p>Hvala\.<\/p><p>Eva Zgled<br>Zgled studio<\/p><div class="gmail_quote">/);
+  expect(await body(page).innerText()).not.toContain("Dne ");
+  await composer(page).getByRole("button", { name: "Pokaži citirano besedilo" }).click();
   const text = await body(page).innerText();
   expect(text.indexOf("Hvala.")).toBeLessThan(text.indexOf("Eva Zgled"));
   expect(text.indexOf("Eva Zgled")).toBeLessThan(text.indexOf("Dne "));
@@ -254,7 +256,7 @@ test("a reply keeps its signature above the quote when Od changes (TASK-038 rule
   await from.selectOption(options.find((v) => v !== (api.draftWrites.at(-1)?.body?.mailboxId ?? "")) ?? options[1]!);
   // The quote is untouched whichever signature follows the new sender.
   expect(await body(page).locator("blockquote").textContent()).toBe(before);
-  const text = await body(page).innerText();
+  const text = (await body(page).textContent()) ?? "";
   expect(text.indexOf("Dne ")).toBeGreaterThan(0);
 });
 

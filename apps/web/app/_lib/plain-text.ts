@@ -8,8 +8,10 @@ import { signatureText } from "@dt-mail/mail-html/signature-shared";
  * scheme), an image its alt text in brackets (`[Logo]`, nothing without alt), an HTML signature block its text by
  * `signatureText` (TASK-041b). The api builds a forward's signature text
  * with the same rules (`signatureText`, @dt-mail/mail-html).
+ * A reply's quoted history (TASK-068) is written as mail clients do: its attribution line, then the quoted message with
+ * "> " before every line (">" alone on an empty one); a quote inside it gets one ">" more.
  */
-export function plainText(doc: PmNode, blockSeparator = "\n\n"): string {
+export function plainText(doc: PmNode, blockSeparator = "\n\n", quoting = false): string {
   let text = "";
   let link: { href: string; text: string } | null = null;
   const closeLink = () => {
@@ -27,6 +29,14 @@ export function plainText(doc: PmNode, blockSeparator = "\n\n"): string {
       closeLink();
       // TipTap's rule: every block but the first one in the document starts with the separator (lists and quotes too).
       if (pos > 0) text += blockSeparator;
+      if (node.type.name === "quotedHistory") {
+        text += quotedText(node, blockSeparator);
+        return false;
+      }
+      if (quoting && node.type.name === "blockquote") {
+        text += quote(plainText(node, blockSeparator, true));
+        return false;
+      }
     }
     if (node.isText) {
       text += node.text ?? "";
@@ -36,6 +46,19 @@ export function plainText(doc: PmNode, blockSeparator = "\n\n"): string {
   });
   closeLink();
   return text;
+}
+
+/** "> " before every line, ">" alone on an empty one. */
+const quote = (text: string) => text.split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n");
+
+/** The quoted history: the attribution as it is, the quoted message prefixed; anything else in it as plain text. */
+function quotedText(node: PmNode, blockSeparator: string): string {
+  const parts: string[] = [];
+  node.forEach((child) => {
+    if (child.type.name === "blockquote") parts.push(quote(plainText(child, blockSeparator, true)));
+    else parts.push(plainText(child, blockSeparator));
+  });
+  return parts.join("\n");
 }
 
 const sameAddress = (a: string, b: string) => a.replace(/\/$/, "") === b.replace(/\/$/, "");
