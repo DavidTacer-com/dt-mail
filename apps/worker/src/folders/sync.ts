@@ -1,4 +1,4 @@
-import type { Database, Kysely } from "@dt-mail/db";
+import { sql, type Database, type Kysely } from "@dt-mail/db";
 import type { ImapFlow } from "imapflow";
 import { connectMailbox, ImapConnectError } from "../imap/connect.js";
 import type { MailboxAccount, MailboxDirectory } from "../mailbox/account.js";
@@ -23,13 +23,15 @@ export async function syncFolders(deps: FolderSyncDeps, mailboxId: string, optio
   try {
     const account = await deps.directory.get(mailboxId);
     const client = await (deps.connect ?? connectMailbox)(account);
+    // Database time before the LIST: an answer older than a folder change of the api is not saved (TASK-067).
+    const { now: listedAt } = (await sql<{ now: Date }>`select now() as now`.execute(deps.db)).rows[0]!;
     let folders;
     try {
       folders = await listServerFolders(client);
     } finally {
       await client.logout().catch(() => client.close());
     }
-    const result = await saveFolders(deps.db, account, folders, options);
+    const result = await saveFolders(deps.db, account, folders, { listedAt, ...options });
     deps.log({ msg: "folders synced", mailboxId, ...result, ms: Date.now() - started });
     return result;
   } catch (error) {

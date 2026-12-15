@@ -17,6 +17,7 @@ export { enqueueMailJob, type MailJobInput } from "./mail-jobs.js";
 export * from "./mail-state.js";
 export * from "./moves.js";
 export * from "./role-folders.js";
+export * from "./folder-admin.js";
 export * from "./expunge.js";
 export * from "./mailbox-purge.js";
 export * from "./upload-cleanup.js";

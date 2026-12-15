@@ -149,3 +149,17 @@ test("the sidebar lists Načrtovano only while something is scheduled", async ({
   await expect(nav.getByRole("link", { name: /Načrtovano/ })).toHaveAttribute("aria-current", "page");
   expect(api.sends).toHaveLength(1);
 });
+
+// TASK-066: the dialog closes with X and with a click outside, without scheduling anything; the draft stays open.
+test("Načrtuj pošiljanje closes with X and with a click outside, without scheduling", async ({ page, api }) => {
+  const c = await writeMessage(page);
+  for (const how of ["x", "outside"] as const) {
+    await openSchedule(page, c);
+    if (how === "x") await dialog(page).getByRole("button", { name: "Zapri" }).click();
+    else await page.mouse.click(4, 4);
+    await expect(dialog(page)).toBeHidden();
+    await expect(c.getByRole("button", { name: "Več možnosti pošiljanja" })).toBeFocused();
+  }
+  expect(api.sends).toHaveLength(0);
+  await expect(composer(page)).toHaveCount(1);
+});

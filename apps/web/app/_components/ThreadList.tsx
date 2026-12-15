@@ -11,6 +11,7 @@ import { useT } from "../_lib/i18n";
 import { actionsFor, canStar, deleteAction, quickActions, useEmptyTrash, useThreadAction, useViewAction } from "../_lib/thread-actions";
 import { bannerState, headerCheck, needsConfirm, worksOnView } from "../_lib/select-all";
 import { browserTimeZone, listHref, markMatches, matchWords } from "../_lib/search";
+import { useMovePicker } from "../_lib/folders";
 import { reconcile, SETTLE_AFTER_HIDDEN_MS, settleUnread, useKept, withKept } from "../_lib/unread-view";
 import { useMailboxes, useScopeCounts, useScopeMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
 import { useConfirm } from "./ConfirmDialog";
@@ -561,6 +562,18 @@ function BulkBar({ view, snoozeView, snooze, items, selected, setSelected, act, 
           </Tooltip>
         );
       })}
+      {!allInView && canMoveToFolder(view) && (
+        <MoveButton
+          threads={chosen}
+          size={19}
+          before={() => {
+            const advanced = !stays("trash") && onRemove([...selected]);
+            setSelected(new Set());
+            if (!advanced) requestAnimationFrame(() => document.getElementById("list-title")?.focus());
+          }}
+          className="grid size-10 place-items-center rounded-control hover:bg-hover"
+        />
+      )}
       {!allInView && (
         <SnoozeButton
           view={snoozeView}
@@ -581,6 +594,41 @@ function BulkBar({ view, snoozeView, snooze, items, selected, setSelected, act, 
       </button>
       </Tooltip>
     </div>
+  );
+}
+
+/** "Premakni v" is offered where a conversation can leave for a user folder: not in Drafts, Trash or Spam (TASK-067). */
+export const canMoveToFolder = (view: View) => view !== "drafts" && view !== "trash" && view !== "junk";
+
+/**
+ * "Premakni v" (TASK-067) for conversations of one mailbox: opens the folder picker; `before` runs when a folder is
+ * chosen (the conversations leave the list). Conversations of several mailboxes cannot go to one folder: a toast says so.
+ */
+export function MoveButton({ threads, before, className, size = 18, label = false }: { threads: Pick<ThreadSummary, "id" | "mailboxId">[]; before?: () => void; className: string; size?: number; label?: boolean }) {
+  const { t } = useT();
+  const ask = useMovePicker((s) => s.ask);
+  const toast = useToast();
+  return (
+    <Tooltip label={t("move.action")}>
+      <button
+        type="button"
+        data-action="moveTo"
+        aria-label={label ? undefined : t("move.action")}
+        aria-haspopup="dialog"
+        onClick={() => {
+          const boxes = new Set(threads.map((th) => th.mailboxId));
+          if (boxes.size !== 1) {
+            toast.show({ message: t("move.mixed"), error: true });
+            return;
+          }
+          ask({ mailboxId: [...boxes][0]!, threadIds: threads.map((th) => th.id), ...(before ? { onMoved: before } : {}) });
+        }}
+        className={className}
+      >
+        <Icon name="folder" size={size} />
+        {label && <span className="@max-[640px]:sr-only">{t("move.action")}</span>}
+      </button>
+    </Tooltip>
   );
 }
 
@@ -740,11 +788,11 @@ export const SEARCH_LIST = { key: SEARCH_KEY, stays: staysInSearch, counts: fals
  * `barSlot`: where the bulk bar renders (over the list header), so selecting never moves the rows. `search` (not
  * null): the list shows the results of this query instead of the view; rows offer the Inbox's actions.
  */
-export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessageId, search = null, onRemove = () => false, onClose = () => undefined }: { view: View; mailboxId: string | undefined; domain?: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; openMessageId?: string | undefined; search?: string | null; onRemove?: OnRemove; onClose?: () => void }) {
+export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId, openMessageId, search = null, onRemove = () => false, onClose = () => undefined }: { view: View; mailboxId: string | undefined; domain?: string | undefined; /** `view` folder (TASK-067). */ folderId?: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; openMessageId?: string | undefined; search?: string | null; onRemove?: OnRemove; onClose?: () => void }) {
   const searching = search !== null;
-  const hrefFor = (id: string, message?: string) => listHref({ view, mailboxId, domain, q: search, thread: id, message });
-  // The scope's cache key: one mailbox, a domain group (`@domain`, TASK-035-2) or all.
-  const scopeKey = mailboxId ?? (domain ? `@${domain}` : "all");
+  const hrefFor = (id: string, message?: string) => listHref({ view, mailboxId, domain, folder: folderId, q: search, thread: id, message });
+  // The scope's cache key: a user folder (TASK-067), one mailbox, a domain group (`@domain`, TASK-035-2) or all.
+  const scopeKey = view === "folder" && folderId ? `folder:${folderId}` : (mailboxId ?? (domain ? `@${domain}` : "all"));
   const { t, tn, locale } = useT();
   const api = useApi();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -781,7 +829,7 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
   const blank = searching && !search.trim();
   const query = useInfiniteQuery({
     queryKey: searching ? [...SEARCH_KEY, scopeKey, search] : ["threads", view, scopeKey],
-    queryFn: ({ pageParam }) => (searching ? api.search({ q: search, mailboxId, domain, cursor: pageParam, tz: browserTimeZone() }) : api.threads({ view, mailboxId, domain, cursor: pageParam })),
+    queryFn: ({ pageParam }) => (searching ? api.search({ q: search, mailboxId, domain, cursor: pageParam, tz: browserTimeZone() }) : api.threads({ view, mailboxId, domain, folderId, cursor: pageParam })),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: !blank,
@@ -1114,9 +1162,9 @@ export function ThreadList({ view, mailboxId, domain, barSlot, openId, openMessa
   const check = headerCheck(items.map((th) => th.id), current, allInView !== null);
   const banner = bannerState({ loaded: items.length, selected: items.filter((th) => current.has(th.id)).length, hasMore: !!hasNextPage, allInView: allInView !== null, searching });
   const countKey = ["threads", "count", view, scopeKey];
-  const countView = () => api.threadCount({ view, mailboxId, domain });
+  const countView = () => api.threadCount({ view, mailboxId, domain, folderId });
   const viewCount = useQuery({ queryKey: countKey, queryFn: countView, enabled: banner === "page" });
-  const runView = useViewAction(view, { mailboxId, domain });
+  const runView = useViewAction(view, { mailboxId, domain, folderId });
   const ask = useConfirm((s) => s.ask);
   const toast = useToast();
   const viewName = t(`view.${view}`);

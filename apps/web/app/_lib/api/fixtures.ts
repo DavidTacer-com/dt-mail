@@ -1,3 +1,4 @@
+import { cleanFolderName, folderNameIssue, folderNameKey } from "@dt-mail/core";
 import { signatureBlock, signatureText } from "@dt-mail/mail-html/signature-shared";
 import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
 import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Invitation, Mailbox, MessageBody, MessageMeta, Me, Nudge, Outbox, ReplyPartstat, RespondResult, ScheduledSend, SendResult, SendWhen, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Unsubscribe, UnsubscribeMethod, Upload, ViewCount } from "./types";
@@ -37,6 +38,8 @@ export const LONG_THREAD = 98;
 
 interface StoredThread extends ThreadSummary {
   location: Location;
+  /** The user folder (TASK-067) while `location` is `folder`. */
+  folder?: string | null;
   sent: boolean;
   /** The one draft of a draft-only thread (a new message), as the api makes it (TASK-047); fixture threads use the fixture draft. */
   draftId?: string;
@@ -102,12 +105,12 @@ export class ThreadStore {
     if (scope.domain) return this.domainOf(t.mailboxId) === scope.domain.toLowerCase();
     return true;
   }
-  list({ view, mailboxId, domain, unread, cursor, limit = 50 }: ThreadQuery): Page<ThreadSummary> {
+  list({ view, mailboxId, domain, unread, folderId, cursor, limit = 50 }: ThreadQuery): Page<ThreadSummary> {
     // Snoozed (TASK-059): soonest wake first, one page (the fixture never has many).
     if (view === "snoozed")
       return { items: this.inList({ view, mailboxId, domain, unread }).sort((a, b) => a.snoozedUntil!.localeCompare(b.snoozedUntil!) || a.id.localeCompare(b.id)).map(strip), nextCursor: null };
     const all = this.threads
-      .filter((t) => inView(view, t) && this.inScope(t, { mailboxId, domain }) && (!unread || t.unreadCount > 0))
+      .filter((t) => inView(view, t) && (view !== "folder" || t.folder === folderId) && this.inScope(t, { mailboxId, domain }) && (!unread || t.unreadCount > 0))
       .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt) || b.id.localeCompare(a.id));
     // Keyset, as the contract (api.md §Pagination): the cursor is the last row's (lastMessageAt, id).
     const after = cursor ? (JSON.parse(atob(cursor)) as { at: string; id: string }) : null;
@@ -181,7 +184,10 @@ export class ThreadStore {
     return false;
   }
   /** Undo snapshots (ADR-031): token → the earlier value of each field the action changed; single use. */
-  readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged" | "snoozedUntil" | "lastMessageAt">> }[]>();
+  readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "folder" | "unreadCount" | "flagged" | "snoozedUntil" | "lastMessageAt">> }[]>();
+  /** User folders (TASK-067), as `POST /folders` made them; none at first. */
+  readonly userFolders: UserFolder[] = [];
+  private folderSeq = 0;
   private undoSeq = 0;
   /** `POST /threads/actions` as the api answers it: the new state and an undo token when something changed. */
   perform(threadIds: string[], action: ThreadAction, now = Date.now(), messageIds?: string[]): ActionResult {
@@ -193,8 +199,8 @@ export class ThreadStore {
     if (action === "archive" || action === "trash" || action === "spam") for (const id of threadIds) this.nudged.delete(id);
     const changed = before.flatMap((b) => {
       const after = this.threads.find((t) => t.id === b.id)!;
-      const fields: Partial<Pick<StoredThread, "location" | "unreadCount" | "flagged" | "snoozedUntil">> = {};
-      if (after.location !== b.location) fields.location = b.location;
+      const fields: Partial<Pick<StoredThread, "location" | "folder" | "unreadCount" | "flagged" | "snoozedUntil">> = {};
+      if (after.location !== b.location || after.folder !== b.folder) Object.assign(fields, { location: b.location, folder: b.folder ?? null });
       if (after.unreadCount !== b.unreadCount) fields.unreadCount = b.unreadCount;
       if (after.flagged !== b.flagged) fields.flagged = b.flagged;
       if ((after.snoozedUntil ?? null) !== (b.snoozedUntil ?? null)) fields.snoozedUntil = b.snoozedUntil ?? null;
@@ -343,6 +349,63 @@ export class ThreadStore {
     t.lastMessageAt = new Date(now).toISOString();
     return t;
   }
+  /** `action: "move"` into a user folder (TASK-067), with an undo token as the api. */
+  moveToFolder(threadIds: string[], folderId: string, now = Date.now()): ActionResult | FixtureError {
+    const folder = this.userFolders.find((f) => f.id === folderId);
+    const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
+    if (!folder || found.some((t) => !t || t.mailboxId !== folder.mailboxId)) return fail(404, "not_found", "folderId", "unknown");
+    const snapshot = (found as StoredThread[]).map((t) => ({ id: t.id, fields: { location: t.location, folder: t.folder ?? null } }));
+    for (const t of found as StoredThread[]) Object.assign(t, { location: "folder", folder: folderId, snoozedUntil: null });
+    const token = `undo-${++this.undoSeq}`;
+    this.snapshots.set(token, snapshot);
+    return { items: (found as StoredThread[]).map(strip), undo: { token, expiresAt: new Date(now + 600_000).toISOString() } };
+  }
+  /** `POST /folders` as the api validates it (TASK-067, ADR-084): names, duplicates in any case, user-folder parents. */
+  createFolder(input: { mailboxId: string; name: string; parentId?: string | null }): Folder | FixtureError {
+    const parent = input.parentId ? this.userFolders.find((f) => f.id === input.parentId && f.mailboxId === input.mailboxId) : undefined;
+    if (input.parentId && !parent) return fail(400, "validation_failed", "parentId", "unknown");
+    const name = cleanFolderName(input.name);
+    const issue = folderNameIssue(name, "/", !parent);
+    if (issue) return fail(400, "validation_failed", "name", issue);
+    const path = parent ? `${parent.path}/${name}` : name;
+    if (this.taken(input.mailboxId, path)) return fail(409, "conflict", "folder", "folder_exists");
+    const folder: UserFolder = { id: `f7000000-0000-4000-8000-${String(++this.folderSeq).padStart(12, "0")}`, mailboxId: input.mailboxId, name, path, parentPath: parent?.path ?? null };
+    this.userFolders.push(folder);
+    return this.folderDto(folder);
+  }
+  renameFolder(id: string, rawName: string): Folder | FixtureError {
+    const folder = this.userFolders.find((f) => f.id === id);
+    if (!folder) return fail(404, "not_found", "id", "unknown");
+    const name = cleanFolderName(rawName);
+    const issue = folderNameIssue(name, "/", folder.parentPath === null);
+    if (issue) return fail(400, "validation_failed", "name", issue);
+    const path = folder.parentPath ? `${folder.parentPath}/${name}` : name;
+    if (this.taken(folder.mailboxId, path, id)) return fail(409, "conflict", "folder", "folder_exists");
+    const old = folder.path;
+    for (const f of this.userFolders.filter((x) => x.mailboxId === folder.mailboxId && x.path.startsWith(`${old}/`))) {
+      f.path = `${path}${f.path.slice(old.length)}`;
+      f.parentPath = `${path}${f.parentPath!.slice(old.length)}`;
+    }
+    Object.assign(folder, { name, path });
+    return this.folderDto(folder);
+  }
+  /** Only an empty folder without subfolders (ADR-084). */
+  deleteFolder(id: string): true | FixtureError {
+    const folder = this.userFolders.find((f) => f.id === id);
+    if (!folder) return fail(404, "not_found", "id", "unknown");
+    if (this.userFolders.some((f) => f.mailboxId === folder.mailboxId && f.parentPath === folder.path)) return fail(409, "conflict", "folder", "folder_has_subfolders");
+    if (this.threads.some((t) => t.location === "folder" && t.folder === id)) return fail(409, "conflict", "folder", "folder_not_empty");
+    this.userFolders.splice(this.userFolders.indexOf(folder), 1);
+    return true;
+  }
+  folderDto(f: UserFolder): Folder {
+    const here = this.threads.filter((t) => t.location === "folder" && t.folder === f.id);
+    return { ...f, delimiter: "/", specialUse: null, manageable: true, unreadCount: here.filter((t) => t.unreadCount > 0).length, totalCount: here.length };
+  }
+  private taken(mailboxId: string, path: string, except?: string): boolean {
+    const roles = ["INBOX", "Drafts", "Sent", "Archive", "Junk", "Trash"];
+    return roles.some((r) => folderNameKey(r) === folderNameKey(path)) || this.userFolders.some((f) => f.id !== except && f.mailboxId === mailboxId && folderNameKey(f.path) === folderNameKey(path));
+  }
   act(threadIds: string[], action: ThreadAction): ThreadSummary[] {
     const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
     if (found.some((t) => !t)) throw new Error("not_found");
@@ -361,8 +424,9 @@ const folderOf = (location: Location) => `f0000000-0000-4000-8000-${location.pad
 
 function strip(thread: StoredThread): ThreadSummary {
   const summary: Partial<StoredThread> = { ...thread };
-  summary.folderIds = [folderOf(thread.location)];
+  summary.folderIds = [thread.location === "folder" && thread.folder ? thread.folder : folderOf(thread.location)];
   delete summary.location;
+  delete summary.folder;
   delete summary.sent;
   return summary as ThreadSummary;
 }
@@ -432,7 +496,7 @@ export function fixtureDetail(t: StoredThread, unsubscribed: ReadonlyMap<string,
         : [],
     };
   });
-  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [folderOf(t.location)], snoozedUntil: t.snoozedUntil ?? null, messages };
+  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [t.location === "folder" && t.folder ? t.folder : folderOf(t.location)], snoozedUntil: t.snoozedUntil ?? null, messages };
 }
 
 /** Body of a fixture message: the first thread's latest message is HTML with a remote image; the rest is text. */
@@ -596,16 +660,28 @@ export class MailboxStore {
  */
 export function fixtureFolders(mailboxId: string, store: ThreadStore): Folder[] {
   const roles = ["inbox", "drafts", "sent", "archive", "junk", "trash"] as const;
-  return roles.map((role, i) => ({
+  const own = store.userFolders.filter((f) => f.mailboxId === mailboxId).map((f) => store.folderDto(f));
+  return [...roles.map((role, i): Folder => ({
     id: `f${String(i)}${mailboxId.slice(2)}`,
     mailboxId,
     name: role === "inbox" ? "INBOX" : role[0]!.toUpperCase() + role.slice(1),
     path: role === "inbox" ? "INBOX" : role[0]!.toUpperCase() + role.slice(1),
     parentPath: null,
+    delimiter: "/",
     specialUse: role,
+    manageable: false,
     unreadCount: role === "drafts" ? 0 : store.list({ view: role, mailboxId, unread: true, limit: 1000 }).items.length,
     totalCount: role === "trash" ? store.trashMessages(mailboxId) : store.list({ view: role, mailboxId, limit: 1000 }).items.length,
-  }));
+  })), ...own];
+}
+
+/** A user folder of the fixture store (TASK-067); `/` is its delimiter. */
+export interface UserFolder {
+  id: string;
+  mailboxId: string;
+  name: string;
+  path: string;
+  parentPath: string | null;
 }
 
 /** Synthetic address book of the fake api and the e2e mock (TASK-039); best first, as the api answers. */

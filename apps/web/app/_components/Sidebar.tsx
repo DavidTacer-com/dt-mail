@@ -20,6 +20,7 @@ import { useOpenCompose } from "./Composer";
 import { useSettings } from "./SettingsDialog";
 import { disablePush } from "../_lib/push";
 import { useScheduledSends } from "../_lib/scheduled";
+import { SidebarFolders } from "./SidebarFolders";
 
 /** Views whose number is a total, not an unread count. */
 const TOTAL_VIEWS: ReadonlySet<View> = new Set(["drafts"]);
@@ -304,10 +305,10 @@ function Mailboxes({ current, mailboxId, domain, onNavigate }: { current: View; 
  * `searching`: the list shows search results, so no view is marked current (the header says what is shown). `current`
  * null: Načrtovano is shown (TASK-065); it is listed below Osnutki while something is scheduled or it is open.
  */
-export function Sidebar({ current, mailboxId, domain, onNavigate, searching = false }: { current: View | null; mailboxId?: string | undefined; domain?: string | undefined; onNavigate?: () => void; searching?: boolean }) {
+export function Sidebar({ current, mailboxId, domain, folderId, onNavigate, searching = false }: { current: View | null; mailboxId?: string | undefined; domain?: string | undefined; /** The open user folder (TASK-067). */ folderId?: string | undefined; onNavigate?: () => void; searching?: boolean }) {
   const { t } = useT();
   const openCompose = useOpenCompose();
-  const { query: mailboxes } = useMailboxes();
+  const { query: mailboxes, list: allMailboxes } = useMailboxes();
   // Counts only for mailboxes the list confirmed (the scope may still be pending, or not the user's). A domain group
   // sums its mailboxes' counts (TASK-035-2). One mailbox or a group has no starred count (starred is not a folder): no
   // number rather than the unified one.
@@ -394,7 +395,10 @@ export function Sidebar({ current, mailboxId, domain, onNavigate, searching = fa
         </ul>
       </nav>
 
-      <Mailboxes current={current ?? "inbox"} mailboxId={mailboxId} domain={domain} onNavigate={onNavigate} />
+
+      <Mailboxes current={current === null || current === "folder" ? "inbox" : current} mailboxId={mailboxId} domain={domain} onNavigate={onNavigate} />
+
+      {(mailboxId || domain ? inScope : allMailboxes).length > 0 && <SidebarFolders mailboxes={mailboxId || domain ? inScope : allMailboxes} currentFolder={searching ? undefined : folderId} onNavigate={onNavigate} />}
 
       </div>
       <div data-testid="sidebar-footer" className="flex shrink-0 flex-col gap-3 border-t border-line px-[26px] pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-sm text-muted">

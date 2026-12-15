@@ -152,7 +152,9 @@ export class FolderDto {
   @ApiProperty({ type: String }) name!: string;
   @ApiProperty({ type: String }) path!: string;
   @ApiProperty({ type: String, nullable: true }) parentPath!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: "The server's hierarchy delimiter; null for a flat namespace" }) delimiter!: string | null;
   @ApiProperty({ type: String, enum: SPECIAL_USES, nullable: true }) specialUse!: (typeof SPECIAL_USES)[number] | null;
+  @ApiProperty({ type: Boolean, description: "A user folder: can be renamed and deleted, and hold subfolders (TASK-067). Role folders and INBOX never" }) manageable!: boolean;
   @ApiProperty({ type: "integer", minimum: 0 }) unreadCount!: number;
   @ApiProperty({ type: "integer", minimum: 0 }) totalCount!: number;
 }

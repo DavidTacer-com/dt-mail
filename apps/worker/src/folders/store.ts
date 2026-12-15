@@ -1,4 +1,4 @@
-import { sql, type Kysely, type Database, type Folder } from "@dt-mail/db";
+import { disableFolderRules, foldersChangedSince, sql, type Kysely, type Database, type Folder } from "@dt-mail/db";
 import { recordMailChanges } from "../changes.js";
 import { detachFolders } from "../envelopes/store.js";
 import { threadsOfFolders } from "../threads/assign.js";
@@ -15,6 +15,8 @@ export interface FolderSyncResult {
   /** Rows purged: missing in an earlier answer and still missing after the grace period. */
   removed: number;
   unchanged: number;
+  /** The answer was read before the api changed the mailbox's folders (TASK-067): nothing was saved. */
+  stale?: true;
 }
 
 export interface SaveOptions {
@@ -22,6 +24,11 @@ export interface SaveOptions {
   now?: Date;
   /** A folder must be missing this long before its row is purged (default 10 minutes). */
   purgeAfterMs?: number;
+  /**
+   * Database time taken right before the LIST (TASK-067). When the api created, renamed or deleted a folder of the
+   * mailbox since, the answer is dropped: it could list a renamed folder under its old name or a deleted one again.
+   */
+  listedAt?: Date;
 }
 
 export const DEFAULT_PURGE_AFTER_MS = 10 * 60_000;
@@ -87,6 +94,9 @@ export async function saveFolders(
 
   return db.transaction().execute(async (trx) => {
     await sql`select pg_advisory_xact_lock(hashtextextended(${`folders:${mailbox.mailboxId}`}, 0))`.execute(trx);
+    if (options.listedAt && (await foldersChangedSince(trx, mailbox.mailboxId, options.listedAt))) {
+      return { added: 0, updated: 0, missing: 0, removed: 0, unchanged: 0, stale: true as const };
+    }
 
     const existing = await trx
       .selectFrom("folders")
@@ -118,6 +128,8 @@ export async function saveFolders(
     const newlyMissing = absent.filter((row) => row.missing_since === null).map((r) => r.id);
     result.removed = purge.length;
     result.missing = absent.length - purge.length;
+    // Rules that move mail into a folder deleted on the server (another client) are turned off (TASK-067).
+    await disableFolderRules(trx, purge);
     // Locations go with the folder; messages left without any location go too; the others get their flags recomputed.
     const changes = await detachFolders(trx, mailbox, purge, "folders");
     const labelUpserts: string[] = [...newlyMissing];

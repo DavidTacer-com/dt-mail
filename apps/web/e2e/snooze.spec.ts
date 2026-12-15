@@ -46,7 +46,7 @@ test.describe("snooze from the list (desktop pointer)", () => {
     // Presets show their times; the first one has focus.
     await expect(dialog.getByRole("button", { name: /^Jutri/ })).toContainText("08:00");
     await expect(dialog.getByRole("button", { name: /^Naslednji teden/ })).toContainText("08:00");
-    await expect(dialog.getByRole("button").first()).toBeFocused();
+    await expect(dialog.locator("[data-preset]").first()).toBeFocused();
     await dialog.getByRole("button", { name: /^Jutri/ }).click();
 
     await expect(dialog).toBeHidden();
@@ -156,4 +156,26 @@ test("snooze and unsnooze from the open conversation (phone and desktop)", async
   await expect(page.getByRole("status")).toContainText("Vrnjeno v Prejeto.");
   expect(api.actions.at(-1)).toMatchObject({ action: "unsnooze", threadIds: [id] });
   await expect(listed).toHaveCount(0);
+});
+
+// TASK-066: the picker closes with the X and with a click or tap on the backdrop, without snoozing; focus goes back to
+// the control that opened it. Also from the custom date-time step.
+test("the picker closes with X and with a click outside, without snoozing; focus returns to the opener", async ({ page, api }) => {
+  await page.goto("/mail/inbox");
+  await rows(page).first().getByRole("link").click();
+  const opener = page.locator("[data-thread-toolbar]").getByRole("button", { name: "Odloži" });
+  await expect(opener).toBeVisible();
+  for (const step of ["preset", "custom"] as const) {
+    for (const how of ["x", "outside"] as const) {
+      await opener.click();
+      await expect(picker(page)).toBeVisible();
+      if (step === "custom") await picker(page).getByRole("button", { name: "Izberi datum in čas" }).click();
+      if (how === "x") await picker(page).getByRole("button", { name: "Zapri" }).click();
+      else await page.mouse.click(4, 4);
+      await expect(picker(page)).toBeHidden();
+      await expect(opener).toBeFocused();
+    }
+  }
+  expect(api.actions.filter((a) => a.action === "snooze" || a.action === "unsnooze")).toEqual([]);
+  await expect(page.getByText("Odloženo do")).toHaveCount(0);
 });

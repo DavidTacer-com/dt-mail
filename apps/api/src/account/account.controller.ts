@@ -1,6 +1,7 @@
 import { Controller, Get, Header, Inject, Query } from "@nestjs/common";
 import { ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { snoozedInboxCounts, sql, type Database, type Kysely } from "@dt-mail/db";
+import { folderDtos } from "./folders.query.js";
 import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
 import { ApiErrors, ApiException } from "../common/errors.js";
@@ -33,47 +34,7 @@ export class AccountController {
       const own = await this.db.selectFrom("mailboxes").select("id").where("id", "=", query.mailboxId).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).where("status", "<>", "removing").executeTakeFirst();
       if (!own) throw new ApiException("not_found", "Mailbox not found");
     }
-    let q = this.db
-      .selectFrom("folders as f")
-      .innerJoin("mailboxes as m", "m.id", "f.mailbox_id")
-      .leftJoin("message_locations as l", "l.folder_id", "f.id")
-      .select([
-        "f.id",
-        "f.mailbox_id",
-        "f.name",
-        "f.path",
-        "f.parent_path",
-        "f.special_use",
-        sql<string>`count(l.uid)`.as("total"),
-        sql<string>`count(l.uid) filter (where not l.seen)`.as("unread"),
-      ])
-      .where("f.tenant_id", "=", p.tenantId)
-      .where("m.tenant_id", "=", p.tenantId)
-      .where("m.user_id", "=", p.userId)
-      .where("m.status", "<>", "removing")
-      .where("f.missing_since", "is", null)
-      .where("f.selectable", "=", true)
-      // A role folder the server refused to create is not shown; one still being created is (ADR-044).
-      .where((eb) => eb.or([eb("f.server_create", "is", null), eb("f.server_create", "=", "pending")]))
-      .groupBy(["f.id", "f.mailbox_id", "f.name", "f.path", "f.parent_path", "f.special_use"])
-      .orderBy("f.mailbox_id")
-      .orderBy("f.path");
-    if (query.mailboxId) q = q.where("f.mailbox_id", "=", query.mailboxId);
-    const rows = await q.execute();
-    // A snoozed conversation is not in the Inbox list, so its mail is not in the Inbox's counts either (TASK-059).
-    const snoozed = await snoozedInboxCounts(this.db, p.tenantId, p.userId);
-    return {
-      items: rows.map((r) => ({
-        id: r.id,
-        mailboxId: r.mailbox_id,
-        name: r.name,
-        path: r.path,
-        parentPath: r.parent_path,
-        specialUse: r.special_use,
-        unreadCount: Math.max(0, Number(r.unread) - (snoozed.get(r.id)?.unread ?? 0)),
-        totalCount: Math.max(0, Number(r.total) - (snoozed.get(r.id)?.total ?? 0)),
-      })),
-    };
+    return { items: await folderDtos(this.db, p, query.mailboxId ? { mailboxId: query.mailboxId } : {}) };
   }
 
   /**

@@ -12,6 +12,8 @@ export interface ListLocation {
   mailboxId?: string | undefined;
   /** A domain group (TASK-035-2): the user's mailboxes in this domain. Never together with `mailboxId`. */
   domain?: string | undefined;
+  /** `view: "folder"` (TASK-067): the user folder, in the mailbox `mailboxId`. */
+  folder?: string | undefined;
   /** null = not searching. */
   q: string | null;
   thread?: string | undefined;
@@ -20,10 +22,11 @@ export interface ListLocation {
 }
 
 /** The page URL of a list location; parameter order is fixed (mailbox or domain, q, thread, message). */
-export function listHref({ view, mailboxId, domain, q, thread, message }: ListLocation): string {
+export function listHref({ view, mailboxId, domain, folder, q, thread, message }: ListLocation): string {
   const params = new URLSearchParams();
   if (mailboxId) params.set("mailbox", mailboxId);
   else if (domain) params.set("domain", domain);
+  if (view === "folder" && folder) params.set("folder", folder);
   if (q !== null) params.set("q", q);
   if (thread) params.set("thread", thread);
   if (thread && message) params.set("message", message);

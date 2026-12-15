@@ -256,6 +256,11 @@ submission never submits again), `sent_at`, `last_error_code`. Unique: one `sche
 (TASK-065, ADR-083) adds `scheduled boolean not null default false` (the user chose `send_at`) and the partial index
 `outbox_user_scheduled (user_id, send_at) where scheduled and state in ('scheduled', 'sending', 'failed')` for Načrtovano.
 
+### Folder changes of the api (`0054_folder_management`, TASK-067, ADR-084)
+`mailboxes.folders_changed_at timestamptz` (nullable): set (`now()`) in the transaction in which the api created, renamed
+or deleted one of the mailbox's folders. Folder discovery drops a LIST answer read before it (`saveFolders` `listedAt`).
+Expand-only; an older image ignores the column.
+
 ## Tests
 - Unit (`pnpm test`): `createDb` config errors, registry names unique and sorted, CLI argument parsing.
 - Migration tests read the migration names from the registry (`Object.keys(migrations)`), so a new migration needs

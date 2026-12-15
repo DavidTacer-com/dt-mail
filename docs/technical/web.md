@@ -819,3 +819,24 @@ odložitev". Rows in Odloženo show the wake time (`time[data-snoozed-until]`); 
   `blockingEntry`) the toast is replaced by the same message with "Odblokiraj".
 - Api: `MailApi.rules/createRule/updateRule/deleteRule/reorderRules/blockedSenders/blockSender/unblockSender` (live and
   fake). Tests: `_lib/rules.test.ts`, `e2e/rules.spec.ts` (desktop and mobile); `e2e/mock-api.ts` answers empty lists.
+
+## Folders (TASK-067, ADR-084) — Built
+- **Sidebar "Moje mape"** (`SidebarFolders.tsx`, below the mailbox switcher, whose state lines stay above the fold): the user folders (`manageable` in `GET /folders`) of the mailboxes in
+  scope — one mailbox, a domain group, or all (then under each mailbox's address) — as a tree by `parentPath`
+  (`folderTree` in `_lib/folders.ts`), with unread counts, and "Nova mapa". Role folders are the views above and are never
+  listed. Each folder row has a "⋯" disclosure like a mailbox row's: Nova podmapa, Preimenuj, Izbriši mapo (the shared
+  confirm dialog first).
+- **Folder page** `/mail/folder?mailbox=<id>&folder=<id>` (`View` `folder`, not in the sidebar's `views`): the list with
+  `view=folder&folderId=`; the title is the folder's name; bulk actions: back to the Inbox, Trash, read, star, Spam (and
+  "Premakni v"). An unknown or deleted folder goes back to the mailbox's Inbox. `listHref` carries `folder`.
+- **Dialogs** (mounted once in `MailShell`): `FolderDialog` (create: mailbox when several and none in scope, parent, name;
+  rename: name) checks the name with `@dt-mail/core` `folderNameIssue` before sending and shows the api's answer inline
+  (`folderErrorKey`); `MoveDialog` ("Premakni v") lists the mailbox's folders and "Ustvari novo mapo", which creates the
+  folder and then moves into it. Moves go through `POST /threads/actions` `move` with undo by the server's token.
+- **"Premakni v"** in the selection bar and the conversation toolbar, except in Osnutki, Smetnjak and Vsiljena pošta;
+  conversations of several mailboxes get a toast (one folder belongs to one mailbox).
+- **Delete** refused by the api: not empty → sticky error toast with "Odpri mapo"; subfolders → error toast. Turned-off
+  rules are counted in the success toast; the rule list shows "mapa ne obstaja več; izberite drugo mapo".
+- **Rule form**: the folder select lists user folders by name (indented) and "Ustvari novo mapo …".
+- Fake api and e2e mock: `ThreadStore` keeps user folders and validates as the api; `e2e/folders.spec.ts` (desktop and
+  phone), `_lib/folders.test.ts`.

@@ -24,6 +24,7 @@ export function SnoozeDialog() {
   const [value, setValue] = useState("");
   const [invalid, setInvalid] = useState(false);
   const [now, setNow] = useState(() => new Date());
+  const downOnBackdrop = useRef(false);
   const opener = useRef<Element | null>(null);
   const release = () => {
     opener.current?.removeAttribute("data-confirm-opener");
@@ -76,14 +77,26 @@ export function SnoozeDialog() {
         release();
         if (useSnoozePicker.getState().open) close();
       }}
+      // A click on the backdrop (the dialog element itself, not its panel) closes it without an action; a drag that
+      // starts inside the panel and ends outside does not.
+      onPointerDown={(e) => {
+        downOnBackdrop.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && downOnBackdrop.current) ref.current?.close();
+        downOnBackdrop.current = false;
+      }}
       className="m-auto w-[min(400px,calc(100vw-2rem))] rounded-control border border-line bg-surface p-0 text-ink shadow-2xl backdrop:bg-[rgb(30_28_23/0.45)] dark:backdrop:bg-black/60"
     >
       {open && (
-        <div className="flex flex-col gap-3 px-5 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-6 md:pt-6">
-          <h2 id={titleId} className="flex items-center gap-2 font-read text-[22px] leading-tight font-semibold">
+        <div className="relative flex flex-col gap-3 px-5 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-6 md:pt-6">
+          <h2 id={titleId} className="flex items-center gap-2 pr-10 font-read text-[22px] leading-tight font-semibold">
             <Icon name="snoozed" />
             {t("snooze.menu")}
           </h2>
+          <button type="button" onClick={() => ref.current?.close()} aria-label={t("dialog.close")} className="absolute top-2 right-2 grid size-11 place-items-center rounded-control text-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
+            <Icon name="close" size={20} />
+          </button>
           {!custom ? (
             <ul className="-mx-2 flex flex-col">
               {snoozePresets(now).map((p, i) => (
