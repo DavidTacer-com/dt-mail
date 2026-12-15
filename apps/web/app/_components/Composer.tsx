@@ -5,7 +5,7 @@ import type { Editor } from "@tiptap/react";
 import type { Draft, Identity, Upload } from "../_lib/api";
 import { MailFrame } from "./MailFrame";
 import { useApi } from "../_lib/api-context";
-import { attachmentProblem, fieldsFromDraft, settled, signatureFor, signatureHead, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, mergeAttachmentStates, readyAttachment, type ComposeFields, type ComposeInit } from "../_lib/compose";
+import { attachmentProblem, fieldsFromDraft, quoteStart, settled, signatureFor, signatureHead, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, mergeAttachmentStates, readyAttachment, type ComposeFields, type ComposeInit } from "../_lib/compose";
 import { useCompose, type ComposeWindow } from "../_lib/compose-store";
 import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
@@ -201,7 +201,7 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
       signatureAtStart.current = false;
       if (html.startsWith(EMPTY_LINE)) {
         // A reply: the signature ends where the quote starts.
-        const cut = quoted ? html.indexOf("<blockquote", EMPTY_LINE.length) : html.length;
+        const cut = quoted ? quoteStart(html, EMPTY_LINE.length) : html.length;
         if (cut >= 0) signature.current = { mailboxId: ref.current.mailboxId, html: html.slice(EMPTY_LINE.length, cut), tail: html.slice(cut) };
       }
     }

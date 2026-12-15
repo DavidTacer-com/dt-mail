@@ -422,7 +422,7 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   5 s; 400 → "Preverite prejemnike in priloge". Unsaved changes ask before leaving the page. Discard deletes the draft.
 - `_lib/compose.ts`: the api's address rule (copy of `PLAIN_ADDRESS`), recipient parsing, reply / reply all
   (`replyInit`: Reply-To else From, own addresses left out of reply all, `Re:` once, quoted body under "Dne {date} je
-  {name} napisal:", never attachments), `draftInput`, `safeLink` (http, https, mailto only), `attachmentProblem` and
+  {name} napisal:" in Gmail's structure (`quoteBlock`, TASK-068), never attachments), `draftInput`, `safeLink` (http, https, mailto only), `attachmentProblem` and
   `mergeAttachmentStates` (forward). Signatures (TASK-041): `signatureFor(identity, kind)` — a new message uses
   `signatureOnNew`, reply / reply all / a message's own reply and forward use `signatureOnReply`. A new message starts
   with an empty line and the signature; a reply with an empty line, the signature, then the quote; a forward the api made
@@ -840,3 +840,23 @@ odložitev". Rows in Odloženo show the wake time (`time[data-snoozed-until]`); 
 - **Rule form**: the folder select lists user folders by name (indented) and "Ustvari novo mapo …".
 - Fake api and e2e mock: `ThreadStore` keeps user folders and validates as the api; `e2e/folders.spec.ts` (desktop and
   phone), `_lib/folders.test.ts`.
+
+## Quoted history (TASK-068, ADR-085) — Built
+- **Composer:** `replyInit` writes the quote as `div.gmail_quote > div.gmail_attr + blockquote.gmail_quote` (Gmail's rule
+  as inline style). `_lib/editor-schema.ts`: `quotedHistory` (parsed from `div.gmail_quote`, `content: block+`),
+  `quoteAttribution` (`div.gmail_attr`) and a global `gmailQuote` attribute on blockquotes (class + rule kept only when
+  the blockquote had the class). `QuotedHistoryView` (React node view, mapped in `HtmlSignatureView.tsx`
+  `editorExtensions`) shows a `QuoteToggle` "⋯" ("Pokaži citirano besedilo" / "Skrij citirano besedilo", `aria-expanded`,
+  `aria-controls`) and hides the content while collapsed; every window starts collapsed (also a reopened draft), and the
+  open state is the view's only (no transaction: undo and autosave never see it). `getHTML` always carries the whole
+  quote. The signature cut and the AI's own-text range end at the quote (`quoteStart`: `<div class="gmail_quote"`, or an
+  older draft's `<blockquote`). `plainText` writes the quote as the attribution line and "> " lines (">" on empty lines,
+  "> > " one level down). The browser writes the rule's style in its normal form (Gmail's own).
+- **Reading view:** `MessageCard` `Body` splits the stored body with `splitQuotedHtml` / `splitQuotedText`
+  (`@dt-mail/mail-html/quote`, no dependencies) and shows `head` in the frame (or as text) with a `QuoteToggle` under it;
+  "⋯" shows the whole body (the frame is rebuilt with it). A thread whose subject is a forward (`isForwardSubject`) is
+  never trimmed. The rules (only a trailing quote, never text after it, a quote-only message whole) are in ADR-085 and
+  `packages/mail-html/src/quote.ts`.
+- Tests: `packages/mail-html/src/quote.test.ts`, `_lib/signature.test.ts` (schema, text part), `_lib/compose.test.ts`;
+  e2e `e2e/quoted-history.spec.ts` (desktop and phone).
+

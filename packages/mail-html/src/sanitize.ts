@@ -1,5 +1,6 @@
 import sanitizeHtml from "sanitize-html";
 import { isHiddenStyle } from "./hidden.js";
+import { QUOTE_ATTR, quoteMarker } from "./quote.js";
 
 /**
  * Server-side HTML sanitising of mail bodies (TASK-010, ADR-025). Allow-list only: formatting, tables, lists, links,
@@ -11,6 +12,10 @@ import { isHiddenStyle } from "./hidden.js";
  * Fidelity (TASK-016d, ADR-039): content the sender hides on purpose (preheaders) keeps only `display: none`; `<body>`
  * becomes a `<div>` so its background and font stay; border longhands and the long system font stacks of notification
  * mail are kept; a font stack without a generic family gets one, so it never falls back to the browser's serif.
+ * Quoted history (TASK-068): the quote markup of mail clients (`gmail_quote`, `blockquote type="cite"`, Outlook's
+ * `divRplyFwdMsg`) becomes `data-dt-quote` on received mail, so the reading view can collapse it; no class or id is
+ * kept. The user's own composer HTML keeps only Gmail's `gmail_quote` / `gmail_attr` classes, which the recipients'
+ * clients recognise.
  */
 
 const TAGS = [
@@ -69,9 +74,12 @@ const MAX_DATA_IMAGE = 100_000; // characters of a data: URL kept inline
 /**
  * Rules version of `sanitizeMailHtml` for received mail (ADR-040). Stored bodies made with a lower version are
  * re-fetched and re-sanitised by the worker. Bump it whenever the same input would now give different output.
- * 0: before TASK-016d · 1: TASK-016d (hidden content, borders, fonts, `<body>`).
+ * 0: before TASK-016d · 1: TASK-016d (hidden content, borders, fonts, `<body>`) · 2: TASK-068 (quote markers).
  */
-export const BODY_VERSION = 1;
+export const BODY_VERSION = 2;
+
+/** Classes the user's own HTML keeps (TASK-068): Gmail's quote structure, which our composer sends. */
+const OWN_CLASSES = new Set(["gmail_quote", "gmail_attr"]);
 
 export interface SanitizedHtml {
   html: string;
@@ -99,7 +107,7 @@ export function sanitizeMailHtml(input: string, options: SanitizeOptions = {}): 
       a: [...COMMON, "href", "name", "target", "rel"],
       img: [...COMMON, "src", "alt", "data-dt-src"],
       // The block of an HTML signature in the user's own composer HTML (ADR-070); dropped below for anything else.
-      div: [...COMMON, "data-dt-signature"],
+      div: [...COMMON, "data-dt-signature", "class", QUOTE_ATTR],
       td: [...COMMON, "colspan", "rowspan", "nowrap"],
       th: [...COMMON, "colspan", "rowspan", "nowrap", "scope"],
       table: [...COMMON, "cellpadding", "cellspacing", "summary"],
@@ -108,7 +116,7 @@ export function sanitizeMailHtml(input: string, options: SanitizeOptions = {}): 
       font: [...COMMON, "face", "size"],
       ol: [...COMMON, "start", "type"],
       li: [...COMMON, "value"],
-      blockquote: [...COMMON, "cite"],
+      blockquote: [...COMMON, "cite", "class", QUOTE_ATTR],
       time: [...COMMON, "datetime"],
     },
     allowedStyles: {
@@ -126,6 +134,17 @@ export function sanitizeMailHtml(input: string, options: SanitizeOptions = {}): 
         const next = { ...attribs };
         // Only a draft's own HTML signature block keeps its marker (ADR-070): received mail never has one.
         if (!keepRemote || tagName !== "div" || next["data-dt-signature"] !== "html") delete next["data-dt-signature"];
+        // Quote markers (TASK-068): set here only, from the client's own markup; a `data-dt-quote` in the input is dropped.
+        delete next[QUOTE_ATTR];
+        const quote = quoteMarker(tagName, attribs);
+        if (keepRemote) {
+          const own = (attribs.class ?? "").split(/\s+/).filter((c) => OWN_CLASSES.has(c));
+          if (own.length) next.class = own.join(" ");
+          else delete next.class;
+        } else {
+          delete next.class;
+          if (quote) next[QUOTE_ATTR] = quote;
+        }
         if (next.style)
           next.style = next.style.replace(FONT_DECL, (_m, sep: string, prop: string, value: string) => {
             const important = /!\s*important\s*$/i.test(value);

@@ -382,7 +382,10 @@ of 500; one `orphan uploads removed` line per user with `userId`, `uploads`, `by
   only), absolute `http`/`https`/`mailto`/`tel` links and `#` anchors with
   `rel="noopener noreferrer nofollow"` (relative links lose their `href`), remote images moved to
   `data-dt-src` and counted in `remote_images`, `cid:` and small `data:image` kept. Scripts, handlers, forms, frames,
-  objects, `<style>`, `<meta>`, SVG are removed.
+  objects, `<style>`, `<meta>`, SVG are removed. Quote markup of mail clients (`gmail_quote`, `gmail_attr`,
+  `moz-cite-prefix`, `blockquote type="cite"`, Outlook's `divRplyFwdMsg` …) becomes `data-dt-quote="quote|attr|header"`;
+  no class or id is stored (TASK-068, ADR-085; `BODY_VERSION` 2). The user's own draft HTML keeps only the classes
+  `gmail_quote` and `gmail_attr`.
 - **Snippet** (TASK-011b, ADR-038): `buildSnippet({ text, html, fromName })` of `@dt-mail/mail-html`, from the received
   HTML (before sanitising) and the text: the hidden preheader at the top of the HTML first (`display:none`,
   `max-height:0`, `opacity:0`, `mso-hide:all`, `font-size:0` …, padding characters removed), else the visible HTML text

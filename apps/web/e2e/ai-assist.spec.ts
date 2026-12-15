@@ -167,7 +167,7 @@ test("draft reply: streamed into a preview, inserted above the quote, undone", a
   const paragraphs = body(page).locator(":scope > p");
   await expect(paragraphs.nth(0)).toHaveText("Pozdravljeni,");
   await expect(paragraphs.nth(1)).toHaveText("hvala za sporočilo. Torek ob 9h mi ustreza.");
-  await expect(body(page).locator(":scope > blockquote")).toContainText("Sejna miza je zdaj krajša");
+  await expect(body(page).locator("[data-quoted-history]")).toContainText("Sejna miza je zdaj krajša");
   const html = await body(page).innerHTML();
   expect(html.indexOf("Torek ob 9h")).toBeLessThan(html.indexOf("<blockquote"));
   await expect(assist(page).getByText("Besedilo AI je vstavljeno.")).toBeVisible();
@@ -175,7 +175,7 @@ test("draft reply: streamed into a preview, inserted above the quote, undone", a
 
   await assist(page).getByRole("button", { name: "Razveljavi" }).click();
   await expect(body(page)).not.toContainText("Torek ob 9h mi ustreza.");
-  await expect(body(page).locator(":scope > blockquote")).toContainText("Sejna miza je zdaj krajša");
+  await expect(body(page).locator("[data-quoted-history]")).toContainText("Sejna miza je zdaj krajša");
 });
 
 test("rewrite applies to the selection only, with undo; without a selection to the whole own text", async ({ page, api }) => {

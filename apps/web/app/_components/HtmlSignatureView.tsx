@@ -1,6 +1,7 @@
 "use client";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
-import { HtmlSignature, mailExtensions } from "../_lib/editor-schema";
+import { HtmlSignature, mailExtensions, QuotedHistory } from "../_lib/editor-schema";
+import { QuotedHistoryView } from "./QuotedHistoryView";
 import { useT } from "../_lib/i18n";
 import { Icon } from "./Icon";
 import { MailFrame } from "./MailFrame";
@@ -44,5 +45,14 @@ function HtmlSignatureView({ node, selected, deleteNode, editor }: NodeViewProps
   );
 }
 
-/** The editor's extensions with the composer's view of an HTML signature (the schema itself is `mailExtensions`). */
-export const editorExtensions = mailExtensions.map((e) => (e === HtmlSignature ? HtmlSignature.extend({ addNodeView: () => ReactNodeViewRenderer(HtmlSignatureView) }) : e));
+/**
+ * The editor's extensions with the composer's views of an HTML signature and of a reply's quote (TASK-068); the schema
+ * itself is `mailExtensions`.
+ */
+export const editorExtensions = mailExtensions.map((e) =>
+  e === HtmlSignature
+    ? HtmlSignature.extend({ addNodeView: () => ReactNodeViewRenderer(HtmlSignatureView) })
+    : e === QuotedHistory
+      ? QuotedHistory.extend({ addNodeView: () => ReactNodeViewRenderer(QuotedHistoryView) })
+      : e,
+);

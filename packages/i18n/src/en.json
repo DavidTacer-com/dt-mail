@@ -164,6 +164,8 @@
   "read.bodyPending": "The message is being fetched from the server …",
   "read.bodyFailed": "The message could not be fetched from the server.",
   "read.truncated": "This message is very long; only the beginning is shown.",
+  "quote.show": "Show trimmed content",
+  "quote.hide": "Hide trimmed content",
   "read.attachments": "Attachments",
   "read.colours.original": "Show original colours",
   "read.frameTitle": "Message from {name}",

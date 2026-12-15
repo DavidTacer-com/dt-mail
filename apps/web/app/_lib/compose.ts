@@ -1,4 +1,5 @@
 import { signatureBlock } from "@dt-mail/mail-html/signature-shared";
+import { GMAIL_QUOTE_STYLE } from "@dt-mail/mail-html/quote";
 import type { Draft, DraftAttachment, DraftInput, Identity, MessageBody, MessageMeta, Upload } from "./api";
 
 /** Pure composer logic (TASK-018): recipients, reply/forward set-up, the draft body sent to the api. */
@@ -140,8 +141,9 @@ export function replyInit(
   const mine = (a: { address: string }) => own.some((o) => same(o, a.address));
   // Paragraphs left empty once images are gone (the editor has no images) would show as uneven gaps in the quote.
   const original = (quote.body?.html ?? (quote.body?.text ? textToHtml(quote.body.text) : "")).replace(/<p[^>]*>(?:\s|&nbsp;|<img[^>]*>|<br\s*\/?>)*<\/p>/gi, "");
-  // The attribution belongs to the quote (muted with it), not to the reply.
-  const quoted = `<p></p><blockquote><p>${escapeHtml(quote.header)}</p>${original}</blockquote>`;
+  // The attribution belongs to the quote, not to the reply. Gmail's structure (TASK-068): the composer shows it collapsed
+  // behind "⋯", and the recipients' clients (Gmail, Apple Mail, Outlook) recognise and collapse it too.
+  const quoted = `<p></p>${quoteBlock(quote.header, original)}`;
   const base = meta.isSelf ? meta.to : meta.replyTo.length ? meta.replyTo : meta.from ? [meta.from] : [];
   const to = addRecipients([], base.map(toRecipient));
   let cc: Recipient[] = [];
@@ -151,6 +153,16 @@ export function replyInit(
   }
   return { mailboxId: thread.mailboxId, to, cc, subject: replySubject(thread.subject), html: quoted, replyToMessageId: meta.id };
 }
+
+/** Where a reply's quote starts in the editor's HTML (`<div class="gmail_quote"`, or an older draft's `<blockquote`), or -1. */
+export function quoteStart(html: string, from = 0): number {
+  const gmail = html.indexOf('<div class="gmail_quote"', from);
+  return gmail >= 0 ? gmail : html.indexOf("<blockquote", from);
+}
+
+/** A reply's quoted history in Gmail's structure (TASK-068): the attribution, then the quoted message. */
+export const quoteBlock = (header: string, html: string) =>
+  `<div class="gmail_quote"><div class="gmail_attr">${escapeHtml(header)}</div><blockquote class="gmail_quote" style="${GMAIL_QUOTE_STYLE}">${html}</blockquote></div>`;
 
 export function fieldsFromDraft(d: Draft): ComposeFields {
   return {
