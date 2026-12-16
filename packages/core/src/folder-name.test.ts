@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanFolderName, FOLDER_NAME_MAX, folderNameIssue, folderNameKey } from "./folder-name.js";
+import { cleanFolderName, FOLDER_NAME_MAX, folderDisplayName, folderNameIssue, folderNameKey } from "./folder-name.js";
 
 describe("folderNameIssue", () => {
   it("accepts ordinary names, Slovenian letters and spaces inside", () => {
@@ -31,5 +31,22 @@ describe("cleanFolderName / folderNameKey", () => {
   it("trims, composes to NFC and folds case for duplicates", () => {
     expect(cleanFolderName("  Računi ")).toBe("Računi");
     expect(folderNameKey("RAČUNI")).toBe(folderNameKey(" računi"));
+  });
+});
+
+describe("folderDisplayName (TASK-069)", () => {
+  it("drops an INBOX. written into a top-level name on a server with another delimiter", () => {
+    expect(folderDisplayName("INBOX.Drafts", null, "/")).toBe("Drafts");
+    expect(folderDisplayName("inbox.Računi", null, null)).toBe("Računi");
+    expect(folderDisplayName("INBOX/Junk", null, ".")).toBe("Junk");
+  });
+
+  it("keeps leaf names, INBOX itself, names under a parent and a real INBOX. path", () => {
+    expect(folderDisplayName("Drafts", "INBOX", ".")).toBe("Drafts");
+    expect(folderDisplayName("INBOX", null, "/")).toBe("INBOX");
+    expect(folderDisplayName("INBOX.", null, "/")).toBe("INBOX.");
+    expect(folderDisplayName("INBOX.Old", "Archive", "/")).toBe("INBOX.Old");
+    expect(folderDisplayName("Izbrisano", null, "/")).toBe("Izbrisano");
+    expect(folderDisplayName("Inboxes", null, "/")).toBe("Inboxes");
   });
 });

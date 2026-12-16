@@ -111,6 +111,46 @@ describe("mapFolderList", () => {
     expect(folders.find((f) => f.path === "INBOX.Sent")!.specialUse).toBe("sent");
   });
 
+  // TASK-069: an `INBOX.` tree on a server that reports no namespace prefix, or copied flat onto a "/" server.
+  const dotted = (path: string, x: Partial<ListResponse> = {}) => entry(path, { delimiter: ".", parentPath: path.split(".").slice(0, -1).join("."), name: path.split(".").pop()!, ...x });
+  const roles = (folders: ReturnType<typeof mapFolderList>) => Object.fromEntries(folders.map((f) => [f.path, f.specialUse]));
+
+  it("without a namespace prefix the role folders directly under INBOX (delimiter .) keep their roles", () => {
+    const folders = mapFolderList([
+      dotted("INBOX", { specialUse: "\\Inbox", specialUseSource: "name" }),
+      dotted("INBOX.Drafts", { specialUse: "\\Drafts", specialUseSource: "name" }),
+      // imapflow gives each role to one folder; a name it did not pick is still read from its table.
+      dotted("INBOX.Trash"),
+      dotted("INBOX.Junk", { specialUse: "\\Junk", specialUseSource: "name" }),
+      dotted("INBOX.Clients.Trash"),
+      dotted("INBOX.Izbrisano"),
+    ]);
+    expect(roles(folders)).toEqual({ INBOX: "inbox", "INBOX.Drafts": "drafts", "INBOX.Trash": "trash", "INBOX.Junk": "junk", "INBOX.Clients.Trash": null, "INBOX.Izbrisano": null });
+  });
+
+  it("a flat `INBOX.Trash` name on a / server takes the role only when no top-level folder has it", () => {
+    const flat = mapFolderList([inbox, entry("INBOX.Drafts"), entry("INBOX.Junk"), entry("INBOX.Trash"), entry("Izbrisano"), entry("Neželena e-pošta")]);
+    expect(roles(flat)).toEqual({ INBOX: "inbox", "INBOX.Drafts": "drafts", "INBOX.Junk": "junk", "INBOX.Trash": "trash", Izbrisano: null, "Neželena e-pošta": null });
+    expect(flat.every((f) => f.specialUse === null || f.specialUse === "inbox" || f.specialUseSource === "name")).toBe(true);
+
+    // The server's roles (and a top-level name match) win whatever the listing order: the flat copies stay user folders.
+    const withRoot = mapFolderList([
+      entry("INBOX.Drafts"),
+      entry("INBOX.Trash"),
+      entry("INBOX.Junk"),
+      inbox,
+      entry("Drafts", { flags: new Set(["\\Drafts"]), specialUse: "\\Drafts", specialUseSource: "extension" }),
+      entry("Trash", { specialUse: "\\Trash", specialUseSource: "name" }),
+      entry("Junk", { flags: new Set(["\\Junk"]), specialUse: "\\Junk", specialUseSource: "extension" }),
+    ]);
+    expect(roles(withRoot)).toEqual({ INBOX: "inbox", Drafts: "drafts", Trash: "trash", Junk: "junk", "INBOX.Drafts": null, "INBOX.Trash": null, "INBOX.Junk": null });
+  });
+
+  it("a top-level name match wins over the same role under INBOX", () => {
+    const folders = mapFolderList([dotted("INBOX", { specialUse: "\\Inbox" }), dotted("INBOX.Trash", { specialUse: "\\Trash", specialUseSource: "name" }), dotted("Trash", { specialUse: "\\Trash", specialUseSource: "name" })]);
+    expect(roles(folders)).toEqual({ INBOX: "inbox", Trash: "trash", "INBOX.Trash": null });
+  });
+
   it("leaves out shared-namespace folders and over-long paths", () => {
     const folders = mapFolderList([inbox, entry("shared/team"), entry("x".repeat(1001)), entry("Keep")], { foreignPrefixes: ["shared/", ""] });
     expect(folders.map((f) => f.path)).toEqual(["INBOX", "Keep"]);

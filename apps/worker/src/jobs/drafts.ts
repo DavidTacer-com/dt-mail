@@ -50,7 +50,10 @@ export async function findDraftsFolder(client: Pick<ImapFlow, "list" | "mailboxC
   const list = await client.list();
   const special = list.find((f) => f.specialUse === "\\Drafts");
   if (special) return special.path;
-  const named = list.find((f) => f.name.toLowerCase() === "drafts" && !f.flags.has("\\Noselect"));
+  // A folder named Drafts (any level), before a flat "INBOX.Drafts" (a server whose delimiter is not "."): either is the
+  // mailbox's own, so no second Drafts is created at the root (TASK-069).
+  const selectable = list.filter((f) => !f.flags.has("\\Noselect"));
+  const named = selectable.find((f) => f.name.toLowerCase() === "drafts") ?? selectable.find((f) => /^inbox[./]drafts$/i.test(f.name));
   if (named) return named.path;
   if (!create) return null;
   // The server may add its namespace prefix: use the path it reports.
