@@ -825,7 +825,11 @@ odložitev". Rows in Odloženo show the wake time (`time[data-snoozed-until]`); 
   scope — one mailbox, a domain group, or all (then under each mailbox's address) — as a tree by `parentPath`
   (`folderTree` in `_lib/folders.ts`), with unread counts, and "Nova mapa". Role folders are the views above and are never
   listed. Each folder row has a "⋯" disclosure like a mailbox row's: Nova podmapa, Preimenuj, Izbriši mapo (the shared
-  confirm dialog first).
+  confirm dialog first). The heading is a disclosure button (TASK-069: chevron, `aria-expanded`, Enter/Space), expanded by
+  default; collapsed it hides the folders and "Nova mapa", shows the unread sum of the hidden folders, and keeps the row
+  of the folder being shown. The choice is per user on this device (`_lib/folders-section.ts`, localStorage
+  `dt.foldersCollapsed.<userId>`, try/catch) and shared by the desktop sidebar and the phone drawer. Folder names come
+  from the api already as leaves (`GET /folders` shows a flat `INBOX.Drafts` as `Drafts`, `folderDisplayName`).
 - **Folder page** `/mail/folder?mailbox=<id>&folder=<id>` (`View` `folder`, not in the sidebar's `views`): the list with
   `view=folder&folderId=`; the title is the folder's name; bulk actions: back to the Inbox, Trash, read, star, Spam (and
   "Premakni v"). An unknown or deleted folder goes back to the mailbox's Inbox. `listHref` carries `folder`.

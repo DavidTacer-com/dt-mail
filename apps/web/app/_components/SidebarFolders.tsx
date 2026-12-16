@@ -1,9 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Folder } from "../_lib/api";
+import { useApi } from "../_lib/api-context";
 import { folderHref, folderTree, useDeleteFolder, useFolderDialog, useFolderLists } from "../_lib/folders";
+import { useFoldersSection } from "../_lib/folders-section";
 import { useT } from "../_lib/i18n";
 import { DISMISS_OVERLAYS_EVENT } from "../_lib/outside-nav";
 import type { MailboxInfo } from "../_lib/use-mailboxes";
@@ -16,21 +19,61 @@ import { Tooltip } from "./Tooltip";
  * under each mailbox's address when there are several), as a tree, with their unread counts, and "Nova mapa". Each
  * folder has a "⋯" disclosure (Nova podmapa, Preimenuj, Izbriši mapo), shown on hover and focus on desktop and always on
  * touch screens, like a mailbox row's. Role folders are the views above and are never listed here.
+ *
+ * The heading is a disclosure button (TASK-069): collapsed, the folder list and "Nova mapa" are hidden, the heading says
+ * the unread sum of the hidden folders, and the folder being shown stays listed (its row alone) so the user still sees
+ * where they are. Remembered per user on this device (`useFoldersSection`), expanded by default.
  */
 const item = "flex min-h-11 w-full items-center gap-2.5 rounded-control px-3 text-left font-semibold text-ink hover:bg-hover md:min-h-10";
 
 export function SidebarFolders({ mailboxes, currentFolder, onNavigate }: { mailboxes: MailboxInfo[]; currentFolder: string | undefined; onNavigate: (() => void) | undefined }) {
-  const { t } = useT();
+  const { t, tn } = useT();
   const lists = useFolderLists(mailboxes.map((m) => m.id));
   const show = useFolderDialog((s) => s.show);
   const several = mailboxes.length > 1;
   const groups = mailboxes.map((m) => ({ mailbox: m, rows: folderTree(lists.get(m.id) ?? []) }));
+  const api = useApi();
+  const userId = useQuery({ queryKey: ["me"], queryFn: () => api.me() }).data?.user.id;
+  const load = useFoldersSection((s) => s.load);
+  const collapsed = useFoldersSection((s) => s.collapsed);
+  const toggle = useFoldersSection((s) => s.toggle);
+  useEffect(() => {
+    if (userId) load(userId);
+  }, [userId, load]);
+  const listId = useId();
+  const all = groups.flatMap((g) => g.rows);
+  const unread = all.reduce((n, r) => n + r.folder.unreadCount, 0);
+  const shown = all.find((r) => r.folder.id === currentFolder);
   return (
     <nav aria-labelledby="folders-h" data-testid="sidebar-folders">
-      <h2 id="folders-h" className="mb-1.5 px-3 text-sm font-semibold text-muted">
-        {t("folders.heading")}
+      <h2 id="folders-h" className="mb-1.5 text-sm font-semibold text-muted">
+        <button
+          type="button"
+          data-testid="folders-toggle"
+          aria-expanded={!collapsed}
+          aria-controls={listId}
+          onClick={toggle}
+          className="flex min-h-11 w-full items-center gap-x-1.5 rounded-control px-3 text-left hover:bg-hover hover:text-ink md:min-h-8"
+        >
+          <span className={`flex ${collapsed ? "-rotate-90" : ""}`} aria-hidden>
+            <Icon name="chevron" size={16} />
+          </span>
+          <span className="min-w-0 flex-1 truncate">{t("folders.heading")}</span>
+          {collapsed && unread > 0 && (
+            <span className="tabular-nums" data-testid="folders-unread">
+              <span aria-hidden>{unread}</span>
+              <span className="sr-only">{tn("list.unread", unread)}</span>
+            </span>
+          )}
+        </button>
       </h2>
-      <ul className="flex flex-col gap-0.5">
+      {collapsed && shown && (
+        // The folder being shown stays visible while the section is collapsed, so the user is not lost.
+        <ul className="flex flex-col gap-0.5" data-testid="folders-current">
+          <FolderRowItem folder={shown.folder} depth={0} current onNavigate={onNavigate} />
+        </ul>
+      )}
+      <ul id={listId} hidden={collapsed} className="flex flex-col gap-0.5">
         {groups.map(({ mailbox, rows }) =>
           several ? (
             rows.length > 0 && (

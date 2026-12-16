@@ -47,7 +47,11 @@ ADR-007) is added once those tables are on `dev`; nothing else changes. TLS mode
 - Our rules on top (`mapFolderList`): INBOX is always `inbox` (source `name`, RFC 3501); a `\Noselect` or
   `\NonExistent` folder is stored with `selectable = false` and no role; a server role wins over a name match; INBOX is
   always subscribed. A role matched by name only goes to a folder at the top level of the personal namespace (`Sent`,
-  or `INBOX.Sent` with prefix `INBOX.`), never to `Clients/Archive`. Folders of shared and other users' namespaces
+  or `INBOX.Sent` with prefix `INBOX.`), never to `Clients/Archive`. After those (TASK-069, `roleByName`), a folder
+  directly under INBOX (`INBOX.Trash` on a server whose NAMESPACE reports no prefix) or a top-level name with `INBOX.`
+  written into it on a `/` server (`INBOX.Trash`, a flat copy of an `INBOX.` tree) takes the role by imapflow's name
+  table, so DT Mail does not create a second Trash, Junk or Drafts at the root; a top-level folder or the server's
+  attribute always wins over them. Folders of shared and other users' namespaces
   (NAMESPACE) and paths or names over 1000 characters are left out. A list without a selectable INBOX or with a
   duplicate path is rejected and nothing is applied.
 - **Sent folders (TASK-056, ADR-075).** A mailbox can have several Sent folders: the server's `\Sent`, the "Sent Items"

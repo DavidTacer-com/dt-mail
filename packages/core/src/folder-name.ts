@@ -33,3 +33,15 @@ export function folderNameIssue(name: string, delimiter: string | null, topLevel
   if (topLevel && n.toUpperCase() === "INBOX") return "reserved";
   return null;
 }
+
+/**
+ * The name a client shows for a listed folder (TASK-069): the leaf name the server lists, except that an `INBOX.` (or
+ * `INBOX/`) written into a top-level name on a server whose delimiter is something else — a flat copy of an
+ * `INBOX.`-prefixed tree, e.g. "INBOX.Drafts" after a migration — is not shown, as on a server where that folder is a real
+ * child of INBOX. A real child of INBOX already has its leaf name ("Drafts"); INBOX itself stays INBOX.
+ */
+export function folderDisplayName(name: string, parentPath: string | null, delimiter: string | null): string {
+  if (parentPath) return name;
+  const m = /^inbox([./])(.+)$/i.exec(name);
+  return m && m[1] !== delimiter ? m[2]! : name;
+}

@@ -1,4 +1,5 @@
 import type { ImapFlow, ListResponse } from "imapflow";
+import { specialUse as nameSpecialUse } from "imapflow/lib/special-use.js";
 import type { FolderSpecialUse, FolderSpecialUseSource } from "@dt-mail/db";
 
 /** One folder as the server lists it, mapped to the `folders` columns. */
@@ -41,7 +42,8 @@ const FLAG_TO_SPECIAL_USE: Readonly<Record<string, FolderSpecialUse>> = {
  * otherwise known localized names incl. Slovenian ones (`name`), one folder per role, best source first. This
  * function adds the rules of our schema: INBOX is always `inbox`; a folder that cannot be selected never gets a
  * role (known gap: on a server without SPECIAL-USE a `\Noselect` container named "Archive" takes imapflow's archive
- * pick and the role then stays empty); a name-matched role only at the top level of the personal namespace; a role
+ * pick and the role then stays empty); a name-matched role only at the top level of the personal namespace, or after it
+ * directly under INBOX or in a flat `INBOX.` name (`roleByName`); a role
  * is taken once even if the input repeats it; folders of shared/other namespaces and over-long paths are left out.
  */
 export interface MapOptions {
@@ -62,8 +64,9 @@ export function mapFolderList(entries: readonly ListResponse[], options: MapOpti
   const takenRoles = new Set<FolderSpecialUse>();
   let hasInbox = false;
 
-  // Server roles first, so a name match never takes a role the server assigned to another folder.
-  const ordered = [...entries].sort((a, b) => sourceRank(a) - sourceRank(b));
+  // Server roles first, so a name match never takes a role the server assigned to another folder; then name matches at
+  // the top level of the personal namespace, then those directly under INBOX or in a flat `INBOX.` name (TASK-069).
+  const ordered = [...entries].sort((a, b) => sourceRank(a, topLevelParent) - sourceRank(b, topLevelParent));
   const sent = sentFolders(ordered, topLevelParent);
   for (const entry of ordered) {
     if (!entry.path || entry.path.length > MAX_PATH_LENGTH || (entry.name ?? "").length > MAX_PATH_LENGTH) continue;
@@ -79,14 +82,11 @@ export function mapFolderList(entries: readonly ListResponse[], options: MapOpti
       hasInbox = true;
     }
 
+    const nameMatched = !isInbox && entry.specialUseSource !== "extension" && entry.specialUseSource !== "user";
     let specialUse: FolderSpecialUse | null = isInbox
       ? "inbox"
-      : (FLAG_TO_SPECIAL_USE[entry.specialUse?.toLowerCase() ?? ""] ?? null);
+      : (FLAG_TO_SPECIAL_USE[(nameMatched ? roleByName(entry, topLevelParent) : entry.specialUse)?.toLowerCase() ?? ""] ?? null);
     if (specialUse === "inbox" && !isInbox) specialUse = null; // XLIST localized inbox: INBOX itself wins
-    // A name match deep in the tree ("Clients/Archive", "Projects/Trash") is a user folder, not the mailbox's role
-    // folder: Archive and Delete would otherwise move mail into it.
-    const nameMatched = !isInbox && entry.specialUseSource !== "extension" && entry.specialUseSource !== "user";
-    if (specialUse && nameMatched && (entry.parentPath ?? "") !== topLevelParent) specialUse = null;
     // Sent is decided over all folders at once (ADR-075): one main Sent folder, further ones secondary.
     let secondary = false;
     if (specialUse === "sent") specialUse = null;
@@ -204,11 +204,31 @@ export function sentFolders(entries: readonly ListResponse[], topLevelParent: st
   return { main, secondary: new Set(candidates.filter((e) => e !== main)) };
 }
 
-function sourceRank(entry: ListResponse): number {
+function sourceRank(entry: ListResponse, topLevelParent: string): number {
   if (entry.path.toUpperCase() === "INBOX") return 0;
   if (entry.specialUseSource === "user") return 1;
   if (entry.specialUseSource === "extension") return 2;
-  return 3;
+  return (entry.parentPath ?? "") === topLevelParent && !FLAT_INBOX.test(entry.name ?? "") ? 3 : 4;
+}
+
+/** `INBOX.` / `INBOX/` written into a top-level name (a flat copy of an `INBOX.`-prefixed tree, e.g. after a migration). */
+const FLAT_INBOX = /^inbox[./](?=.)/i;
+
+/**
+ * Where a name may give a role (TASK-069): a folder at the top level of the personal namespace ("Trash", or "INBOX.Trash"
+ * with prefix `INBOX.`); else one directly under INBOX ("INBOX.Trash" on a server whose NAMESPACE says no prefix, or that
+ * has none) or a top-level name with `INBOX.` written into it on a server whose delimiter is not "." — both rank after
+ * the top level, so they never take a role from a folder there. Never deeper ("Clients/Archive", "Projects/Trash" are
+ * user folders: Archive and Delete would otherwise move mail into them). The names are imapflow's own table (the same
+ * one its LIST uses); no other localized names are guessed. Returns imapflow's flag (`\Trash`), or null.
+ */
+export function roleByName(entry: Pick<ListResponse, "name" | "parentPath" | "flags" | "specialUse">, topLevelParent: string): string | null {
+  const parent = entry.parentPath ?? "";
+  const name = entry.name ?? "";
+  if (parent === topLevelParent && !FLAT_INBOX.test(name)) return entry.specialUse ?? null;
+  if (parent.toUpperCase() === "INBOX") return entry.specialUse ?? nameSpecialUse(false, { name, flags: entry.flags }).flag;
+  if (parent === topLevelParent && FLAT_INBOX.test(name)) return nameSpecialUse(false, { name: name.replace(FLAT_INBOX, ""), flags: entry.flags }).flag;
+  return null;
 }
 
 /** LIST + subscription state of one mailbox's personal namespace. Read-only on the server. */
