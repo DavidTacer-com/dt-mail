@@ -1,4 +1,4 @@
-import { decodeMutf7 } from "@dt-mail/core";
+import { decodeMutf7, folderDisplayName } from "@dt-mail/core";
 import { snoozedInboxCounts, sql, type Database, type Kysely } from "@dt-mail/db";
 import type { Principal } from "../auth/principal.js";
 import type { FolderDto } from "./account.dto.js";
@@ -45,7 +45,8 @@ export async function folderDtos(db: Kysely<Database>, p: Principal, filter: { m
     id: r.id,
     mailboxId: r.mailbox_id,
     // A server may list names in modified UTF-7 (Dovecot 2.4 with UTF8=ACCEPT): shown decoded; `path` stays as listed.
-    name: decodeMutf7(r.name),
+    // A flat "INBOX.Drafts" name is shown as its leaf, like a real child of INBOX (TASK-069).
+    name: folderDisplayName(decodeMutf7(r.name), r.parent_path, r.delimiter),
     path: r.path,
     parentPath: r.parent_path,
     delimiter: r.delimiter,

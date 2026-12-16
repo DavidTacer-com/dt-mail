@@ -15,6 +15,13 @@ describe("findDraftsFolder", () => {
     expect(await findDraftsFolder(fake([{ path: "Drafts", name: "Drafts", flags: ["\\Noselect"] }]) as never, false)).toBeNull();
   });
 
+  it("uses a flat INBOX.Drafts (a / server) instead of creating a second Drafts at the root (TASK-069)", async () => {
+    const c = fake([{ path: "INBOX", name: "INBOX" }, { path: "INBOX.Drafts", name: "INBOX.Drafts" }]);
+    expect(await findDraftsFolder(c as never, true)).toBe("INBOX.Drafts");
+    expect(c.mailboxCreate).not.toHaveBeenCalled();
+    expect(await findDraftsFolder(fake([{ path: "INBOX.Drafts", name: "INBOX.Drafts" }, { path: "Drafts", name: "Drafts" }]) as never, true)).toBe("Drafts");
+  });
+
   it("creates (and subscribes) one only for an append, at the path the server reports", async () => {
     const c = fake([{ path: "INBOX", name: "INBOX" }]);
     expect(await findDraftsFolder(c as never, false)).toBeNull();

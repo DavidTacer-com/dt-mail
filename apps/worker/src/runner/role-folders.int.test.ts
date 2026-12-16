@@ -275,6 +275,41 @@ describe("a mailbox with only INBOX: Delete, Archive and Spam create their folde
     expect(logs.some((l) => l.msg === "role folder created" && l.mailboxId === box.mailboxId)).toBe(false);
   });
 
+  it("flat INBOX.Trash / INBOX.Junk / INBOX.Drafts (an INBOX. tree copied onto a / server) are the role folders: no second Trash or Junk at the root (TASK-069)", async () => {
+    const box = await mailbox(INBOX_ONLY);
+    const ids = await deliver(box, 2);
+    const c = await connectImap(box.imapUser);
+    try {
+      for (const path of ["INBOX.Trash", "INBOX.Junk", "INBOX.Drafts", "Izbrisano"]) await c.mailboxCreate(path);
+      expect((await c.list()).find((f) => f.path === "INBOX.Trash")).toMatchObject({ delimiter: "/", name: "INBOX.Trash", parentPath: "" });
+    } finally {
+      await c.logout();
+    }
+    startWorker();
+    await firstCycleDone(box);
+    const rows = await t.db.selectFrom("folders").select(["path", "special_use"]).where("mailbox_id", "=", box.mailboxId).orderBy("path").execute();
+    expect(rows.map((r) => [r.path, r.special_use])).toEqual([
+      ["INBOX", "inbox"],
+      ["INBOX.Drafts", "drafts"],
+      ["INBOX.Junk", "junk"],
+      ["INBOX.Trash", "trash"],
+      ["Izbrisano", null],
+    ]);
+    const thread = async (id: string) => (await threadOf(box, "inbox", id)) ?? "";
+    expect((await act(box, "trash", [await thread(ids[0]!)])).status).toBe(200);
+    expect((await act(box, "spam", [await thread(ids[1]!)])).status).toBe(200);
+    await settled(box);
+    expect([...(await onServer(box)).folders.keys()].sort()).toEqual(["INBOX", "INBOX.Drafts", "INBOX.Junk", "INBOX.Trash", "Izbrisano"]);
+    expect((await onServer(box, "INBOX.Trash")).ids).toEqual([ids[0]]);
+    expect((await onServer(box, "INBOX.Junk")).ids).toEqual([ids[1]]);
+    expect(logs.some((l) => l.msg === "role folder created" && l.mailboxId === box.mailboxId)).toBe(false);
+
+    // GET /folders: the flat copies are role folders (views), the legitimate user folder keeps its name.
+    const res = await fetch(`${api.url}/api/v1/folders?mailboxId=${box.mailboxId}`, { headers: principal(box) });
+    const listed = ((await res.json()) as { items: { path: string; name: string; manageable: boolean }[] }).items;
+    expect(listed.filter((f) => f.manageable).map((f) => f.name)).toEqual(["Izbrisano"]);
+  });
+
   it("the server's convention: other mailboxes on the same server mostly use \"Deleted Items\", so the new one does too", async () => {
     // A server profile of its own (the earlier tests' mailboxes on `server` all have "Trash").
     const hosted = (

@@ -56,5 +56,5 @@ export {
   type NudgeDays,
   type NudgeSkipReason,
 } from "./nudges.js";
-export { cleanFolderName, FOLDER_NAME_MAX, FOLDER_PATH_MAX, folderNameIssue, folderNameKey, type FolderNameIssue } from "./folder-name.js";
+export { cleanFolderName, FOLDER_NAME_MAX, FOLDER_PATH_MAX, folderDisplayName, folderNameIssue, folderNameKey, type FolderNameIssue } from "./folder-name.js";
 export { decodeMutf7, encodeMutf7, looksMutf7 } from "./mutf7.js";
