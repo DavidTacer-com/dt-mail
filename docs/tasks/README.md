@@ -100,6 +100,10 @@ Built on TASK-026. Can start as soon as thread view (TASK-016) and compose (TASK
 | TASK-063 | Meeting invitations (.ics) | Live 2026-12-13 (#216; 0051, ADR-081). | |
 | TASK-064 | Reply reminder | Live 2026-12-13 (#211; 0052, ADR-082). | |
 | TASK-065 | Scheduled send | Live 2026-12-13 (#213; 0053, ADR-083). | |
+| TASK-066 | Send split button, picker close | Live 2026-12-15 (#224). | |
+| TASK-067 | Folder management | Live 2026-12-15 (#226, #227; 0054, ADR-084). Drag and drop is a follow-up. | [spec](TASK-067-folders.md) |
+| TASK-068 | Collapsed quoted history | Live 2026-12-15 (#228, ADR-085). | [spec](TASK-068-quoted-history.md) |
+| TASK-069 | Collapsible »Moje mape«, INBOX-prefixed role folders | Live 2026-12-16 (#230). | [spec](TASK-069-folders-collapse.md) |
 
 ## After MVP
 

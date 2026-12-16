@@ -1,8 +1,14 @@
-# Handoff — state as of 2026-12-13
+# Handoff — state as of 2026-12-16
 
-## Current state (2026-12-13)
-- **Prod:** `main` at `d4a9c9f` (release PR #220), deployed 2026-12-13, smoke OK. Migrations up to **0053**, ADRs up to
-  **ADR-083**. `dev` has nothing that is not in `main` except this docs update. Next free: migration **0054**, **ADR-084**.
+## Current state (2026-12-16)
+- **Prod:** `main` at `5ff9ec1` (release PR #231), deployed 2026-12-16, smoke OK. Migrations up to **0054**, ADRs up to
+  **ADR-085**. `dev` has nothing that is not in `main` except this docs update. Next free: migration **0055**, **ADR-086**.
+- **Released 2026-12-15 … 2026-12-16 (all Live):** release #225: TASK-066 send split button, X and outside-click close
+  on the snooze and schedule pickers (#224); TASK-067 folder management (#226, #227; 0054, ADR-084). Release #229:
+  TASK-068 collapsed quoted history, Gmail quote structure (#228, ADR-085; BODY_VERSION 2 re-fetches old bodies at
+  25/min per mailbox). Release #231: TASK-069 collapsible »Moje mape« and INBOX-prefixed Drafts/Trash/Junk detected as
+  role folders (#230). Finding: on servers without SPECIAL-USE dt-mail used to create duplicate root Drafts/Trash/Junk;
+  existing duplicates stay, nothing is moved automatically (Owner may clean up by hand).
 - **Released 2026-12-02 … 2026-12-13 (all Live):** TASK-041/041b signatures, TASK-042 MCP server (+ ChatGPT
   private_key_jwt #181, one grant per app #174), TASK-043, TASK-044, TASK-045…047, TASK-048 Gmail-like push, TASK-049/049b
   toolbar, TASK-040b/c CI skip for tested trees, TASK-050, TASK-051 threads in the list, TASK-052 holiday greeting (0045),
@@ -12,6 +18,7 @@
   unsubscribe (0050, ADR-080), TASK-062 swipe left on the phone, TASK-063 meeting invitations (0051, ADR-081), TASK-064
   reply reminder (0052, ADR-082), TASK-065 scheduled send (0053, ADR-083). Product decisions the streams took without the
   Owner are in each `docs/tasks/TASK-0xx.feedback.md`.
+- **Open after #231:** folder drag and drop (follow-up of TASK-067).
 - **Open after #220:** swipe is verified by touch emulation only (Owner tries it on the iPhone); in the phone drawer the
   action of a refused mailbox is now reached by scrolling (two new navigation rows); OpenAI-compatible AI adapter still
   not built (ADR-059); TASK-024 stays last (needs server work by the Owner).
