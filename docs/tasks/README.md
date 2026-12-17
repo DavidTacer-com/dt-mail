@@ -104,6 +104,7 @@ Built on TASK-026. Can start as soon as thread view (TASK-016) and compose (TASK
 | TASK-067 | Folder management | Live 2026-12-15 (#226, #227; 0054, ADR-084). Drag and drop is a follow-up. | [spec](TASK-067-folders.md) |
 | TASK-068 | Collapsed quoted history | Live 2026-12-15 (#228, ADR-085). | [spec](TASK-068-quoted-history.md) |
 | TASK-069 | Collapsible »Moje mape«, INBOX-prefixed role folders | Live 2026-12-16 (#230). | [spec](TASK-069-folders-collapse.md) |
+| TASK-070 | Report spam from the reader | In review. "Vsiljena pošta" in the open conversation's toolbar and Gmail's `!` key. | [spec](TASK-070-reader-spam.md) |
 
 ## After MVP
 
