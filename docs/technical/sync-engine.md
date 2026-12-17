@@ -198,7 +198,8 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
      built with older rules (up to 10 × 200, database only, TASK-011b) → search indexing (up to 20 × 250, database
      only, TASK-020) → the sender-name seed while it is due (TASK-037, below) → one re-sanitise batch at most every
      60 s (TASK-016e), each its own step;
-  2. the cycle runs at once on an IDLE event and every 2 min otherwise (folders other than INBOX are polled);
+  2. the cycle runs at once on an IDLE event, on "Preveri novo pošto" (below) and every 2 min otherwise (folders other
+     than INBOX are polled);
   3. every 3 s: a body requested by a client (`body_requested_at`, pending, fewer than 3 attempts) → a body run of 50;
      a run that fetched nothing (folder not selectable) is not repeated for 5 min.
   - **IDLE**: a second connection selects INBOX read-only and enters IDLE at once (imapflow's auto-IDLE waits 15 s);
@@ -219,6 +220,17 @@ on the database-backed `DbMailboxDirectory` (mailbox row + profile + vault passw
 - **Received HTML budget**: before sanitising, HTML is cut before its 30 001st tag (`MAX_HTML_TAGS`, body `truncated`);
   sanitize-html is quadratic in unclosed nesting (160 000 nested `<b>` ≈ 10 s, stream A), capped it stays below 3 s
   (tested).
+
+## Check for new mail now (TASK-071, ADR-086) — Built
+The api sends `NOTIFY dt_sync_now '<mailbox id>,…'` (`requestSyncNow` in `@dt-mail/db`) for `POST
+/api/v1/mailboxes/sync-now`. `runner/sync-now.ts` (`listenSyncNow`, started in `main.ts` with the sync runner) holds one
+LISTEN connection per worker process (`listenChannel`: reconnect 1 s → 30 s; log `sync-now listener up|down`) and
+passes the ids to `SyncRunner.syncNow`, which wakes the loops of the mailboxes this process owns and ignores the rest
+(their owner hears the same notice). Log `sync now requested` with a count only. The woken loop runs its normal cycle
+(INBOX first in the incremental pass, then the other folders): every step under `withMailbox`, so no IMAP connection
+beyond the loop's own, and a wake during a cycle sets the dirty flag once — any number of requests make one more cycle
+(tested: ten requests during a cycle ≤ two cycles of logins, never two connections at a time). A loop in failure
+backoff tries at once. A notice sent while the listener is down is lost; the poll still runs.
 
 ## Own writes show up at once (TASK-012c)
 First prod use: the mailbox had no Drafts folder; `draft.append` created it at 07:40:10, but the sync only learned of

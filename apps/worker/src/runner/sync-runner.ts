@@ -55,6 +55,13 @@ export interface SyncRunner {
   withMailbox<T>(mailboxId: string, fn: () => Promise<T>): Promise<T>;
   /** Wakes a mailbox for an incremental pass now (tests, IDLE). */
   wake(mailboxId: string): void;
+  /**
+   * TASK-071 (ADR-086): the user asked to check the server now. Wakes the loops of the listed mailboxes this process owns
+   * (others are ignored: their owner hears the same notice) and returns those ids. A wake while a cycle runs makes one
+   * more cycle right after it, however many wakes came: requests coalesce, and the cycle opens no connection beyond the
+   * loop's own (one step at a time under `withMailbox`). A loop waiting out a failure backoff tries again at once.
+   */
+  syncNow(mailboxIds: readonly string[]): string[];
   /** A task of this process works on the mailbox right now (the job runner then claims other mailboxes' jobs). */
   busy(mailboxId: string): boolean;
   /**
@@ -396,6 +403,13 @@ class Runner implements SyncRunner {
 
   busy(mailboxId: string): boolean {
     return this.chains.has(mailboxId);
+  }
+
+  syncNow(mailboxIds: readonly string[]): string[] {
+    if (this.stopped) return [];
+    const woken = [...new Set(mailboxIds)].filter((id) => this.loops.has(id));
+    for (const id of woken) this.loops.get(id)?.wake();
+    return woken;
   }
 
   async syncWrites(mailboxId: string, paths: string[], created: string[] = []): Promise<void> {

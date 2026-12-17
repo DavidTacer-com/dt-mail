@@ -127,6 +127,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         if (r !== true) throw new ApiError(r.status, r.code, r.details);
         store.removeMailbox(id);
       }),
+    syncNow: (mailboxId) => respond(() => mailboxResult(boxes.syncNow(mailboxId))),
     makePrimary: (id, password) => respond(() => mailboxResult(boxes.makePrimary(id, password))),
     signature: (id) => respond(() => mailboxResult(boxes.signature(id))),
     setSignature: (id, input) => respond(() => mailboxResult(boxes.setSignature(id, input))),

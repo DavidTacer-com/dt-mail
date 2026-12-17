@@ -3479,6 +3479,52 @@
         ],
         "type": "object"
       },
+      "SyncNowDto": {
+        "properties": {
+          "coalesced": {
+            "description": "true: the caller asked less than 10 s ago; nothing new was sent and the earlier request's answer is returned",
+            "type": "boolean"
+          },
+          "mailboxIds": {
+            "description": "Mailboxes the worker was asked to check now (active ones)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "paused": {
+            "description": "Mailboxes not checked: paused because the server refused the stored password (a new password resumes them)",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "requestedAt": {
+            "description": "Server time of the request. A listed mailbox has been checked once its `lastSyncedAt` (GET /mailboxes) is at or after it",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestedAt",
+          "mailboxIds",
+          "paused",
+          "coalesced"
+        ],
+        "type": "object"
+      },
+      "SyncNowInputDto": {
+        "properties": {
+          "mailboxId": {
+            "description": "Only this mailbox (one of the caller's); default: all of them",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "SyncResponseDto": {
         "properties": {
           "changes": {
@@ -8367,6 +8413,127 @@
               }
             },
             "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v1/mailboxes/sync-now": {
+      "post": {
+        "operationId": "MailboxesController_syncNow",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncNowInputDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncNowDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "not_found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
           }
         },
         "security": [

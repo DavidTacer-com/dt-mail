@@ -58,6 +58,8 @@ export interface MockOptions {
   mailboxWriteError?: { status: number; code: string; details?: { field: string; issue: string }[]; retryAfter?: number };
   /** DELETE /mailboxes/:id answers this status (e.g. 500). */
   mailboxRemoveFails?: number;
+  /** POST /mailboxes/sync-now answers this status (e.g. 500) instead (TASK-071). */
+  syncNowFails?: number;
   /** DELETE /outbox/:id answers 409 with this issue (e.g. "expired": the server's window ended first). */
   cancelConflict?: string;
   /** The address book GET /contacts/suggest answers from (default `fixtureContacts`); matching as the api does it (TASK-039). */
@@ -150,6 +152,16 @@ export interface MockState {
   signaturePreviews: { id: string; body: { html: string; mode: "simple" | "html" }; csrf: string | null }[];
   /** DELETE /mailboxes/:id answers this status (500 …) while set. */
   mailboxRemoveFails: number | null;
+  /** POST /mailboxes/sync-now requests (TASK-071), with their CSRF header. */
+  syncNows: { body: Record<string, unknown>; csrf: string | null }[];
+  /** POST /mailboxes/sync-now answers this status while set. */
+  syncNowFails: number | null;
+  /**
+   * While true, a sync-now request is answered but the "worker" has not run: GET /mailboxes keeps the old `lastSyncedAt`
+   * until `releaseSyncNow()` (the button keeps spinning meanwhile).
+   */
+  syncNowHeld: boolean;
+  releaseSyncNow(): void;
   /** `mailboxId` of each GET /folders, in order (null = all). */
   folderQueries: (string | null)[];
   /** Folder writes (TASK-067): POST /folders, PATCH and DELETE /folders/:id, with their CSRF header. */
@@ -260,6 +272,8 @@ export function defaultAssistantTurn(body: Record<string, unknown>, state: MockS
 /** Answers /api/v1 in the browser with the shared fixtures, so e2e runs the real (live) client without a backend. */
 export async function mockApi(page: Page, options: MockOptions = {}): Promise<MockState> {
   const clock = { skew: 0 };
+  /** Sync-now requests the held "worker" has not run yet (`mailboxId` or null = all). */
+  const heldSyncNow: (string | null)[] = [];
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [],
     ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [], summaries: new Map() },
@@ -278,6 +292,13 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     },
     syncQueries: [],
     streamOpens: 0,
+    syncNows: [],
+    syncNowFails: options.syncNowFails ?? null,
+    syncNowHeld: false,
+    releaseSyncNow() {
+      this.syncNowHeld = false;
+      for (const id of heldSyncNow.splice(0)) this.mailboxes.syncNow(id ?? undefined);
+    },
     get skew() {
       return clock.skew;
     },
@@ -342,6 +363,19 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const r = req.method() === "POST" ? state.mailboxes.add(body as never) : state.mailboxes.update(mailboxMatch[1] ?? "", body);
       if ("status" in r) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
       return route.fulfill({ status: req.method() === "POST" ? 201 : 200, json: r });
+    }
+    // "Preveri novo pošto" (TASK-071): answered at once; the "worker" checks the mailboxes now, or when released.
+    if (path === "/api/v1/mailboxes/sync-now" && req.method() === "POST") {
+      const body = (req.postDataJSON() ?? {}) as { mailboxId?: string };
+      state.syncNows.push({ body, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (state.syncNowFails) return error(route, state.syncNowFails, "internal");
+      const r = state.mailboxes.syncNow(body.mailboxId);
+      if ("status" in r) return route.fulfill({ status: r.status, json: { error: { code: r.code, message: r.code, requestId: "00000000-0000-4000-8000-000000000000", details: r.details } } });
+      if (state.syncNowHeld) {
+        state.mailboxes.unpend(r.mailboxIds);
+        heldSyncNow.push(body.mailboxId ?? null);
+      }
+      return route.fulfill({ status: 202, json: r });
     }
     const primaryMatch = path.match(/^\/api\/v1\/mailboxes\/([0-9a-f-]{36})\/primary$/);
     if (primaryMatch && req.method() === "POST") {
