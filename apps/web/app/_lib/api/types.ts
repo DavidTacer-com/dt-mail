@@ -24,6 +24,8 @@ export function isView(value: unknown): value is View {
 type Schemas = components["schemas"];
 export type Me = Schemas["MeDto"];
 export type Mailbox = Schemas["MailboxDto"];
+/** "Preveri novo pošto" (TASK-071). */
+export type SyncNow = Schemas["SyncNowDto"];
 export type ViewCount = Schemas["ViewDto"];
 export type Folder = Schemas["FolderDto"];
 /** Folder management (TASK-067). */
@@ -202,6 +204,12 @@ export interface MailApi {
    * address again answers 409 `email`/`removing` while its data is purged (a few seconds).
    */
   removeMailbox(id: string): Promise<void>;
+  /**
+   * Asks the worker to check the caller's mailboxes (or one) on the server now (TASK-071, ADR-086): 202 with the server's
+   * `requestedAt` and the mailboxes asked; a mailbox has been checked once its `lastSyncedAt` is at or after it. Within
+   * 10 s of the last request the earlier answer comes back (`coalesced`). 404 for a mailbox that is not the caller's.
+   */
+  syncNow(mailboxId?: string): Promise<SyncNow>;
   /**
    * Makes a further mailbox the account's primary address (TASK-036), confirmed with its current password. The old
    * primary keeps signing in to this account. 400 `password`/`invalid_credentials`; 409 `id`/`already_primary`,

@@ -26,6 +26,8 @@ const paths = {
   opened: ["M4 10l8-6 8 6v10H4z", "M4 10l8 5 8-5"],
   clip: ["M8 12l6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l7-7"],
   restore: ["M4 12a8 8 0 1 0 2.3-5.6", "M4 4v4h4"],
+  // "Preveri novo pošto" (TASK-071): a circular arrow, clockwise.
+  refresh: ["M20 12a8 8 0 1 1-2.3-5.6", "M20 4v4h-4"],
   back: ["M15 6l-6 6 6 6"],
   next: ["M9 6l6 6-6 6"],
   chevron: ["M6 9l6 6 6-6"],

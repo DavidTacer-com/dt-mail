@@ -566,6 +566,21 @@ original-colours toggle. No `title` is left on those controls.
   is reopened after 2 s doubling to 60 s, a dropped one by the browser itself (`retry: 3000`); on the next `ready`
   the replay runs from the old cursor. A 401 from the replay stops live sync (the shell handles the sign-out).
 
+## Check for new mail (TASK-071, ADR-086) — Built
+`SyncNowButton` (`Sidebar.tsx`) sits at the right of the footer line "Sinhronizirano pred …" (above the address and
+"Odjava"), in the desktop sidebar and the phone drawer: icon `refresh`, `aria-label` and Tooltip "Preveri novo pošto" /
+"Check for new mail", `data-sync-now`. It is shown whenever the user has mailboxes, also while the footer line is
+hidden (a mailbox syncing or refusing its password; the switcher says which, as before). `useSyncNow()`
+(`_lib/sync-now.ts`) keeps one shared state (zustand), so the sidebar, the drawer and the list header's "Osveži" never
+run two checks at once: `runSyncNow` sends `POST /mailboxes/sync-now` (`MailApi.syncNow`), then reads `GET /mailboxes`
+(`fetchQuery ["mailboxes"]`, so the footer updates too) every 1 s until `syncNowDone` (each asked mailbox's
+`lastSyncedAt ≥ requestedAt`, or gone, or now `error`), at most 30 s; the icon spins (`motion-safe:animate-spin`,
+`data-spinning`), `aria-busy`, and an `aria-live` line says "Preverjam novo pošto …", at least 0.6 s. New mail itself
+arrives through live updates (below). Failure of the request → error toast `sync.now.failed`; no report in 30 s →
+`sync.now.slow`. "Osveži" (Unread view, TASK-034b) settles the list and runs the same check. The fake api's
+`MailboxStore.syncNow` marks the mailboxes in sync as checked on the next list; the e2e mock (`syncNows`, `syncNowFails`,
+`syncNowHeld` + `releaseSyncNow()`) holds the "worker" to see the spin.
+
 ## Theme
 - Tokens come from `@dt-mail/tokens`; `globals.css` maps them to Tailwind colours (`bg-paper`, `text-muted`, …),
   fonts (`font-ui`, `font-read`) and `rounded-control`.

@@ -19,6 +19,14 @@ export interface ChangeListener {
   close(): Promise<void>;
 }
 
+export interface ChannelListenerOptions {
+  /** Every notification payload of the channel (a consumer validates it). */
+  onPayload(payload: string | undefined): void;
+  onState?(state: "up" | "down"): void;
+  env?: NodeJS.ProcessEnv;
+  retryDelayMs?(attempt: number): number;
+}
+
 const defaultDelay = (n: number) => Math.min(30_000, 1_000 * 2 ** (n - 1));
 
 /**
@@ -26,6 +34,23 @@ const defaultDelay = (n: number) => Math.min(30_000, 1_000 * 2 ** (n - 1));
  * backoff. Settings from the libpq variables, as `createDb`; a config error throws at once.
  */
 export function listenChanges(options: ChangeListenerOptions): ChangeListener {
+  return listenChannel(CHANGES_CHANNEL, {
+    onPayload: (payload) => {
+      const notice = parseChangeNotice(payload);
+      if (notice) options.onNotice(notice);
+    },
+    ...(options.onState ? { onState: options.onState } : {}),
+    ...(options.env ? { env: options.env } : {}),
+    ...(options.retryDelayMs ? { retryDelayMs: options.retryDelayMs } : {}),
+  });
+}
+
+/**
+ * The same for any channel of ours (`dt_changes`, `dt_sync_now` of TASK-071): one dedicated connection that LISTENs and
+ * reconnects with backoff. `channel` must be a plain identifier (it is written into the LISTEN statement).
+ */
+export function listenChannel(channel: string, options: ChannelListenerOptions): ChangeListener {
+  if (!/^[a-z_][a-z0-9_]*$/.test(channel)) throw new Error("invalid channel name");
   const config = connectionConfig(options.env ?? process.env);
   const delay = options.retryDelayMs ?? defaultDelay;
   let client: pg.Client | undefined;
@@ -50,12 +75,11 @@ export function listenChanges(options: ChangeListenerOptions): ChangeListener {
     c.on("error", () => lost(c));
     c.on("end", () => lost(c));
     c.on("notification", (msg) => {
-      if (msg.channel !== CHANGES_CHANNEL) return;
-      const notice = parseChangeNotice(msg.payload);
-      if (notice) options.onNotice(notice);
+      if (msg.channel !== channel) return;
+      options.onPayload(msg.payload);
     });
     c.connect()
-      .then(() => c.query(`listen ${CHANGES_CHANNEL}`))
+      .then(() => c.query(`listen ${channel}`))
       .then(() => {
         if (client !== c) return;
         attempt = 0;

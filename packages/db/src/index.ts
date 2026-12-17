@@ -9,7 +9,8 @@ export {
 } from "./migrate.js";
 export { migrations } from "./migrations/index.js";
 export { CHANGES_CHANNEL, parseChangeNotice, recordChange, recordChanges, type ChangeInput, type ChangeNotice } from "./changes.js";
-export { listenChanges, type ChangeListener, type ChangeListenerOptions } from "./listener.js";
+export { listenChanges, listenChannel, type ChangeListener, type ChangeListenerOptions, type ChannelListenerOptions } from "./listener.js";
+export { parseSyncNowPayload, requestSyncNow, SYNC_NOW_CHANNEL } from "./sync-now.js";
 export { deleteExpiredIdempotencyKeys } from "./idempotency.js";
 export { CONTACTS_VERSION, recordContactEvents, type ContactEvent, type ContactsOwner } from "./contacts.js";
 export { addressText, SEARCH_ADDRESSES_MAX, SEARCH_BODY_MAX, SEARCH_VERSION, writeSearchDocuments, type SearchDocument } from "./search.js";

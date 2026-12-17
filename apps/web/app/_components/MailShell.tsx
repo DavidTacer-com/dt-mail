@@ -33,6 +33,7 @@ import { domainOf } from "../_lib/mailboxes";
 import { listHref, SEARCH_DEBOUNCE_MS, searchNavigation } from "../_lib/search";
 import { advancePlan, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
 import { settleUnread, useKept } from "../_lib/unread-view";
+import { useSyncNow } from "../_lib/sync-now";
 import { ThreadList } from "./ThreadList";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { FolderDialog } from "./FolderDialog";
@@ -169,6 +170,8 @@ function ListPane({ view, mailboxId, domain, folder, openId, openMessageId, scop
   // The Unread view keeps what was read in it; "Osveži" settles it (TASK-034b). Shown only while some row is kept.
   const queryClient = useQueryClient();
   const keptRows = useKept((s) => s.rows.size);
+  // TASK-071: "Osveži" also checks the server for new mail, as the sidebar's refresh button does.
+  const syncNow = useSyncNow();
   return (
     <section aria-labelledby="list-title" className={`min-h-0 flex-col bg-surface md:border-r md:border-line ${openId ? "hidden xl:flex" : "flex"}`}>
       <div className="mx-4 mt-4 mb-2 hidden items-center gap-2 md:flex">
@@ -188,7 +191,10 @@ function ListPane({ view, mailboxId, domain, folder, openId, openMessageId, scop
           <span className="flex items-baseline gap-3 text-sm text-muted">
             {unread > 0 && <span>{tn("list.unread", unread)}</span>}
             {view === "unread" && keptRows > 0 && (
-              <button type="button" data-refresh aria-label={t("list.refreshLabel")} onClick={() => settleUnread(queryClient)} className="-my-2 min-h-11 min-w-11 font-semibold text-ink underline underline-offset-4">
+              <button type="button" data-refresh aria-label={t("list.refreshLabel")} onClick={() => {
+                  settleUnread(queryClient);
+                  syncNow.check();
+                }} className="-my-2 min-h-11 min-w-11 font-semibold text-ink underline underline-offset-4">
                 {t("list.refresh")}
               </button>
             )}
