@@ -2491,3 +2491,32 @@ quote's style in its normal form (`margin: 0px 0px 0px 0.8ex; border-left: 1px s
 Gmail itself sends. Re-fetching all bodies once costs IMAP traffic spread over hours per large mailbox. Inline replies
 typed into a quote stay fully visible (by design); a reply typed inside an Outlook quote below its header is hidden with
 it (Outlook gives no marker for it), as in Gmail.
+
+## ADR-086 — "Check for new mail": Postgres NOTIFY `dt_sync_now` from the api, the owning worker wakes its loop
+Date: 2026-12-17 · Status: Accepted (agent design for TASK-071; the Owner was unavailable, decisions recorded in
+`docs/tasks/TASK-071.feedback.md`). Uses the pattern of ADR-042; refines ADR-029 (who wakes a mailbox loop).
+
+Context: The Owner wants a button that makes the server be checked now. The worker owns each mailbox through a lease
+(ADR-029) and runs its sync cycle on IDLE (INBOX), a 2-minute poll and its own writes; there was no way for the api to
+ask for a cycle. Options: a `mail_jobs` row (claimed by the job runner, which already serves every mailbox; a job per
+click), a column `mailboxes.sync_requested_at` read by the 5 s lease tick (a migration, a statement per tick, up to 5 s
+late), or a notice like `dt_changes`.
+Decision:
+- **Signal:** the api sends `NOTIFY dt_sync_now '<mailbox id>,<mailbox id>…'` (ids only; `requestSyncNow`). Every worker
+  process holds one LISTEN connection (`listenChannel`, the reconnecting listener of ADR-042) and wakes the loops of
+  the listed mailboxes it owns (`SyncRunner.syncNow`); other ids are ignored (their owner hears the same notice). No
+  table, no migration. A notice sent while no worker listens is lost: the poll still runs and the user can click again.
+- **The cycle is the normal one** (INBOX first, then the other folders, bodies and the database steps), run by the loop
+  that owns the mailbox, one step at a time under `withMailbox`: no IMAP connection beyond the ones the loop already
+  opens, and mail jobs still run between steps. A wake while a cycle runs sets the loop's dirty flag once, so any number
+  of requests during a cycle make one more cycle. A loop waiting out a failure backoff tries again at once.
+- **Endpoint:** `POST /api/v1/mailboxes/sync-now` (`{ mailboxId? }`) for the caller's own mailboxes only; 202
+  `{ requestedAt, mailboxIds, paused, coalesced }`. Paused mailboxes (refused password) are not sent and are listed.
+  `requestedAt` is the database's clock, the one that stamps `folders.last_synced_at`: the client knows a mailbox was
+  checked once `GET /mailboxes` shows `lastSyncedAt ≥ requestedAt`. No new change record: new mail arrives through the
+  existing records and the event stream.
+- **Rate limit:** at most one notice per user per 10 s, kept in memory per api process (one on prod, as the stream cap of
+  ADR-042). A request within the window (also a concurrent one) sends nothing and returns the earlier answer with
+  `coalesced: true` instead of a 429: the user's intent ("check now") is already being served.
+Consequences: One more Postgres connection per worker process. A worker restart loses an in-flight request (the button
+then stops after 30 s with "not answered yet"). Several api processes would each allow one request per user per 10 s.

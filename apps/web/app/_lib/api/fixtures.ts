@@ -1,7 +1,7 @@
 import { cleanFolderName, folderNameIssue, folderNameKey } from "@dt-mail/core";
 import { signatureBlock, signatureText } from "@dt-mail/mail-html/signature-shared";
 import { applyAction, inView, MOVES, type Location, type Page, type SearchQuery, type ThreadAction, type ThreadQuery, type ThreadSummary } from "./threads";
-import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Invitation, Mailbox, MessageBody, MessageMeta, Me, Nudge, Outbox, ReplyPartstat, RespondResult, ScheduledSend, SendResult, SendWhen, Signature, SignatureInput, SignatureMode, SignaturePreview, ThreadDetail, Unsubscribe, UnsubscribeMethod, Upload, ViewCount } from "./types";
+import type { ActionResult, AddMailboxInput, ContactSuggestion, Draft, DraftAttachment, DraftInput, Folder, Identity, Invitation, Mailbox, MessageBody, MessageMeta, Me, Nudge, Outbox, ReplyPartstat, RespondResult, ScheduledSend, SendResult, SendWhen, Signature, SignatureInput, SignatureMode, SignaturePreview, SyncNow, ThreadDetail, Unsubscribe, UnsubscribeMethod, Upload, ViewCount } from "./types";
 
 /** Synthetic data only (DEVELOPMENT-RULES: no real mail in fixtures). Shared by the fake API and the e2e mocks. */
 export const fixtureMe: Me = {
@@ -549,6 +549,21 @@ export class MailboxStore {
       }
     }
     return this.mailboxes.map((m) => ({ ...m }));
+  }
+  /**
+   * "Preveri novo pošto" (TASK-071): the mailboxes in sync are checked by the next list (their `lastSyncedAt` becomes
+   * now); paused ones (`syncState: "error"`) are listed in `paused`. Another user's mailbox: 404.
+   */
+  syncNow(mailboxId?: string): SyncNow | FixtureError {
+    if (mailboxId && !this.mailboxes.some((m) => m.id === mailboxId)) return fail(404, "not_found", "mailboxId", "unknown");
+    const asked = this.mailboxes.filter((m) => !mailboxId || m.id === mailboxId);
+    const active = asked.filter((m) => m.syncState !== "error");
+    for (const m of active) if (!this.pending.has(m.id)) this.pending.set(m.id, 1);
+    return { requestedAt: new Date().toISOString(), mailboxIds: active.map((m) => m.id), paused: asked.filter((m) => m.syncState === "error").map((m) => m.id), coalesced: false };
+  }
+  /** Test hook (e2e): a sync-now that has not run yet keeps the old `lastSyncedAt`. */
+  unpend(ids: readonly string[]): void {
+    for (const id of ids) this.pending.delete(id);
   }
   private hostIssue(host: string): string | null {
     if (host === "localhost" || host.endsWith(".local")) return "not_allowed";

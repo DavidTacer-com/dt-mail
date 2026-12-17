@@ -131,6 +131,8 @@ test("leaving the view, reloading and Osveži settle the list; the control shows
   await page.locator("[data-refresh]").click();
   await expect(rows(page)).toHaveCount(3);
   expect(await ids(page)).toEqual(before.slice(1));
+  // TASK-071: Osveži also asks the server for new mail.
+  await expect.poll(() => api.syncNows.length).toBe(1);
   await expect(page.locator("[data-refresh]")).toHaveCount(0);
 
   // Leave and come back.

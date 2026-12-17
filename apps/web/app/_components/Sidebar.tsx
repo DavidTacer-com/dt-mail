@@ -21,6 +21,7 @@ import { useSettings } from "./SettingsDialog";
 import { disablePush } from "../_lib/push";
 import { useScheduledSends } from "../_lib/scheduled";
 import { SidebarFolders } from "./SidebarFolders";
+import { useSyncNow } from "../_lib/sync-now";
 
 /** Views whose number is a total, not an unread count. */
 const TOTAL_VIEWS: ReadonlySet<View> = new Set(["drafts"]);
@@ -36,6 +37,37 @@ function SyncStatus({ mailboxes: all }: { mailboxes: Mailbox[] }) {
   const mailboxes = all;
   const oldest = mailboxes.map((m) => m.lastSyncedAt).filter((x): x is string => !!x).sort()[0];
   return oldest ? <span>{t("shell.synced", { time: relativeTime(locale, oldest) })}</span> : null;
+}
+
+/**
+ * "Preveri novo pošto" (TASK-071): the worker checks the mailboxes on the server now. Spins until they reported back;
+ * shown also while a mailbox syncs or fails (the footer line is hidden then, the switcher says why).
+ */
+function SyncNowButton() {
+  const { t } = useT();
+  const { checking, check } = useSyncNow();
+  return (
+    <>
+      <Tooltip label={t("sync.now.label")}>
+        <button
+          type="button"
+          aria-label={t("sync.now.label")}
+          aria-busy={checking}
+          data-sync-now
+          onClick={check}
+          className="-my-2 -mr-2 ml-auto grid size-11 shrink-0 place-items-center rounded-control text-ink hover:bg-hover md:size-8"
+        >
+          <span className={checking ? "grid motion-safe:animate-spin" : "grid"} data-spinning={checking || undefined}>
+            <Icon name="refresh" size={18} />
+          </span>
+        </button>
+      </Tooltip>
+      {/* Announced while it runs; the footer line itself changes when it is done. */}
+      <span role="status" className="sr-only">
+        {checking ? t("sync.now.checking") : ""}
+      </span>
+    </>
+  );
 }
 
 function Account() {
@@ -402,7 +434,12 @@ export function Sidebar({ current, mailboxId, domain, folderId, onNavigate, sear
 
       </div>
       <div data-testid="sidebar-footer" className="flex shrink-0 flex-col gap-3 border-t border-line px-[26px] pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] text-sm text-muted">
-        {mailboxes.data && <SyncStatus mailboxes={mailboxes.data} />}
+        {mailboxes.data && mailboxes.data.length > 0 && (
+          <div className="flex min-h-5 items-center gap-2">
+            <SyncStatus mailboxes={mailboxes.data} />
+            <SyncNowButton />
+          </div>
+        )}
         <Account />
       </div>
     </div>

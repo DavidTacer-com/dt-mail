@@ -6,6 +6,7 @@ import { DbMailboxDirectory } from "./mailbox/db-directory.js";
 import { startMaintenance, type Maintenance } from "./maintenance/purge.js";
 import { startNudges, type NudgeLoop } from "./nudges/nudges.js";
 import { startPushDispatcher, type PushDispatcher } from "./push/dispatch.js";
+import { listenSyncNow } from "./runner/sync-now.js";
 import { startSyncRunner, type SyncRunner } from "./runner/sync-runner.js";
 import { startSnoozeWaker, type SnoozeWaker } from "./snooze/wake.js";
 import { jsonLog, startWorker } from "./worker.js";
@@ -22,12 +23,15 @@ let maintenance: Maintenance | undefined;
 let push: PushDispatcher | undefined;
 let snooze: SnoozeWaker | undefined;
 let nudges: NudgeLoop | undefined;
+let syncNow: ReturnType<typeof listenSyncNow> | undefined;
 if (process.env.PGHOST && process.env.DT_VAULT_KEYS_FILE) {
   db = createDb();
   const directory = new DbMailboxDirectory(db, new Vault(loadKeyRing(process.env)));
   if (process.env.DT_SYNC !== "off") {
     sync = startSyncRunner({ db, directory, log: jsonLog });
     jsonLog({ msg: "sync runner started", owner: sync.owner });
+    // "Preveri novo pošto" (TASK-071, ADR-086): one LISTEN connection per worker process.
+    syncNow = listenSyncNow({ runner: sync, log: jsonLog });
   }
   runner = startMailJobRunner({ db, directory, log: jsonLog, ...(sync ? { scope: sync } : {}) });
   jsonLog({ msg: "mail job runner started" });
@@ -46,6 +50,7 @@ if (process.env.PGHOST && process.env.DT_VAULT_KEYS_FILE) {
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     void (async () => {
+      await syncNow?.close();
       await snooze?.stop();
       await push?.stop();
       await nudges?.stop();

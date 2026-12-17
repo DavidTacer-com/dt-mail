@@ -112,6 +112,16 @@ the mailbox row `for update skip locked`; the change records of those entities g
 records except the delete record. Nothing changes on the IMAP server. Another account's row for the same address is
 another mailbox and is untouched. Data export is a later part (not built).
 
+## Check for new mail now (`POST /mailboxes/sync-now`, TASK-071, ADR-086) — Built
+Body `{ mailboxId? }` (JSON; CSRF like every write). `SyncNowService` checks that a given `mailboxId` is the caller's
+and not `removing` (else 404 `not_found`, nothing sent), then reads the caller's `active` and `auth_failed` mailboxes
+with the database's `now()` and sends `NOTIFY dt_sync_now` with the active ids (`requestSyncNow`). 202 `{ requestedAt,
+mailboxIds, paused, coalesced }`, `Cache-Control: no-store`. The worker that owns each mailbox runs its sync cycle now
+(`sync-engine.md`); the client waits until `GET /mailboxes` shows `lastSyncedAt ≥ requestedAt`. **Limit:** one notice
+per user per 10 s (`SYNC_NOW_WINDOW_MS`, in memory per api process, pruned past 1 000 users); a request inside the window
+— also one in flight at the same time — sends nothing and returns the earlier answer with `coalesced: true`. A failed
+NOTIFY frees the window. No audit row, no log line, no change record (new mail brings its own).
+
 ## Paused attachments (TASK-023-3, ADR-048)
 A further mailbox paused by a refused password (`auth_failed`, `paused_at` set by the worker) for 7 days loses its
 cached mail: the worker's hourly `purgePausedMailboxes` runs `purgeMailboxData` with `keepMailbox` (row, credential and
