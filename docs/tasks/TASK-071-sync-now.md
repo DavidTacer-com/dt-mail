@@ -35,7 +35,7 @@ just re-render the client.
 
 ### 4. Web
 - `SyncNowButton` in the sidebar footer (desktop sidebar and phone drawer share it), icon `refresh`, label and tooltip
-  "Preveri novo pošto" / "Check for new mail", `aria-busy` and a `role=status` text while it runs. Spins until every
+  "Preveri novo pošto" / "Check for new mail", `aria-busy` and an `aria-live` text while it runs. Spins until every
   asked mailbox's `lastSyncedAt` ≥ `requestedAt` (GET /mailboxes every 1 s, at most 30 s, at least 0.6 s of spin).
 - Shown whenever the user has mailboxes, also when the footer line is hidden (a mailbox syncing or refusing its
   password: the switcher shows that, as before).

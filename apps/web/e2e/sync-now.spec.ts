@@ -47,7 +47,7 @@ test("the button spins until the worker checked the mailboxes, then the footer s
   await b.click();
   await expect(b).toHaveAttribute("aria-busy", "true");
   await expect(b.locator("[data-spinning]")).toHaveCount(1);
-  await expect(f.getByRole("status")).toHaveText("Preverjam novo pošto …");
+  await expect(f.locator("[data-sync-now-status]")).toHaveText("Preverjam novo pošto …");
   // More clicks while it runs send nothing more.
   await b.click();
   await b.click();
@@ -62,7 +62,7 @@ test("the button spins until the worker checked the mailboxes, then the footer s
   await expect(b).toHaveAttribute("aria-busy", "false", { timeout: 5_000 });
   await expect(f.getByText("Sinhronizirano zdaj")).toBeVisible();
   await expect(b.locator("[data-spinning]")).toHaveCount(0);
-  await expect(f.getByRole("status")).toHaveText("");
+  await expect(f.locator("[data-sync-now-status]")).toHaveText("");
 });
 
 test("a mailbox that needs a new password: the button stays, its state stays in the switcher, the check ends", async ({ page, api, isMobile }) => {

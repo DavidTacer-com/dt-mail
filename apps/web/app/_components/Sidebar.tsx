@@ -62,8 +62,9 @@ function SyncNowButton() {
           </span>
         </button>
       </Tooltip>
-      {/* Announced while it runs; the footer line itself changes when it is done. */}
-      <span role="status" className="sr-only">
+      {/* Announced while it runs; the footer line itself changes when it is done. A live region, not role=status: the
+          toast is the page's one status. */}
+      <span aria-live="polite" data-sync-now-status className="sr-only">
         {checking ? t("sync.now.checking") : ""}
       </span>
     </>

@@ -575,7 +575,7 @@ hidden (a mailbox syncing or refusing its password; the switcher says which, as 
 run two checks at once: `runSyncNow` sends `POST /mailboxes/sync-now` (`MailApi.syncNow`), then reads `GET /mailboxes`
 (`fetchQuery ["mailboxes"]`, so the footer updates too) every 1 s until `syncNowDone` (each asked mailbox's
 `lastSyncedAt ≥ requestedAt`, or gone, or now `error`), at most 30 s; the icon spins (`motion-safe:animate-spin`,
-`data-spinning`), `aria-busy`, and a `role=status` line says "Preverjam novo pošto …", at least 0.6 s. New mail itself
+`data-spinning`), `aria-busy`, and an `aria-live` line says "Preverjam novo pošto …", at least 0.6 s. New mail itself
 arrives through live updates (below). Failure of the request → error toast `sync.now.failed`; no report in 30 s →
 `sync.now.slow`. "Osveži" (Unread view, TASK-034b) settles the list and runs the same check. The fake api's
 `MailboxStore.syncNow` marks the mailboxes in sync as checked on the next list; the e2e mock (`syncNows`, `syncNowFails`,

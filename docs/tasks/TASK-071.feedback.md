@@ -74,3 +74,10 @@ Restored: ` Test Files  2 passed (2)       Tests  10 passed (10) ` (worker + api
 ## Not done / follow-ups
 - No per-mailbox "check now" in the switcher's "⋯" menu (the endpoint supports `mailboxId`).
 - Several api processes would each allow one request per user per 10 s (shared counter if that ever happens).
+
+## CI round 1
+First CI run of PR #234: e2e shards 2/3 and 3/3 failed in specs that read the toast with `page.getByRole("status")`
+(snooze, open-next, quick-actions): "strict mode violation: getByRole('status') resolved to 2 elements". Cause: the
+button's always-present screen-reader line had `role="status"`. Fixed: it is a plain `aria-live="polite"` region
+(`data-sync-now-status`); the toast stays the page's one status. Local rerun of sync-now, snooze, open-next and
+quick-actions (desktop + mobile): `46 passed`.
