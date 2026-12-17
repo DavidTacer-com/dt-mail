@@ -1,13 +1,14 @@
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Req, Res } from "@nestjs/common";
-import { ApiCreatedResponse, ApiNoContentResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
+import { ApiAcceptedResponse, ApiCreatedResponse, ApiNoContentResponse, ApiOkResponse, ApiTags } from "@nestjs/swagger";
 import { assertJson } from "../auth/auth.controller.js";
 import { ApiAuth } from "../auth/auth.guard.js";
 import { CurrentPrincipal, type Principal } from "../auth/principal.js";
 import { ApiErrors, ApiException } from "../common/errors.js";
 import type { HttpRequest, HttpResponse } from "../common/http.js";
-import { AddMailboxDto, MailboxDto, MailboxIdParam, MakePrimaryDto, PutSignatureDto, SignatureDto, SignaturePreviewDto, SignaturePreviewInputDto, UpdateMailboxDto } from "./account.dto.js";
+import { AddMailboxDto, MailboxDto, MailboxIdParam, MakePrimaryDto, PutSignatureDto, SignatureDto, SignaturePreviewDto, SignaturePreviewInputDto, SyncNowDto, SyncNowInputDto, UpdateMailboxDto } from "./account.dto.js";
 import { MailboxesService } from "./mailboxes.service.js";
 import { SignaturesService } from "./signatures.service.js";
+import { SyncNowService } from "./sync-now.service.js";
 
 /** Adding, changing and removing further mailboxes (TASK-007b, TASK-023-2); switching the primary (TASK-036). */
 @ApiTags("account")
@@ -17,7 +18,26 @@ export class MailboxesController {
   constructor(
     @Inject(MailboxesService) private readonly mailboxes: MailboxesService,
     @Inject(SignaturesService) private readonly signatures: SignaturesService,
+    @Inject(SyncNowService) private readonly syncNowService: SyncNowService,
   ) {}
+
+  /**
+   * "Preveri novo pošto" (TASK-071, ADR-086): asks the worker to check the caller's mailboxes (or the one given) on the
+   * IMAP server now, instead of at the next poll; new mail then arrives through the usual change records and the event
+   * stream. 202 at once, before the check ran: the client waits until each listed mailbox's `lastSyncedAt` is at or after
+   * `requestedAt`. Paused mailboxes (refused password) are listed in `paused` and not checked. At most one request per
+   * user per 10 s reaches the worker; another one within that time returns the earlier answer with `coalesced: true`.
+   * Another user's or a removed mailbox: 404.
+   */
+  @Post("sync-now")
+  @HttpCode(202)
+  @Header("Cache-Control", "no-store")
+  @ApiAcceptedResponse({ type: SyncNowDto })
+  @ApiErrors("validation_failed", "unauthenticated", "forbidden", "not_found")
+  syncNow(@CurrentPrincipal() p: Principal, @Body() body: SyncNowInputDto, @Req() req: HttpRequest): Promise<SyncNowDto> {
+    assertJson(req);
+    return this.syncNowService.request(p, body.mailboxId);
+  }
 
   /**
    * Adds a mailbox: the address's preconfigured server, or `manual` settings for an address without one. The password

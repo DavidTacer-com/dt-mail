@@ -629,7 +629,8 @@ cursor when there was nothing new. `hasMore: true` → call again right away. Wr
 Server-sent events that say "there are new change records"; the client then replays `GET /sync` from its cursor.
 - Signal: `recordChange`/`recordChanges` send Postgres `NOTIFY dt_changes '<tenant>:<user>:<seq>'` in the writer's
   transaction (delivered only after commit, in commit order; one per user and transaction, the highest seq). Each api
-  process has one LISTEN connection (`listenChanges`, reconnect 1 s → 30 s) and `RealtimeHub` hands each notice to the
+  process has one LISTEN connection (`listenChanges` = `listenChannel("dt_changes")`, reconnect 1 s → 30 s; the worker
+  uses the same listener for `dt_sync_now`, TASK-071) and `RealtimeHub` hands each notice to the
   open streams of that tenant + user only. No mail content anywhere in this path.
 - Auth: as any route (cookie or bearer, the global `AuthGuard`); no CSRF token. Same-origin only: `Sec-Fetch-Site:
   cross-site`, `Origin: null` or an `Origin` of another host → 403 `forbidden`. At most 8 streams per user per api

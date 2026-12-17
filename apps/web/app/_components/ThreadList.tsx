@@ -8,7 +8,7 @@ import { listDate } from "@dt-mail/core";
 import { ApiError, isFinal, isUnauthenticated, staysInSearch, staysInView, type Nudge, type ThreadAction, type ThreadSummary, type View, type ViewAction } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
-import { actionsFor, canStar, deleteAction, quickActions, useEmptyTrash, useThreadAction, useViewAction } from "../_lib/thread-actions";
+import { actionsFor, canStar, deleteAction, quickActions, SPAM_ARIA, SPAM_KEY, spamAction, useEmptyTrash, useThreadAction, useViewAction } from "../_lib/thread-actions";
 import { bannerState, headerCheck, needsConfirm, worksOnView } from "../_lib/select-all";
 import { browserTimeZone, listHref, markMatches, matchWords } from "../_lib/search";
 import { useMovePicker } from "../_lib/folders";
@@ -531,14 +531,14 @@ function BulkBar({ view, snoozeView, snooze, items, selected, setSelected, act, 
       {actions.map((a) => {
         const off = allInView !== null && !worksOnView(a);
         return (
-          <Tooltip key={a} label={off ? `${t(`action.${a}`)}: ${t("list.onlyReadForAll")}` : t(`action.${a}`)} shortcut={off ? undefined : onDeleteKey(a) ? TRASH_KEY : undefined}>
+          <Tooltip key={a} label={off ? `${t(`action.${a}`)}: ${t("list.onlyReadForAll")}` : t(`action.${a}`)} shortcut={off ? undefined : onDeleteKey(a) ? TRASH_KEY : a === spamAction(view) ? SPAM_KEY : undefined}>
           <button
             type="button"
             data-action={a}
             aria-label={t(`action.${a}`)}
             aria-disabled={off || undefined}
             aria-description={off ? t("list.onlyReadForAll") : undefined}
-            aria-keyshortcuts={!off && onDeleteKey(a) ? TRASH_ARIA : undefined}
+            aria-keyshortcuts={!off && onDeleteKey(a) ? TRASH_ARIA : !off && a === spamAction(view) ? SPAM_ARIA : undefined}
             onClick={() => {
               if (off) return;
               if (allInView) {
@@ -1104,6 +1104,20 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
         const li = rowOf(th.id);
         if (!k.stays(action) && !k.onRemove([th.id]) && li) focusAfterRemoval(li);
         k.act([th.id], action, { undoable: true });
+        return;
+      }
+      if (key === "spam") {
+        // TASK-070 (Gmail's "!"): Report spam, in Junk Not spam; where the bulk bar offers neither (Archive, Trash,
+        // Drafts) the key does nothing. The selection, else the focused row, else the open thread (as Delete).
+        const action = spamAction(k.actionView);
+        if (!action || k.allInView) return;
+        const ids = k.selected.size ? [...k.selected] : [focusedRow ?? k.openId].filter((x): x is string => !!x && k.items.some((th) => th.id === x));
+        if (!ids.length) return;
+        e.preventDefault();
+        const li = ids.length === 1 ? rowOf(ids[0]!) : null;
+        if (!k.stays(action) && !k.onRemove(ids) && li) focusAfterRemoval(li);
+        k.act(ids, action, { undoable: true });
+        if (k.selected.size) k.setSelected(new Set());
         return;
       }
       if (key === "toggle") {

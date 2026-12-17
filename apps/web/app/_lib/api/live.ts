@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type BlockedSender, type CreatedRule, type Rule, type AiTestResult, type AssistantEvent, type DeletedFolder, type Draft, type Folder, type EmptyTrashResult, type Mailbox, type MailApi, type NudgeDays, type Outbox, type PushSettings, type PushTarget, type RespondResult, type SendResult, type Signature, type UnsubscribeResult, type Upload, type ViewActionResult } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type BlockedSender, type CreatedRule, type Rule, type AiTestResult, type AssistantEvent, type DeletedFolder, type Draft, type Folder, type EmptyTrashResult, type Mailbox, type MailApi, type NudgeDays, type Outbox, type PushSettings, type PushTarget, type RespondResult, type SendResult, type Signature, type SyncNow, type UnsubscribeResult, type Upload, type ViewActionResult } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
 
@@ -102,6 +102,7 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     addMailbox: (input, key) => send<Mailbox>("POST", "/api/v1/mailboxes", input, key),
     updateMailbox: (id, input) => send<Mailbox>("PATCH", `/api/v1/mailboxes/${encodeURIComponent(id)}`, input),
     removeMailbox: (id) => send<void>("DELETE", `/api/v1/mailboxes/${encodeURIComponent(id)}`),
+    syncNow: (mailboxId) => send<SyncNow>("POST", "/api/v1/mailboxes/sync-now", mailboxId ? { mailboxId } : {}),
     makePrimary: (id, password) => send<Mailbox>("POST", `/api/v1/mailboxes/${encodeURIComponent(id)}/primary`, { password }),
     async signature(id) {
       return unwrap(client.GET("/api/v1/mailboxes/{id}/signature", { params: { path: { id } } }));

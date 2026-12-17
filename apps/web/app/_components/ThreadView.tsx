@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ApiError, isFinal, isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
-import { deleteAction, quickMove, useThreadAction } from "../_lib/thread-actions";
+import { deleteAction, quickMove, SPAM_ARIA, SPAM_KEY, spamAction, useThreadAction } from "../_lib/thread-actions";
 import { Icon, type IconName } from "./Icon";
 import { MessageCard } from "./MessageCard";
 import { MailboxMarker } from "./MailboxMarker";
@@ -20,7 +20,7 @@ import { canMoveToFolder, MoveButton, SEARCH_LIST, TRASH_ARIA, TRASH_KEY, useCon
 import { canSnooze, snoozeTime, staysAfterSnooze, useSnooze, useSnoozePicker } from "../_lib/snooze";
 
 const ICON: Partial<Record<ThreadAction, IconName>> = {
-  archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", notSpam: "inbox", markUnread: "read", star: "starred", unstar: "starred",
+  archive: "archive", moveToInbox: "inbox", trash: "trash", untrash: "restore", spam: "junk", notSpam: "inbox", markUnread: "read", star: "starred", unstar: "starred",
   discardDrafts: "trash",
 };
 
@@ -31,14 +31,15 @@ const ICON: Partial<Record<ThreadAction, IconName>> = {
 function ActionButton({ action, onClick, pressed, low = false }: { action: ThreadAction; onClick: () => void; pressed?: boolean; /** Lower priority: its label goes first when the toolbar is too narrow (TASK-049b). */ low?: boolean }) {
   const { t } = useT();
   const trash = action === "trash" || action === "discardDrafts";
+  const spam = action === "spam" || action === "notSpam";
   // The label fits or goes by the toolbar's own width (container query, TASK-049b), never by the window's: low-priority
   // buttons lose it first. The tooltip names the action either way; Delete also names its key (TASK-021b).
   return (
-    <Tooltip label={t(`action.${action}`)} shortcut={trash ? TRASH_KEY : undefined}>
+    <Tooltip label={t(`action.${action}`)} shortcut={trash ? TRASH_KEY : spam ? SPAM_KEY : undefined}>
       <button
         type="button"
         onClick={onClick}
-        aria-keyshortcuts={trash ? TRASH_ARIA : undefined}
+        aria-keyshortcuts={trash ? TRASH_ARIA : spam ? SPAM_ARIA : undefined}
         aria-pressed={pressed}
         data-toolbar-action={action}
         className="flex min-h-10 shrink-0 items-center justify-start gap-2 rounded-control px-2.5 whitespace-nowrap text-muted hover:bg-hover hover:text-ink"
@@ -227,6 +228,10 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
   };
   // TASK-018h: in Drafts the toolbar offers no move (it would take the conversation's mail along) and Delete discards.
   const remove = deleteAction(actionView);
+  // TASK-070: Report spam (Not spam in Junk) where the bulk bar offers it; the label is the first to go on a narrow toolbar.
+  // In Junk the first button already is "Ni vsiljena pošta" (the view's move), so it is not offered twice.
+  const reported = spamAction(actionView);
+  const spamOffered = reported !== move ? reported : null;
   // Snooze (TASK-059): offered where the conversation is in the Inbox; a snoozed one offers "Prekliči odložitev" instead.
   const snoozed = d.snoozedUntil ?? null;
   const snoozeOffered = !searching && (snoozed !== null || canSnooze(actionView));
@@ -244,6 +249,7 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
         </button>
         {actionView !== "drafts" && <ActionButton action={move} onClick={() => run(move)} />}
         {remove !== "deleteForever" && <ActionButton action={remove} onClick={() => run(remove)} />}
+        {spamOffered && <ActionButton low action={spamOffered} onClick={() => run(spamOffered)} />}
         {canMoveToFolder(actionView) && (
           <MoveButton
             label

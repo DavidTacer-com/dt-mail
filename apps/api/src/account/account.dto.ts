@@ -273,3 +273,26 @@ export class SignaturePreviewDto {
   @ApiProperty({ type: () => SignatureRemovedDto, nullable: true, description: "What was removed (`html` mode only; null for `simple`)" })
   removed!: SignatureRemovedDto | null;
 }
+
+/** `POST /mailboxes/sync-now` (TASK-071, ADR-086): one of the caller's mailboxes, or all of them when left out. */
+export class SyncNowInputDto {
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "Only this mailbox (one of the caller's); default: all of them" })
+  @IsOptional()
+  @Matches(UUID)
+  mailboxId?: string;
+}
+
+export class SyncNowDto {
+  @ApiProperty({
+    type: String,
+    format: "date-time",
+    description: "Server time of the request. A listed mailbox has been checked once its `lastSyncedAt` (GET /mailboxes) is at or after it",
+  })
+  requestedAt!: string;
+  @ApiProperty({ type: String, format: "uuid", isArray: true, description: "Mailboxes the worker was asked to check now (active ones)" })
+  mailboxIds!: string[];
+  @ApiProperty({ type: String, format: "uuid", isArray: true, description: "Mailboxes not checked: paused because the server refused the stored password (a new password resumes them)" })
+  paused!: string[];
+  @ApiProperty({ type: Boolean, description: "true: the caller asked less than 10 s ago; nothing new was sent and the earlier request's answer is returned" })
+  coalesced!: boolean;
+}
