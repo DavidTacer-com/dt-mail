@@ -1,8 +1,11 @@
-# Handoff — state as of 2026-12-16
+# Handoff — state as of 2026-12-17
 
-## Current state (2026-12-16)
-- **Prod:** `main` at `5ff9ec1` (release PR #231), deployed 2026-12-16, smoke OK. Migrations up to **0054**, ADRs up to
-  **ADR-085**. `dev` has nothing that is not in `main` except this docs update. Next free: migration **0055**, **ADR-086**.
+## Current state (2026-12-17)
+- **Prod:** `main` at `65af25c` (release PR #235), deployed 2026-12-17, smoke OK. Migrations up to **0054**, ADRs up to
+  **ADR-086**. `dev` has nothing that is not in `main` except this docs update. Next free: migration **0055**, **ADR-087**.
+- **Release #235 (2026-12-17):** TASK-070 report spam from the reader toolbar and the `!` key (#233); TASK-071 check for
+  new mail now: sidebar refresh button and list "Osveži" → `POST /mailboxes/sync-now` → NOTIFY `dt_sync_now` (#234,
+  ADR-086).
 - **Released 2026-12-15 … 2026-12-16 (all Live):** release #225: TASK-066 send split button, X and outside-click close
   on the snooze and schedule pickers (#224); TASK-067 folder management (#226, #227; 0054, ADR-084). Release #229:
   TASK-068 collapsed quoted history, Gmail quote structure (#228, ADR-085; BODY_VERSION 2 re-fetches old bodies at
