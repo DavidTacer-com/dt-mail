@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionErrorKey, actionsFor, deleteAction, emptiedTrash, quickActions, quickMove, unreadDelta, type ThreadPages } from "./thread-actions";
+import { actionErrorKey, actionsFor, deleteAction, emptiedTrash, quickActions, quickMove, spamAction, unreadDelta, type ThreadPages } from "./thread-actions";
 import { ApiError, MOVES, staysInView, views, type ThreadSummary } from "./api";
 
 describe("actionsFor", () => {
@@ -9,6 +9,22 @@ describe("actionsFor", () => {
     expect(actionsFor("archive", false, false)[0]).toBe("moveToInbox");
     expect(actionsFor("trash", true, false)).toEqual(["untrash", "deleteForever", "markRead"]);
     expect(actionsFor("junk", false, false)).toEqual(["notSpam", "trash"]);
+  });
+});
+
+describe("spamAction (TASK-070)", () => {
+  const views = ["inbox", "unread", "folder", "archive", "trash", "junk", "drafts"] as const;
+  it("is Report spam wherever the bulk bar offers it, Not spam in Junk, nothing in Archive, Trash and Drafts", () => {
+    for (const v of ["inbox", "unread", "folder"] as const) expect(spamAction(v), v).toBe("spam");
+    expect(spamAction("junk")).toBe("notSpam");
+    for (const v of ["archive", "trash", "drafts"] as const) expect(spamAction(v), v).toBeNull();
+  });
+  it("never disagrees with the bulk bar", () => {
+    for (const v of views) {
+      const a = spamAction(v);
+      const offered = actionsFor(v, false, false);
+      expect(a === "spam" ? offered.includes("spam") : a === "notSpam" ? offered.includes("notSpam") : !offered.includes("spam") && !offered.includes("notSpam"), v).toBe(true);
+    }
   });
 });
 

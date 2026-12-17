@@ -55,6 +55,22 @@ describe("listKey", () => {
     }
   });
 
+  it("! reports spam (TASK-070): with or without Shift, in the scope and on the page, never while typing, in a modal, held down or with Ctrl/⌘/Alt", () => {
+    for (const where of ["scope", "page"] as const) {
+      expect(listKey(key("!", { shiftKey: true }), where, false)).toBe("spam");
+      expect(listKey(key("!"), where, false)).toBe("spam");
+    }
+    expect(listKey(key("!", { shiftKey: true }), "typing", false)).toBeNull();
+    expect(listKey(key("!", { shiftKey: true }), "elsewhere", false)).toBeNull();
+    expect(listKey(key("!", { shiftKey: true }), "scope", true)).toBeNull();
+    expect(listKey(key("!", { shiftKey: true, repeat: true }), "scope", false)).toBeNull();
+    for (const mod of ["ctrlKey", "metaKey", "altKey"] as const) expect(listKey(key("!", { shiftKey: true, [mod]: true }), "scope", false)).toBeNull();
+    expect(listKey(key("!", { shiftKey: true, isComposing: true }), "scope", false)).toBeNull();
+    expect(listKey(key("!", { shiftKey: true, defaultPrevented: true }), "scope", false)).toBeNull();
+    // Other Shift keys stay unhandled.
+    expect(listKey(key("1", { shiftKey: true }), "scope", false)).toBeNull();
+  });
+
   it("s stars (TASK-034c): in the scope and on the page, never while typing, with a modifier or held down", () => {
     for (const where of ["scope", "page"] as const) expect(listKey(key("s"), where, false)).toBe("star");
     expect(listKey(key("S"), "scope", false)).toBe("star"); // Caps Lock

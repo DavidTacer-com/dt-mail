@@ -1,9 +1,9 @@
 // The thread list's few keys (TASK-021b; rules in docs/tasks/TASK-021b-list-keys.md): ↑/↓ and Home/End move through
-// the list (and the expanded conversations' messages, TASK-051), →/← expand and collapse a conversation, Backspace/Delete move the thread to Trash, "s" stars or unstars it (TASK-034c), Escape closes the conversation in a single pane. Pure, so the
+// the list (and the expanded conversations' messages, TASK-051), →/← expand and collapse a conversation, Backspace/Delete move the thread to Trash, "s" stars or unstars it (TASK-034c), "!" reports it as spam or, in Junk, as not spam (TASK-070), Escape closes the conversation in a single pane. Pure, so the
 // guards are unit tested: a key typed into a field, the composer, a dialog or an IME composition never reaches the list.
 
 /** What a key does in the list, or null when it must be left alone. */
-export type ListKey = "up" | "down" | "first" | "last" | "trash" | "close" | "extendUp" | "extendDown" | "toggle" | "star" | "expand" | "collapse";
+export type ListKey = "up" | "down" | "first" | "last" | "trash" | "close" | "extendUp" | "extendDown" | "toggle" | "star" | "expand" | "collapse" | "spam";
 
 /** The parts of a `KeyboardEvent` the decision reads. */
 export interface KeyInput {
@@ -69,6 +69,8 @@ export function listKey(e: KeyInput, where: Where, modal: boolean): ListKey | nu
   if (where === "typing" || where === "elsewhere" || modal) return null;
   if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return null;
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
+  // "!" is Gmail's Report spam (TASK-070). It is typed with Shift on most layouts, so it is decided before the Shift rule.
+  if (e.key === "!") return e.repeat ? null : "spam";
   if (e.shiftKey) return e.key === "ArrowUp" ? "extendUp" : e.key === "ArrowDown" ? "extendDown" : null;
   const key = KEYS[e.key] ?? null;
   if ((key === "trash" || key === "toggle" || key === "star") && e.repeat) return null;

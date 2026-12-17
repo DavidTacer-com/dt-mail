@@ -43,6 +43,19 @@ export function actionsFor(view: View, anyUnread: boolean, allFlagged: boolean):
   }
 }
 
+/**
+ * Report spam for an open conversation (TASK-070): "spam" where the bulk bar offers it, "notSpam" in Junk, nothing
+ * elsewhere (Archive, Trash, Drafts). Shared by the reader toolbar and the `!` key, so both follow the bulk bar.
+ */
+export function spamAction(view: View): ThreadAction | null {
+  const offered = actionsFor(view, false, false);
+  return offered.includes("spam") ? "spam" : offered.includes("notSpam") ? "notSpam" : null;
+}
+
+/** The key hint of Report spam in its tooltips, and for assistive technology (TASK-070). */
+export const SPAM_KEY = ["!"];
+export const SPAM_ARIA = "!";
+
 /** The one move a row offers on hover: out of the view, the way users expect there. */
 export function quickMove(view: View): ThreadAction {
   return view === "archive" || view === "folder" ? "moveToInbox" : view === "trash" ? "untrash" : view === "junk" ? "notSpam" : "archive";
