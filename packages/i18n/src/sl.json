@@ -355,7 +355,7 @@
   "mailbox.password.done": "Geslo je shranjeno. Sinhronizacija za {address} se nadaljuje.",
   "mailbox.error.credentials": "Prijava v ta nabiralnik ni uspela. Preverite naslov in geslo.",
   "mailbox.error.email": "Vpišite veljaven e-naslov.",
-  "mailbox.error.tooMany": "Dodate lahko največ 20 nabiralnikov.",
+  "mailbox.error.tooMany": "Dodate lahko največ 30 nabiralnikov.",
   "mailbox.error.alreadyAdded": "Ta nabiralnik je že dodan.",
   "mailbox.error.rate": "Preveč poskusov. Poskusite znova čez {wait}.",
   "mailbox.error.rateLater": "Preveč poskusov. Poskusite znova pozneje.",
