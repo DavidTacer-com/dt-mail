@@ -7,7 +7,13 @@
    user-typed URL must not reach them (same stance as manual mail servers, ADR-035). A self-hosted model needs a public
    https name. An operator allow-list for private hosts can come later by ADR if the Owner wants it.
 2. **Default models:** `gpt-5.6-luna` (fast: summaries, fix) and `gpt-5.6-terra` (smart: drafts, rewrite, assistant), the
-   efficient and the balanced model of OpenAI's current GPT-5.6 family (OpenAI's model docs, checked 2026-12-20). Changeable
+   efficient and the balanced model of OpenAI's current GPT-5.6 family. Verified 2026-12-20 by web search against
+   OpenAI's own model pages, which list the ids `gpt-5.6-terra` and `gpt-5.6-luna`:
+   https://developers.openai.com/api/docs/models/gpt-5.6-terra.md,
+   https://developers.openai.com/api/docs/models/gpt-5.6-luna.md, and the changelog entry for the GPT-5.6 family (Sol,
+   Terra, Luna): https://developers.openai.com/api/docs/changelog.md. OpenAI's GPT-5 mini page recommends GPT-5.6 Terra
+   for new low-latency work (https://developers.openai.com/api/docs/models/gpt-5-mini.md). Not checked with a live key
+   (no real key in this session); the search results were dated up to August 2026, so a later rename is possible. Changeable
    without a release by `DT_AI_OPENAI_MODEL_FAST` / `DT_AI_OPENAI_MODEL_SMART`, and per user in the settings form.
 3. **A key belongs to its provider.** Switching provider while a key is stored requires the new key in the same request;
    the old key is replaced (one credential per row, as before). Moving a stored OpenAI-compatible key to another base URL
