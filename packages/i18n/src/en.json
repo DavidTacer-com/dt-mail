@@ -355,7 +355,7 @@
   "mailbox.password.done": "Password saved. Syncing {address} resumes.",
   "mailbox.error.credentials": "Could not sign in to this mailbox. Check the address and password.",
   "mailbox.error.email": "Enter a valid email address.",
-  "mailbox.error.tooMany": "You can add up to 20 mailboxes.",
+  "mailbox.error.tooMany": "You can add up to 30 mailboxes.",
   "mailbox.error.alreadyAdded": "This mailbox is already added.",
   "mailbox.error.rate": "Too many attempts. Try again in {wait}.",
   "mailbox.error.rateLater": "Too many attempts. Try again later.",

@@ -198,7 +198,7 @@ test.describe("too many mailboxes", () => {
     await openAdd(page, isMobile);
     await fill(page, "ana@primer.si", FIXTURE_MAILBOX_PASSWORD);
     await submit(page);
-    await expect(alert(page)).toHaveText("Dodate lahko največ 20 nabiralnikov.");
+    await expect(alert(page)).toHaveText("Dodate lahko največ 30 nabiralnikov.");
   });
 });
 

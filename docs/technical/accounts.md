@@ -29,7 +29,7 @@ Status: **Built**. Code: `apps/api/src/account/mailboxes.service.ts`, `mailboxes
 
 ## Add (`POST /mailboxes`)
 1. Address normalized (400 `email`/`invalid`); the caller's own duplicate → 409 `email`/`already_added`; at most
-   20 mailboxes per user (400 `email`/`too_many_mailboxes`).
+   30 mailboxes per user (20 until 2026-12-20) (400 `email`/`too_many_mailboxes`).
 2. Limiter (`auth/rate-limit.ts`, before any DNS or server work): failed attempts in 15 min, **3 per address and
    10 per client IP — the same rows as sign-in** (both test a mailbox password), plus **10 per user**. For manual
    settings the "address" key is the login name at the IMAP host (`manual|<username>|<host>`), so guesses at one login
