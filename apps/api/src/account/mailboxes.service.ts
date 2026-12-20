@@ -41,8 +41,8 @@ export interface ServerGuard {
 }
 export const defaultServerGuard = (): ServerGuard => ({ lookup: systemHostLookup, allowed: isPublicAddress });
 
-/** More would outgrow what one worker process owns (100 mailboxes) for a handful of users. */
-export const MAX_MAILBOXES_PER_USER = 20;
+/** More would outgrow what one worker process owns (100 mailboxes) for a handful of users. 30 since 2026-12-20 (Owner: he has more than 20). */
+export const MAX_MAILBOXES_PER_USER = 30;
 
 const invalid = (field: string, issue: string, message = "Request validation failed") => new ApiException("validation_failed", message, [{ field, issue }]);
 /** Wrong password or refused SMTP AUTH: one answer, nothing to tell them apart. */

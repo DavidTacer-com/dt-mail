@@ -575,7 +575,7 @@ export class MailboxStore {
     const email = input.email.trim().toLowerCase();
     const at = email.lastIndexOf("@");
     if (at < 1 || at === email.length - 1) return fail(400, "validation_failed", "email", "invalid");
-    if (this.mailboxes.length >= 20) return fail(400, "validation_failed", "email", "too_many_mailboxes");
+    if (this.mailboxes.length >= 30) return fail(400, "validation_failed", "email", "too_many_mailboxes");
     const known = KNOWN_DOMAINS.includes(email.slice(at + 1));
     if (known && input.manual) return fail(400, "validation_failed", "manual", "known_server");
     if (!known && !input.manual) return fail(400, "validation_failed", "server", "unknown_server");
