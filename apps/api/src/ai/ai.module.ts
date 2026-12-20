@@ -10,6 +10,7 @@ import { DraftsModule } from "../drafts/drafts.module.js";
 import { AnthropicProvider } from "./anthropic.provider.js";
 import { AiGateway } from "./gateway.js";
 import { lazyManagedKey, MANAGED_KEY, type ManagedKeyRef } from "./managed-key.js";
+import { AI_OPENAI, openAiEndpoints, type OpenAiEndpoints } from "./openai-endpoint.js";
 import { AI_PROVIDER, type AiProvider } from "./provider.js";
 
 export const AI_CONFIG = Symbol("AI_CONFIG");
@@ -23,11 +24,13 @@ const reportKey = (reason: string) => console.error(JSON.stringify({ level: "err
   providers: [
     { provide: AI_CONFIG, useFactory: () => loadAiConfig() },
     { provide: AI_PROVIDER, useFactory: () => new AnthropicProvider() },
+    // Own keys on OpenAI-compatible endpoints (TASK-073): every call through the SSRF guard.
+    { provide: AI_OPENAI, useFactory: () => openAiEndpoints() },
     { provide: MANAGED_KEY, useFactory: () => lazyManagedKey(process.env, reportKey) },
     {
       provide: AiGateway,
-      inject: [DB, VAULT, AI_PROVIDER, MANAGED_KEY, AI_CONFIG],
-      useFactory: (db: Kysely<Database>, vault: VaultRef, provider: AiProvider, key: ManagedKeyRef, config: AiConfig) => new AiGateway(db, vault, provider, key, config),
+      inject: [DB, VAULT, AI_PROVIDER, MANAGED_KEY, AI_CONFIG, AI_OPENAI],
+      useFactory: (db: Kysely<Database>, vault: VaultRef, provider: AiProvider, key: ManagedKeyRef, config: AiConfig, openai: OpenAiEndpoints) => new AiGateway(db, vault, provider, key, config, openai),
     },
   ],
   exports: [AiGateway],

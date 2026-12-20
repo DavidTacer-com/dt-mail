@@ -64,6 +64,8 @@ describe("settings", () => {
       reason: "off",
       provider: "anthropic",
       key: null,
+      endpoint: null,
+      openaiDefaults: { baseUrl: "https://api.openai.com/v1", modelFast: "gpt-5.6-luna", modelSmart: "gpt-5.6-terra" },
       managedAllowed: false,
       managedAvailable: false,
       usage: { periodStart: expect.any(String), periodEnd: expect.any(String), byokTokens: 0, managedTokens: 0, managedQuota: null },
