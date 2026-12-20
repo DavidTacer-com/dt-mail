@@ -1,10 +1,11 @@
-import { sql, type AiMode, type Database, type Kysely } from "@dt-mail/db";
+import { sql, type AiMode, type AiProviderKind, type Database, type Kysely } from "@dt-mail/db";
 import { CredentialNotFoundError, readCredential, VaultConfigError, VaultError } from "@dt-mail/vault";
 import type { Principal } from "../auth/principal.js";
 import type { VaultRef } from "../auth/vault.provider.js";
 import { ApiException } from "../common/errors.js";
-import { quotaPeriod, resolveAccess, type Access, type ScopeSettings } from "./access.js";
-import type { AiConfig, ModelClass } from "./ai.config.js";
+import { quotaPeriod, resolveAccess, type Access, type ProviderTarget, type ScopeSettings } from "./access.js";
+import type { AiConfig, ModelChoice, ModelClass } from "./ai.config.js";
+import type { OpenAiEndpoints } from "./openai-endpoint.js";
 import type { ManagedKeyRef } from "./managed-key.js";
 import { bindTools, buildPrompt, dataBlock, fitPrompt, GATEWAY_RULES, type AiData, type AiTool, type AiToolEvent, type ToolOutput } from "./prompt.js";
 import { AiProviderError, type AiProvider, type ProviderBlock, type ProviderErrorCode, type ProviderMessage, type ProviderRequest, type StopReason } from "./provider.js";
@@ -83,6 +84,8 @@ const lockUser = (trx: Kysely<Database>, p: Principal) => sql`select pg_advisory
 export function apiError(code: ProviderErrorCode): ApiException {
   if (code === "invalid_key") return new ApiException("ai_key_invalid", "The AI provider rejected the key");
   if (code === "too_large") return new ApiException("ai_input_too_large", "Too much content for one AI call");
+  // The own endpoint's host is no longer public (TASK-073): the user's setting to fix, not the provider's state.
+  if (code === "blocked") return new ApiException("validation_failed", "The AI endpoint is not reachable from this server", [{ field: "baseUrl", issue: "not_allowed" }]);
   return new ApiException("ai_provider_error", "The AI provider did not complete the request", [{ field: "provider", issue: code }]);
 }
 
@@ -91,10 +94,31 @@ function logFailure(fields: { feature: string; model: string; mode: string; code
   process.stderr.write(`${JSON.stringify({ level: "warn", event: "ai_call_failed", ...fields })}\n`);
 }
 
-type SettingsRow = { user_id: string | null; mode: AiMode | null; credential_id: string | null; key_last4: string | null; managed_allowed: boolean; managed_monthly_tokens: string | null };
+type SettingsRow = {
+  user_id: string | null;
+  mode: AiMode | null;
+  credential_id: string | null;
+  key_last4: string | null;
+  managed_allowed: boolean;
+  managed_monthly_tokens: string | null;
+  provider: AiProviderKind;
+  base_url: string | null;
+  model_fast: string | null;
+  model_smart: string | null;
+};
 
 const scope = (r: SettingsRow | undefined): ScopeSettings | undefined =>
-  r && { mode: r.mode, credentialId: r.credential_id, keyLast4: r.key_last4, managedAllowed: r.managed_allowed, managedMonthlyTokens: r.managed_monthly_tokens === null ? null : Number(r.managed_monthly_tokens) };
+  r && {
+    mode: r.mode,
+    credentialId: r.credential_id,
+    keyLast4: r.key_last4,
+    managedAllowed: r.managed_allowed,
+    managedMonthlyTokens: r.managed_monthly_tokens === null ? null : Number(r.managed_monthly_tokens),
+    provider: r.provider,
+    baseUrl: r.base_url,
+    modelFast: r.model_fast,
+    modelSmart: r.model_smart,
+  };
 
 export class AiGateway {
   constructor(
@@ -103,10 +127,17 @@ export class AiGateway {
     private readonly provider: AiProvider,
     private readonly managedKey: ManagedKeyRef,
     readonly config: AiConfig,
+    /** OpenAI-compatible endpoints of own keys (TASK-073). The managed plan is always `provider` (Anthropic). */
+    readonly openai: OpenAiEndpoints,
   ) {}
 
-  get providerName(): string {
-    return this.provider.name;
+  /** The adapter and model of a call: Anthropic for the managed plan and Anthropic keys, else the key's own endpoint. */
+  route(target: ProviderTarget, modelClass: ModelClass): { provider: AiProvider; choice: ModelChoice } {
+    const anthropic = this.config.classes[modelClass];
+    if (target.kind === "anthropic") return { provider: this.provider, choice: anthropic };
+    const own = modelClass === "fast" ? target.modelFast : target.modelSmart;
+    // Effort and the server-side fallback are Anthropic features; the adapter does not send them (ADR-087).
+    return { provider: this.openai.provider(target.baseUrl ?? this.openai.defaultBaseUrl), choice: { model: own ?? this.config.openaiModels[modelClass], effort: anthropic.effort, serverFallback: false } };
   }
 
   /** The platform key for the managed plan is configured. */
@@ -118,7 +149,7 @@ export class AiGateway {
   async settingsOf(p: Principal, db: Kysely<Database> = this.db): Promise<{ user?: ScopeSettings; tenant?: ScopeSettings }> {
     const rows = await db
       .selectFrom("ai_settings")
-      .select(["user_id", "mode", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens"])
+      .select(["user_id", "mode", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens", "provider", "base_url", "model_fast", "model_smart"])
       .where("tenant_id", "=", p.tenantId)
       .where((eb) => eb.or([eb("user_id", "=", p.userId), eb("user_id", "is", null)]))
       .execute();
@@ -189,14 +220,15 @@ export class AiGateway {
       throw new ApiException("ai_off", access.reason === "off" ? "AI is off" : "AI is not available", [{ field: "mode", issue: access.reason }]);
     }
     const apiKey = await this.keyFor(p, access);
-    return { access, apiKey, choice: this.config.classes[modelClass], mode: access.kind };
+    const { provider, choice } = this.route(access.kind === "byok" ? access.target : { kind: "anthropic" }, modelClass);
+    return { access, apiKey, provider, choice, mode: access.kind };
   }
 
   /**
    * One `ai_usage` row for a model call, under the per-user lock after the checks: the rate limit (`rateLimit`; later
    * steps of one assistant turn skip it, they are bounded by the step cap) and the managed quota.
    */
-  private async meter(p: Principal, feature: string, model: string, access: Extract<Access, { kind: "byok" | "managed" }>, rateLimit: boolean): Promise<string> {
+  private async meter(p: Principal, feature: string, provider: string, model: string, access: Extract<Access, { kind: "byok" | "managed" }>, rateLimit: boolean): Promise<string> {
     const mode = access.kind;
     return this.db.transaction().execute(async (trx) => {
       await lockUser(trx, p);
@@ -206,7 +238,7 @@ export class AiGateway {
       if (access.kind === "managed" && (await this.monthUsage(trx, p, "managed")) >= access.monthlyTokens) {
         throw Object.assign(new ApiException("ai_quota_exceeded", "The monthly AI quota is used up"), { retryAfter: Math.ceil((quotaPeriod(new Date()).end.getTime() - Date.now()) / 1000) });
       }
-      const row = await trx.insertInto("ai_usage").values({ tenant_id: p.tenantId, user_id: p.userId, feature, provider: this.provider.name, model, mode }).returning("id").executeTakeFirstOrThrow();
+      const row = await trx.insertInto("ai_usage").values({ tenant_id: p.tenantId, user_id: p.userId, feature, provider, model, mode }).returning("id").executeTakeFirstOrThrow();
       return row.id;
     });
   }
@@ -221,12 +253,11 @@ export class AiGateway {
     const prompt = call.fit === "oldest_first" ? fitPrompt(call, this.config.maxInputChars) : { ...buildPrompt(call), omitted: 0, cut: false };
     if (prompt.chars > this.config.maxInputChars) throw new ApiException("ai_input_too_large", "Too much content for one AI call", [{ field: "input", issue: "max_chars" }]);
 
-    const { access, apiKey, choice, mode } = await this.prepare(p, call.modelClass);
-    const usageId = await this.meter(p, call.feature, choice.model, access, true);
+    const { access, apiKey, provider, choice, mode } = await this.prepare(p, call.modelClass);
+    const usageId = await this.meter(p, call.feature, provider.name, choice.model, access, true);
 
     const timeout = AbortSignal.timeout(this.config.timeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const provider = this.provider;
     const finish = this.finish.bind(this);
     const request = { apiKey, model: choice.model, system: prompt.system, content: prompt.content, maxTokens, effort: choice.effort, serverFallback: choice.serverFallback };
 
@@ -262,14 +293,14 @@ export class AiGateway {
   }
 
   /** One model call of a tool loop: yields its text, returns the turn to send back and the tool calls. Metered in `usageId`. */
-  private async *step(usageId: string, request: ProviderRequest, signal: AbortSignal, feature: string, mode: string) {
+  private async *step(provider: AiProvider, usageId: string, request: ProviderRequest, signal: AbortSignal, feature: string, mode: string) {
     const usage = { input: 0, output: 0 };
     let stop: StopReason = "other";
     let turn: ProviderBlock[] = [];
     const toolUses: { id: string; name: string; input: unknown }[] = [];
     let settled = false;
     try {
-      for await (const ev of this.provider.stream(request, signal)) {
+      for await (const ev of provider.stream(request, signal)) {
         if (ev.type === "text") yield ev;
         else if (ev.type === "usage") {
           if (ev.usage.inputTokens !== undefined) usage.input = ev.usage.inputTokens;
@@ -311,8 +342,8 @@ export class AiGateway {
     const size = () => system.length + toolChars + JSON.stringify(messages).length;
     if (size() > cfg.maxInputChars) throw new ApiException("ai_input_too_large", "Too much content for one AI call", [{ field: "input", issue: "max_chars" }]);
 
-    const { access, apiKey, choice, mode } = await this.prepare(p, call.modelClass);
-    const first = await this.meter(p, call.feature, choice.model, access, true);
+    const { access, apiKey, provider, choice, mode } = await this.prepare(p, call.modelClass);
+    const first = await this.meter(p, call.feature, provider.name, choice.model, access, true);
     const timeout = AbortSignal.timeout(cfg.timeoutMs * cfg.assistantMaxSteps);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const tools = new Map(bindTools({ tenantId: p.tenantId, userId: p.userId }, call.tools).map((t) => [t.name, t]));
@@ -340,9 +371,9 @@ export class AiGateway {
       let limit: "steps" | "tokens" | "input" | null = null;
       for (;;) {
         const last = steps === cfg.assistantMaxSteps - 1;
-        usageId ??= await meter(p, call.feature, choice.model, access, false);
+        usageId ??= await meter(p, call.feature, provider.name, choice.model, access, false);
         const request: ProviderRequest = { apiKey, model: choice.model, system, content: [], messages, tools: providerTools, toolChoice: last ? "none" : "auto", maxTokens, effort: choice.effort, serverFallback: choice.serverFallback };
-        const r = yield* step(usageId, request, combined, call.feature, mode);
+        const r = yield* step(provider, usageId, request, combined, call.feature, mode);
         usageId = null;
         steps += 1;
         total.input += r.usage.input;
@@ -383,19 +414,20 @@ export class AiGateway {
    * Checks a BYOK key with the provider (no tokens used). Rate-limited per user and metered as `key_check`. Throws
    * `ai_key_invalid` for a key the provider rejects.
    */
-  async checkKey(p: Principal, apiKey: string): Promise<void> {
+  async checkKey(p: Principal, apiKey: string, target: ProviderTarget = { kind: "anthropic" }): Promise<void> {
+    const { provider } = this.route(target, "fast");
     const usageId = await this.db.transaction().execute(async (trx) => {
       await lockUser(trx, p);
       if ((await this.recentCalls(trx, p, 3600_000, true)) >= this.config.keyChecksPerHour) throw Object.assign(new ApiException("rate_limited", "Too many key checks"), { retryAfter: 600 });
       const row = await trx
         .insertInto("ai_usage")
-        .values({ tenant_id: p.tenantId, user_id: p.userId, feature: KEY_CHECK_FEATURE, provider: this.provider.name, model: "-", mode: "byok" })
+        .values({ tenant_id: p.tenantId, user_id: p.userId, feature: KEY_CHECK_FEATURE, provider: provider.name, model: "-", mode: "byok" })
         .returning("id")
         .executeTakeFirstOrThrow();
       return row.id;
     });
     try {
-      await this.provider.checkKey(apiKey, AbortSignal.timeout(15_000));
+      await provider.checkKey(apiKey, AbortSignal.timeout(15_000));
     } catch (err) {
       const code = err instanceof AiProviderError ? err.code : "internal";
       await this.finish(usageId, "error", { input: 0, output: 0 }, code);

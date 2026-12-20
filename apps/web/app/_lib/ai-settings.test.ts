@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aiErrorKey, missingKey, offeredModes, readyModes, usagePercent } from "./ai-settings";
+import { aiErrorKey, endpointFields, endpointInput, missingKey, offeredModes, readyModes, usagePercent } from "./ai-settings";
 import { ApiError, type AiSettings } from "./api/types";
 
 const base = { managedAllowed: false, managedAvailable: false, key: null, mode: "off", reason: "off" } as unknown as AiSettings;
@@ -38,5 +38,19 @@ describe("AI settings helpers (TASK-027)", () => {
     expect(aiErrorKey(new ApiError(503, "unavailable"))).toBe("settings.ai.err.unavailable");
     expect(aiErrorKey(new ApiError(400, "validation_failed", [{ field: "mode", issue: "managed_not_allowed" }]))).toBe("settings.ai.missing.managed");
     expect(aiErrorKey(new Error("x"))).toBe("settings.ai.err.generic");
+  });
+
+  it("OpenAI-compatible endpoint fields: stored values or empty, empty sent as the default (TASK-073)", () => {
+    expect(endpointFields({ endpoint: null })).toEqual({ baseUrl: "", modelFast: "", modelSmart: "" });
+    expect(endpointFields({ endpoint: { baseUrl: "https://openrouter.ai/api/v1", modelFast: null, modelSmart: "x/y" } })).toEqual({ baseUrl: "https://openrouter.ai/api/v1", modelFast: "", modelSmart: "x/y" });
+    expect(endpointInput({ baseUrl: "  ", modelFast: " gpt-5.6-luna ", modelSmart: "" })).toEqual({ baseUrl: null, modelFast: "gpt-5.6-luna", modelSmart: null });
+  });
+
+  it("names endpoint and provider-switch errors (TASK-073)", () => {
+    const err = (issue: string, field = "baseUrl") => new ApiError(400, "validation_failed", [{ field, issue }]);
+    expect(aiErrorKey(err("not_allowed"))).toBe("settings.ai.err.baseUrl");
+    expect(aiErrorKey(err("not_https"))).toBe("settings.ai.err.baseUrl");
+    expect(aiErrorKey(err("unresolvable"))).toBe("settings.ai.err.baseUrlUnresolvable");
+    expect(aiErrorKey(err("required", "apiKey"))).toBe("settings.ai.err.keyRequired");
   });
 });

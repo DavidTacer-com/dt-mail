@@ -77,7 +77,7 @@ export class AiController {
   test(@CurrentPrincipal() p: Principal, @Body() body: AiTestDto, @Req() req: HttpRequest, @Res({ passthrough: true }) res: HttpResponse): Promise<AiTestResultDto> {
     assertJson(req);
     sameSite(req);
-    return withRetryAfter(res, () => this.settings.test(p, body.apiKey));
+    return withRetryAfter(res, () => this.settings.test(p, body.apiKey, { ...(body.provider ? { provider: body.provider } : {}), ...(body.baseUrl !== undefined ? { baseUrl: body.baseUrl } : {}) }));
   }
 
   /** A short streamed answer through the gateway with the caller's mode (the "try it" of the settings screen). Metered as `ping`. */

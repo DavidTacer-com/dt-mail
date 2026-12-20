@@ -53,6 +53,7 @@ import * as m0051 from "./0051_invitations.js";
 import * as m0052 from "./0052_reply_nudges.js";
 import * as m0053 from "./0053_scheduled_send.js";
 import * as m0054 from "./0054_folder_management.js";
+import * as m0055 from "./0055_ai_openai_provider.js";
 
 // Static registry (no file-system scanning, ADR-020). Add each new migration here; names sort by prefix.
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -110,4 +111,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   "0052_reply_nudges": m0052,
   "0053_scheduled_send": m0053,
   "0054_folder_management": m0054,
+  "0055_ai_openai_provider": m0055,
 };

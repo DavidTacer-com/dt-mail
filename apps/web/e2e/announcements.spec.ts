@@ -6,8 +6,8 @@ import { mockApi, type MockOptions, type MockState } from "./mock-api";
  * test, so the window is exercised whatever day the suite runs. Desktop and phone.
  */
 const test = base.extend<{ errors: string[]; api: MockState; mockOptions: MockOptions }>({
-  mockOptions: [{ dismissed: [] }, { option: true }],
-  api: [async ({ page, mockOptions }, use) => use(await mockApi(page, mockOptions)), { auto: true }],
+  mockOptions: [{}, { option: true }],
+  api: [async ({ page, mockOptions }, use) => use(await mockApi(page, { showAnnouncements: true, ...mockOptions })), { auto: true }],
   errors: [
     async ({ page }, use) => {
       const errors: string[] = [];
@@ -138,7 +138,7 @@ test.describe("already closed", () => {
 });
 
 test.describe("api unreachable", () => {
-  test.use({ mockOptions: { announcementsFail: true, dismissed: [] } });
+  test.use({ mockOptions: { announcementsFail: true } });
   test("it never nags: no answer from the api means no dialog", async ({ page, api }) => {
     await inbox(page);
     await expect.poll(() => api.announcements.reads).toBeGreaterThan(0);
@@ -149,7 +149,7 @@ test.describe("api unreachable", () => {
 });
 
 test.describe("slow answer", () => {
-  test.use({ mockOptions: { announcementsDelayMs: 1500, dismissed: [] } });
+  test.use({ mockOptions: { announcementsDelayMs: 1500 } });
   test("it waits while a composer holds typed text, and appears once the composer is closed", async ({ page }) => {
     await page.clock.setFixedTime(new Date(INSIDE));
     await page.goto("/mail/inbox");

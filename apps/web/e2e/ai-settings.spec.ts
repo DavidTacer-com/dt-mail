@@ -169,3 +169,57 @@ test("English copy, phone layout fits without sideways scroll", async ({ page })
   expect(overflow).toBeLessThanOrEqual(0);
   for (const b of await section.getByRole("button").all()) expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(39);
 });
+
+test("own key with an OpenAI-compatible endpoint (TASK-073): private host refused, then saved with models; connection edited later", async ({ page }) => {
+  const OPENAI_KEY = "sk-proj-fake-valid-00000000000005678";
+  const api = await mockApi(page);
+  const section = await openSettings(page);
+  await section.getByText("Vklopi AI pomočnika", { exact: true }).click();
+  await expect(section.getByLabel("Anthropic API ključ")).toBeVisible(); // Anthropic stays the default
+  await expect(section.getByLabel("Osnovni URL API-ja")).toHaveCount(0);
+
+  await section.getByText("OpenAI / združljiv", { exact: true }).click();
+  const url = section.getByLabel("Osnovni URL API-ja");
+  await expect(url).toHaveAttribute("placeholder", "https://api.openai.com/v1");
+  await expect(section.getByLabel("Model za hitre naloge (povzetki)")).toHaveAttribute("placeholder", "gpt-5.6-luna");
+  await expect(section.getByLabel("Model za zahtevnejše naloge (osnutki, pomočnik)")).toHaveAttribute("placeholder", "gpt-5.6-terra");
+  const field = section.getByLabel("API ključ (OpenAI / združljiv)");
+  await expect(field).toHaveAttribute("type", "password");
+
+  // A private host is refused by the api's SSRF guard; nothing is stored.
+  await url.fill("https://ollama.internal.test/v1");
+  await field.fill(OPENAI_KEY);
+  await section.getByRole("button", { name: "Shrani ključ" }).click();
+  await expect(section.getByRole("alert")).toHaveText("Ta naslov ni dovoljen. Uporabite https in strežnik, ki je dosegljiv z interneta.");
+  expect(api.ai.key).toBeNull();
+
+  await url.fill("https://openrouter.ai/api/v1/");
+  await section.getByLabel("Model za zahtevnejše naloge (osnutki, pomočnik)").fill("mistralai/mistral-large");
+  await section.getByRole("button", { name: "Shrani ključ" }).click();
+  await expect(section.getByRole("status")).toHaveText("Ključ je veljaven.");
+  await expect(section.getByTestId("ai-key-label")).toHaveText("openrouter.ai ••••5678");
+  await expect(section.getByTestId("ai-endpoint-models")).toHaveText("Modela: gpt-5.6-luna · mistralai/mistral-large");
+  expect(api.ai.puts.at(-1)!.body).toEqual({ apiKey: OPENAI_KEY, mode: "byok", provider: "openai", baseUrl: "https://openrouter.ai/api/v1/", modelFast: null, modelSmart: "mistralai/mistral-large" });
+  expect(await keyTraces(page, OPENAI_KEY)).toEqual({ local: false, session: false, dom: false, inputs: false, url: false });
+
+  // The connection is edited without the key: the stored values are prefilled, an empty field is the default.
+  await section.getByRole("button", { name: "Uredi povezavo" }).click();
+  const form = section.getByRole("form", { name: "Povezava" });
+  await expect(form.getByLabel("Osnovni URL API-ja")).toHaveValue("https://openrouter.ai/api/v1");
+  await form.getByLabel("Model za hitre naloge (povzetki)").fill("openai/gpt-5.6-luna");
+  await form.getByLabel("Model za zahtevnejše naloge (osnutki, pomočnik)").fill("");
+  await form.getByRole("button", { name: "Shrani povezavo" }).click();
+  await expect(section.getByRole("status")).toHaveText("Povezava je shranjena.");
+  await expect(section.getByTestId("ai-endpoint-models")).toHaveText("Modela: openai/gpt-5.6-luna · gpt-5.6-terra");
+  expect(api.ai.puts.at(-1)!.body).toEqual({ baseUrl: "https://openrouter.ai/api/v1", modelFast: "openai/gpt-5.6-luna", modelSmart: null });
+
+  // Back to Anthropic needs that provider's key (the field switches with the provider).
+  await section.getByRole("button", { name: "Zamenjaj" }).click();
+  await section.getByText("Anthropic", { exact: true }).click();
+  await expect(section.getByLabel("Anthropic API ključ")).toBeVisible();
+  await expect(section.getByLabel("Osnovni URL API-ja")).toHaveCount(0);
+  await section.getByLabel("Anthropic API ključ").fill(KEY);
+  await section.getByRole("button", { name: "Shrani ključ" }).click();
+  await expect(section.getByTestId("ai-key-label")).toHaveText("Anthropic ••••1234");
+  await expect(section.getByTestId("ai-endpoint-models")).toHaveCount(0);
+});

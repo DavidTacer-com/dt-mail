@@ -2,6 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import { DraftStore, InvitationStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
 import type { AttachmentMeta, ContactSuggestion, DraftInput, Identity, Invitation, Mailbox, NudgeDays } from "../app/_lib/api/types";
 import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
+import { ANNOUNCEMENTS } from "../app/_lib/announcements";
 import { sanitizeHtmlSignature } from "@dt-mail/mail-html";
 import type { SignatureCleaner } from "../app/_lib/api/fixtures";
 
@@ -80,11 +81,13 @@ export interface MockOptions {
    * through the drafts' outbox. Give the message a calendar attachment with `extraAttachments` so the card asks.
    */
   invitations?: Record<string, Invitation>;
-  /**
-   * Announcements (TASK-052): ids already closed by this user. Default: the holiday greeting is closed, so its dialog (open
-   * 20 Dec 2026 to 6 Jan 2027 on the real clock) never covers a page under test; the announcement specs pass `[]`.
-   */
+  /** Announcements (TASK-052): ids already closed by this user. */
   dismissed?: string[];
+  /**
+   * Announcements in their date window show (announcements specs only). Default: every announcement counts as closed, so
+   * a greeting whose window contains the day the suite runs (e.g. 20 Dec 2026 – 6 Jan 2027) never covers other specs.
+   */
+  showAnnouncements?: boolean;
   /** GET /announcements/dismissed answers 500 (the dialog must then stay away). */
   announcementsFail?: boolean;
   /** GET /announcements/dismissed answers after this many milliseconds (to open a composer before the dialog is due). */
@@ -116,6 +119,9 @@ export interface MockState {
     streams: { feature: string; body: Record<string, unknown> }[];
     choice: "off" | "byok" | "managed" | null;
     key: string | null;
+    /** TASK-073: provider of the key and the OpenAI-compatible endpoint (null fields = defaults). */
+    provider: "anthropic" | "openai";
+    endpoint: { baseUrl: string | null; modelFast: string | null; modelSmart: string | null };
     puts: { body: Record<string, unknown>; url: string; csrf: string | null }[];
     tests: { body: Record<string, unknown>; url: string }[];
     urls: string[];
@@ -279,8 +285,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const heldSyncNow: (string | null)[] = [];
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [],
-    ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [], summaries: new Map() },
-    announcements: { dismissed: new Set(options.dismissed ?? ["holiday-2026"]), reads: 0, puts: [] },
+    ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, provider: "anthropic", endpoint: { baseUrl: null, modelFast: null, modelSmart: null }, puts: [], tests: [], urls: [], summaries: new Map() },
+    announcements: { dismissed: new Set(options.dismissed ?? (options.showAnnouncements ? [] : ANNOUNCEMENTS.map((x) => x.id))), reads: 0, puts: [] },
     nudges: { days: 3, puts: [], reads: [] },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [], folderWrites: [],
@@ -490,12 +496,21 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const a = state.ai;
       a.urls.push(req.url());
       const managed = options.aiManaged;
+      const OPENAI_BASE = "https://api.openai.com/v1";
+      const aiLabel = (key: string, provider = a.provider, baseUrl = a.endpoint.baseUrl) => {
+        if (provider === "anthropic") return `Anthropic ••••${key.slice(-4)}`;
+        const host = new URL(baseUrl ?? OPENAI_BASE).hostname;
+        return `${host === "api.openai.com" ? "OpenAI" : host} ••••${key.slice(-4)}`;
+      };
+      const validKey = (key: string) => /^sk-(ant|proj)-fake-valid-/.test(key);
       const settings = () => {
         const mode = a.choice ?? "off";
         const reason = mode === "off" ? "off" : mode === "byok" && !a.key ? "no_key" : null;
         return {
-        mode, choice: a.choice, ready: reason === null, reason, provider: "anthropic",
-        key: a.key ? { label: `Anthropic ••••${a.key.slice(-4)}`, source: "user" } : null,
+        mode, choice: a.choice, ready: reason === null, reason, provider: a.provider,
+        key: a.key ? { label: aiLabel(a.key), source: "user" } : null,
+        endpoint: a.provider === "openai" ? { ...a.endpoint } : null,
+        openaiDefaults: { baseUrl: OPENAI_BASE, modelFast: "gpt-5.6-luna", modelSmart: "gpt-5.6-terra" },
         managedAllowed: !!managed, managedAvailable: !!managed,
         usage: { periodStart: "2026-11-01T00:00:00.000Z", periodEnd: "2026-12-01T00:00:00.000Z", byokTokens: 0, managedTokens: managed?.used ?? 0, managedQuota: managed?.quota ?? null },
         };
@@ -546,12 +561,29 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       }
       const queued = (options.aiErrors ?? []).shift();
       if (path === "/api/v1/ai/settings" && req.method() === "PUT") {
-        const body = req.postDataJSON() as { mode?: "off" | "byok" | "managed" | null; apiKey?: string; removeKey?: boolean };
+        const body = req.postDataJSON() as { mode?: "off" | "byok" | "managed" | null; apiKey?: string; removeKey?: boolean; provider?: "anthropic" | "openai"; baseUrl?: string | null; modelFast?: string | null; modelSmart?: string | null };
         a.puts.push({ body, url: req.url(), csrf });
         if (queued) return error(route, queued.status, queued.code);
+        const invalid = (field: string, issue: string) => route.fulfill({ status: 400, json: { error: { code: "validation_failed", message: field, requestId: "x", details: [{ field, issue }] } } });
+        const provider = body.provider ?? a.provider;
+        if (provider !== a.provider && a.key && body.apiKey === undefined && !body.removeKey) return invalid("apiKey", "required");
+        const blank = (v: string | null | undefined) => (v === undefined ? undefined : v === null || !v.trim() ? null : v.trim().replace(/\/+$/, ""));
+        const baseUrl = blank(body.baseUrl);
+        // Synthetic SSRF answers: http is refused, `*.internal.test` is a private host.
+        if (baseUrl && !baseUrl.startsWith("https://")) return invalid("baseUrl", "not_https");
+        if (baseUrl && new URL(baseUrl).hostname.endsWith(".internal.test")) return invalid("baseUrl", "not_allowed");
         if (body.apiKey !== undefined) {
-          if (!body.apiKey.startsWith("sk-ant-fake-valid-")) return error(route, 422, "ai_key_invalid");
+          if (!validKey(body.apiKey)) return error(route, 422, "ai_key_invalid");
           a.key = body.apiKey;
+        }
+        if (provider !== a.provider) a.endpoint = { baseUrl: null, modelFast: null, modelSmart: null };
+        a.provider = provider;
+        if (provider === "openai") {
+          if (baseUrl !== undefined) a.endpoint.baseUrl = baseUrl === OPENAI_BASE ? null : baseUrl;
+          const mf = blank(body.modelFast);
+          const ms = blank(body.modelSmart);
+          if (mf !== undefined) a.endpoint.modelFast = mf;
+          if (ms !== undefined) a.endpoint.modelSmart = ms;
         }
         if (body.removeKey) {
           a.key = null;
@@ -570,8 +602,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
         if (queued) return error(route, queued.status, queued.code);
         const key = body.apiKey ?? a.key;
         if (!key) return error(route, 409, "conflict");
-        if (!key.startsWith("sk-ant-fake-valid-")) return error(route, 422, "ai_key_invalid");
-        return route.fulfill({ json: { ok: true, label: `Anthropic ••••${key.slice(-4)}` } });
+        if (!validKey(key)) return error(route, 422, "ai_key_invalid");
+        return route.fulfill({ json: { ok: true, label: aiLabel(key) } });
       }
     }
     if (path.startsWith("/api/v1/push/")) {

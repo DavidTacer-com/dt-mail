@@ -3,7 +3,7 @@ import { deleteCredential, readCredential, replaceCredential, storeCredential } 
 import type { Principal } from "../auth/principal.js";
 import type { VaultRef } from "../auth/vault.provider.js";
 import { ApiException } from "../common/errors.js";
-import { effectiveMode, managedAllowed, monthlyTokens, quotaPeriod } from "./access.js";
+import { effectiveMode, managedAllowed, monthlyTokens, quotaPeriod, targetOf, type ProviderTarget, type ScopeSettings } from "./access.js";
 import { deleteSummaries } from "./summaries.js";
 import type { AiSettingsDto, AiTestResultDto, UpdateAiSettingsDto } from "./ai.dto.js";
 import type { AiGateway } from "./gateway.js";
@@ -11,7 +11,17 @@ import type { AiGateway } from "./gateway.js";
 // `/ai/settings` and `/ai/test` (TASK-026-2): the caller's own row only. The key goes to the vault after the provider
 // accepted it and is never returned (only "Anthropic ••••last4") or logged.
 
-const label = (last4: string) => `Anthropic ••••${last4}`;
+/**
+ * "Provider ••••last4": the provider the user chose for the key (ADR-060 allows naming it here). An OpenAI-compatible
+ * key on its own endpoint is labelled with that endpoint's host.
+ */
+export function keyLabel(target: ProviderTarget, last4: string, defaultBaseUrl: string): string {
+  if (target.kind === "anthropic") return `Anthropic ••••${last4}`;
+  const host = new URL(target.baseUrl ?? defaultBaseUrl).hostname;
+  return `${host === "api.openai.com" ? "OpenAI" : host} ••••${last4}`;
+}
+
+const blank = (v: string | null | undefined) => (v === undefined ? undefined : v === null || v.trim() === "" ? null : v.trim());
 const lockUser = (trx: Kysely<Database>, p: Principal) => sql`select pg_advisory_xact_lock(hashtextextended(${`ai-settings:${p.tenantId}:${p.userId}`}, 0))`.execute(trx);
 
 export class AiSettingsService {
@@ -26,15 +36,21 @@ export class AiSettingsService {
     const access = await this.gateway.access(p);
     const allowed = managedAllowed(s);
     const period = quotaPeriod(new Date());
-    const ownKey = s.user?.keyLast4 ? { label: label(s.user.keyLast4), source: "user" as const } : null;
-    const tenantKey = s.tenant?.keyLast4 ? { label: label(s.tenant.keyLast4), source: "tenant" as const } : null;
+    const base = this.gateway.openai.defaultBaseUrl;
+    const ownKey = s.user?.keyLast4 ? { label: keyLabel(targetOf(s.user), s.user.keyLast4, base), source: "user" as const } : null;
+    const tenantKey = s.tenant?.keyLast4 ? { label: keyLabel(targetOf(s.tenant), s.tenant.keyLast4, base), source: "tenant" as const } : null;
+    const keyRow: ScopeSettings | undefined = ownKey ? s.user : tenantKey ? s.tenant : s.user;
+    const provider = keyRow?.provider ?? "anthropic";
+    const models = this.gateway.config.openaiModels;
     return {
       mode: effectiveMode(s),
       choice: s.user?.mode ?? null,
       ready: access.kind !== "refused",
       reason: access.kind === "refused" ? access.reason : null,
-      provider: "anthropic",
+      provider,
       key: ownKey ?? tenantKey,
+      endpoint: s.user?.provider === "openai" ? { baseUrl: s.user.baseUrl ?? null, modelFast: s.user.modelFast ?? null, modelSmart: s.user.modelSmart ?? null } : null,
+      openaiDefaults: { baseUrl: base, modelFast: models.fast, modelSmart: models.smart },
       managedAllowed: allowed,
       managedAvailable: this.gateway.managedKeyAvailable,
       usage: {
@@ -49,8 +65,11 @@ export class AiSettingsService {
 
   async update(p: Principal, body: UpdateAiSettingsDto): Promise<AiSettingsDto> {
     if (body.apiKey !== undefined && body.removeKey) throw new ApiException("validation_failed", "Either a new key or removeKey", [{ field: "removeKey", issue: "conflict" }]);
-    // The provider sees the key before anything is stored (rate-limited per user).
-    if (body.apiKey !== undefined) await this.gateway.checkKey(p, body.apiKey);
+    const endpoint = await this.endpointOf(p, body);
+    // The provider sees the key before anything is stored (rate-limited per user); a stored OpenAI-compatible key is
+    // checked again at a new base URL, so a wrong endpoint is refused when it is saved, not on the first use.
+    if (body.apiKey !== undefined) await this.gateway.checkKey(p, body.apiKey, endpoint.target);
+    else if (endpoint.recheck) await this.gateway.checkKey(p, await readCredential(this.db, this.vault.get(), endpoint.recheck), endpoint.target);
     const vault = body.apiKey !== undefined ? this.vault.get() : undefined;
     await this.db.transaction().execute(async (trx) => {
       await lockUser(trx, p);
@@ -84,26 +103,92 @@ export class AiSettingsService {
         else throw new ApiException("validation_failed", "Own-key mode needs a key", [{ field: "mode", issue: "no_key" }]);
       }
       if (mode === "managed" && body.mode === "managed" && !managedAllowed(s)) throw new ApiException("validation_failed", "The managed plan is not enabled", [{ field: "mode", issue: "managed_not_allowed" }]);
-      await trx.updateTable("ai_settings").set({ mode, updated_at: new Date() }).where("tenant_id", "=", p.tenantId).where("user_id", "=", p.userId).execute();
+      const t = endpoint.target;
+      await trx
+        .updateTable("ai_settings")
+        .set({
+          mode,
+          provider: t.kind,
+          base_url: t.kind === "openai" ? t.baseUrl : null,
+          model_fast: t.kind === "openai" ? t.modelFast : null,
+          model_smart: t.kind === "openai" ? t.modelSmart : null,
+          updated_at: new Date(),
+        })
+        .where("tenant_id", "=", p.tenantId)
+        .where("user_id", "=", p.userId)
+        .execute();
       // AI off (chosen, or the last key removed): the stored summaries go too (TASK-028b, ADR-065).
       if (effectiveMode(await this.gateway.settingsOf(p, trx)) === "off") await deleteSummaries(trx, p);
     });
     return this.settings(p);
   }
 
-  /** Checks a key given in the body, else the key own-key mode would use. */
-  async test(p: Principal, apiKey: string | undefined): Promise<AiTestResultDto> {
+  /**
+   * Provider, endpoint and models after this update (TASK-073). A key belongs to its provider: changing the provider
+   * while a key is stored needs the new key in the same request. Endpoint fields are for `openai` only; a base URL must
+   * pass the SSRF guard. `recheck`: the stored key, to be checked at a new base URL.
+   */
+  private async endpointOf(p: Principal, body: UpdateAiSettingsDto): Promise<{ target: ProviderTarget; recheck: { id: string; tenantId: string; userId: string } | null }> {
+    const cur = (await this.gateway.settingsOf(p)).user;
+    const was = cur ? targetOf(cur) : ({ kind: "anthropic" } as const);
+    const provider = body.provider ?? was.kind;
+    const changed = provider !== was.kind;
+    const fields = { baseUrl: blank(body.baseUrl), modelFast: blank(body.modelFast), modelSmart: blank(body.modelSmart) };
+    if (provider === "anthropic") {
+      const extra = (Object.keys(fields) as (keyof typeof fields)[]).find((k) => fields[k] != null);
+      if (extra) throw new ApiException("validation_failed", "Only an OpenAI-compatible key has an endpoint and models", [{ field: extra, issue: "openai_only" }]);
+    }
+    if (changed && cur?.credentialId && body.apiKey === undefined && !body.removeKey) {
+      throw new ApiException("validation_failed", "A new provider needs its own key", [{ field: "apiKey", issue: "required" }]);
+    }
+    if (provider === "anthropic") return { target: { kind: "anthropic" }, recheck: null };
+    const old = was.kind === "openai" ? was : { baseUrl: null, modelFast: null, modelSmart: null };
+    let baseUrl = fields.baseUrl === undefined ? old.baseUrl : fields.baseUrl;
+    if (baseUrl !== null) {
+      const check = await this.gateway.openai.checkBaseUrl(baseUrl);
+      if (!check.ok) throw new ApiException("validation_failed", "The AI endpoint cannot be used", [{ field: "baseUrl", issue: check.issue }]);
+      // The default written out is stored as the default.
+      baseUrl = check.url === this.gateway.openai.defaultBaseUrl ? null : check.url;
+    }
+    const target: ProviderTarget = {
+      kind: "openai",
+      baseUrl,
+      modelFast: fields.modelFast === undefined ? old.modelFast : fields.modelFast,
+      modelSmart: fields.modelSmart === undefined ? old.modelSmart : fields.modelSmart,
+    };
+    const moved = !changed && baseUrl !== old.baseUrl;
+    const recheck = moved && cur?.credentialId && body.apiKey === undefined && !body.removeKey ? { id: cur.credentialId, tenantId: p.tenantId, userId: p.userId } : null;
+    return { target, recheck };
+  }
+
+  /** Checks a key given in the body (at the provider and endpoint named, else the caller's), else the key own-key mode would use. */
+  async test(p: Principal, apiKey: string | undefined, choice: { provider?: "anthropic" | "openai"; baseUrl?: string } = {}): Promise<AiTestResultDto> {
+    const base = this.gateway.openai.defaultBaseUrl;
     if (apiKey !== undefined) {
-      await this.gateway.checkKey(p, apiKey);
-      return { ok: true, label: label(apiKey.slice(-4)) };
+      const cur = (await this.gateway.settingsOf(p)).user;
+      const was = cur ? targetOf(cur) : ({ kind: "anthropic" } as const);
+      let target: ProviderTarget = was;
+      if (choice.provider === "anthropic") target = { kind: "anthropic" };
+      else if (choice.provider === "openai" || choice.baseUrl !== undefined) {
+        const old = was.kind === "openai" ? was : { baseUrl: null, modelFast: null, modelSmart: null };
+        let baseUrl = choice.baseUrl === undefined ? old.baseUrl : blank(choice.baseUrl) ?? null;
+        if (baseUrl !== null) {
+          const check = await this.gateway.openai.checkBaseUrl(baseUrl);
+          if (!check.ok) throw new ApiException("validation_failed", "The AI endpoint cannot be used", [{ field: "baseUrl", issue: check.issue }]);
+          baseUrl = check.url;
+        }
+        target = { ...old, kind: "openai", baseUrl };
+      }
+      await this.gateway.checkKey(p, apiKey, target);
+      return { ok: true, label: keyLabel(target, apiKey.slice(-4), base) };
     }
     const s = await this.gateway.settingsOf(p);
-    const own = s.user?.credentialId && s.user.keyLast4 ? { id: s.user.credentialId, userId: p.userId, last4: s.user.keyLast4 } : null;
-    const tenant = s.tenant?.credentialId && s.tenant.keyLast4 ? { id: s.tenant.credentialId, userId: null, last4: s.tenant.keyLast4 } : null;
+    const own = s.user?.credentialId && s.user.keyLast4 ? { id: s.user.credentialId, userId: p.userId, last4: s.user.keyLast4, target: targetOf(s.user) } : null;
+    const tenant = s.tenant?.credentialId && s.tenant.keyLast4 ? { id: s.tenant.credentialId, userId: null, last4: s.tenant.keyLast4, target: targetOf(s.tenant) } : null;
     const use = own ?? tenant;
     if (!use) throw new ApiException("conflict", "No key is stored");
     const key = await readCredential(this.db, this.vault.get(), { id: use.id, tenantId: p.tenantId, userId: use.userId });
-    await this.gateway.checkKey(p, key);
-    return { ok: true, label: label(use.last4) };
+    await this.gateway.checkKey(p, key, use.target);
+    return { ok: true, label: keyLabel(use.target, use.last4, base) };
   }
 }
