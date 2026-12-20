@@ -1191,6 +1191,23 @@ export interface components {
             /** @description Display name; null when the header had none */
             name: string | null;
         };
+        AiEndpointDefaultsDto: {
+            /** @example https://api.openai.com/v1 */
+            baseUrl: string;
+            modelFast: string;
+            modelSmart: string;
+        };
+        AiEndpointDto: {
+            /**
+             * @description API prefix; null = the default
+             * @example https://api.openai.com/v1
+             */
+            baseUrl: string | null;
+            /** @description Model of the fast class (summaries); null = the default */
+            modelFast: string | null;
+            /** @description Model of the smart class (drafts, assistant); null = the default */
+            modelSmart: string | null;
+        };
         AiKeyDto: {
             /**
              * @description Provider and the key's last four characters; the key itself is never returned
@@ -1216,6 +1233,8 @@ export interface components {
              * @enum {string|null}
              */
             choice: "off" | "byok" | "managed" | null;
+            /** @description The caller's own OpenAI-compatible endpoint (provider `openai`); null otherwise */
+            endpoint: components["schemas"]["AiEndpointDto"] | null;
             /** @description The key own-key mode would use */
             key: components["schemas"]["AiKeyDto"] | null;
             /** @description The managed plan is enabled for the caller (by a platform admin) */
@@ -1227,11 +1246,13 @@ export interface components {
              * @enum {string}
              */
             mode: "off" | "byok" | "managed";
+            /** @description What an OpenAI-compatible endpoint uses when a field is left empty */
+            openaiDefaults: components["schemas"]["AiEndpointDefaultsDto"];
             /**
-             * @description The provider that receives the content of AI calls
+             * @description Provider of own-key mode: of the key it would use, else the caller's choice. The managed plan is always the platform's provider.
              * @enum {string}
              */
-            provider: "anthropic";
+            provider: "anthropic" | "openai";
             /** @description A call would be accepted now */
             ready: boolean;
             /**
@@ -1244,6 +1265,13 @@ export interface components {
         AiTestDto: {
             /** @description Check this key instead of the stored one (it is not stored) */
             apiKey?: string;
+            /** @description With `apiKey` and provider `openai`: the endpoint to check it at (default: the caller's or the default) */
+            baseUrl?: string;
+            /**
+             * @description With `apiKey`: the provider to check it with (default: the caller's)
+             * @enum {string}
+             */
+            provider?: "anthropic" | "openai";
         };
         AiTestResultDto: {
             /** @example Anthropic ••••a1B2 */
@@ -2475,11 +2503,22 @@ export interface components {
         UpdateAiSettingsDto: {
             /** @description A new own key; checked with the provider before it is stored (sealed). Never returned. */
             apiKey?: string;
+            /** @description OpenAI-compatible only: https API prefix on a public host; null or empty = the default */
+            baseUrl?: string | null;
             /**
              * @description null = follow the organisation. `byok` needs a key; `managed` needs the plan
              * @enum {string|null}
              */
             mode?: "off" | "byok" | "managed" | null;
+            /** @description OpenAI-compatible only: model of the fast class; null or empty = the default */
+            modelFast?: string | null;
+            /** @description OpenAI-compatible only: model of the smart class; null or empty = the default */
+            modelSmart?: string | null;
+            /**
+             * @description Provider of the own key. Changing it needs a new `apiKey` in the same request when a key is stored.
+             * @enum {string}
+             */
+            provider?: "anthropic" | "openai";
             /** @description Delete the caller's own key (own-key mode then turns off unless the organisation has a key) */
             removeKey?: boolean;
         };

@@ -2520,3 +2520,42 @@ Decision:
   `coalesced: true` instead of a 429: the user's intent ("check now") is already being served.
 Consequences: One more Postgres connection per worker process. A worker restart loses an in-flight request (the button
 then stops after 30 s with "not answered yet"). Several api processes would each allow one request per user per 10 s.
+
+## ADR-087 — Own key on an OpenAI-compatible endpoint: Chat Completions over plain fetch, the key's row picks the adapter, public https endpoints only
+Date: 2026-12-20 · Status: Accepted (agent design for TASK-073; the Owner was unavailable and authorised product decisions,
+recorded in `docs/tasks/TASK-073.feedback.md`) · Supersedes: ADR-059's line "OpenAI-compatible adapter: later" · Refines:
+ADR-014 (adapters), ADR-060 (key label)
+
+Context: ADR-014 promised adapters for Anthropic and any OpenAI-compatible endpoint; ADR-059 built Anthropic only. Users
+want to bring a ChatGPT/OpenAI key or a key of a provider that speaks the same API (OpenRouter, Mistral, a self-hosted
+server). The base URL is typed by the user, so the api would make HTTPS requests to an address of the user's choice.
+Decision:
+- **Adapter without an SDK** (`openai.provider.ts`): Chat Completions with `stream: true` and
+  `stream_options.include_usage` over `fetch`; `data:` chunks until `[DONE]` (a stream that ends after a finish reason
+  without `[DONE]` is complete; one cut before it is `network`); usage from the last chunk; tool calls assembled from their
+  argument pieces; the key check lists models (no tokens). `max_completion_tokens` on `api.openai.com` (its reasoning
+  models refuse `max_tokens`), `max_tokens` elsewhere. Effort and the server-side fallback are Anthropic features and are
+  not sent (not every compatible model accepts `reasoning_effort`). HTTP and stream errors map to the existing codes;
+  only the `error.code` of a 400 answer is read. No new dependency.
+- **The gateway's conversation stays one shape**: the adapter converts the Anthropic-shaped turn blocks (text, `tool_use`,
+  `tool_result`) to `assistant` + `tool_calls` and `tool` messages and returns its turn in the same blocks, so
+  `startTools`, the tools and every feature are unchanged.
+- **Data** (migration 0055, expand-only): `ai_settings.provider` widened to `anthropic | openai`; `base_url`,
+  `model_fast`, `model_smart` on `openai` rows only (null = default). **A key belongs to its row's provider**: the user's key
+  is used with the user's endpoint and models, the tenant's with the tenant's. Changing the provider while a key is stored
+  needs the new key in the same request; moving a stored key to another base URL checks it there first.
+- **Defaults**: `https://api.openai.com/v1`; models `DT_AI_OPENAI_MODEL_FAST` (default `gpt-5.6-luna`) and
+  `DT_AI_OPENAI_MODEL_SMART` (default `gpt-5.6-terra`), the efficient and the balanced model of OpenAI's current family;
+  the user may name any model id (`vendor/model`, `model:tag` allowed, ≤ 100 characters).
+- **Managed stays Anthropic** with the platform key; the provider choice applies to own keys only.
+- **SSRF guard** (same rules as manual mail servers ADR-035 and the image proxy): https only, ports 443 and 8443, a host
+  name (no IP literal, no single label), no credentials/query/fragment, every DNS answer public; checked on save and on every
+  call, the socket pinned to the checked address (the image proxy's `target`/`oneHop`), no redirects. **Private and local
+  base URLs are refused**: the api runs on a shared server whose private network and loopback hold other services; a
+  self-hosted model must be reachable on a public https name. An operator allow-list can be added later by ADR.
+- **Copy** (ADR-060): the provider choice and key field name the provider ("OpenAI / združljiv", "API ključ (OpenAI /
+  združljiv)"); the saved key reads `OpenAI ••••last4` or `<host> ••••last4`. Managed copy is unchanged.
+Consequences: Mail content of a user's AI calls goes to the endpoint that user chose (the privacy policy should say so in
+general terms; Owner's legal text). Endpoints whose model list needs no key (OpenRouter) accept a wrong key at save; it
+fails on the first call. A rollback below 0055 makes OpenAI-compatible rows fall back to Anthropic, where their key is
+refused (`ai_key_invalid`) until the user saves an Anthropic key.

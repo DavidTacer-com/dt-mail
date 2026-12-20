@@ -50,6 +50,52 @@
         ],
         "type": "object"
       },
+      "AiEndpointDefaultsDto": {
+        "properties": {
+          "baseUrl": {
+            "example": "https://api.openai.com/v1",
+            "type": "string"
+          },
+          "modelFast": {
+            "type": "string"
+          },
+          "modelSmart": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "baseUrl",
+          "modelFast",
+          "modelSmart"
+        ],
+        "type": "object"
+      },
+      "AiEndpointDto": {
+        "properties": {
+          "baseUrl": {
+            "description": "API prefix; null = the default",
+            "example": "https://api.openai.com/v1",
+            "nullable": true,
+            "type": "string"
+          },
+          "modelFast": {
+            "description": "Model of the fast class (summaries); null = the default",
+            "nullable": true,
+            "type": "string"
+          },
+          "modelSmart": {
+            "description": "Model of the smart class (drafts, assistant); null = the default",
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "baseUrl",
+          "modelFast",
+          "modelSmart"
+        ],
+        "type": "object"
+      },
       "AiKeyDto": {
         "properties": {
           "label": {
@@ -97,6 +143,16 @@
             "nullable": true,
             "type": "string"
           },
+          "endpoint": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiEndpointDto"
+              }
+            ],
+            "description": "The caller's own OpenAI-compatible endpoint (provider `openai`); null otherwise",
+            "nullable": true,
+            "type": "object"
+          },
           "key": {
             "allOf": [
               {
@@ -124,10 +180,19 @@
             ],
             "type": "string"
           },
+          "openaiDefaults": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiEndpointDefaultsDto"
+              }
+            ],
+            "description": "What an OpenAI-compatible endpoint uses when a field is left empty"
+          },
           "provider": {
-            "description": "The provider that receives the content of AI calls",
+            "description": "Provider of own-key mode: of the key it would use, else the caller's choice. The managed plan is always the platform's provider.",
             "enum": [
-              "anthropic"
+              "anthropic",
+              "openai"
             ],
             "type": "string"
           },
@@ -156,6 +221,8 @@
           "ready",
           "reason",
           "provider",
+          "endpoint",
+          "openaiDefaults",
           "key",
           "managedAllowed",
           "managedAvailable",
@@ -169,6 +236,19 @@
             "description": "Check this key instead of the stored one (it is not stored)",
             "maxLength": 300,
             "minLength": 20,
+            "type": "string"
+          },
+          "baseUrl": {
+            "description": "With `apiKey` and provider `openai`: the endpoint to check it at (default: the caller's or the default)",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "provider": {
+            "description": "With `apiKey`: the provider to check it with (default: the caller's)",
+            "enum": [
+              "anthropic",
+              "openai"
+            ],
             "type": "string"
           }
         },
@@ -3942,6 +4022,12 @@
             "minLength": 20,
             "type": "string"
           },
+          "baseUrl": {
+            "description": "OpenAI-compatible only: https API prefix on a public host; null or empty = the default",
+            "maxLength": 300,
+            "nullable": true,
+            "type": "string"
+          },
           "mode": {
             "description": "null = follow the organisation. `byok` needs a key; `managed` needs the plan",
             "enum": [
@@ -3950,6 +4036,26 @@
               "managed"
             ],
             "nullable": true,
+            "type": "string"
+          },
+          "modelFast": {
+            "description": "OpenAI-compatible only: model of the fast class; null or empty = the default",
+            "maxLength": 100,
+            "nullable": true,
+            "type": "string"
+          },
+          "modelSmart": {
+            "description": "OpenAI-compatible only: model of the smart class; null or empty = the default",
+            "maxLength": 100,
+            "nullable": true,
+            "type": "string"
+          },
+          "provider": {
+            "description": "Provider of the own key. Changing it needs a new `apiKey` in the same request when a key is stored.",
+            "enum": [
+              "anthropic",
+              "openai"
+            ],
             "type": "string"
           },
           "removeKey": {

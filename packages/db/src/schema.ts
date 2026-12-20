@@ -576,6 +576,7 @@ export interface PushEventsTable {
 }
 
 export type AiMode = "off" | "byok" | "managed";
+export type AiProviderKind = "anthropic" | "openai";
 
 /**
  * AI access settings (TASK-026, ADR-014/059): one row per tenant (`user_id` null) and per user. `mode` null on a user row
@@ -586,7 +587,13 @@ export interface AiSettingsTable {
   tenant_id: string;
   user_id: string | null;
   mode: AiMode | null;
-  provider: Generated<"anthropic">;
+  /** The provider of the BYOK key (TASK-073): Anthropic, or an OpenAI-compatible endpoint. Managed is always Anthropic. */
+  provider: Generated<AiProviderKind>;
+  /** OpenAI-compatible only: the API prefix (e.g. `https://api.openai.com/v1`); null = the default. */
+  base_url: string | null;
+  /** OpenAI-compatible only: model ids of the `fast` and `smart` classes; null = the configured default. */
+  model_fast: string | null;
+  model_smart: string | null;
   /** BYOK key: a `credentials` row (purpose `ai_api_key`); the key itself is never here. */
   credential_id: string | null;
   key_last4: string | null;
@@ -1152,7 +1159,7 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   push_targets: ["id", "tenant_id", "user_id", "kind", "endpoint", "p256dh", "auth", "vapid_key", "label", "created_at", "updated_at", "last_success_at", "failure_count", "retry_after", "last_status"],
   push_events: ["id", "tenant_id", "user_id", "kind", "mailbox_id", "message_id", "created_at", "sent_at", "outbox_id", "thread_id"],
   push_requests: ["tenant_id", "user_id", "action", "at"],
-  ai_settings: ["id", "tenant_id", "user_id", "mode", "provider", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens", "created_at", "updated_at"],
+  ai_settings: ["id", "tenant_id", "user_id", "mode", "provider", "credential_id", "key_last4", "managed_allowed", "managed_monthly_tokens", "created_at", "updated_at", "base_url", "model_fast", "model_smart"],
   ai_usage: ["id", "tenant_id", "user_id", "feature", "provider", "model", "mode", "input_tokens", "output_tokens", "outcome", "error_code", "created_at"],
   ai_summaries: ["id", "tenant_id", "user_id", "mailbox_id", "thread_id", "based_on_message_id", "language", "text", "omitted_blocks", "model", "created_at"],
   oauth_clients: ["id", "tenant_id", "client_id", "kind", "client_name", "application_type", "redirect_uris", "registered_ip_hash", "metadata_expires_at", "created_at", "last_used_at", "token_endpoint_auth_method", "jwks_uri", "token_endpoint_auth_signing_alg"],

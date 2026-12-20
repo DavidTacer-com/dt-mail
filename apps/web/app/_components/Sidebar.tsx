@@ -22,6 +22,7 @@ import { disablePush } from "../_lib/push";
 import { useScheduledSends } from "../_lib/scheduled";
 import { SidebarFolders } from "./SidebarFolders";
 import { useSyncNow } from "../_lib/sync-now";
+import { DROP_CLASS, DROP_VIEWS, useDropTarget, type DropView } from "../_lib/drag-move";
 
 /** Views whose number is a total, not an unread count. */
 const TOTAL_VIEWS: ReadonlySet<View> = new Set(["drafts"]);
@@ -394,7 +395,7 @@ export function Sidebar({ current, mailboxId, domain, folderId, onNavigate, sear
             const n = c ? (TOTAL_VIEWS.has(v) ? c.totalCount : c.unreadCount) : 0;
             return (
               <Fragment key={v}>
-              <li>
+              <ViewItem view={v}>
                 <Link
                   href={scopeHref(v, { mailboxId, domain })}
                   {...(onNavigate ? { onClick: onNavigate } : {})}
@@ -407,7 +408,7 @@ export function Sidebar({ current, mailboxId, domain, folderId, onNavigate, sear
                     <span className={`tabular-nums ${TOTAL_VIEWS.has(v) ? "text-muted" : "font-bold"}`}>{n}</span>
                   )}
                 </Link>
-              </li>
+              </ViewItem>
               {v === "drafts" && (scheduled.length > 0 || current === null) && (
                 <li>
                   <Link
@@ -444,6 +445,23 @@ export function Sidebar({ current, mailboxId, domain, folderId, onNavigate, sear
         <Account />
       </div>
     </div>
+  );
+}
+
+/**
+ * A sidebar view's row. Prejeto, Arhiv, Koš and Neželeno also take conversations dragged from the list (TASK-072), where
+ * the list offers the matching action; the other views (Drafts, Sent, Starred, Snoozed, Unread) are not folders.
+ */
+function ViewItem({ view, children }: { view: View; children: ReactNode }) {
+  return (DROP_VIEWS as readonly View[]).includes(view) ? <DropViewItem view={view as DropView}>{children}</DropViewItem> : <li>{children}</li>;
+}
+
+function DropViewItem({ view, children }: { view: DropView; children: ReactNode }) {
+  const { handlers, attrs } = useDropTarget({ kind: "role", view });
+  return (
+    <li {...handlers} {...attrs} data-drop-view={view} className={DROP_CLASS}>
+      {children}
+    </li>
   );
 }
 

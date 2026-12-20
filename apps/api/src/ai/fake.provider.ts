@@ -1,3 +1,5 @@
+import { checkBaseUrl, type OpenAiEndpoints } from "./openai-endpoint.js";
+import { OPENAI_API } from "./openai.provider.js";
 import { AiProviderError, type AiProvider, type ProviderBlock, type ProviderErrorCode, type ProviderEvent, type ProviderRequest } from "./provider.js";
 
 // Fake provider for tests (TASK-026): no network, no paid model (ADR-014). Deterministic reply in chunks, token counts
@@ -31,7 +33,8 @@ export interface FakeOptions {
 const tokens = (chars: number) => Math.ceil(chars / 4);
 
 export class FakeProvider implements AiProvider {
-  readonly name = "fake";
+  /** `name` is what `ai_usage.provider` records (e.g. "openai" when it stands in for an OpenAI-compatible endpoint). */
+  constructor(readonly name = "fake") {}
   readonly requests: ProviderRequest[] = [];
   readonly keyChecks: string[] = [];
   private opts: FakeOptions = {};
@@ -92,4 +95,32 @@ export class FakeProvider implements AiProvider {
     yield { type: "usage", usage: { outputTokens: tokens(reply.length) } };
     yield { type: "stop", reason: o.stopReason ?? "end" };
   }
+}
+
+/** Synthetic DNS for base URL checks in tests: `*.internal.test` is private, `nxdomain.test` does not resolve, the rest public. */
+export const fakeEndpointPolicy = {
+  async resolve(host: string) {
+    await Promise.resolve();
+    if (host === "nxdomain.test" || host.endsWith(".nxdomain.test")) throw Object.assign(new Error("not found"), { code: "ENOTFOUND" });
+    if (host.endsWith(".internal.test")) return [{ address: "10.0.0.7", family: 4 as const }];
+    if (host.endsWith(".mixed.test")) return [{ address: "93.184.216.34", family: 4 as const }, { address: "127.0.0.1", family: 4 as const }];
+    return [{ address: "93.184.216.34", family: 4 as const }];
+  },
+  isAllowedAddress: (ip: string) => ip === "93.184.216.34",
+  ports: new Set([443, 8443]),
+};
+
+/** OpenAI-compatible endpoints for tests (TASK-073): every base URL is served by `fake`; the base URLs it was asked for are kept. */
+export function fakeOpenAiEndpoints(fake: FakeProvider = new FakeProvider("openai")): OpenAiEndpoints & { baseUrls: string[]; fake: FakeProvider } {
+  const baseUrls: string[] = [];
+  return {
+    fake,
+    baseUrls,
+    defaultBaseUrl: OPENAI_API,
+    provider(baseUrl) {
+      baseUrls.push(baseUrl);
+      return fake;
+    },
+    checkBaseUrl: (raw) => checkBaseUrl(raw, fakeEndpointPolicy),
+  };
 }

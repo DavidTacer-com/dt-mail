@@ -856,6 +856,23 @@ odložitev". Rows in Odloženo show the wake time (`time[data-snoozed-until]`); 
   conversations of several mailboxes get a toast (one folder belongs to one mailbox).
 - **Delete** refused by the api: not empty → sticky error toast with "Odpri mapo"; subfolders → error toast. Turned-off
   rules are counted in the success toast; the rule list shows "mapa ne obstaja več; izberite drugo mapo".
+- **Drag to a folder (TASK-072, no api change).** On a mouse or trackpad (`(hover: hover) and (pointer: fine)`,
+  `useFinePointer`; never on a touch screen, where swipe stays) a list row is `draggable` unless the list has no target
+  (Drafts). The row of a selection drags the whole selection, any other row only itself (a "select all in view" banner
+  does not widen a drag: its unloaded rows are not known). The preview is a throw-away "3 pogovori" element
+  (`drag.count`, no subject or address), removed after the browser has taken its picture. `ThreadList` starts the drag
+  (`startDrag` → `beginDrag`) and puts a `DragSession` into `useDragMove` (`_lib/drag-move.ts`); the sidebar's rows read it
+  (`useDropTarget`) because `dragover` cannot read the drag data. A drop runs what the buttons run, from the latest render:
+  a user folder = `useMoveToFolder` (the toast "Premaknjeno v …" with Razveljavi) after `onRemove`, a role folder = the
+  thread action of the bulk bar (`roleDropAction`: Prejeto = move to inbox / untrash / not spam by the source view, Arhiv =
+  archive, Koš = trash, Neželeno = spam; only where the bulk bar offers it, so a list never drops onto its own folder). Rules
+  in `dropState`: a user folder takes conversations of its own mailbox only and not the folder being shown; role folders take
+  any mix of mailboxes; Drafts, Sent, Starred, Snoozed and Unread are not targets. Targets while a drag is on: refusing ones
+  dim (`data-drop-avail="no"`), the accepting one under the pointer is outlined (`data-drop-over="ok"`); a refusing target
+  answers `dropEffect: "none"` (not-allowed cursor, no drop). A drag resting 600 ms on the collapsed »Moje mape« heading opens
+  it until the drag ends (the stored choice is kept). Chromium sends no `relatedTarget` on drag events, so targets count
+  enters minus leaves. Tests: `_lib/drag-move.test.ts`, `e2e/drag-to-folder.spec.ts` (desktop; the phone check is in the
+  mobile project).
 - **Rule form**: the folder select lists user folders by name (indented) and "Ustvari novo mapo …".
 - Fake api and e2e mock: `ThreadStore` keeps user folders and validates as the api; `e2e/folders.spec.ts` (desktop and
   phone), `_lib/folders.test.ts`.

@@ -94,14 +94,22 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     const trim = (v: string | null) => (v && v.trim() ? v.trim() : null);
     return { ...input, conditions: { ...c, from: trim(c.from), to: trim(c.to), subject: trim(c.subject) } };
   };
-  const ai = { choice: null as AiSettings["choice"], key: null as string | null, managedAllowed: false };
+  const ai = { choice: null as AiSettings["choice"], key: null as string | null, managedAllowed: false, provider: "anthropic" as AiSettings["provider"], endpoint: { baseUrl: null as string | null, modelFast: null as string | null, modelSmart: null as string | null } };
+  const OPENAI_DEFAULTS = { baseUrl: "https://api.openai.com/v1", modelFast: "gpt-5.6-luna", modelSmart: "gpt-5.6-terra" };
+  const aiLabel = (key: string) => {
+    if (ai.provider === "anthropic") return `Anthropic ••••${key.slice(-4)}`;
+    const host = new URL(ai.endpoint.baseUrl ?? OPENAI_DEFAULTS.baseUrl).hostname;
+    return `${host === "api.openai.com" ? "OpenAI" : host} ••••${key.slice(-4)}`;
+  };
   const aiSettings = (): AiSettings => {
     const mode = ai.choice ?? "off";
     const reason = mode === "off" ? "off" : mode === "byok" && !ai.key ? "no_key" : mode === "managed" && !ai.managedAllowed ? "managed_not_allowed" : null;
     const start = new Date(Date.UTC(new Date(now()).getUTCFullYear(), new Date(now()).getUTCMonth(), 1));
     return {
-      mode, choice: ai.choice, ready: reason === null, reason, provider: "anthropic",
-      key: ai.key ? { label: `Anthropic ••••${ai.key.slice(-4)}`, source: "user" } : null,
+      mode, choice: ai.choice, ready: reason === null, reason, provider: ai.provider,
+      key: ai.key ? { label: aiLabel(ai.key), source: "user" } : null,
+      endpoint: ai.provider === "openai" ? { ...ai.endpoint } : null,
+      openaiDefaults: OPENAI_DEFAULTS,
       managedAllowed: ai.managedAllowed, managedAvailable: ai.managedAllowed,
       usage: { periodStart: start.toISOString(), periodEnd: new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)).toISOString(), byokTokens: 0, managedTokens: 0, managedQuota: ai.managedAllowed ? 2_000_000 : null },
     };
@@ -109,7 +117,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
   // Stored summaries (TASK-028b): per thread, kept while AI stays on.
   const summaries = new Map<string, StoredSummary>();
   const checkAiKey = (key: string) => {
-    if (!key.startsWith("sk-ant-fake-valid-")) throw new ApiError(422, "ai_key_invalid");
+    if (!/^sk-(ant|proj)-fake-valid-/.test(key)) throw new ApiError(422, "ai_key_invalid");
   };
   const me = tenantTokens ? { ...fixtureMe, tenant: { ...fixtureMe.tenant, theme: { logoUrl: null, tokens: tenantTokens } } } : fixtureMe;
   return {
@@ -392,9 +400,23 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
     aiSettings: () => respond(aiSettings),
     updateAiSettings: (input) =>
       respond(() => {
+        const provider = input.provider ?? ai.provider;
+        if (provider !== ai.provider && ai.key && input.apiKey === undefined && !input.removeKey) throw new ApiError(400, "validation_failed", [{ field: "apiKey", issue: "required" }]);
+        const blank = (v: string | null | undefined) => (v === undefined ? undefined : v === null || !v.trim() ? null : v.trim());
+        const baseUrl = blank(input.baseUrl);
+        if (baseUrl && !/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(\/|$)/i.test(baseUrl)) throw new ApiError(400, "validation_failed", [{ field: "baseUrl", issue: baseUrl.startsWith("http:") ? "not_https" : "not_allowed" }]);
         if (input.apiKey !== undefined) {
           checkAiKey(input.apiKey);
           ai.key = input.apiKey;
+        }
+        if (provider !== ai.provider) ai.endpoint = { baseUrl: null, modelFast: null, modelSmart: null };
+        ai.provider = provider;
+        if (provider === "openai") {
+          if (baseUrl !== undefined) ai.endpoint.baseUrl = baseUrl === OPENAI_DEFAULTS.baseUrl ? null : (baseUrl?.replace(/\/+$/, "") ?? null);
+          const mf = blank(input.modelFast);
+          const ms = blank(input.modelSmart);
+          if (mf !== undefined) ai.endpoint.modelFast = mf;
+          if (ms !== undefined) ai.endpoint.modelSmart = ms;
         }
         if (input.removeKey) {
           ai.key = null;
@@ -459,7 +481,7 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         const key = apiKey ?? ai.key;
         if (!key) throw new ApiError(409, "conflict");
         checkAiKey(key);
-        return { ok: true, label: `Anthropic ••••${key.slice(-4)}` };
+        return { ok: true, label: aiLabel(key) };
       }),
   };
 }

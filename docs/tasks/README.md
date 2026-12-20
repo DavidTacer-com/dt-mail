@@ -104,8 +104,10 @@ Built on TASK-026. Can start as soon as thread view (TASK-016) and compose (TASK
 | TASK-067 | Folder management | Live 2026-12-15 (#226, #227; 0054, ADR-084). Drag and drop is a follow-up. | [spec](TASK-067-folders.md) |
 | TASK-068 | Collapsed quoted history | Live 2026-12-15 (#228, ADR-085). | [spec](TASK-068-quoted-history.md) |
 | TASK-069 | Collapsible »Moje mape«, INBOX-prefixed role folders | Live 2026-12-16 (#230). | [spec](TASK-069-folders-collapse.md) |
-| TASK-070 | Report spam from the reader | In review. "Vsiljena pošta" in the open conversation's toolbar and Gmail's `!` key. | [spec](TASK-070-reader-spam.md) |
-| TASK-071 | "Preveri novo pošto": check the server now | In review. Sidebar footer refresh button and "Osveži" → `POST /mailboxes/sync-now` → NOTIFY `dt_sync_now` → the owning worker's sync cycle (ADR-086, no migration). | [spec](TASK-071-sync-now.md) |
+| TASK-070 | Report spam from the reader | Live 2026-12-17 (#233). "Vsiljena pošta" in the open conversation's toolbar and Gmail's `!` key. | [spec](TASK-070-reader-spam.md) |
+| TASK-071 | "Preveri novo pošto": check the server now | Live 2026-12-17 (#234). Sidebar footer refresh button and "Osveži" → `POST /mailboxes/sync-now` → NOTIFY `dt_sync_now` → the owning worker's sync cycle (ADR-086, no migration). | [spec](TASK-071-sync-now.md) |
+| TASK-073 | Own key on OpenAI or an OpenAI-compatible endpoint | In review. Chat Completions adapter over plain fetch, base URL behind the SSRF guard (public https only), provider/endpoint/models in AI settings; managed stays Anthropic (0055, ADR-087). | [spec](TASK-073-openai-adapter.md) |
+| TASK-072 | Drag conversations to a folder | In review. Desktop drag from the list onto »Moje mape« folders and Prejeto, Arhiv, Koš, Neželeno (no api change, no migration). | [spec](TASK-072-drag-to-folder.md) |
 
 ## After MVP
 

@@ -2,8 +2,9 @@
 
 Status: Built (026-1: data, gateway, adapters; 026-2: `/api/v1/ai/*`, SSE helper; 028-1: thread summary, draft reply,
 rewrite, ADR-061; 028-2: web UI, `web.md` §AI summary and composer assist; 029-1: the assistant's tool loop and tools,
-ADR-062; 028b: stored thread summaries, ADR-065).
-Provider: Anthropic (Owner, 2026-11-30). AI is off until a user turns it on.
+ADR-062; 028b: stored thread summaries, ADR-065; TASK-073: OpenAI-compatible own key, ADR-087).
+Provider: Anthropic (Owner, 2026-11-30); an own key may also be for OpenAI or an OpenAI-compatible endpoint (TASK-073). The
+managed plan is Anthropic only. AI is off until a user turns it on.
 
 ## Pieces
 | Piece | Where | What |
@@ -13,6 +14,8 @@ Provider: Anthropic (Owner, 2026-11-30). AI is off until a user turns it on.
 | Config | `apps/api/src/ai/ai.config.ts` | model classes, effort, quota default, caps, limits (env below) |
 | Provider interface | `apps/api/src/ai/provider.ts` | `stream`, `checkKey`, `AiProviderError` codes |
 | Anthropic adapter | `apps/api/src/ai/anthropic.provider.ts` | Messages API over `fetch`, SSE parser, error mapping |
+| OpenAI-compatible adapter | `apps/api/src/ai/openai.provider.ts` | Chat Completions over `fetch`, `data:` stream with `[DONE]`, tool calls, error mapping (TASK-073) |
+| Endpoint guard | `apps/api/src/ai/openai-endpoint.ts` | base URL check (https, ports 443/8443, public DNS), pinned transport, `AI_OPENAI` provider per base URL |
 | Fake adapter | `apps/api/src/ai/fake.provider.ts` | tests: chunks, token counts, scripted failures, keys starting `sk-ant-fake-valid-` |
 | Access | `apps/api/src/ai/access.ts` | pure resolution of off / byok / managed |
 | Prompt safety | `apps/api/src/ai/prompt.ts` | gateway rules, `<mail_data>` blocks, `bindTools` |
@@ -133,9 +136,34 @@ The user still picks "managed" themselves (`PUT /ai/settings`, the TASK-027 scre
 | `DT_AI_TIMEOUT_MS` | 120000 | a provider call is aborted after this |
 | `DT_AI_ASSISTANT_MAX_STEPS` | 6 | model calls per assistant turn (2–20); the last may not call tools |
 | `DT_AI_ASSISTANT_MAX_TURN_TOKENS` | 200000 | input + output tokens of all calls of one assistant turn |
+| `DT_AI_OPENAI_MODEL_FAST` | `gpt-5.6-luna` | own OpenAI-compatible key, class `fast`, when the user left the field empty |
+| `DT_AI_OPENAI_MODEL_SMART` | `gpt-5.6-terra` | own OpenAI-compatible key, class `smart`, when the user left the field empty |
 | `DT_AI_ANTHROPIC_KEY_FILE` | unset | platform key for managed mode (prod `/run/dt-secrets/anthropic-api-key`) |
 
 A malformed value stops the api at start (`AiConfigError`). Changing a model is an env change and a restart, not a release.
+
+## OpenAI-compatible own key (TASK-073, ADR-087)
+- `ai_settings.provider` (`anthropic` | `openai`), `base_url`, `model_fast`, `model_smart` (migration 0055; the last three
+  only on `openai` rows, null = default). A key belongs to the provider of its row: `PUT /ai/settings` that changes the
+  provider while a key is stored needs the new `apiKey` in the same request (`apiKey`/`required`).
+- Calls with an own key go to that key's row: the user's key with the user's endpoint, the tenant's with the tenant's.
+  The managed plan always uses the Anthropic adapter and the platform key. `ai_usage.provider` records `openai`.
+- Base URL: the API prefix including `/v1` (default `https://api.openai.com/v1`; e.g. `https://openrouter.ai/api/v1`,
+  `https://api.mistral.ai/v1`). Rules (SSRF, like manual mail servers and the image proxy): https only, port 443 or 8443, a
+  host name (no IP literal, no single label), no credentials, query or fragment, every DNS answer public. Checked when it is
+  saved (`validation_failed` field `baseUrl`, issue `invalid`/`not_https`/`port`/`not_allowed`/`unresolvable`) and on every
+  call; the socket is pinned to the checked address (DNS rebinding). A host that turns private later fails the call with
+  `validation_failed` `baseUrl`/`not_allowed`. **Private and local endpoints (Ollama on the LAN, localhost) are refused**.
+  Moving a stored key to another base URL checks the key there first.
+- Protocol: `POST {base}/chat/completions` with `stream: true`, `stream_options.include_usage`, `max_completion_tokens` on
+  `api.openai.com` and `max_tokens` elsewhere; no `reasoning_effort` and no server-side fallback (Anthropic features).
+  Tools as `type: "function"`, `tool_choice` `auto`/`none`; the gateway's turn blocks are converted to `assistant` +
+  `tool_calls` and `tool` messages. Key check: `GET {base}/models` (no tokens). Errors: 401 `invalid_key`, 403 `permission`,
+  404/422/other 4xx `bad_request`, 400 with `context_length_exceeded` `too_large`, 429 `rate_limited`, 503 `overloaded`,
+  other 5xx `unavailable`; only the `error.code` of a 400 body is read (≤ 4 KB), nothing is kept.
+- Limitation: endpoints whose model list needs no key (OpenRouter) accept any key when it is saved; a wrong key then fails
+  on the first call with `ai_key_invalid`.
+- Label: `OpenAI ••••last4` on the OpenAI API, else `<host> ••••last4`.
 
 ## Safety
 - The system prompt is the gateway's fixed rules (`GATEWAY_RULES`) plus the feature's constant instructions. Mail content is
@@ -182,14 +210,17 @@ and in the privacy policy / DPA (legal text, the Owner's).
 - The api's `provider` field is technical (for the own-key field and support); the web shows it only in own-key mode.
 
 ## Tests
-- Unit (`pnpm test`): `access.test.ts`, `prompt.test.ts`, `anthropic.provider.test.ts` (local stand-in of the API).
+- Unit (`pnpm test`): `access.test.ts`, `prompt.test.ts`, `anthropic.provider.test.ts` (local stand-in of the API),
+  `openai.provider.test.ts` (local stand-in of Chat Completions through the guarded transport; base URL guard).
 - Integration (`pnpm test:int`): `gateway.int.test.ts` (real Postgres and vault, fake provider).
 - Integration over HTTP: `ai.int.test.ts` (settings, key storage, B vs A, test, SSE end to end, quota, logs grepped);
   `assist.int.test.ts` (TASK-028: each feature streams, B vs A, off, quota, context cap, hostile-mail fixture, logs);
   `summaries.int.test.ts` (TASK-028b: stored on done, read back, stale by newer mail but not by a draft, replaced, failed or
   empty answers keep the old one, B vs A, deleted with the thread, the mailbox purge and AI off);
   `assistant.int.test.ts` (TASK-029: scripted tool loop, B vs A by ids, search and scope, step and token caps, quota,
-  hostile-mail fixtures with no side effect, logs).
+  hostile-mail fixtures with no side effect, logs);
+  `openai.int.test.ts` (TASK-073: OpenAI-compatible key saved and labelled, SSRF refusals, provider switch, every feature
+  routed to the key's endpoint and models, managed stays Anthropic, error mapping, logs).
 - The shared test app (`test-app.test-util.ts`) replaces the provider with the fake: no test reaches a provider.
 - Manual live smoke test, not in CI: `DT_AI_LIVE_ANTHROPIC_KEY=… pnpm test:live:ai` (`anthropic.live.ts`, config
   `vitest.live.config.ts`): key check, a wrong key rejected, one short streamed answer per model class with usage, and the
