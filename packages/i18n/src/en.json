@@ -1081,5 +1081,9 @@
   "move.create": "Create new folder",
   "move.done": "Moved to “{name}”.",
   "move.mixed": "The selected conversations are from different mailboxes. Move the conversations of one mailbox at a time.",
+  "drag.count.one": "{count} conversation",
+  "drag.count.two": "{count} conversations",
+  "drag.count.few": "{count} conversations",
+  "drag.count.other": "{count} conversations",
   "settings.rules.createFolder": "Create new folder …"
 }

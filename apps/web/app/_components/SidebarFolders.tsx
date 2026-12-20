@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { Folder } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { folderHref, folderTree, useDeleteFolder, useFolderDialog, useFolderLists } from "../_lib/folders";
+import { DROP_CLASS, SPRING_OPEN_MS, useDragMove, useDropTarget } from "../_lib/drag-move";
 import { useFoldersSection } from "../_lib/folders-section";
 import { useT } from "../_lib/i18n";
 import { DISMISS_OVERLAYS_EVENT } from "../_lib/outside-nav";
@@ -35,8 +36,26 @@ export function SidebarFolders({ mailboxes, currentFolder, onNavigate }: { mailb
   const api = useApi();
   const userId = useQuery({ queryKey: ["me"], queryFn: () => api.me() }).data?.user.id;
   const load = useFoldersSection((s) => s.load);
-  const collapsed = useFoldersSection((s) => s.collapsed);
+  const stored = useFoldersSection((s) => s.collapsed);
   const toggle = useFoldersSection((s) => s.toggle);
+  // A drag resting on the collapsed heading opens the section until the drag ends (TASK-072); the stored choice is kept.
+  const dragging = useDragMove((s) => s.session !== null);
+  const [sprung, setSprung] = useState(false);
+  const spring = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Enters minus leaves (the heading's children fire their own, and `relatedTarget` is null in Chromium).
+  const headingDepth = useRef(0);
+  const stopSpring = () => {
+    headingDepth.current = 0;
+    clearTimeout(spring.current);
+    spring.current = undefined;
+  };
+  useEffect(() => {
+    if (dragging) return;
+    stopSpring();
+    setSprung(false);
+  }, [dragging]);
+  useEffect(() => stopSpring, []);
+  const collapsed = stored && !sprung;
   useEffect(() => {
     if (userId) load(userId);
   }, [userId, load]);
@@ -53,6 +72,15 @@ export function SidebarFolders({ mailboxes, currentFolder, onNavigate }: { mailb
           aria-expanded={!collapsed}
           aria-controls={listId}
           onClick={toggle}
+          onDragEnter={() => {
+            headingDepth.current++;
+            if (!dragging || !stored || sprung || spring.current) return;
+            spring.current = setTimeout(() => setSprung(true), SPRING_OPEN_MS);
+          }}
+          onDragLeave={() => {
+            headingDepth.current = Math.max(0, headingDepth.current - 1);
+            if (headingDepth.current === 0) stopSpring();
+          }}
           className="flex min-h-11 w-full items-center gap-x-1.5 rounded-control px-3 text-left hover:bg-hover hover:text-ink md:min-h-8"
         >
           <span className={`flex ${collapsed ? "-rotate-90" : ""}`} aria-hidden>
@@ -115,8 +143,10 @@ export function SidebarFolders({ mailboxes, currentFolder, onNavigate }: { mailb
 
 function FolderRowItem({ folder, depth, current, onNavigate }: { folder: Folder; depth: number; current: boolean; onNavigate: (() => void) | undefined }) {
   const { tn } = useT();
+  // A conversation dragged from the list drops on its mailbox's folder (TASK-072).
+  const { handlers, attrs } = useDropTarget({ kind: "folder", folder });
   return (
-    <li className="group/folder relative" data-folder-row={folder.id}>
+    <li {...handlers} {...attrs} className={`group/folder relative ${DROP_CLASS}`} data-folder-row={folder.id}>
       <Link
         href={folderHref(folder)}
         {...(onNavigate ? { onClick: onNavigate } : {})}
