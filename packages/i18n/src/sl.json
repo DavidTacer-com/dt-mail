@@ -1062,5 +1062,9 @@
   "move.create": "Ustvari novo mapo",
   "move.done": "Premaknjeno v »{name}«.",
   "move.mixed": "Izbrani pogovori so iz različnih nabiralnikov. Premaknete lahko pogovore enega nabiralnika naenkrat.",
+  "drag.count.one": "{count} pogovor",
+  "drag.count.two": "{count} pogovora",
+  "drag.count.few": "{count} pogovori",
+  "drag.count.other": "{count} pogovorov",
   "settings.rules.createFolder": "Ustvari novo mapo …"
 }

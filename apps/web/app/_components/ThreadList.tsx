@@ -11,7 +11,8 @@ import { useT } from "../_lib/i18n";
 import { actionsFor, canStar, deleteAction, quickActions, SPAM_ARIA, SPAM_KEY, spamAction, useEmptyTrash, useThreadAction, useViewAction } from "../_lib/thread-actions";
 import { bannerState, headerCheck, needsConfirm, worksOnView } from "../_lib/select-all";
 import { browserTimeZone, listHref, markMatches, matchWords } from "../_lib/search";
-import { useMovePicker } from "../_lib/folders";
+import { useMovePicker, useMoveToFolder } from "../_lib/folders";
+import { beginDrag, canDragFrom, roleDropAction, useDragMove, useFinePointer, type DragSession } from "../_lib/drag-move";
 import { reconcile, SETTLE_AFTER_HIDDEN_MS, settleUnread, useKept, withKept } from "../_lib/unread-view";
 import { useMailboxes, useScopeCounts, useScopeMailboxes, type MailboxInfo } from "../_lib/use-mailboxes";
 import { useConfirm } from "./ConfirmDialog";
@@ -144,7 +145,9 @@ export function SnoozeButton({ view, ids, snooze, before, className, size = 18, 
   );
 }
 
-function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, stays, onRemove, words = [], roving, expanded, onToggle, swipeOpen, onSwipe, nudge, snooze, snoozeView }: {
+function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, stays, onRemove, words = [], roving, expanded, onToggle, swipeOpen, onSwipe, nudge, snooze, snoozeView, onDragStart }: {
+  /** Drag to a sidebar folder (TASK-072): present on a mouse or trackpad in a list that has a target; absent otherwise. */
+  onDragStart: ((e: React.DragEvent<HTMLLIElement>) => void) | undefined;
   snooze: Snooze;
   /** The view snooze is offered for: the list's own; none on search results. */
   snoozeView: View;
@@ -260,6 +263,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
   return (
     <li
       {...swipeHandlers}
+      {...(onDragStart ? { draggable: true, onDragStart, onDragEnd: () => useDragMove.getState().end() } : {})}
       data-selected={selected || undefined}
       data-unread={unread || undefined}
       data-thread-id={th.id}
@@ -952,8 +956,46 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
   const router = useRouter();
   // The keys read the current render's values through a ref, so the listener is added once.
   const confirmFinal = useConfirmFinal();
-  const keys = useRef({ items, openId, openMessageId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView });
-  keys.current = { items, openId, openMessageId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView };
+  // Drag to a sidebar folder (TASK-072): the same moves as "Premakni v" (a user folder) and the bulk bar (a role folder).
+  const moveToFolder = useMoveToFolder();
+  const finePointer = useFinePointer();
+  const keys = useRef({ items, openId, openMessageId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView, moveToFolder });
+  keys.current = { items, openId, openMessageId, selected: current, act, stays, onRemove, onClose, hrefFor, actionView, router, hasNextPage, setSelected: choose, confirmFinal, allInView, moveToFolder };
+  // A row dragged by a mouse: the whole selection when the row is part of it, else the row alone (a "select all in view"
+  // banner covers rows not loaded, so it does not widen a drag). The drop runs what the buttons run, from the latest render.
+  const folderMoves = canMoveToFolder(actionView);
+  const dragEnabled = finePointer && !blank && canDragFrom(actionView, folderMoves);
+  const startDrag = (th: ThreadSummary, e: React.DragEvent) => {
+    // Typing or ticking in a row is not a drag.
+    if ((e.target as HTMLElement).closest("input, textarea, button")) return e.preventDefault();
+    const k = keys.current;
+    const chosen = !k.allInView && k.selected.has(th.id) ? k.items.filter((x) => k.selected.has(x.id)) : [th];
+    const ids = chosen.map((x) => x.id);
+    const session: DragSession = {
+      ids,
+      mailboxIds: [...new Set(chosen.map((x) => x.mailboxId))],
+      view: k.actionView,
+      folderId: k.actionView === "folder" ? folderId : undefined,
+      folderMoves,
+      perform: (target) => {
+        const now = keys.current;
+        const gone = new Set(ids);
+        // The rows leave the list as with the buttons: the open conversation moving on to the next one first.
+        const leave = (stays: boolean) => !stays && now.onRemove(ids);
+        if (target.kind === "folder") {
+          leave(now.stays("trash"));
+          void now.moveToFolder(ids, target.folder);
+        } else {
+          const action = roleDropAction(now.actionView, target.view);
+          if (!action) return;
+          leave(now.stays(action));
+          now.act(ids, action, { undoable: true });
+        }
+        if (!now.allInView) now.setSelected(new Set([...now.selected].filter((id) => !gone.has(id))));
+      },
+    };
+    beginDrag(e, session, tn("drag.count", ids.length));
+  };
   // Keys move the selection at once (focus, `active`); the URL follows through one navigation at a time (TASK-040c): while a
   // replace is in flight only the latest wanted address is kept, and it is sent when the URL has caught up. Several quick
   // replaces would otherwise resolve out of order under a slow network and leave the URL on a row that is not the last key's.
@@ -1299,7 +1341,7 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
           const messageOpen = expanded && th.id === openId && !!openMessageId;
           return (
             <Fragment key={th.id}>
-              <Row snooze={snooze} snoozeView={snoozeView} swipeOpen={swiped === th.id} onSwipe={(open) => setSwiped(open ? th.id : swiped === th.id ? null : swiped)} roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} nudge={nudgeOf.get(th.id)} />
+              <Row onDragStart={dragEnabled ? (e) => startDrag(th, e) : undefined} snooze={snooze} snoozeView={snoozeView} swipeOpen={swiped === th.id} onSwipe={(open) => setSwiped(open ? th.id : swiped === th.id ? null : swiped)} roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} nudge={nudgeOf.get(th.id)} />
               {expanded && <SubRows th={th} hrefFor={hrefFor} openMessageId={openMessageId} openThread={th.id === openId} activeSub={activeSub} />}
             </Fragment>
           );

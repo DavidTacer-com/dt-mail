@@ -106,6 +106,7 @@ Built on TASK-026. Can start as soon as thread view (TASK-016) and compose (TASK
 | TASK-069 | Collapsible »Moje mape«, INBOX-prefixed role folders | Live 2026-12-16 (#230). | [spec](TASK-069-folders-collapse.md) |
 | TASK-070 | Report spam from the reader | Live 2026-12-17 (#233). "Vsiljena pošta" in the open conversation's toolbar and Gmail's `!` key. | [spec](TASK-070-reader-spam.md) |
 | TASK-071 | "Preveri novo pošto": check the server now | Live 2026-12-17 (#234). Sidebar footer refresh button and "Osveži" → `POST /mailboxes/sync-now` → NOTIFY `dt_sync_now` → the owning worker's sync cycle (ADR-086, no migration). | [spec](TASK-071-sync-now.md) |
+| TASK-072 | Drag conversations to a folder | In review. Desktop drag from the list onto »Moje mape« folders and Prejeto, Arhiv, Koš, Neželeno (no api change, no migration). | [spec](TASK-072-drag-to-folder.md) |
 
 ## After MVP
 
