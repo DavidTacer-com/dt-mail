@@ -1,8 +1,12 @@
-# Handoff — state as of 2026-12-17
+# Handoff — state as of 2026-12-20
 
-## Current state (2026-12-17)
-- **Prod:** `main` at `65af25c` (release PR #235), deployed 2026-12-17, smoke OK. Migrations up to **0054**, ADRs up to
-  **ADR-086**. `dev` has nothing that is not in `main` except this docs update. Next free: migration **0055**, **ADR-087**.
+## Current state (2026-12-20)
+- **Prod:** `main` at `b5f6583` (release PR #239), deployed 2026-12-20, `0055_ai_openai_provider: Success`, smoke OK.
+  Migrations up to **0055**, ADRs up to **ADR-087**. `dev` has nothing that is not in `main` except this docs update.
+  Next free: migration **0056**, **ADR-088**.
+- **Release #239 (2026-12-20):** TASK-072 drag conversations onto sidebar folders (#237); TASK-073 own key for OpenAI or an
+  OpenAI-compatible endpoint (#238, 0055, ADR-087; defaults gpt-5.6-luna / gpt-5.6-terra, checked against OpenAI docs, not
+  with a live key). Upgrade test 0054→0055, rollback, forward passed.
 - **Release #235 (2026-12-17):** TASK-070 report spam from the reader toolbar and the `!` key (#233); TASK-071 check for
   new mail now: sidebar refresh button and list "Osveži" → `POST /mailboxes/sync-now` → NOTIFY `dt_sync_now` (#234,
   ADR-086).
@@ -21,10 +25,8 @@
   unsubscribe (0050, ADR-080), TASK-062 swipe left on the phone, TASK-063 meeting invitations (0051, ADR-081), TASK-064
   reply reminder (0052, ADR-082), TASK-065 scheduled send (0053, ADR-083). Product decisions the streams took without the
   Owner are in each `docs/tasks/TASK-0xx.feedback.md`.
-- **Open after #231:** folder drag and drop (follow-up of TASK-067).
-- **Open after #220:** swipe is verified by touch emulation only (Owner tries it on the iPhone); in the phone drawer the
-  action of a refused mailbox is now reached by scrolling (two new navigation rows); OpenAI-compatible AI adapter still
-  not built (ADR-059); TASK-024 stays last (needs server work by the Owner).
+- **Open after #220:** swipe confirmed by the Owner on the iPhone (2026-12-20); in the phone drawer the
+  action of a refused mailbox is now reached by scrolling (two new navigation rows); TASK-024 stays last (needs server work by the Owner).
 
 ## State on 2026-12-01 (history)
 - **Prod:** `main` at `530ea7a` (release PR #154), deployed 2026-12-01 at `https://dtmail.davidtacer.com`.
