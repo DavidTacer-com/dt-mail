@@ -1,4 +1,4 @@
-import type { AiMode } from "@dt-mail/db";
+import type { AiMode, AiProviderKind } from "@dt-mail/db";
 
 // Access resolution of the AI gateway (TASK-026, ADR-014): user setting first, then tenant; off by default. Pure, so
 // every combination is unit-tested.
@@ -9,6 +9,19 @@ export interface ScopeSettings {
   keyLast4: string | null;
   managedAllowed: boolean;
   managedMonthlyTokens: number | null;
+  /** Provider of this row's key (TASK-073); absent = Anthropic. */
+  provider?: AiProviderKind;
+  /** OpenAI-compatible only: base URL and model ids (null = defaults). */
+  baseUrl?: string | null;
+  modelFast?: string | null;
+  modelSmart?: string | null;
+}
+
+/** Where a BYOK key is used: the provider of the row the key came from (TASK-073). */
+export type ProviderTarget = { kind: "anthropic" } | { kind: "openai"; baseUrl: string | null; modelFast: string | null; modelSmart: string | null };
+
+export function targetOf(s: ScopeSettings): ProviderTarget {
+  return s.provider === "openai" ? { kind: "openai", baseUrl: s.baseUrl ?? null, modelFast: s.modelFast ?? null, modelSmart: s.modelSmart ?? null } : { kind: "anthropic" };
 }
 
 export interface AccessInput {
@@ -27,7 +40,7 @@ export type Refusal = "off" | "no_key" | "managed_not_allowed" | "managed_unavai
 export type Access =
   | { kind: "refused"; mode: AiMode; reason: Refusal }
   /** `credentialUserId` null = the tenant's key. */
-  | { kind: "byok"; credentialId: string; credentialUserId: string | null; keyLast4: string }
+  | { kind: "byok"; credentialId: string; credentialUserId: string | null; keyLast4: string; target: ProviderTarget }
   | { kind: "managed"; monthlyTokens: number };
 
 export function effectiveMode(input: Pick<AccessInput, "user" | "tenant">): AiMode {
@@ -48,9 +61,9 @@ export function resolveAccess(input: AccessInput & { userId: string }): Access {
   if (mode === "byok") {
     // The user's own key first, then the tenant's.
     const u = input.user;
-    if (u?.credentialId && u.keyLast4) return { kind: "byok", credentialId: u.credentialId, credentialUserId: input.userId, keyLast4: u.keyLast4 };
+    if (u?.credentialId && u.keyLast4) return { kind: "byok", credentialId: u.credentialId, credentialUserId: input.userId, keyLast4: u.keyLast4, target: targetOf(u) };
     const t = input.tenant;
-    if (t?.credentialId && t.keyLast4) return { kind: "byok", credentialId: t.credentialId, credentialUserId: null, keyLast4: t.keyLast4 };
+    if (t?.credentialId && t.keyLast4) return { kind: "byok", credentialId: t.credentialId, credentialUserId: null, keyLast4: t.keyLast4, target: targetOf(t) };
     return { kind: "refused", mode, reason: "no_key" };
   }
   if (!managedAllowed(input)) return { kind: "refused", mode, reason: "managed_not_allowed" };

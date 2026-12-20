@@ -20,9 +20,16 @@ describe("resolveAccess", () => {
   it("byok: the user's key first, then the tenant's; none → no_key", () => {
     const user = row({ mode: "byok", credentialId: "cu", keyLast4: "abcd" });
     const tenant = row({ mode: "off", credentialId: "ct", keyLast4: "wxyz" });
-    expect(resolveAccess({ ...base, user, tenant })).toEqual({ kind: "byok", credentialId: "cu", credentialUserId: "u1", keyLast4: "abcd" });
-    expect(resolveAccess({ ...base, user: row({ mode: "byok" }), tenant })).toEqual({ kind: "byok", credentialId: "ct", credentialUserId: null, keyLast4: "wxyz" });
+    expect(resolveAccess({ ...base, user, tenant })).toEqual({ kind: "byok", credentialId: "cu", credentialUserId: "u1", keyLast4: "abcd", target: { kind: "anthropic" } });
+    expect(resolveAccess({ ...base, user: row({ mode: "byok" }), tenant })).toEqual({ kind: "byok", credentialId: "ct", credentialUserId: null, keyLast4: "wxyz", target: { kind: "anthropic" } });
     expect(resolveAccess({ ...base, user: row({ mode: "byok" }) })).toEqual({ kind: "refused", mode: "byok", reason: "no_key" });
+  });
+
+  it("byok: the key carries the provider of its own row (TASK-073), never the other row's", () => {
+    const user = row({ mode: "byok", credentialId: "cu", keyLast4: "abcd", provider: "openai", baseUrl: "https://llm.example.com/v1", modelFast: "m-fast", modelSmart: null });
+    const tenant = row({ mode: "off", credentialId: "ct", keyLast4: "wxyz" });
+    expect(resolveAccess({ ...base, user, tenant })).toMatchObject({ credentialId: "cu", target: { kind: "openai", baseUrl: "https://llm.example.com/v1", modelFast: "m-fast", modelSmart: null } });
+    expect(resolveAccess({ ...base, user: row({ mode: "byok", provider: "openai", baseUrl: "https://x.example.com" }), tenant })).toMatchObject({ credentialId: "ct", target: { kind: "anthropic" } });
   });
 
   it("managed needs the admin flag (user or tenant) and the platform key", () => {
@@ -65,5 +72,11 @@ describe("model classes", () => {
     expect(() => loadAiConfig({ DT_AI_EFFORT_FAST: "max" })).toThrow(AiConfigError);
     expect(() => loadAiConfig({ DT_AI_MANAGED_MONTHLY_TOKENS: "0" })).toThrow(AiConfigError);
     expect(() => loadAiConfig({ DT_AI_SERVER_FALLBACK_FAST: "yes" })).toThrow(AiConfigError);
+    expect(() => loadAiConfig({ DT_AI_OPENAI_MODEL_FAST: "bad model" })).toThrow(AiConfigError);
+  });
+
+  it("OpenAI-compatible model defaults (TASK-073) and their overrides", () => {
+    expect(loadAiConfig({}).openaiModels).toEqual({ fast: "gpt-5.6-luna", smart: "gpt-5.6-terra" });
+    expect(loadAiConfig({ DT_AI_OPENAI_MODEL_SMART: "openai/gpt-5.6-sol" }).openaiModels.smart).toBe("openai/gpt-5.6-sol");
   });
 });

@@ -726,13 +726,19 @@ Label from the User-Agent ("Safari · iPhone"), the User-Agent itself is not sto
 
 ## AI (TASK-026, ADR-014, ADR-059)
 `apps/api/src/ai`, all `Cache-Control: no-store`, the caller's own settings only, writes with CSRF (cookies) and same-origin
-checks. A key is never returned (only `"Anthropic ••••last4"`) and never logged; prompts and completions are never logged.
-- `GET /ai/settings` → `{ mode, choice, ready, reason, provider, key: { label, source } | null, managedAllowed,
-  managedAvailable, usage: { periodStart, periodEnd, byokTokens, managedTokens, managedQuota } }`.
-- `PUT /ai/settings` `{ mode?: off|byok|managed|null, apiKey?, removeKey? }`: a new key is checked with the provider first
+checks. A key is never returned (only `"Anthropic ••••last4"`, `"OpenAI ••••last4"` or `"<host> ••••last4"`) and never logged; prompts and completions are never logged.
+- `GET /ai/settings` → `{ mode, choice, ready, reason, provider: anthropic|openai, key: { label, source } | null,
+  endpoint: { baseUrl, modelFast, modelSmart } | null (own OpenAI-compatible row; null fields = default),
+  openaiDefaults: { baseUrl, modelFast, modelSmart }, managedAllowed, managedAvailable, usage: { periodStart, periodEnd,
+  byokTokens, managedTokens, managedQuota } }`.
+- `PUT /ai/settings` `{ mode?: off|byok|managed|null, apiKey?, removeKey?, provider?: anthropic|openai, baseUrl?, modelFast?,
+  modelSmart? }` (TASK-073: changing the provider with a stored key needs `apiKey` → else 400 `apiKey`/`required`; endpoint
+  fields only for `openai` → else 400 `<field>`/`openai_only`; base URL SSRF guard → 400 `baseUrl`/`invalid`|`not_https`|
+  `port`|`not_allowed`|`unresolvable`; empty or null = default): a new key is checked with the provider first
   (422 `ai_key_invalid`, nothing stored), then sealed; `byok` without any key → 400 `mode`/`no_key`; `managed` without the
   plan → 400 `mode`/`managed_not_allowed`; removing the last key turns own-key mode off. Key checks: 10 per hour (429).
-- `POST /ai/test` `{ apiKey? }` → `{ ok, label }`: checks the given key (not stored) or the stored one (409 without one).
+- `POST /ai/test` `{ apiKey?, provider?, baseUrl? }` → `{ ok, label }`: checks the given key (not stored; at the provider and
+  base URL given, else the caller's) or the stored one at its own endpoint (409 without one).
 - `POST /ai/ping` `{ modelClass? }` → `text/event-stream` (`delta`, `done` or `error`, `: ping`): a short answer through the
   gateway with the caller's mode, metered as `ping`. Refusals before the stream are JSON errors (`ai_off`, `ai_quota_exceeded`,
   `rate_limited`, `unavailable`). Helper for features: `sendAiStream` in `ai/sse.ts`. `done` carries `omittedBlocks` and

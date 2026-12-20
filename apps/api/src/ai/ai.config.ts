@@ -13,6 +13,8 @@ export interface ModelChoice {
 
 export interface AiConfig {
   classes: Record<ModelClass, ModelChoice>;
+  /** Own key on an OpenAI-compatible endpoint (TASK-073): model ids per class unless the user set their own. */
+  openaiModels: Record<ModelClass, string>;
   /** Managed plan: tokens (input + output) per user per calendar month (UTC) unless a settings row overrides it. */
   managedMonthlyTokens: number;
   /** Characters of instructions + data + prompt per call; more is refused before any provider call. */
@@ -31,6 +33,11 @@ export interface AiConfig {
 }
 
 export const DEFAULT_MODELS: Record<ModelClass, string> = { fast: "claude-haiku-5-5", smart: "claude-sonnet-5-5" };
+/** OpenAI API defaults (TASK-073, ADR-087): the efficient and the balanced model of the current family. */
+export const DEFAULT_OPENAI_MODELS: Record<ModelClass, string> = { fast: "gpt-5.6-luna", smart: "gpt-5.6-terra" };
+
+/** A model id on an OpenAI-compatible endpoint: other hosts use `vendor/model`, `model:tag` or capitals. */
+export const OPENAI_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99}$/;
 
 const MODEL_ID = /^[a-z0-9][a-z0-9._:-]{1,99}$/;
 const EFFORTS: readonly Effort[] = ["low", "medium", "high"];
@@ -58,6 +65,13 @@ function choice(env: NodeJS.ProcessEnv, cls: ModelClass, effort: Effort, serverF
   return { model, effort: e as Effort, serverFallback: fb ? fb === "on" : serverFallback };
 }
 
+function openaiModel(env: NodeJS.ProcessEnv, cls: ModelClass): string {
+  const name = `DT_AI_OPENAI_MODEL_${cls.toUpperCase()}`;
+  const model = env[name] || DEFAULT_OPENAI_MODELS[cls];
+  if (!OPENAI_MODEL_ID.test(model)) throw new AiConfigError(`${name} is not a model id`);
+  return model;
+}
+
 export function loadAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig {
   return {
     classes: {
@@ -66,6 +80,7 @@ export function loadAiConfig(env: NodeJS.ProcessEnv = process.env): AiConfig {
       // Drafting and the assistant.
       smart: choice(env, "smart", "medium", true),
     },
+    openaiModels: { fast: openaiModel(env, "fast"), smart: openaiModel(env, "smart") },
     managedMonthlyTokens: int(env, "DT_AI_MANAGED_MONTHLY_TOKENS", 2_000_000, 1, 1_000_000_000),
     maxInputChars: int(env, "DT_AI_MAX_INPUT_CHARS", 400_000, 1_000, 4_000_000),
     maxOutputTokens: int(env, "DT_AI_MAX_OUTPUT_TOKENS", 8_192, 64, 64_000),

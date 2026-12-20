@@ -7,7 +7,7 @@ import { mockApi, type MockOptions, type MockState } from "./mock-api";
  */
 const test = base.extend<{ errors: string[]; api: MockState; mockOptions: MockOptions }>({
   mockOptions: [{}, { option: true }],
-  api: [async ({ page, mockOptions }, use) => use(await mockApi(page, mockOptions)), { auto: true }],
+  api: [async ({ page, mockOptions }, use) => use(await mockApi(page, { showAnnouncements: true, ...mockOptions })), { auto: true }],
   errors: [
     async ({ page }, use) => {
       const errors: string[] = [];

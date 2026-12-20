@@ -65,7 +65,9 @@ export type ProviderErrorCode =
   | "bad_request"
   | "unavailable"
   | "timeout"
-  | "network";
+  | "network"
+  /** The endpoint's host is not on the public internet now (SSRF guard of an OpenAI-compatible base URL, TASK-073). */
+  | "blocked";
 
 export class AiProviderError extends Error {
   override name = "AiProviderError";
