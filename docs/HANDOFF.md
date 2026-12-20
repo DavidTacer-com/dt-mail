@@ -1,7 +1,8 @@
 # Handoff — state as of 2026-12-20
 
 ## Current state (2026-12-20)
-- **Prod:** `main` at `b5f6583` (release PR #239), deployed 2026-12-20, `0055_ai_openai_provider: Success`, smoke OK.
+- **Prod:** `main` at `8cd7592` (release PR #242: up to 30 mailboxes per user, #241), deployed 2026-12-20, smoke OK.
+  Release #239 before it: `b5f6583`, `0055_ai_openai_provider: Success`.
   Migrations up to **0055**, ADRs up to **ADR-087**. `dev` has nothing that is not in `main` except this docs update.
   Next free: migration **0056**, **ADR-088**.
 - **Release #239 (2026-12-20):** TASK-072 drag conversations onto sidebar folders (#237); TASK-073 own key for OpenAI or an
