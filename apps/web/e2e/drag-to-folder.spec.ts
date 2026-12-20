@@ -8,8 +8,7 @@ import { mockApi, type MockOptions, type MockState } from "./mock-api";
  * that does not fit refuses the drop; a collapsed "Moje mape" opens while a drag rests on its heading. A phone has no drag.
  */
 const test = base.extend<{ errors: string[]; api: MockState; mockOptions: MockOptions }>({
-  // The holiday greeting (TASK-052) is dismissed so its dialog never covers the sidebar, whatever the date.
-  mockOptions: [{ dismissed: ["holiday-2026"] }, { option: true }],
+  mockOptions: [{}, { option: true }],
   api: [async ({ page, mockOptions }, use) => use(await mockApi(page, mockOptions)), { auto: true }],
   errors: [
     async ({ page }, use) => {

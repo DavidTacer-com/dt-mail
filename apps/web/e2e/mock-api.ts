@@ -80,7 +80,10 @@ export interface MockOptions {
    * through the drafts' outbox. Give the message a calendar attachment with `extraAttachments` so the card asks.
    */
   invitations?: Record<string, Invitation>;
-  /** Announcements (TASK-052): ids already closed by this user. */
+  /**
+   * Announcements (TASK-052): ids already closed by this user. Default: the holiday greeting is closed, so its dialog (open
+   * 20 Dec 2026 to 6 Jan 2027 on the real clock) never covers a page under test; the announcement specs pass `[]`.
+   */
   dismissed?: string[];
   /** GET /announcements/dismissed answers 500 (the dialog must then stay away). */
   announcementsFail?: boolean;
@@ -277,7 +280,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
   const state: MockState = {
     signedIn: options.signedIn ?? true, signOutCsrf: [],
     ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, puts: [], tests: [], urls: [], summaries: new Map() },
-    announcements: { dismissed: new Set(options.dismissed ?? []), reads: 0, puts: [] },
+    announcements: { dismissed: new Set(options.dismissed ?? ["holiday-2026"]), reads: 0, puts: [] },
     nudges: { days: 3, puts: [], reads: [] },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [], folderWrites: [],

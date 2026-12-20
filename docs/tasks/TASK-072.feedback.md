@@ -31,8 +31,12 @@ All parts (investigation, web, tests, docs) — one lead session — no subagent
 - A target must `preventDefault` on `dragenter` and `dragover` to stay the current target; a refusing one sets
   `dropEffect = "none"` (not-allowed cursor, no `drop`).
 - The source row leaves the list with the move and may never receive `dragend`, so the drop handler ends the drag itself.
-- Unrelated: `holiday-2026` (TASK-052) opens a dialog on 2026-12-20 that covers the sidebar in e2e; the spec dismisses it via
-  the mock option (other specs on the same date are unaffected by this change).
+- **CI date bomb (fixed here, outside the feature):** the TASK-052 holiday greeting opens on the real clock from 2026-12-20
+  (the day of this task), and its modal dialog covered the page in e2e specs that do not pin the clock, so `open-next`,
+  `folders`, `list-keys` … timed out and the e2e shards hit their job timeout (first CI run of this PR: `ci-ok` failure, three
+  shards cancelled; `dev` would fail the same for any PR today). Fix, test harness only: `e2e/mock-api.ts` closes
+  `holiday-2026` by default (`dismissed` default), and the specs that test the greeting (`announcements.spec.ts`,
+  `announcements-shots.spec.ts`) pass `dismissed: []`. `announcements.spec.ts` 24 passed after the change.
 
 ## Proof
 Real output from this session (2026-12-20):
@@ -41,12 +45,11 @@ Real output from this session (2026-12-20):
 - `pnpm build` (web, standalone) green; `playwright test e2e/drag-to-folder.spec.ts --project=desktop` → `6 passed, 1 skipped`
   (the skip is the phone-only check; it runs in the mobile project).
 - Neighbours, desktop + mobile: `folders`, `folders-collapse`, `range-select`, `list-keys`, `quick-actions`, `drag-to-folder` →
-  `69 passed (1.2m), 47 skipped` (project-specific skips), run with the holiday greeting dismissed in the mock (a local,
-  uncommitted edit, reverted).
+  `69 passed (1.2m), 47 skipped` (project-specific skips), run with the holiday greeting dismissed in the mock (first as a local
+  edit, then committed as the harness fix above).
 - **Deliberate break:** `dropState` no longer refusing the folder being shown (`&& true`) →
   `FAIL drag-move.test.ts > dropState > refuses the folder being shown: expected 'ok' to be 'no'`, `1 failed | 9 passed`;
   restored → `10 passed`.
 - Before the fix, the e2e showed the refusing target never marked (Chromium `relatedTarget: null`), see Findings.
 
-Not run: `pnpm test:int` (no api, worker or database change). Without that edit, the other specs that do not dismiss the
-holiday greeting fail on 2026-12-20 on their own (the dialog covers the page): date-dependent, not caused by this task.
+Not run: `pnpm test:int` (no api, worker or database change; CI's integration jobs ran green on this PR).
