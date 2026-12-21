@@ -74,6 +74,44 @@ export function NudgeLine({ nudge, th }: { nudge: Nudge; th: ThreadSummary }) {
   );
 }
 
+/**
+ * The one bar that stands for all reply reminders at the top of the Inbox (TASK-074, ADR-088): "Awaiting reply (N)",
+ * collapsed by default; expanded, the reminder rows follow it and "Dismiss all" closes them in one go.
+ */
+export function NudgesBar({ nudges, expanded, onToggle }: { nudges: readonly Nudge[]; expanded: boolean; onToggle: () => void }) {
+  const { t } = useT();
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const toast = useToast((s) => s.show);
+  const dismissAll = useMutation({
+    mutationFn: async () => {
+      const results = await Promise.allSettled(nudges.map((n) => api.dismissNudge(n.id)));
+      if (results.some((r) => r.status === "rejected")) throw new Error("dismiss failed");
+    },
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: NUDGES_PREFIX });
+      queryClient.setQueriesData<Nudge[]>({ queryKey: NUDGES_PREFIX }, () => []);
+    },
+    onSuccess: () => toast({ message: t("nudge.dismissedAll") }),
+    onError: () => toast({ message: t("toast.failed"), error: true }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: NUDGES_PREFIX }),
+  });
+  return (
+    <li data-nudges-bar className="flex items-center gap-2 border-t border-line bg-surface px-3 text-sm">
+      <button type="button" aria-expanded={expanded} data-testid="nudges-toggle" onClick={onToggle} className="flex min-h-11 flex-1 items-center gap-2 text-left font-semibold text-chip-ink md:min-h-9">
+        <Icon name={expanded ? "chevronUp" : "chevronDown"} size={16} />
+        <Icon name="reply" size={15} />
+        {t("nudge.bar", { count: nudges.length })}
+      </button>
+      {expanded && (
+        <button type="button" disabled={dismissAll.isPending} onClick={() => dismissAll.mutate()} className="min-h-11 rounded-control border border-line bg-surface px-3 text-sm font-semibold hover:bg-hover disabled:opacity-60 md:min-h-8 md:px-2.5">
+          {t("nudge.dismissAll")}
+        </button>
+      )}
+    </li>
+  );
+}
+
 const DAY_OPTIONS: NudgeDays[] = [0, 2, 3, 5, 7];
 
 /** Settings: after how many days without an answer a conversation comes back (off, 2, 3, 5, 7; default 3). */

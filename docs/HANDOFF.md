@@ -1,10 +1,11 @@
 # Handoff — state as of 2026-12-20
 
 ## Current state (2026-12-20)
+- **In review (2026-12-21):** TASK-074 reply reminders in one collapsed bar (ADR-088, no migration): ten reminders no longer bury new mail in Prejeto. Next free: ADR-089.
 - **Prod:** `main` at `8cd7592` (release PR #242: up to 30 mailboxes per user, #241), deployed 2026-12-20, smoke OK.
   Release #239 before it: `b5f6583`, `0055_ai_openai_provider: Success`.
   Migrations up to **0055**, ADRs up to **ADR-087**. `dev` has nothing that is not in `main` except this docs update.
-  Next free: migration **0056**, **ADR-088**.
+  Next free: migration **0056**, **ADR-089** (ADR-088 taken by TASK-074).
 - **Release #239 (2026-12-20):** TASK-072 drag conversations onto sidebar folders (#237); TASK-073 own key for OpenAI or an
   OpenAI-compatible endpoint (#238, 0055, ADR-087; defaults gpt-5.6-luna / gpt-5.6-terra, checked against OpenAI docs, not
   with a live key). Upgrade test 0054→0055, rollback, forward passed.

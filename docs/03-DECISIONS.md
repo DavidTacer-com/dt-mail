@@ -2559,3 +2559,25 @@ Consequences: Mail content of a user's AI calls goes to the endpoint that user c
 general terms; Owner's legal text). Endpoints whose model list needs no key (OpenRouter) accept a wrong key at save; it
 fails on the first call. A rollback below 0055 makes OpenAI-compatible rows fall back to Anthropic, where their key is
 refused (`ai_key_invalid`) until the user saves an Anthropic key.
+
+## ADR-088 — Reply reminders: one collapsed bar on top of the Inbox, never mixed into the list
+Date: 2026-12-21 · Status: Accepted (agent decision for TASK-074; the Owner unavailable); refines the Web part of ADR-082
+
+Context: ADR-082 put every reminder on top of the Inbox, unbounded. After a day of ~10 outreach mails, three days later ten
+tall reminder rows filled the first screen of Prejeto and the mail of the last days sat below the fold; the Owner and a
+colleague took it for a broken sync.
+Decision:
+- **One bar** "Čaka na odgovor (N)" / "Awaiting reply (N)" is the first row of the Inbox list, **collapsed by default**.
+  Collapsed, the reminded conversations are not in the rows at all, so the newest incoming mail is the first row under a
+  one-line bar. Expanded (a disclosure button, `aria-expanded`), the reminder rows (with Opomni / Opusti as before) follow the
+  bar, above the list, and an **Opusti vse** button dismisses them all (one `PUT /nudges/:id/dismissal` each, no new api).
+- Chosen over "at most 2 on top, rest behind »še N«": that still puts two tall rows above new mail and needs a second
+  control; the bar costs one line whatever N is.
+- The choice is remembered per user on this device (`localStorage` `dt.nudgesExpanded.<userId>` = "1", try/catch, as
+  `dt.foldersCollapsed`, TASK-069).
+- **A reminded conversation that got a reply** is already closed by the api at read time (any newer non-draft message clears
+  the reminder, ADR-082), so `GET /nudges` no longer lists it and it is a normal row in its date position. The web adds no
+  second rule of its own.
+- Reminder semantics, `GET /nudges`, ADR-082's worker and settings are unchanged. No migration.
+Consequences: A reminded conversation is reachable only through the bar until it is answered, dismissed or archived (as
+before it was only on top). Anyone who never opens the bar still has the count in view.

@@ -28,7 +28,8 @@ import { listKey, moveTo, nearEnd, whereIs } from "../_lib/list-keys";
 import { extendSelect, rangeSelect, toggleOne } from "../_lib/range-select";
 import { localPartOf } from "../_lib/mailboxes";
 import { nudgesKey, withNudges } from "../_lib/nudges";
-import { NudgeLine } from "./Nudges";
+import { useNudgesBar } from "../_lib/nudges-bar";
+import { NudgeLine, NudgesBar } from "./Nudges";
 import { canSnooze, snoozeTime, staysAfterSnooze, useSnooze, useSnoozePicker } from "../_lib/snooze";
 import type { OnRemove } from "./MailShell";
 
@@ -844,6 +845,13 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
   const nudging = view === "inbox" && !searching;
   const nudgeQuery = useQuery({ queryKey: nudgesKey(scopeKey), queryFn: () => api.nudges({ mailboxId, domain }), enabled: nudging, retry: false });
   const nudges = useMemo(() => (nudging ? (nudgeQuery.data ?? []) : []), [nudging, nudgeQuery.data]);
+  const userId = useQuery({ queryKey: ["me"], queryFn: () => api.me() }).data?.user.id;
+  const loadBar = useNudgesBar((s) => s.load);
+  const barExpanded = useNudgesBar((s) => s.expanded);
+  const toggleBar = useNudgesBar((s) => s.toggle);
+  useEffect(() => {
+    if (userId) loadBar(userId);
+  }, [userId, loadBar]);
   const nudgeOf = useMemo(() => new Map(nudges.map((n) => [n.thread.id, n])), [nudges]);
   // Results act like the Inbox's rows, but only Trash and Spam take a thread out of them (ADR-043).
   const actionView: View = searching ? "inbox" : view;
@@ -887,8 +895,8 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
   }, [sticky, queryClient]);
   const items = useMemo(() => {
     const loaded = query.data?.pages.flatMap((p) => p.items) ?? [];
-    return withNudges(sticky ? withKept(loaded, kept, !query.hasNextPage) : loaded, nudges);
-  }, [query.data, query.hasNextPage, kept, sticky, nudges]);
+    return withNudges(sticky ? withKept(loaded, kept, !query.hasNextPage) : loaded, nudges, barExpanded);
+  }, [query.data, query.hasNextPage, kept, sticky, nudges, barExpanded]);
   const { list: mailboxes, byId } = useMailboxes();
   const cues = !mailboxId && mailboxes.length > 1;
   // In a domain group the header names the domain: the chips show the local part, as the sidebar rows do (TASK-035-2,
@@ -1334,6 +1342,7 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
         setActive(li?.dataset.threadId ?? li?.dataset.parentThread ?? null);
         setActiveSub(li?.dataset.messageId ?? null);
       }} aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
+        {nudges.length > 0 && <NudgesBar nudges={nudges} expanded={barExpanded} onToggle={toggleBar} />}
         {items.map((th) => {
           const canExpand = expandable(th.messageCount);
           const expanded = canExpand && expandedIds.has(th.id);
