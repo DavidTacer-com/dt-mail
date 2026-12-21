@@ -40,7 +40,10 @@ test("ten reminders are one collapsed bar and the newest mail is visible without
   await page.goto("/mail/inbox");
   await expect(toggle(page)).toHaveText("Čaka na odgovor (10)");
   await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
+  // Closed: the chevron points right (rotated), like the collapsed »Moje mape«.
+  await expect(page.getByTestId("nudges-chevron")).toHaveClass(/-rotate-90/);
   await expect(page.locator("[data-nudge]")).toHaveCount(0);
+  await expect(page.locator("[data-nudge-group]")).toHaveCount(0);
   await expect(rows(page).first()).toHaveAttribute("data-thread-id", NEWEST);
   await expect(rows(page).first()).toBeInViewport({ ratio: 1 });
   // No reminded conversation is among the rows.
@@ -51,7 +54,12 @@ test("expanding shows the ten reminders, remembered after a reload; Opusti vse c
   await page.goto("/mail/inbox");
   await toggle(page).click();
   await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
+  // Open: the chevron points down; the ten reminders are one marked group, closed by a divider before the normal list.
+  await expect(page.getByTestId("nudges-chevron")).not.toHaveClass(/-rotate-90/);
   await expect(page.locator("[data-nudge]")).toHaveCount(10);
+  await expect(page.locator("li[data-nudge-group]")).toHaveCount(10);
+  await expect(page.locator("[data-nudges-end]")).toHaveCount(1);
+  await expect(page.locator("[data-nudges-end] + li[data-thread-id]:not([data-nudge-group])")).toHaveCount(1);
   await page.reload();
   await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator("[data-nudge]")).toHaveCount(10);
@@ -62,4 +70,17 @@ test("expanding shows the ten reminders, remembered after a reload; Opusti vse c
   expect(api.nudges.puts).toHaveLength(10);
   expect(api.nudges.puts.every((p) => p.csrf === "fixture-csrf-token")).toBe(true);
   await expect(rows(page).first()).toHaveAttribute("data-thread-id", NEWEST);
+});
+
+test("a mouse click leaves no focus ring on the toggle; keyboard focus shows it", async ({ page }) => {
+  await page.goto("/mail/inbox");
+  await toggle(page).click();
+  const outline = () => toggle(page).evaluate((el) => getComputedStyle(el).outlineStyle);
+  expect(await outline()).toBe("none");
+  await page.keyboard.press("Tab");
+  await toggle(page).focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(toggle(page)).toBeFocused();
+  expect(await outline()).not.toBe("none");
 });

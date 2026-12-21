@@ -97,9 +97,12 @@ export function NudgesBar({ nudges, expanded, onToggle }: { nudges: readonly Nud
     onSettled: () => void queryClient.invalidateQueries({ queryKey: NUDGES_PREFIX }),
   });
   return (
-    <li data-nudges-bar className="flex items-center gap-2 border-t border-line bg-surface px-3 text-sm">
-      <button type="button" aria-expanded={expanded} data-testid="nudges-toggle" onClick={onToggle} className="flex min-h-11 flex-1 items-center gap-2 text-left font-semibold text-chip-ink md:min-h-9">
-        <Icon name={expanded ? "chevronUp" : "chevronDown"} size={16} />
+    <li data-nudges-bar className="flex items-center gap-2 border-t border-line bg-chip px-3 text-sm">
+      <button type="button" aria-expanded={expanded} data-testid="nudges-toggle" onClick={onToggle} className="flex min-h-11 flex-1 items-center gap-2 rounded-control text-left font-semibold text-chip-ink outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink md:min-h-9">
+        {/* Disclosure convention as in »Moje mape«: closed points right, open points down. */}
+        <span aria-hidden data-testid="nudges-chevron" className={`flex transition-transform ${expanded ? "" : "-rotate-90"}`}>
+          <Icon name="chevron" size={16} />
+        </span>
         <Icon name="reply" size={15} />
         {t("nudge.bar", { count: nudges.length })}
       </button>

@@ -274,6 +274,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
       data-open={open || undefined}
       data-expanded={onToggle ? expanded : undefined}
       data-nudged={nudge ? true : undefined}
+      data-nudge-group={nudge ? true : undefined}
       // A Shift-click would extend the browser's text selection over the rows: it never starts (TASK-015c). The clicked
       // checkbox or link still takes focus, so Shift+↑/↓ go on from this row.
       onMouseDown={(e) => {
@@ -281,7 +282,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
         e.preventDefault();
         (e.target as HTMLElement).closest<HTMLElement>("input, a")?.focus({ preventScroll: true });
       }}
-      className="group relative grid touch-pan-y grid-cols-[40px_1fr] overflow-x-clip border-t border-line pr-4 hover:bg-hover data-swipe:[&>*:not([data-swipe-actions])]:translate-x-[var(--dt-swipe)] data-[swipe=open]:[&>*:not([data-swipe-actions])]:transition-transform data-[swipe=open]:[&>*:not([data-swipe-actions])]:duration-150 has-[>a:focus-visible]:bg-hover has-[>a:focus-visible]:[outline:2px_solid_var(--dt-color-ink)] has-[>a:focus-visible]:[outline-offset:-2px] data-open:bg-selected data-open:shadow-[inset_3px_0_0_var(--dt-color-ink)] data-selected:bg-selected data-selected:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:pr-5"
+      className="group relative grid touch-pan-y grid-cols-[40px_1fr] overflow-x-clip border-t border-line pr-4 hover:bg-hover data-nudge-group:bg-chip/40 data-nudge-group:shadow-[inset_3px_0_0_var(--dt-color-brand)] data-swipe:[&>*:not([data-swipe-actions])]:translate-x-[var(--dt-swipe)] data-[swipe=open]:[&>*:not([data-swipe-actions])]:transition-transform data-[swipe=open]:[&>*:not([data-swipe-actions])]:duration-150 has-[>a:focus-visible]:bg-hover has-[>a:focus-visible]:[outline:2px_solid_var(--dt-color-ink)] has-[>a:focus-visible]:[outline-offset:-2px] data-open:bg-selected data-open:shadow-[inset_3px_0_0_var(--dt-color-ink)] data-selected:bg-selected data-selected:shadow-[inset_3px_0_0_var(--dt-color-ink)] md:pr-5"
     >
       {/* One leading slot: the unread block at rest, the checkbox on hover, focus or while selecting. The whole slot is
           the hit area (≥ 44 px tall), so on phones a tap on the block starts a selection. */}
@@ -856,6 +857,7 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
   useEffect(() => {
     if (userId) loadBar(userId);
   }, [userId, loadBar]);
+  const lastReminderId = nudges.length ? (nudges[nudges.length - 1]?.thread.id ?? null) : null;
   const nudgeOf = useMemo(() => new Map(nudges.map((n) => [n.thread.id, n])), [nudges]);
   // Results act like the Inbox's rows, but only Trash and Spam take a thread out of them (ADR-043).
   const actionView: View = searching ? "inbox" : view;
@@ -1356,6 +1358,7 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
             <Fragment key={th.id}>
               <Row onDragStart={dragEnabled ? (e) => startDrag(th, e) : undefined} snooze={snooze} snoozeView={snoozeView} swipeOpen={swiped === th.id} onSwipe={(open) => setSwiped(open ? th.id : swiped === th.id ? null : swiped)} roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} nudge={nudgeOf.get(th.id)} />
               {expanded && <SubRows th={th} hrefFor={hrefFor} openMessageId={openMessageId} openThread={th.id === openId} activeSub={activeSub} />}
+              {barExpanded && th.id === lastReminderId && <li aria-hidden data-nudges-end className="h-3 border-t border-line bg-paper" />}
             </Fragment>
           );
         })}
