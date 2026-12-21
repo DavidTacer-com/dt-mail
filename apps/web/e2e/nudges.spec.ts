@@ -33,10 +33,20 @@ const LUNCH = "00000000-0000-4000-8000-000000001008";
 const NUDGE = "50000000-0000-4000-8000-000000000001";
 const rows = (page: Page) => page.locator("li[data-thread-id]");
 const lunch = (page: Page) => page.locator(`li[data-thread-id="${LUNCH}"]`);
+/** The reminders sit behind the bar, collapsed by default (TASK-074): open it. */
+const expand = async (page: Page) => {
+  const bar = page.getByTestId("nudges-toggle");
+  if ((await bar.getAttribute("aria-expanded")) !== "true") await bar.click();
+  await expect(bar).toHaveAttribute("aria-expanded", "true");
+};
 const composer = (page: Page) => page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Besedilo sporočila" }) }).last();
 
-test("the reminded conversation is on top of the Inbox, once, with the reminder and its two buttons", async ({ page }) => {
+test("the reminded conversation is behind the bar, once, with the reminder and its two buttons", async ({ page }) => {
   await page.goto("/mail/inbox");
+  await expect(rows(page).first()).toBeVisible();
+  await expect(page.getByTestId("nudges-toggle")).toHaveText("Čaka na odgovor (1)");
+  await expect(lunch(page)).toHaveCount(0);
+  await expand(page);
   await expect(rows(page).first()).toHaveAttribute("data-thread-id", LUNCH);
   await expect(lunch(page)).toHaveCount(1);
   await expect(lunch(page)).toHaveAttribute("data-nudged", "true");
@@ -49,6 +59,7 @@ test("the reminded conversation is on top of the Inbox, once, with the reminder 
 
 test("Opomni opens a reply all to the reminded message", async ({ page, api }) => {
   await page.goto("/mail/inbox");
+  await expand(page);
   await lunch(page).getByRole("button", { name: /^Opomni/ }).click();
   const c = composer(page);
   await expect(c.getByRole("textbox", { name: "Zadeva" })).toHaveValue("Re: Kosilo naslednji teden?");
@@ -60,6 +71,7 @@ test("Opomni opens a reply all to the reminded message", async ({ page, api }) =
 
 test("Opusti closes the reminder for good: the PUT carries the CSRF token, the row goes back to its place", async ({ page, api }) => {
   await page.goto("/mail/inbox");
+  await expand(page);
   await lunch(page).getByRole("button", { name: /^Opusti/ }).click();
   await expect(page.locator("[data-nudge]")).toHaveCount(0);
   await expect(page.getByText("Opomnik opuščen")).toBeVisible();
@@ -80,7 +92,7 @@ test("not in Unread, Sent or search results", async ({ page }) => {
 
 test("Settings: the days can be changed; off removes the reminder", async ({ page, api }) => {
   await page.goto("/mail/inbox");
-  await expect(page.locator("[data-nudge]")).toHaveCount(1);
+  await expect(page.getByTestId("nudges-toggle")).toBeVisible();
   if (await page.getByRole("button", { name: "Meni" }).isVisible()) await page.getByRole("button", { name: "Meni" }).click();
   await page.getByRole("button", { name: "Nastavitve" }).click();
   const dialog = page.getByRole("dialog", { name: "Nastavitve" });
@@ -98,7 +110,7 @@ test("Settings: the days can be changed; off removes the reminder", async ({ pag
   await expect(dialog).toBeHidden();
   await page.goto("/mail/inbox");
   await expect(rows(page).first()).toBeVisible();
-  await expect(page.locator("[data-nudge]")).toHaveCount(0);
+  await expect(page.getByTestId("nudges-toggle")).toHaveCount(0);
 });
 
 test.describe("desktop", () => {
@@ -106,6 +118,7 @@ test.describe("desktop", () => {
 
   test("archiving the reminded conversation closes the reminder too", async ({ page, api }) => {
     await page.goto("/mail/inbox");
+    await expand(page);
     await lunch(page).hover();
     await lunch(page).locator("button[data-action=archive]").click();
     await expect(lunch(page)).toHaveCount(0);

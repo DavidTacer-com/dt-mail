@@ -770,8 +770,10 @@ Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.a
 
 ## Reply reminders (TASK-064, ADR-082) — Built
 `ThreadList` in the Inbox (not Unread, not search) asks `api.nudges(scope)` (key `["threads", "nudges", scope]`, so every
-refetch of the lists, live sync included, refetches it; a failure shows none). `withNudges` (`_lib/nudges.ts`) puts the
-reminded conversations on top, once each (the list's own row when it has one). The row (`data-nudged`) gets `NudgeLine`
+refetch of the lists, live sync included, refetches it; a failure shows none). `withNudges` (`_lib/nudges.ts`, TASK-074, ADR-088) folds the
+reminded conversations out of the list: one collapsible bar "Čaka na odgovor (N)" (`NudgesBar`, collapsed by default, `dt.nudgesExpanded.<userId>` in
+localStorage via `_lib/nudges-bar.ts`, "Opusti vse" when open) is the first row; only when expanded do the reminders follow it, once each (the list's own
+row when it has one), so new mail is never pushed below them. The row (`data-nudged`) gets `NudgeLine`
 (`_components/Nudges.tsx`): "Poslano pred 3 dnevi. Odgovora še ni." (plural forms), **Opomni** (reply all to the reminded
 message via `replyInit`: same recipients, quote, threading) and **Opusti** (`PUT …/dismissal`, optimistic, toast). Thread
 actions update the reminders optimistically (`nudgesAfter`: archive, delete, spam drop them). Settings → "Opomniki za
