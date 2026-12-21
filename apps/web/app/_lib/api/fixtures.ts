@@ -84,6 +84,7 @@ export function fixtureThreads(now: number): StoredThread[] {
       location,
       sent: i % 13 === 7,
       snoozedUntil: null,
+      wokeAt: null,
     };
   });
 }
@@ -184,7 +185,7 @@ export class ThreadStore {
     return false;
   }
   /** Undo snapshots (ADR-031): token → the earlier value of each field the action changed; single use. */
-  readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "folder" | "unreadCount" | "flagged" | "snoozedUntil" | "lastMessageAt">> }[]>();
+  readonly snapshots = new Map<string, { id: string; fields: Partial<Pick<StoredThread, "location" | "folder" | "unreadCount" | "flagged" | "snoozedUntil" | "wokeAt" | "lastMessageAt">> }[]>();
   /** User folders (TASK-067), as `POST /folders` made them; none at first. */
   readonly userFolders: UserFolder[] = [];
   private folderSeq = 0;
@@ -220,9 +221,10 @@ export class ThreadStore {
     const found = threadIds.map((id) => this.threads.find((t) => t.id === id));
     if (found.some((t) => !t)) throw new Error("not_found");
     const changed = (found as StoredThread[]).filter((t) => (t.snoozedUntil ?? null) !== until);
-    const snapshot = changed.map((t) => ({ id: t.id, fields: { snoozedUntil: t.snoozedUntil ?? null, lastMessageAt: t.lastMessageAt } }));
+    const snapshot = changed.map((t) => ({ id: t.id, fields: { snoozedUntil: t.snoozedUntil ?? null, wokeAt: t.wokeAt, lastMessageAt: t.lastMessageAt } }));
     for (const t of changed) {
       if (!until) t.lastMessageAt = new Date(now).toISOString();
+      t.wokeAt = until ? null : new Date(now).toISOString();
       t.snoozedUntil = until;
     }
     const items = (found as StoredThread[]).map(strip);
@@ -237,6 +239,7 @@ export class ThreadStore {
     for (const t of this.threads) {
       if (!t.snoozedUntil || Date.parse(t.snoozedUntil) > now) continue;
       t.lastMessageAt = t.snoozedUntil;
+      t.wokeAt = t.snoozedUntil;
       t.snoozedUntil = null;
       t.unreadCount = Math.max(1, t.unreadCount);
       woken++;
@@ -282,7 +285,7 @@ export class ThreadStore {
       id: `00000000-0000-4000-8000-${String(900_000 + this.threads.length).padStart(12, "0")}`,
       mailboxId: draft.mailboxId, subject: draft.subject || null, snippet: "", lastMessageAt: new Date(now).toISOString(), messageCount: 1, unreadCount: 0,
       draftCount: 1, flagged: false, hasAttachments: false, participants: [{ name: "Eva Zgled", address: "info@zgled-studio.si", isSelf: true }],
-      folderIds: [], location: "inbox", sent: false, draftId: draft.id, snoozedUntil: null,
+      folderIds: [], location: "inbox", sent: false, draftId: draft.id, snoozedUntil: null, wokeAt: null,
     };
     this.threads.push(thread);
     return thread;
@@ -428,6 +431,8 @@ function strip(thread: StoredThread): ThreadSummary {
   delete summary.location;
   delete summary.folder;
   delete summary.sent;
+  // The api names the wake only while the conversation is still in the Inbox (TASK-075).
+  if (thread.location !== "inbox") summary.wokeAt = null;
   return summary as ThreadSummary;
 }
 
@@ -496,7 +501,7 @@ export function fixtureDetail(t: StoredThread, unsubscribed: ReadonlyMap<string,
         : [],
     };
   });
-  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [t.location === "folder" && t.folder ? t.folder : folderOf(t.location)], snoozedUntil: t.snoozedUntil ?? null, messages };
+  return { id: t.id, mailboxId: t.mailboxId, subject: t.subject, folderIds: [t.location === "folder" && t.folder ? t.folder : folderOf(t.location)], snoozedUntil: t.snoozedUntil ?? null, wokeAt: t.location === "inbox" ? t.wokeAt : null, messages };
 }
 
 /** Body of a fixture message: the first thread's latest message is HTML with a remote image; the rest is text. */

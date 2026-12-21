@@ -111,6 +111,7 @@ interface Extras {
   draft_count: number;
   folder_ids: string[];
   participants: MailAddress[];
+  woke_at: Date | null;
 }
 
 /**
@@ -134,7 +135,13 @@ async function extrasOf(db: Kysely<Database>, threadIds: string[]): Promise<Map<
            from messages m, jsonb_array_elements(m.from_addrs) with ordinality as e(addr, n)
            where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id
            order by lower(e.addr->>'address'), m.received_at, m.id, e.n
-         ) d order by at, mid, n limit 4) p) as participants
+         ) d order by at, mid, n limit 4) p) as participants,
+      -- The wake time only while it still explains the position (TASK-075): the Inbox sorts by greatest(last_message_at,
+      -- woke_at), so exactly while woke_at is the later one, the thread is not snoozed again and it is still in the Inbox.
+      case when t.snoozed_until is null and t.woke_at is not null and t.woke_at > t.last_message_at and exists (
+        select 1 from messages m join message_locations l on l.message_id = m.id join folders f on f.id = l.folder_id
+        where m.thread_id = t.id and m.mailbox_id = t.mailbox_id and m.tenant_id = t.tenant_id
+          and f.mailbox_id = t.mailbox_id and f.special_use = 'inbox' and f.missing_since is null) then t.woke_at end as woke_at
     from threads t where t.id = any(${threadIds}::uuid[])`.execute(db);
   return new Map(rows.rows.map((r) => [r.id, r]));
 }
@@ -161,6 +168,7 @@ export async function summaries(db: Kysely<Database>, scope: Scope, threads: Thr
       participants,
       folderIds: [...(x?.folder_ids ?? [])].sort(),
       snoozedUntil: t.snoozed_until?.toISOString() ?? null,
+      wokeAt: x?.woke_at?.toISOString() ?? null,
     };
   });
 }
@@ -290,9 +298,9 @@ export async function messageMetas(
 }
 
 /** Subject (first message) and folders of one thread. */
-export async function threadExtras(db: Kysely<Database>, threadId: string): Promise<{ subject: string | null; folderIds: string[] }> {
+export async function threadExtras(db: Kysely<Database>, threadId: string): Promise<{ subject: string | null; folderIds: string[]; wokeAt: string | null }> {
   const x = (await extrasOf(db, [threadId])).get(threadId);
-  return { subject: x?.subject ?? null, folderIds: [...(x?.folder_ids ?? [])].sort() };
+  return { subject: x?.subject ?? null, folderIds: [...(x?.folder_ids ?? [])].sort(), wokeAt: x?.woke_at?.toISOString() ?? null };
 }
 
 /** Summaries of the given threads of the caller (newest first), for action responses. */

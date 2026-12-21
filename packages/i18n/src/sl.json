@@ -944,6 +944,7 @@
   "snooze.inPast": "Izberite čas v prihodnosti.",
   "snooze.unsnooze": "Prekliči odložitev",
   "snooze.until": "Odloženo do {time}",
+  "snooze.woke": "Vrnjeno iz odloženega · {time}",
   "snooze.empty": "Ni odloženih pogovorov. Odložite pogovor in vrnil se bo v Prejeto ob izbranem času.",
   "view.scheduled": "Načrtovano",
   "compose.sendOptions": "Več možnosti pošiljanja",

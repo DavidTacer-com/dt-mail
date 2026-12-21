@@ -179,3 +179,26 @@ test("the picker closes with X and with a click outside, without snoozing; focus
   expect(api.actions.filter((a) => a.action === "snooze" || a.action === "unsnooze")).toEqual([]);
   await expect(page.getByText("Odloženo do")).toHaveCount(0);
 });
+
+test("a woken conversation shows the clock mark with a tooltip in the list and the wake line in the open conversation", async ({ page, api, isMobile }) => {
+  await page.goto("/mail/inbox");
+  const id = (await rows(page).nth(5).getAttribute("data-thread-id"))!;
+  api.threads.snooze([id], new Date(Date.now() + 1500).toISOString());
+  await page.reload();
+  await page.waitForTimeout(1600);
+  api.threads.wakeDue();
+  await page.reload();
+  const top = rows(page).first();
+  await expect(top).toHaveAttribute("data-thread-id", id);
+  const mark = top.locator("[data-woke-mark]");
+  await expect(mark).toHaveCount(1);
+  await expect(mark.getByRole("img", { name: /^Vrnjeno iz odloženega · / })).toBeVisible();
+  // No other row has it.
+  await expect(page.locator("[data-woke-mark]")).toHaveCount(1);
+  if (!isMobile) {
+    await mark.hover();
+    await expect(page.getByRole("tooltip")).toContainText("Vrnjeno iz odloženega · ");
+  }
+  await top.getByRole("link").click();
+  await expect(page.locator("[data-woke-at]")).toContainText("Vrnjeno iz odloženega · ");
+});

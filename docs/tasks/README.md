@@ -107,6 +107,7 @@ Built on TASK-026. Can start as soon as thread view (TASK-016) and compose (TASK
 | TASK-070 | Report spam from the reader | Live 2026-12-17 (#233). "Vsiljena pošta" in the open conversation's toolbar and Gmail's `!` key. | [spec](TASK-070-reader-spam.md) |
 | TASK-071 | "Preveri novo pošto": check the server now | Live 2026-12-17 (#234). Sidebar footer refresh button and "Osveži" → `POST /mailboxes/sync-now` → NOTIFY `dt_sync_now` → the owning worker's sync cycle (ADR-086, no migration). | [spec](TASK-071-sync-now.md) |
 | TASK-073 | Own key on OpenAI or an OpenAI-compatible endpoint | Live 2026-12-20. Chat Completions adapter over plain fetch, base URL behind the SSRF guard (public https only), provider/endpoint/models in AI settings; managed stays Anthropic (0055, ADR-087). | [spec](TASK-073-openai-adapter.md) |
+| TASK-075 | Icon for a conversation back from snooze | In review. `wokeAt` on the thread summary and detail while the wake time explains the Inbox position; clock icon with tooltip in the row, a line in the open conversation (no migration, no new ADR). | [spec](TASK-075-woken-snooze-icon.md) |
 | TASK-072 | Drag conversations to a folder | Live 2026-12-20. Desktop drag from the list onto »Moje mape« folders and Prejeto, Arhiv, Koš, Neželeno (no api change, no migration). | [spec](TASK-072-drag-to-folder.md) |
 
 ## After MVP

@@ -327,6 +327,13 @@ export function ThreadView({ id, messageId, view, onClose, onRemove = () => fals
               {t("snooze.until", { time: snoozeTime(snoozed, locale) })}
             </span>
           )}
+          {/* TASK-075: why an old conversation is on top of the Inbox; visible text, so it works without hover. */}
+          {d.wokeAt && !snoozed && (
+            <span data-woke-at className="flex items-center gap-1 font-semibold text-brand">
+              <Icon name="snoozed" size={15} />
+              {t("snooze.woke", { time: snoozeTime(d.wokeAt, locale) })}
+            </span>
+          )}
           {single && (
             <>
               <span>{t("read.single.note")}</span>
