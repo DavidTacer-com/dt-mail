@@ -467,6 +467,7 @@ Expected: Rendera's 02:30 line unchanged plus the new 03:15 line, `backup ok dtm
 | Migrations (TASK-004) | The hook applies them with `run --rm --no-deps migrate` before `up`; that output (`dt-db: up <name>: Success`) is in the *Deploy prod* job log. `docker logs dt-mail-migrate-1` shows the second, inside `up`, which prints `dt-db: nothing to do`. Applied list: `docker exec dt-mail-postgres-1 psql -U dtmail -d dtmail -c 'select name, timestamp from kysely_migration order by name'` |
 | Backup now | `/opt/dt-mail/backup.sh` |
 | Restore (overwrites the dt-mail database) | `docker exec -i dt-mail-postgres-1 pg_restore -U dtmail -d dtmail --clean --if-exists --no-owner < /opt/dt-mail/backups/<file>.dump` — only with the Owner's "ok" |
+| Restore drill (never touches prod data) | `docs/guides/task-024-runbook.sl.md` steps 2–4: newest dump into a throwaway `dt-mail-restore-drill` container with `--network none`, read-only comparison with prod, vault check, removal (TASK-024) |
 | Stop dt-mail only | `cd /opt/dt-mail && DT_IMAGE_TAG=$(cat DEPLOYED_SHA) docker compose -p dt-mail down` (never `-v`, never another project) |
 
 ### B.3 Cloudflare proxy: keep it off
