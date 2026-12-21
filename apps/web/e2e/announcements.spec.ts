@@ -36,7 +36,7 @@ test("inside the window it shows once: centred dialog with the texts, closed wit
   await expect(d).toHaveAttribute("aria-describedby", /.+/);
   await expect(d.getByRole("heading", { name: "Vesele praznike!" })).toBeVisible();
   await expect(d.getByText("Mirne božične praznike ter srečno, zdravo in uspešno leto 2027.")).toBeVisible();
-  await expect(d.getByText("Želi vam David Tacer")).toBeVisible();
+  await expect(d.getByText("Vam želi David Tacer")).toBeVisible();
   await expect(d.locator("[data-announcement-art='holiday-tree']")).toBeVisible();
   // Centred in the viewport.
   const box = (await d.boundingBox())!;
