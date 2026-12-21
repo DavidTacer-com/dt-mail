@@ -2434,6 +2434,11 @@ export interface components {
              */
             snoozedUntil: string | null;
             subject: string | null;
+            /**
+             * Format: date-time
+             * @description Back from snooze at this time while it still explains the position (TASK-075); null otherwise
+             */
+            wokeAt: string | null;
         };
         ThreadSummaryDto: {
             draftCount: number;
@@ -2459,6 +2464,11 @@ export interface components {
             /** @description Subject of the thread's first message */
             subject: string | null;
             unreadCount: number;
+            /**
+             * Format: date-time
+             * @description Back from snooze at this time (TASK-075): set only while it still explains the Inbox position (no newer mail since the wake, not snoozed again, still in the Inbox); null otherwise
+             */
+            wokeAt: string | null;
         };
         TokenPairDto: {
             /** Format: date-time */

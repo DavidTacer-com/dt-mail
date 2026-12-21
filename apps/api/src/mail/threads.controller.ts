@@ -94,6 +94,6 @@ export class ThreadsController {
     const scope = await scopeOf(this.db, p);
     const thread = await threadOf(this.db, p, scope, params.id);
     const [extras, messages] = await Promise.all([threadExtras(this.db, thread.id), messageMetas(this.db, p, scope, { threadId: thread.id, mailboxId: thread.mailbox_id }, this.caps)]);
-    return { id: thread.id, mailboxId: thread.mailbox_id, subject: extras.subject, folderIds: extras.folderIds, snoozedUntil: thread.snoozed_until?.toISOString() ?? null, messages };
+    return { id: thread.id, mailboxId: thread.mailbox_id, subject: extras.subject, folderIds: extras.folderIds, snoozedUntil: thread.snoozed_until?.toISOString() ?? null, wokeAt: extras.wokeAt, messages };
   }
 }

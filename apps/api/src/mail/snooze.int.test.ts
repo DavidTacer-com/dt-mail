@@ -54,6 +54,7 @@ interface Summary {
   id: string;
   lastMessageAt: string;
   snoozedUntil: string | null;
+  wokeAt: string | null;
 }
 type Page = { items: Summary[]; nextCursor: string | null };
 interface ActionAnswer {
@@ -200,5 +201,34 @@ describe("snooze", () => {
     expect(ids(await list(b, "inbox", `&limit=1&cursor=${p1.nextCursor}`))).toEqual([newer]);
     // The Archive-like views and Unread keep the message time.
     expect(ids(await list(b, "inbox", "&unread=true"))).toEqual([newer, old]);
+  });
+
+  it("wokeAt is set only while the wake time explains the Inbox position (list and detail)", async () => {
+    const b = await box("snooze7@example.test");
+    const th = await thread(b, 1);
+    const other = await thread(b, 2);
+    const wake = new Date(base + 10 * 60_000);
+    const wokeOf = async (id: string) => (await list(b, "inbox")).items.find((i) => i.id === id)?.wokeAt;
+    const detailOf = async (id: string) => (await call<{ wokeAt: string | null }>(b.p, "GET", `/threads/${id}`)).body.wokeAt;
+    // Never snoozed: null.
+    expect([await wokeOf(th), await detailOf(th)]).toEqual([null, null]);
+    // Woken, no newer mail: the wake time, on top.
+    await sql`update threads set woke_at = ${wake} where id = ${th}`.execute(t.t.db);
+    expect([await wokeOf(th), await detailOf(th)]).toEqual([wake.toISOString(), wake.toISOString()]);
+    expect(await wokeOf(other)).toBeNull();
+    // Newer mail than the wake: the position is the mail's again, so no wake time.
+    await sql`update threads set last_message_at = ${new Date(base + 20 * 60_000)} where id = ${th}`.execute(t.t.db);
+    expect([await wokeOf(th), await detailOf(th)]).toEqual([null, null]);
+    await sql`update threads set last_message_at = ${new Date(base + 1 * 60_000)} where id = ${th}`.execute(t.t.db);
+    // Snoozed again: not in the Inbox list; the detail has no wake time either.
+    await act(b.p, { action: "snooze", threadIds: [th], until: new Date(Date.now() + 3600_000).toISOString() });
+    expect(await detailOf(th)).toBeNull();
+    // Unsnooze is a wake now: on top with its time.
+    const un = await act(b.p, { action: "unsnooze", threadIds: [th] });
+    expect(un.body.items[0]!.wokeAt).not.toBeNull();
+    expect(await detailOf(th)).toBe(un.body.items[0]!.wokeAt);
+    // Moved out of the Inbox (trash): the wake no longer explains a position.
+    await act(b.p, { action: "trash", threadIds: [th] });
+    expect(await detailOf(th)).toBeNull();
   });
 });

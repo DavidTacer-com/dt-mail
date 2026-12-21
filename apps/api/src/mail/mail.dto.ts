@@ -95,6 +95,8 @@ export class ThreadSummaryDto {
   @ApiProperty({ type: [String], description: "Folders holding at least one of the thread's messages" }) folderIds!: string[];
   @ApiProperty({ type: String, format: "date-time", nullable: true, description: "Snoozed until then (TASK-059): hidden from the Inbox, listed in view=snoozed; null = not snoozed" })
   snoozedUntil!: string | null;
+  @ApiProperty({ type: String, format: "date-time", nullable: true, description: "Back from snooze at this time (TASK-075): set only while it still explains the Inbox position (no newer mail since the wake, not snoozed again, still in the Inbox); null otherwise" })
+  wokeAt!: string | null;
 }
 
 export class AttachmentMetaDto {
@@ -148,6 +150,7 @@ export class ThreadDetailDto {
   @ApiProperty({ type: String, nullable: true }) subject!: string | null;
   @ApiProperty({ type: [String] }) folderIds!: string[];
   @ApiProperty({ type: String, format: "date-time", nullable: true, description: "Snoozed until then (TASK-059); null = not snoozed" }) snoozedUntil!: string | null;
+  @ApiProperty({ type: String, format: "date-time", nullable: true, description: "Back from snooze at this time while it still explains the position (TASK-075); null otherwise" }) wokeAt!: string | null;
   @ApiProperty({ type: () => [MessageMetaDto], description: "Oldest first" }) messages!: MessageMetaDto[];
 }
 
