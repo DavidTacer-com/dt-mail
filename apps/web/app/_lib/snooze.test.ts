@@ -106,6 +106,26 @@ describe("fixture store (fake api, e2e mock)", () => {
     const top = store.list({ view: "inbox", limit: 1 }).items[0]!;
     expect(top).toMatchObject({ id: b, snoozedUntil: null, unreadCount: 1, lastMessageAt: sooner });
   });
+  it("wokeAt names the wake while the thread is in the Inbox: set by the wake and by unsnooze, cleared by a new snooze or a move out", () => {
+    const now = Date.UTC(2026, 11, 9, 9);
+    const store = new ThreadStore(now);
+    const [a, b] = store.list({ view: "inbox", limit: 2 }).items.map((t) => t.id) as [string, string];
+    expect(store.list({ view: "inbox", limit: 1 }).items[0]!.wokeAt).toBeNull();
+    const until = new Date(now + 3600_000).toISOString();
+    store.snooze([a], until, now);
+    expect(store.list({ view: "snoozed" }).items[0]!.wokeAt).toBeNull();
+    store.wakeDue(now + 2 * 3600_000);
+    expect(store.list({ view: "inbox", limit: 1 }).items[0]).toMatchObject({ id: a, wokeAt: until });
+    expect(store.detail(a)!.wokeAt).toBe(until);
+    // Unsnooze (snoozed first) is a wake at that moment.
+    store.snooze([b], until, now);
+    store.snooze([b], null, now + 60_000);
+    expect(store.detail(b)!.wokeAt).toBe(new Date(now + 60_000).toISOString());
+    // Out of the Inbox the wake no longer explains anything.
+    store.perform([a], "archive");
+    expect(store.detail(a)!.wokeAt).toBeNull();
+    expect(store.list({ view: "archive", limit: 1000 }).items.find((t) => t.id === a)!.wokeAt).toBeNull();
+  });
   it("trash ends a snooze and its undo brings the snooze back", () => {
     const store = new ThreadStore(Date.UTC(2026, 11, 9, 9));
     const id = store.list({ view: "inbox", limit: 1 }).items[0]!.id;

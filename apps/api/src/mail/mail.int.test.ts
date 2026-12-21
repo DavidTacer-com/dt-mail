@@ -195,6 +195,7 @@ describe("GET /api/v1/threads", () => {
       ],
       folderIds: [F.inbox!, F.sent!, F.drafts!].sort(),
       snoozedUntil: null,
+      wokeAt: null,
     });
   });
 

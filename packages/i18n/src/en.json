@@ -947,6 +947,7 @@
   "snooze.inPast": "Pick a time in the future.",
   "snooze.unsnooze": "Unsnooze",
   "snooze.until": "Snoozed until {time}",
+  "snooze.woke": "Back from snooze · {time}",
   "snooze.empty": "No snoozed conversations. Snooze one and it comes back to the Inbox at the time you pick.",
   "view.scheduled": "Scheduled",
   "compose.sendOptions": "More send options",

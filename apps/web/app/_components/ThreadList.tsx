@@ -20,6 +20,7 @@ import { useToast } from "../_lib/toast";
 import { Icon, type IconName } from "./Icon";
 import { MailboxMarker } from "./MailboxMarker";
 import { Tooltip } from "./Tooltip";
+import { WokeMark } from "./WokeMark";
 import { DraftBadge } from "./DraftBadge";
 import { closeFocus, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
 import { expandable, subRows, useExpanded } from "../_lib/sub-rows";
@@ -357,9 +358,12 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
               {snoozeTime(th.snoozedUntil, locale)}
             </time>
           ) : (
-          <time dateTime={th.lastMessageAt} className={`shrink-0 text-[13px] tabular-nums ${unread ? "font-bold text-ink" : "text-muted"}`}>
-            {listDate(th.lastMessageAt, new Date(), locale)}
-          </time>
+          <>
+            {th.wokeAt && <WokeMark wokeAt={th.wokeAt} className="self-center" />}
+            <time dateTime={th.lastMessageAt} className={`shrink-0 text-[13px] tabular-nums ${unread ? "font-bold text-ink" : "text-muted"}`}>
+              {listDate(th.lastMessageAt, new Date(), locale)}
+            </time>
+          </>
           )}
           {/* The starred mark's slot at the row's right edge, reserved on every row so the dates stay aligned. The mark
               is drawn here; the button over it (below, outside the link) is its hit area. */}

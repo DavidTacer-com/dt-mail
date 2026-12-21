@@ -3809,6 +3809,12 @@
           "subject": {
             "nullable": true,
             "type": "string"
+          },
+          "wokeAt": {
+            "description": "Back from snooze at this time while it still explains the position (TASK-075); null otherwise",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
@@ -3817,6 +3823,7 @@
           "subject",
           "folderIds",
           "snoozedUntil",
+          "wokeAt",
           "messages"
         ],
         "type": "object"
@@ -3878,6 +3885,12 @@
           },
           "unreadCount": {
             "type": "integer"
+          },
+          "wokeAt": {
+            "description": "Back from snooze at this time (TASK-075): set only while it still explains the Inbox position (no newer mail since the wake, not snoozed again, still in the Inbox); null otherwise",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
           }
         },
         "required": [
@@ -3893,7 +3906,8 @@
           "hasAttachments",
           "participants",
           "folderIds",
-          "snoozedUntil"
+          "snoozedUntil",
+          "wokeAt"
         ],
         "type": "object"
       },

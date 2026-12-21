@@ -353,6 +353,7 @@ folder once the worker gave it its real UID); before the write-back this cancels
 - Local only: `threads.snoozed_until/snoozed_at` set (unsnooze: cleared, `woke_at` = now). No mail job, nothing on IMAP.
   Threads whose state does not change are left out of the undo; none changed → `undo: null`. `restore` puts back the three
   columns. `trash` and `spam` clear a snooze and include it in their own undo.
+- `ThreadSummaryDto.wokeAt` and `ThreadDetailDto.wokeAt` (TASK-075): the wake time while it still explains the Inbox position (later than the newest mail, not snoozed again, still in the Inbox), else null.
 - `ThreadSummaryDto.snoozedUntil` and `ThreadDetailDto.snoozedUntil` (null = not snoozed). `view=inbox` (with or without
   `unread`) and `GET /threads/count?view=inbox` leave snoozed threads out; the Inbox's `lastMessageAt` is
   `greatest(last_message_at, woke_at)`. `GET /views` and `GET /folders` subtract the snoozed threads' Inbox messages
