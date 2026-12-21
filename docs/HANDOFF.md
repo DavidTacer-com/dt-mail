@@ -1,8 +1,10 @@
 # Handoff — state as of 2026-12-21
 
 ## Current state (2026-12-21)
-- **Prod:** `main` at `20ba7f6` (release PR #246), deployed 2026-12-21, smoke OK. Migrations up to **0055**, ADRs up to
+- **Prod:** `main` at `9e1aad6` (release PR #249), deployed 2026-12-21, smoke OK. Migrations up to **0055**, ADRs up to
   **ADR-088**. `dev` has nothing that is not in `main` except this docs update. Next free: migration **0056**, **ADR-089**.
+- **Release #249 (2026-12-21):** TASK-076 reminders bar polish (#248): right/down chevron, tinted bar, grouped
+  reminder rows with a left accent and a gap before the list, focus ring only for keyboard. No migration.
 - **Release #246 (2026-12-21):** TASK-074 reply reminders in one collapsed bar "Čaka na odgovor (N)" (#244, ADR-088):
   ten reminders had buried new mail and the Owner thought sync had stopped. TASK-075 clock icon + tooltip for a
   conversation back from snooze, `wokeAt` on thread summary/detail (#245).
