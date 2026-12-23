@@ -35,6 +35,8 @@ export interface ComposeFields {
   attachments: DraftAttachment[];
   replyToMessageId: string | null;
   forwardOfMessageId: string | null;
+  /** A forward whose forwarded part the user removed (TASK-078): every later save says so (`dropForwarded`). */
+  dropForwarded?: boolean;
 }
 
 /**

@@ -230,4 +230,30 @@ describe("POST /messages/:id/forward", () => {
     res = await send();
     expect(res.status).toBe(201);
   });
+
+  it("dropForwarded removes the forwarded part and its inline images for good; the files stay; a plain draft is unaffected (TASK-078)", async () => {
+    const a = await user();
+    const m = await message(a.mailbox);
+    const d = (await call(a.p, "POST", `messages/${m.id}/forward`, {})).body;
+    const id = d.id as string;
+    const ids = d.attachmentIds as string[];
+    const inline = (d.attachments as Json[]).filter((x) => x.inline).map((x) => x.id);
+    expect(inline).toHaveLength(1);
+    const put = (over: Json, version: number) =>
+      call(a.p, "PUT", `drafts/${id}`, { mailboxId: a.mailbox, forwardOfMessageId: m.id, to: [], cc: [], bcc: [], subject: "Fwd: x", html: "<p>Samo priponke</p>", text: "Samo priponke", attachmentIds: ids, version, ...over });
+    expect((await put({ dropForwarded: "yes" }, 1)).status).toBe(400);
+    const res = await put({ dropForwarded: true }, 1);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ version: 2, forwardedHtml: "", forwardedText: "", forwardOfMessageId: m.id, html: "<p>Samo priponke</p>" });
+    expect(res.body.attachmentIds).toEqual(ids.filter((x) => !inline.includes(x)));
+    expect((res.body.attachments as Json[]).map((x) => x.filename)).toEqual(["nacrt.pdf", "tabela.xlsx"]);
+    const row = await t.t.db.selectFrom("drafts").select(["forwarded_html", "forwarded_text"]).where("id", "=", id).executeTakeFirstOrThrow();
+    expect(row).toEqual({ forwarded_html: "", forwarded_text: "" });
+    // A later save without the flag cannot bring it back; repeating it is harmless.
+    expect((await put({ attachmentIds: res.body.attachmentIds }, 2)).body.forwardedHtml).toBe("");
+    expect((await put({ attachmentIds: res.body.attachmentIds, dropForwarded: true }, 3)).status).toBe(200);
+    // Another user's draft is still 404 with the flag.
+    const b = await user();
+    expect((await call(b.p, "PUT", `drafts/${id}`, { mailboxId: b.mailbox, to: [], cc: [], bcc: [], subject: "x", html: "", text: "", attachmentIds: [], version: 4, dropForwarded: true })).status).toBe(404);
+  });
 });

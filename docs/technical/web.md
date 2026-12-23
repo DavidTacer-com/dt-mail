@@ -435,7 +435,9 @@ work without a backend; there `?fake=fail|slow|tenant` exercise error, loading a
   zone, one Idempotency-Key until it succeeds), seeds `["draft", id]` and opens the draft like "Novo sporočilo" (docked
   or expanded, a dialog; full screen on a phone), focus in Za. 409 `body_pending` → toast "Sporočilo se še nalaga …";
   other failures → "Posredovanja ni bilo mogoče pripraviti …". The window shows the forwarded part below the editor in a
-  `MailFrame` (region "Posredovano sporočilo", not editable) and the copied files as chips (inline images are not
+  `MailFrame` (region "Posredovano sporočilo", not editable; a trash button "Odstrani posredovano sporočilo" asks in the
+  confirm dialog and then sets `ComposeFields.dropForwarded`, which drops the part and its inline images and goes with
+  every later `PUT` as `dropForwarded: true`, TASK-078) and the copied files as chips (inline images are not
   chips; they go with the forwarded HTML). While any copy is `pending` the window polls `GET /drafts/:id` every
   1.5 s (`ATTACHMENT_POLL_MS`) and merges only the states ("pripravljam …", "Pripravljam priponke …"); a `failed` copy
   is a red chip ("ni na voljo", "prevelika (največ 25 MB)") to remove; over 25 MB together → alert "Priponke skupaj
@@ -886,8 +888,9 @@ odložitev". Rows in Odloženo show the wake time (`time[data-snoozed-until]`); 
   the blockquote had the class). `QuotedHistoryView` (React node view, mapped in `HtmlSignatureView.tsx`
   `editorExtensions`) shows a `QuoteToggle` "⋯" ("Pokaži citirano besedilo" / "Skrij citirano besedilo", `aria-expanded`,
   `aria-controls`) and hides the content while collapsed; every window starts collapsed (also a reopened draft), and the
-  open state is the view's only (no transaction: undo and autosave never see it). `getHTML` always carries the whole
-  quote. The signature cut and the AI's own-text range end at the quote (`quoteStart`: `<div class="gmail_quote"`, or an
+  open state is the view's only (no transaction: undo and autosave never see it). Beside "⋯" an × ("Odstrani citirano
+  besedilo", only in an editable editor, TASK-078) deletes the whole node: an ordinary edit, saved and undone like any
+  other. `getHTML` always carries the whole quote while it is there. The signature cut and the AI's own-text range end at the quote (`quoteStart`: `<div class="gmail_quote"`, or an
   older draft's `<blockquote`). `plainText` writes the quote as the attribution line and "> " lines (">" on empty lines,
   "> > " one level down). The browser writes the rule's style in its normal form (Gmail's own).
 - **Reading view:** `MessageCard` `Body` splits the stored body with `splitQuotedHtml` / `splitQuotedText`

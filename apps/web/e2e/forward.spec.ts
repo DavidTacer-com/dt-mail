@@ -131,3 +131,37 @@ test("an HTML original is shown as it was received; a message without files has 
   await expect(part.getByRole("link", { name: "spletni strani" })).toBeVisible();
   await expect(chips(page)).toHaveCount(1);
 });
+
+test("the forwarded message can be removed (TASK-078): asks first, then it is gone from the window, the draft and the send; files stay", async ({ page, api }) => {
+  await forward(page, "Fotografije z odprtja razstave");
+  const c = composer(page);
+  const region = c.getByRole("region", { name: "Posredovano sporočilo" });
+  await expect(region.frameLocator("iframe").getByText("---------- Posredovano sporočilo ----------")).toBeVisible();
+  await expect(chips(page)).toHaveCount(2);
+
+  // Cancel keeps it.
+  await region.getByRole("button", { name: "Odstrani posredovano sporočilo" }).click();
+  const confirm = page.getByRole("alertdialog");
+  await expect(confirm).toContainText("Priponke ostanejo");
+  await confirm.getByRole("button", { name: "Prekliči" }).click();
+  await expect(region).toBeVisible();
+
+  await region.getByRole("button", { name: "Odstrani posredovano sporočilo" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Odstrani", exact: true }).click();
+  await expect(c.getByRole("region", { name: "Posredovano sporočilo" })).toHaveCount(0);
+  await expect(chips(page)).toHaveCount(2);
+  await expect.poll(() => api.draftWrites.at(-1)?.body).toMatchObject({ dropForwarded: true });
+
+  await c.getByRole("combobox", { name: "Za", exact: true }).fill("bor@primer.si,");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Samo priponke.");
+  await c.getByRole("button", { name: "Pošlji", exact: true }).click();
+  await expect(composer(page)).toHaveCount(0);
+  const stored = api.drafts.get(api.sends.at(-1)!.draftId);
+  expect(stored).not.toBe("not_found");
+  if (stored !== "not_found") {
+    expect(stored.forwardedHtml).toBe("");
+    expect(stored.forwardedText).toBe("");
+    expect(stored.attachments.map((a) => a.filename).sort()).toEqual(["Ponudba_v2.pdf", "Tloris.png"]);
+  }
+});

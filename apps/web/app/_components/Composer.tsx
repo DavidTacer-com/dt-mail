@@ -13,6 +13,7 @@ import { useDraftSave, type SaveStatus } from "../_lib/use-draft";
 import { retryDelay, SEND_RETRY_BUDGET_MS, sendErrorOf, useSendDraft, waitUnit, type SendError } from "../_lib/send";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
+import { useConfirm } from "./ConfirmDialog";
 import { MailboxMarker } from "./MailboxMarker";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { RecipientField } from "./RecipientField";
@@ -453,7 +454,19 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
   const title = t(fields.forwardOfMessageId ? "compose.mode.forward" : fields.replyToMessageId ? "compose.mode.reply" : draft ? "compose.mode.draft" : "compose.new");
   const minimized = win.minimized && layout === "docked";
   const identity = identities.find((i) => i.mailboxId === fields.mailboxId);
-  const forwardedHtml = draft?.forwardedHtml ?? "";
+  const forwardedHtml = fields.dropForwarded ? "" : (draft?.forwardedHtml ?? "");
+  const askConfirm = useConfirm((s) => s.ask);
+  /**
+   * "Odstrani posredovano sporočilo" (TASK-078): the forwarded part is not sent, and its inline images go with it; the
+   * files stay (each has its own ×). It cannot be brought back (the next save drops it on the api), so it asks first.
+   */
+  const removeForwarded = () =>
+    askConfirm({
+      title: t("compose.removeForwarded"),
+      body: t("compose.removeForwardedBody"),
+      confirmLabel: t("compose.removeForwardedConfirm"),
+      onConfirm: () => update({ dropForwarded: true, attachments: ref.current.attachments.filter((a) => !a.inline) }),
+    });
   // Inline images of a forwarded HTML go with it; only files are chips.
   const files = fields.attachments.filter((a) => !a.inline);
   const tooLarge = attachmentProblem(fields.attachments) === "tooLarge";
@@ -636,11 +649,19 @@ function Form({ win, draft, identities, layout, mobileVisible, phone, onLayout }
                 ))}
               </ul>
             )}
-            {/* The forwarded message as it will be sent, below what the user writes and the files; not editable (TASK-018d). */}
+            {/* The forwarded message as it will be sent, below what the user writes and the files; not editable (TASK-018d),
+                but it can be removed as a whole (TASK-078). */}
             {forwardedHtml && (
               <section aria-labelledby={`${titleId}-fwd`} className="px-4 pt-1 pb-3">
-                {/* Read-only, set apart like a quote: a caption and a rule on the left. */}
-                <p id={`${titleId}-fwd`} className="mb-2 text-sm text-muted">{t("compose.forwardedPart")}</p>
+                {/* Read-only, set apart like a quote: a caption with its remove button and a rule on the left. */}
+                <div className="mb-1 flex items-center gap-2">
+                  <p id={`${titleId}-fwd`} className="text-sm text-muted">{t("compose.forwardedPart")}</p>
+                  <Tooltip label={t("compose.removeForwarded")}>
+                    <button type="button" data-remove-forwarded="" aria-label={t("compose.removeForwarded")} onClick={removeForwarded} className="grid size-8 place-items-center rounded-control text-muted hover:bg-hover hover:text-danger focus-visible:outline-2 focus-visible:outline-ink">
+                      <Icon name="trash" size={16} />
+                    </button>
+                  </Tooltip>
+                </div>
                 <div className="border-l-2 border-line pl-3">
                   <MailFrame html={forwardedHtml} title={t("compose.forwardedPart")} />
                 </div>

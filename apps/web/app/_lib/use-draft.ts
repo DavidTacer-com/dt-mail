@@ -17,6 +17,8 @@ interface Pending {
   id: string | null;
   version: number;
   input: DraftInput;
+  /** The forwarded part is removed (TASK-078): sent with every update, harmless when already gone. */
+  dropForwarded: boolean;
   key: string;
 }
 
@@ -73,12 +75,12 @@ export function useDraftSave(initialId: string | null, initialVersion: number, o
         setStatus("idle");
         return;
       }
-      req = { id: id.current, version: version.current, input: draftInput(f), key: crypto.randomUUID() };
+      req = { id: id.current, version: version.current, input: draftInput(f), dropForwarded: !!f.dropForwarded, key: crypto.randomUUID() };
       pending.current = req;
     }
     const sent = req;
     setStatus((s) => (s === "error" ? s : "saving")); // a retry keeps the error on screen until it succeeds
-    inflight.current = (sent.id ? api.updateDraft(sent.id, { ...sent.input, version: sent.version }, sent.key) : api.createDraft(sent.input, sent.key))
+    inflight.current = (sent.id ? api.updateDraft(sent.id, { ...sent.input, version: sent.version, ...(sent.dropForwarded ? { dropForwarded: true } : {}) }, sent.key) : api.createDraft(sent.input, sent.key))
       .then((d: Draft) => {
         pending.current = null;
         id.current = d.id;
