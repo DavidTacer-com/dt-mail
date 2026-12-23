@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
-import { addMailboxInput, mailboxOutcome, manualDefaults, tlsForPort } from "./add-mailbox";
+import { addMailboxInput, isServerError, mailboxOutcome, manualDefaults, providerSettings, tlsForPort } from "./add-mailbox";
 
 const err = (status: number, code: string, field?: string, issue?: string, retryAfter: number | null = null) =>
   new ApiError(status, code, field ? [{ field, issue: issue ?? "x" }] : [], retryAfter);
@@ -9,6 +9,7 @@ describe("mailboxOutcome", () => {
   it.each([
     [err(400, "validation_failed", "server", "unknown_server"), { kind: "manual" }],
     [err(400, "validation_failed", "manual", "known_server"), { kind: "error", key: "mailbox.error.knownServer", field: "imapHost" }],
+    [err(400, "validation_failed", "email", "known_server"), { kind: "error", key: "mailbox.error.knownAddress", field: "email" }],
     [err(400, "validation_failed", "manual.username", "known_server"), { kind: "error", key: "mailbox.error.knownUsername", field: "username" }],
     [err(400, "validation_failed", "password", "invalid_credentials"), { kind: "error", key: "mailbox.error.credentials", field: "password" }],
     [err(400, "validation_failed", "email", "too_many_mailboxes"), { kind: "error", key: "mailbox.error.tooMany" }],
@@ -72,5 +73,33 @@ describe("addMailboxInput", () => {
 
   it("knows the usual security per port", () => {
     expect([993, 143, 465, 587, 25].map(tlsForPort)).toEqual(["tls", "starttls", "tls", "starttls", "starttls"]);
+  });
+});
+
+describe("providers (TASK-077)", () => {
+  it("the default provider sends no settings: the api finds the server", () => {
+    expect(providerSettings("default", "ana@firma.si")).toBeNull();
+  });
+
+  it("Domenca.com: mail.<domain> for both, IMAP 993 and SMTP 465 with SSL, the address as login name", () => {
+    expect(providerSettings("domenca", "Info@Firma.SI")).toEqual({ imapHost: "mail.firma.si", imapPort: 993, imapTls: "tls", smtpHost: "mail.firma.si", smtpPort: 465, smtpTls: "tls", username: "" });
+    expect(addMailboxInput("info@firma.si", "pw", providerSettings("domenca", "info@firma.si"))).toEqual({
+      email: "info@firma.si",
+      password: "pw",
+      manual: { imap: { host: "mail.firma.si", port: 993, tls: "tls" }, smtp: { host: "mail.firma.si", port: 465, tls: "tls" } },
+    });
+  });
+
+  it("another provider starts from the usual imap./smtp. suggestions", () => {
+    expect(providerSettings("other", "ana@firma.si")).toEqual(manualDefaults("ana@firma.si"));
+  });
+
+  it("server errors are the ones fixed on the server step", () => {
+    expect(isServerError(mailboxOutcome(err(400, "validation_failed", "manual.imap.host", "unresolvable")))).toBe(true);
+    expect(isServerError(mailboxOutcome(err(503, "unavailable", "imap", "tls")))).toBe(true);
+    expect(isServerError(mailboxOutcome(err(503, "unavailable", "smtp", "unreachable")))).toBe(true);
+    expect(isServerError(mailboxOutcome(err(400, "validation_failed", "password", "invalid_credentials")))).toBe(false);
+    expect(isServerError(mailboxOutcome(err(400, "validation_failed", "email", "known_server")))).toBe(false);
+    expect(isServerError(mailboxOutcome(err(429, "rate_limited")))).toBe(false);
   });
 });

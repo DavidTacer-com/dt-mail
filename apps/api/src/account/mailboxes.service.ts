@@ -414,8 +414,9 @@ export class MailboxesService {
     const resolution = await resolveServerProfile(this.db, { tenantId: p.tenantId, address: input.email }, this.mx);
     if (resolution.kind === "dns_error") throw unavailable([{ field: "server", issue: "dns" }]);
     if (resolution.kind === "found") {
-      // A hosted address only through its own server: settings of one's own would let anyone claim it.
-      if (input.manual) throw invalid("manual", "known_server");
+      // A hosted address only through its own server: settings of one's own would let anyone claim it. Named on
+      // `email` (not `manual`): the address is the cause, so the client can say "pick the default provider" (TASK-077).
+      if (input.manual) throw invalid("email", "known_server");
       return { profile: resolution.profile, pinned: resolution.profile, manual: false, address: resolution.address, username: resolution.address };
     }
     if (resolution.reason === "invalid_address") throw invalid("email", "invalid");

@@ -21,7 +21,7 @@ Status: **Built**. Code: `apps/api/src/account/mailboxes.service.ts`, `mailboxes
   `mailboxes_primary_signs_in`); a sign-in identity is never on a manual server (check). The same
   address may therefore be one account's sign-in address and any number of other accounts' further mailboxes — everyone who
   knows the password may attach it. A hosted address cannot be attached through manual settings (400
-  `manual`/`known_server`).
+  `email`/`known_server` since TASK-077; the web then says to choose the default provider).
 - Each row is a mailbox of its own: own credential, own lease and IMAP connection in the worker, own folders,
   messages, threads and drafts (draft copies link only to drafts of the same row). Two accounts on one IMAP login mean
   two connections to that server (fine at beta scale; servers with a low per-login connection limit may answer `LIMIT`,
