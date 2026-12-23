@@ -1,8 +1,13 @@
 # Handoff — state as of 2026-12-23
 
 ## Current state (2026-12-23)
-- **Prod:** `main` at `c05f087` (release PR #255), deployed 2026-12-23, smoke OK. Migrations up to **0055**, ADRs up to
-  **ADR-088**. `dev` has nothing that is not in `main` except this docs update. Next free: migration **0056**, **ADR-089**.
+- **Prod:** `main` at `82606fc` (release PR #261), deployed 2026-12-23, smoke OK. Migrations up to **0055**, ADRs up to
+  **ADR-089**. Next free: migration **0056**, **ADR-090**, task **TASK-080**.
+- **Release #261 (2026-12-23):** TASK-079 calmer mail list (#259): sender 16 px semibold, subject 14.5 px, preview
+  13.5 px muted, Outlook-like date sections (Danes … Starejše, `dateGroup` in `@dt-mail/core`; header
+  `li[role=presentation][data-date-group]`, rows stay ≤ 81 px). TASK-078 remove the forwarded message and a reply's quote
+  in the composer (#260, ADR-089). No migration. Owner approved the release ("Ok super je"). A slow e2e shard hit the
+  12-min job limit once on the release run and passed on re-run.
 - **Release #255 (2026-12-23):** TASK-077 choose the mail provider when adding a mailbox (#254): "Ponudnik e-pošte"
   (last on the form) with DataVallis (default), Domenca.com (`mail.<domain>`, IMAP 993 / SMTP 465 SSL, sent at once) and
   another provider (server step); hosted address + `manual` → 400 `email`/`known_server`. No migration. Owner asked to
