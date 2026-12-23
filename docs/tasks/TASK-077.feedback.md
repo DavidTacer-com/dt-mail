@@ -21,3 +21,7 @@ All parts — one lead session — no subagents.
 - `pnpm lint`, `typecheck`, `test` (1412 passed), `api:check`, `build`: green.
 - `mailboxes.int.test.ts` (27 passed) against the local Dovecot/Postgres stack.
 - Playwright `add-mailbox.spec.ts`: 28 passed (desktop + mobile).
+
+## TASK-077b
+- Owner removed "Drug ponudnik" (2026-12-23). `MAIL_PROVIDERS` = default, domenca; the "Naprej" button and the
+  other-provider intro and its e2e test are gone. lint, typecheck, unit and `add-mailbox.spec.ts` e2e green.

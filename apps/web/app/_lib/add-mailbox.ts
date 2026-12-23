@@ -82,10 +82,10 @@ export function manualDefaults(email: string): ManualFields {
 
 /**
  * Who hosts the mailbox, chosen when adding it (TASK-077). `default`: the tenant's preconfigured server
- * (mail.datavallis.com), found by the api from the address. A named provider fills the server settings from its
- * published instructions and sends them without a server step; `other` opens the server step to type them.
+ * (mail.datavallis.com), found by the api from the address (an unknown domain still opens the server step). A named
+ * provider fills the server settings from its published instructions and sends them without a server step.
  */
-export const MAIL_PROVIDERS = ["default", "domenca", "other"] as const;
+export const MAIL_PROVIDERS = ["default", "domenca"] as const;
 export type MailProvider = (typeof MAIL_PROVIDERS)[number];
 
 /**
@@ -94,7 +94,6 @@ export type MailProvider = (typeof MAIL_PROVIDERS)[number];
  */
 export function providerSettings(provider: MailProvider, email: string): ManualFields | null {
   if (provider === "default") return null;
-  if (provider === "other") return manualDefaults(email);
   const domain = domainOf(email);
   const host = domain ? `mail.${domain}` : "";
   return { imapHost: host, imapPort: 993, imapTls: "tls", smtpHost: host, smtpPort: 465, smtpTls: "tls", username: "" };

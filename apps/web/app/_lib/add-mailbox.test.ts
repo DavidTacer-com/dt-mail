@@ -90,10 +90,6 @@ describe("providers (TASK-077)", () => {
     });
   });
 
-  it("another provider starts from the usual imap./smtp. suggestions", () => {
-    expect(providerSettings("other", "ana@firma.si")).toEqual(manualDefaults("ana@firma.si"));
-  });
-
   it("server errors are the ones fixed on the server step", () => {
     expect(isServerError(mailboxOutcome(err(400, "validation_failed", "manual.imap.host", "unresolvable")))).toBe(true);
     expect(isServerError(mailboxOutcome(err(503, "unavailable", "imap", "tls")))).toBe(true);

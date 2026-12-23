@@ -280,13 +280,6 @@ function AddForm({ close, setBusy, busy }: { close: () => void; setBusy: (b: boo
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const password = String(new FormData(e.currentTarget).get("password") ?? "");
-    // Another provider: the settings are typed on the server step before anything is sent.
-    if (step === "credentials" && provider === "other") {
-      settingsFor("other");
-      setError(null);
-      setStep("servers");
-      return;
-    }
     const manual = step === "servers" ? servers : provider === "domenca" ? settingsFor("domenca") : null;
     const input = addMailboxInput(email, password, manual);
     setBusy(true);
@@ -342,7 +335,7 @@ function AddForm({ close, setBusy, busy }: { close: () => void; setBusy: (b: boo
               </button>
             )}
             <button type="submit" disabled={busy} className={primary}>
-              {busy ? t("mailbox.add.checking") : !onServers && provider === "other" ? t("mailbox.add.next") : t("mailbox.add.submit")}
+              {busy ? t("mailbox.add.checking") : t("mailbox.add.submit")}
             </button>
           </>
         }
@@ -370,11 +363,7 @@ function AddForm({ close, setBusy, busy }: { close: () => void; setBusy: (b: boo
         </div>
         {onServers && (
           <p className="text-muted">
-            {provider === "domenca"
-              ? t("mailbox.add.providerIntro", { provider: t("mailbox.provider.domenca") })
-              : provider === "other"
-                ? t("mailbox.add.otherIntro", { domain })
-                : t("mailbox.add.manualIntro", { domain })}
+            {provider === "domenca" ? t("mailbox.add.providerIntro", { provider: t("mailbox.provider.domenca") }) : t("mailbox.add.manualIntro", { domain })}
           </p>
         )}
         {/* One password field for both steps; on the server step it shows only when the server refused it. */}
