@@ -92,6 +92,57 @@ test("an unknown server asks for the server settings, with the domain's hosts su
   await expect(switcher(await sidebar(page, isMobile)).getByRole("link", { name: /^eva@domena\.si/ })).toBeVisible();
 });
 
+test("a mailbox at Domenca.com is added with its published settings, no server step (TASK-077)", async ({ page, api, isMobile }) => {
+  await openAdd(page, isMobile);
+  const provider = dialog(page).getByLabel("Ponudnik e-pošte");
+  await expect(provider).toHaveValue("default");
+  await expect(provider.locator("option:checked")).toHaveText("DataVallis (privzeto)");
+  await fill(page, "info@firma.si", FIXTURE_MAILBOX_PASSWORD);
+  await provider.selectOption({ label: "Domenca.com" });
+  await submit(page);
+  await expect(dialog(page)).toBeHidden();
+  expect(api.mailboxWrites.at(-1)!.body).toEqual({
+    email: "info@firma.si",
+    password: FIXTURE_MAILBOX_PASSWORD,
+    manual: { imap: { host: "mail.firma.si", port: 993, tls: "tls" }, smtp: { host: "mail.firma.si", port: 465, tls: "tls" } },
+  });
+  await expect(switcher(await sidebar(page, isMobile)).getByRole("link", { name: /^info@firma\.si/ })).toBeVisible();
+});
+
+test("Domenca.com settings that do not work open the server step to fix them; a DataVallis address says to pick the default", async ({ page, isMobile }) => {
+  await openAdd(page, isMobile);
+  await fill(page, "info@firma.invalid", FIXTURE_MAILBOX_PASSWORD);
+  await dialog(page).getByLabel("Ponudnik e-pošte").selectOption({ label: "Domenca.com" });
+  await submit(page);
+  await expect(dialog(page)).toContainText("Podatke strežnika smo izpolnili po navodilih ponudnika Domenca.com.");
+  const imapHost = dialog(page).getByRole("group", { name: "Dohodna pošta (IMAP)" }).getByLabel("Strežnik");
+  await expect(imapHost).toHaveValue("mail.firma.invalid");
+  await expect(alert(page)).toHaveText("Tega strežnika ni mogoče najti. Preverite ime.");
+  await dialog(page).getByRole("button", { name: "Nazaj" }).click();
+  await dialog(page).getByLabel("E-naslov").fill("ana@primer.si");
+  await submit(page);
+  await expect(alert(page)).toHaveText("Ta naslov je na strežniku DataVallis. Kot ponudnika izberite DataVallis (privzeto).");
+  await expect(dialog(page).getByLabel("E-naslov")).toBeFocused();
+  await dialog(page).getByLabel("Ponudnik e-pošte").selectOption({ label: "DataVallis (privzeto)" });
+  await submit(page);
+  await expect(dialog(page)).toBeHidden();
+});
+
+test("another provider goes to the server step first, with the domain's hosts suggested (TASK-077)", async ({ page, api, isMobile }) => {
+  await openAdd(page, isMobile);
+  await fill(page, "eva@domena.si", FIXTURE_MAILBOX_PASSWORD);
+  await dialog(page).getByLabel("Ponudnik e-pošte").selectOption({ label: "Drug ponudnik" });
+  const writes = api.mailboxWrites.length;
+  await dialog(page).getByRole("button", { name: "Naprej" }).click();
+  await expect(dialog(page).getByRole("heading", { name: "Podatki strežnika" })).toBeFocused();
+  await expect(dialog(page)).toContainText("Vpišite podatke strežnika za domena.si");
+  expect(api.mailboxWrites.length).toBe(writes); // nothing sent before the settings
+  await expect(dialog(page).getByRole("group", { name: "Dohodna pošta (IMAP)" }).getByLabel("Strežnik")).toHaveValue("imap.domena.si");
+  await submit(page);
+  await expect(dialog(page)).toBeHidden();
+  expect(api.mailboxWrites.at(-1)!.body).toMatchObject({ email: "eva@domena.si", manual: { imap: { host: "imap.domena.si" } } });
+});
+
 test("server step errors point at the host; back keeps the address", async ({ page, isMobile }) => {
   await openAdd(page, isMobile);
   await fill(page, "eva@domena.si", FIXTURE_MAILBOX_PASSWORD);

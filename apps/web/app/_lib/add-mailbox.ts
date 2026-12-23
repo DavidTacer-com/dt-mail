@@ -40,6 +40,8 @@ export function mailboxOutcome(error: unknown, context: "add" | "password" | "pr
   if (error.status === 400) {
     if (has("server", "unknown_server")) return { kind: "manual" };
     // A manual host that is a known provider's, or a login name at a known provider: that address is added on its own.
+    // The address itself is on a known server (TASK-077): it is added with the default provider, no settings.
+    if (has("email", "known_server")) return { kind: "error", key: "mailbox.error.knownAddress", field: "email" };
     if (has("manual", "known_server")) return { kind: "error", key: "mailbox.error.knownServer", field: "imapHost" };
     if (has("manual.username", "known_server")) return { kind: "error", key: "mailbox.error.knownUsername", field: "username" };
     if (has("password", "invalid_credentials"))
@@ -70,10 +72,39 @@ export interface ManualFields {
   username: string;
 }
 
+const domainOf = (email: string) => email.split("@")[1]?.trim().toLowerCase() ?? "";
+
 /** Host suggestions from the address's domain (`imap.<domain>`, `smtp.<domain>`), editable. */
 export function manualDefaults(email: string): ManualFields {
-  const domain = email.split("@")[1]?.trim().toLowerCase() ?? "";
+  const domain = domainOf(email);
   return { imapHost: domain ? `imap.${domain}` : "", imapPort: 993, imapTls: "tls", smtpHost: domain ? `smtp.${domain}` : "", smtpPort: 465, smtpTls: "tls", username: "" };
+}
+
+/**
+ * Who hosts the mailbox, chosen when adding it (TASK-077). `default`: the tenant's preconfigured server
+ * (mail.datavallis.com), found by the api from the address. A named provider fills the server settings from its
+ * published instructions and sends them without a server step; `other` opens the server step to type them.
+ */
+export const MAIL_PROVIDERS = ["default", "domenca", "other"] as const;
+export type MailProvider = (typeof MAIL_PROVIDERS)[number];
+
+/**
+ * Server settings of a provider for an address, or null for `default` (the api finds the server).
+ * Domenca.com: IMAP and SMTP at `mail.<domain>`, IMAP 993 and SMTP 465 with SSL, the full address as login name.
+ */
+export function providerSettings(provider: MailProvider, email: string): ManualFields | null {
+  if (provider === "default") return null;
+  if (provider === "other") return manualDefaults(email);
+  const domain = domainOf(email);
+  const host = domain ? `mail.${domain}` : "";
+  return { imapHost: host, imapPort: 993, imapTls: "tls", smtpHost: host, smtpPort: 465, smtpTls: "tls", username: "" };
+}
+
+/** Errors about the server settings: with a named provider they open the server step so the settings can be fixed. */
+export function isServerError(o: MailboxOutcome): boolean {
+  if (o.kind !== "error") return false;
+  if (o.field && o.field !== "email" && o.field !== "password" && o.field !== "displayName") return true;
+  return o.key === "mailbox.error.tls" || o.key === "mailbox.error.imapUnreachable" || o.key === "mailbox.error.smtpUnreachable";
 }
 
 /** The usual security for a port: 993/465 implicit TLS, 143/587/25 STARTTLS. */
