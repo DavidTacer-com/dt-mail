@@ -8,7 +8,7 @@ import { useT } from "../_lib/i18n";
 import { useToast } from "../_lib/toast";
 import { waitUnit } from "../_lib/send";
 import { senderNameInput, SENDER_NAME_MAX } from "../_lib/sender-name";
-import { addMailboxInput, mailboxOutcome, manualDefaults, tlsForPort, type MailboxField, type MailboxOutcome, type ManualFields } from "../_lib/add-mailbox";
+import { addMailboxInput, isServerError, MAIL_PROVIDERS, mailboxOutcome, manualDefaults, providerSettings, tlsForPort, type MailboxField, type MailboxOutcome, type MailProvider, type ManualFields } from "../_lib/add-mailbox";
 import { useMailboxes } from "../_lib/use-mailboxes";
 import { signatureBytes, SIGNATURE_MAX_BYTES } from "../_lib/signature";
 import { SignatureHtmlField } from "./SignatureHtmlField";
@@ -248,8 +248,12 @@ function AddForm({ close, setBusy, busy }: { close: () => void; setBusy: (b: boo
   const errorId = useId();
   const alive = useAlive();
   const [email, setEmail] = useState("");
-  // The server step's values outlive "Nazaj", so going back and forth keeps what was typed.
+  // Who hosts the mailbox (TASK-077): the default server unless the user picks another provider.
+  const [provider, setProvider] = useState<MailProvider>("default");
+  // The server step's values outlive "Nazaj", so going back and forth keeps what was typed; they are filled again
+  // only when the provider or the address's domain changed since (`serversFor`).
   const [servers, setServers] = useState<ManualFields | null>(null);
+  const serversFor = useRef("");
   const [step, setStep] = useState<"credentials" | "servers">("credentials");
   const [error, setError] = useState<ErrorOutcome | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -263,10 +267,28 @@ function AddForm({ close, setBusy, busy }: { close: () => void; setBusy: (b: boo
     if (step === "servers") heading.current?.focus();
   }, [step]);
 
+  /** The settings the server step shows (and a named provider sends): kept, or filled for this provider and domain. */
+  function settingsFor(p: MailProvider): ManualFields {
+    const key = `${p}|${email.split("@")[1]?.trim().toLowerCase() ?? ""}`;
+    if (servers && serversFor.current === key) return servers;
+    const filled = providerSettings(p, email) ?? manualDefaults(email);
+    serversFor.current = key;
+    setServers(filled);
+    return filled;
+  }
+
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const password = String(new FormData(e.currentTarget).get("password") ?? "");
-    const input = addMailboxInput(email, password, step === "servers" ? servers : null);
+    // Another provider: the settings are typed on the server step before anything is sent.
+    if (step === "credentials" && provider === "other") {
+      settingsFor("other");
+      setError(null);
+      setStep("servers");
+      return;
+    }
+    const manual = step === "servers" ? servers : provider === "domenca" ? settingsFor("domenca") : null;
+    const input = addMailboxInput(email, password, manual);
     setBusy(true);
     setError(null);
     try {
@@ -283,11 +305,13 @@ function AddForm({ close, setBusy, busy }: { close: () => void; setBusy: (b: boo
       if (err instanceof ApiError && err.status === 409) void queryClient.invalidateQueries({ queryKey: ["mailboxes"] });
       const outcome = mailboxOutcome(err, "add");
       if (outcome.kind === "manual") {
-        setServers((s) => s ?? manualDefaults(email));
+        settingsFor(provider);
         setStep("servers");
       } else {
-        // An address error is fixed on the first step, where the address is.
+        // An address error is fixed on the first step, where the address is; a named provider's settings that did not
+        // work are shown on the server step, where they can be fixed.
         if (outcome.field === "email") setStep("credentials");
+        else if (provider !== "default" && isServerError(outcome)) setStep("servers");
         setError(outcome);
       }
     } finally {
@@ -318,7 +342,7 @@ function AddForm({ close, setBusy, busy }: { close: () => void; setBusy: (b: boo
               </button>
             )}
             <button type="submit" disabled={busy} className={primary}>
-              {busy ? t("mailbox.add.checking") : t("mailbox.add.submit")}
+              {busy ? t("mailbox.add.checking") : !onServers && provider === "other" ? t("mailbox.add.next") : t("mailbox.add.submit")}
             </button>
           </>
         }
@@ -344,11 +368,30 @@ function AddForm({ close, setBusy, busy }: { close: () => void; setBusy: (b: boo
             errorText={onField}
           />
         </div>
-        {onServers && <p className="text-muted">{t("mailbox.add.manualIntro", { domain })}</p>}
+        {onServers && (
+          <p className="text-muted">
+            {provider === "domenca"
+              ? t("mailbox.add.providerIntro", { provider: t("mailbox.provider.domenca") })
+              : provider === "other"
+                ? t("mailbox.add.otherIntro", { domain })
+                : t("mailbox.add.manualIntro", { domain })}
+          </p>
+        )}
         {/* One password field for both steps; on the server step it shows only when the server refused it. */}
         <div className={onServers && error?.field !== "password" ? "hidden" : ""}>
           <PasswordInput label={t("mailbox.add.password")} hint={t("mailbox.add.passwordHint")} error={error?.field === "password"} errorId={errorId} errorText={onField} />
         </div>
+        {/* Who hosts the mailbox (TASK-077): last, so the usual case (the default) reads as address + password. */}
+        {!onServers && (
+          <Select
+            label={t("mailbox.add.provider")}
+            name="provider"
+            value={provider}
+            options={MAIL_PROVIDERS.map((p) => ({ value: p, label: t(`mailbox.provider.${p}`) }))}
+            onChange={(p) => (setProvider(p), setError(null))}
+            errorId={errorId}
+          />
+        )}
         {onServers && (
           <>
             <ServerFields side="imap" m={servers} set={(p) => setServers({ ...servers, ...p })} errorField={error?.field} errorId={errorId} errorText={onField} />

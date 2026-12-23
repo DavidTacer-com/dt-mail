@@ -277,7 +277,7 @@ describe("POST /api/v1/mailboxes", () => {
     const s = await signIn();
     const hosted = await add(s, { email: fresh("hosted"), password: "manual-ok", manual: manual() });
     expect(hosted.status).toBe(400);
-    expect(issue(hosted)).toEqual({ field: "manual", issue: "known_server" });
+    expect(issue(hosted)).toEqual({ field: "email", issue: "known_server" });
 
     const email = `Ana-${randomBytes(3).toString("hex")}@own-server.example`;
     seen.imap.length = 0;
