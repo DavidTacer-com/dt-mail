@@ -1,5 +1,5 @@
 # TASK-077 feedback — choose the mail provider when adding a mailbox
-Status: IN REVIEW — PR into `dev`.
+Status: LIVE — #254 merged to `dev`, release #255 deployed 2026-12-23 (smoke OK).
 
 ## Models used (part — tier — subagent yes/no)
 All parts — one lead session — no subagents.
