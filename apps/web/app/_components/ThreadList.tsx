@@ -458,11 +458,14 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
  * Sent or Draft badge, bold while unread. A row opens that one message in the reading pane. They come from the
  * conversation's own detail (`GET /threads/{id}`, scoped to the caller), the same cache the reading pane uses.
  */
-/** A date section's header in the list (TASK-079), like Outlook's "Yesterday". Not a row: keys and focus skip it. */
+/**
+ * A date section's header in the list (TASK-079), like Outlook's "Yesterday". Not a row: keys and focus skip it, and it
+ * is not a list item to assistive technology (the list counts conversations); its text is still read in order.
+ */
 function DateHeader({ group }: { group: DateGroup }) {
   const { t } = useT();
   return (
-    <li data-date-group={group} className="border-t border-line bg-paper px-4 pt-3 pb-1 text-[12.5px] font-semibold text-muted md:px-5">
+    <li role="presentation" data-date-group={group} className="border-t border-line bg-paper px-4 pt-3 pb-1 text-[12.5px] font-semibold text-muted md:px-5">
       {t(`list.group.${group}`)}
     </li>
   );
