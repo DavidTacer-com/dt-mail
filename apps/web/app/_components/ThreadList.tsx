@@ -286,7 +286,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
     >
       {/* One leading slot: the unread block at rest, the checkbox on hover, focus or while selecting. The whole slot is
           the hit area (≥ 44 px tall), so on phones a tap on the block starts a selection. */}
-      <label className="relative flex cursor-pointer justify-center pt-4">
+      <label className="relative flex cursor-pointer justify-center pt-3.5">
         <input
           type="checkbox"
           checked={selected}
@@ -298,7 +298,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
           <span
             role="img"
             aria-label={t("list.unreadMark")}
-            className={`absolute top-[21px] size-2.5 bg-brand outline outline-1 outline-ink dark:outline-0 ${showBox ? "invisible" : "group-has-[input:focus-visible]:invisible md:group-hover:invisible"}`}
+            className={`absolute top-[19px] size-2.5 bg-brand outline outline-1 outline-ink dark:outline-0 ${showBox ? "invisible" : "group-has-[input:focus-visible]:invisible md:group-hover:invisible"}`}
           />
         )}
       </label>
@@ -342,7 +342,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
           e.preventDefault();
           onPick(e.shiftKey ? "range" : "toggle");
         }}
-        className="min-w-0 py-2.5 leading-snug focus-visible:outline-none"
+        className="min-w-0 py-2 leading-snug focus-visible:outline-none"
       >
         {/* Three steps of weight, like Outlook (TASK-079): the sender leads (larger, always semibold), the subject is
             plain text a size down, the preview a size further down in muted. Unread lifts the sender and subject. */}
@@ -378,7 +378,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
           {th.draftCount > 0 && <DraftBadge className="self-center" />}
           <span className="min-w-0 truncate"><Marked text={subjectOf(th, t)} words={words} /></span>
         </p>
-        <p className="mt-0.5 flex min-w-0 items-baseline gap-2.5 text-[13.5px] text-muted">
+        <p className="flex min-w-0 items-baseline gap-2.5 text-[13.5px] text-muted">
           {mailbox && (
             <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 self-center text-[12.5px] font-semibold text-chip-ink" title={mailbox.address}>
               <MailboxMarker marker={mailbox.marker} className="size-2" />
