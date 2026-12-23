@@ -111,7 +111,7 @@ Built on TASK-026. Can start as soon as thread view (TASK-016) and compose (TASK
 | TASK-072 | Drag conversations to a folder | Live 2026-12-20. Desktop drag from the list onto »Moje mape« folders and Prejeto, Arhiv, Koš, Neželeno (no api change, no migration). | [spec](TASK-072-drag-to-folder.md) |
 | TASK-074 | Reply reminders in one collapsed bar | Live 2026-12-21. Ten reminders no longer bury new mail in Prejeto: one bar "Čaka na odgovor (N)", collapsed by default, "Opusti vse" (no api change, no migration, ADR-088). | [spec](TASK-074-nudges-bar.md) |
 | TASK-076 | Polish of the reply-reminder bar | Live (release #249). Right/down chevron like »Moje mape«, tinted bar and grouped reminder rows with a divider, focus ring only for keyboard (web only). | [spec](TASK-076-nudges-bar-polish.md) |
-| TASK-077 | Choose the mail provider when adding a mailbox | Live 2026-12-23 (#254, release #255). "Ponudnik e-pošte" in "Dodaj nabiralnik": DataVallis (default), Domenca.com (settings filled from its instructions), another provider (server step); hosted address with `manual` → `email`/`known_server` (no migration, no new ADR). | [spec](TASK-077-mail-providers.md) |
+| TASK-077 | Choose the mail provider when adding a mailbox | Live 2026-12-23 (#254, release #255). "Ponudnik e-pošte" in "Dodaj nabiralnik": DataVallis (default), Domenca.com (settings filled from its instructions); "Drug ponudnik" removed by the Owner (TASK-077b); hosted address with `manual` → `email`/`known_server` (no migration, no new ADR). | [spec](TASK-077-mail-providers.md) |
 
 ## After MVP
 

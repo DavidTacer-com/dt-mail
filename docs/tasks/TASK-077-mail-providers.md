@@ -42,3 +42,8 @@ settings are: login name = the full address, IMAP and SMTP at `mail.<domain>`, I
 
 ## Acceptance criteria
 `pnpm lint`, `typecheck`, `test`, `test:int`, `api:check`, `build`, e2e green; feedback written.
+
+## Follow-up TASK-077b (Owner 2026-12-23)
+"Drug ponudnik" removed: "polje drug ponudnik nima smisla … zaenkrat samo datavallis in domenca ostane". The select has
+DataVallis (default) and Domenca.com only. An address whose domain has no known server, added with DataVallis, still
+opens the server step with IMAP and SMTP fields as before TASK-077.
