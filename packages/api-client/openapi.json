@@ -1248,6 +1248,10 @@
             },
             "type": "array"
           },
+          "dropForwarded": {
+            "description": "Forward drafts (TASK-078): true removes the forwarded part for good (forwardedHtml/forwardedText become empty) and its inline images with it; the files stay. Sending it again is harmless.",
+            "type": "boolean"
+          },
           "forwardOfMessageId": {
             "format": "uuid",
             "nullable": true,

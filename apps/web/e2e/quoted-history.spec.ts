@@ -40,6 +40,22 @@ async function openThread(page: Page, subject: string) {
 }
 
 test.describe("composer", () => {
+  test("the × beside ⋯ removes a reply's whole quote; Ctrl+Z brings it back (TASK-078)", async ({ page, api }) => {
+    await openThread(page, "Ponudba za prenovo pisarne – popravljena različica");
+    await reader(page).getByRole("button", { name: "Odgovori", exact: true }).click();
+    await expect(composer(page).getByRole("button", { name: SHOW })).toBeVisible();
+    await page.keyboard.type("Hvala.");
+    await composer(page).getByRole("button", { name: "Odstrani citirano besedilo" }).click();
+    await expect(body(page).locator("[data-quoted-history]")).toHaveCount(0);
+    await expect(composer(page).getByRole("button", { name: SHOW })).toHaveCount(0);
+    // Saved without the quote (html and text).
+    await expect.poll(() => { const h = api.draftWrites.at(-1)?.body?.html ?? ""; return h.includes("Hvala.") && !h.includes("gmail_quote"); }).toBe(true);
+    expect(api.draftWrites.at(-1)!.body!.text).not.toContain("Sejna miza");
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(body(page).locator("[data-quoted-history]")).toHaveCount(1);
+    await expect.poll(() => api.draftWrites.at(-1)?.body?.html ?? "").toContain("gmail_quote");
+  });
+
   test("a reply shows ⋯ in place of the quote; it opens and closes in the editor; the draft and the sent mail carry Gmail's quote", async ({ page, api }) => {
     await openThread(page, "Ponudba za prenovo pisarne – popravljena različica");
     await reader(page).getByRole("button", { name: "Odgovori", exact: true }).click();

@@ -59,7 +59,8 @@ test("expanding shows the ten reminders, remembered after a reload; Opusti vse c
   await expect(page.locator("[data-nudge]")).toHaveCount(10);
   await expect(page.locator("li[data-nudge-group]")).toHaveCount(10);
   await expect(page.locator("[data-nudges-end]")).toHaveCount(1);
-  await expect(page.locator("[data-nudges-end] + li[data-thread-id]:not([data-nudge-group])")).toHaveCount(1);
+  // The normal list starts after the divider, under its first date section (TASK-079).
+  await expect(page.locator("[data-nudges-end] + li[data-date-group] + li[data-thread-id]:not([data-nudge-group])")).toHaveCount(1);
   await page.reload();
   await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator("[data-nudge]")).toHaveCount(10);

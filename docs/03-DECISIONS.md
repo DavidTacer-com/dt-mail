@@ -2581,3 +2581,23 @@ Decision:
 - Reminder semantics, `GET /nudges`, ADR-082's worker and settings are unchanged. No migration.
 Consequences: A reminded conversation is reachable only through the bar until it is answered, dismissed or archived (as
 before it was only on top). Anyone who never opens the bar still has the count in view.
+
+## ADR-089 — The forwarded part of a forward can be removed as a whole (not edited)
+Date: 2026-12-23 · Status: Accepted (agent decision for TASK-078; Owner feedback 2026-12-23: in "Posredovanje" he cannot
+delete the correspondence below if he wants to) · Refines: ADR-054 (forwarded part not editable)
+
+Context: ADR-054 keeps the forwarded original outside the editor (TipTap would rewrite mail HTML) and read-only. Gmail and
+Outlook let the user delete it. Editing it in place would need an HTML editor inside the sandboxed frame, a second
+sanitising path for the user's changes, the `cid:` images mapped back from their short-lived URLs and a new text part.
+Decision:
+- **Remove, not edit:** a trash button beside the caption "Posredovano sporočilo" ("Odstrani posredovano sporočilo")
+  asks in the confirm dialog ("Priponke ostanejo …") and drops the whole part. `PUT /drafts/:id` takes an optional
+  `dropForwarded: true`: `forwarded_html`/`forwarded_text` become `""` for good and the draft's inline uploads (the
+  forwarded HTML's images) leave `attachment_ids`; files stay, each removable by its ×. No migration; the
+  `forward_of_message_id` link stays.
+- It cannot be undone (the stored part is gone after the next autosave), hence the confirm. The web sends the flag with
+  every later save of that window (harmless when already gone), so a retried or conflict-resolved save keeps it.
+- **Reply:** the quote is already editable inside "⋯" (ADR-085); an × beside "⋯" removes the whole quote node as an
+  ordinary editor change (Ctrl+Z restores it).
+Consequences: Cutting part of a forwarded conversation still means removing it and pasting what to keep, or a later
+in-place editor. MCP `update_draft` does not offer the flag.

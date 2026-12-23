@@ -1595,6 +1595,8 @@ export interface components {
             attachmentIds: string[];
             bcc: components["schemas"]["AddrDto"][];
             cc: components["schemas"]["AddrDto"][];
+            /** @description Forward drafts (TASK-078): true removes the forwarded part for good (forwardedHtml/forwardedText become empty) and its inline images with it; the files stay. Sending it again is harmless. */
+            dropForwarded?: boolean;
             /** Format: uuid */
             forwardOfMessageId?: string | null;
             /** @description Sanitised server-side before it is stored */

@@ -437,7 +437,7 @@ unknown id → 404; no session → 401; `auth_failed` mailbox → 503 without a 
 |---|---|
 | `GET /api/v1/drafts/:id` | `Draft` |
 | `POST /api/v1/drafts` | `{ mailboxId, replyToMessageId?, forwardOfMessageId?, to, cc, bcc: [{ name?, address }], subject, html, text, attachmentIds }` → 201 `Draft` |
-| `PUT /api/v1/drafts/:id` | same fields + `version` → `Draft` with `version + 1`; another version → 409 `conflict` (`details: [{ field: "version", issue: "stale" }]`) |
+| `PUT /api/v1/drafts/:id` | same fields + `version` (+ optional `dropForwarded`, below) → `Draft` with `version + 1`; another version → 409 `conflict` (`details: [{ field: "version", issue: "stale" }]`) |
 | `DELETE /api/v1/drafts/:id` | 204 |
 | `POST /api/v1/uploads` | multipart, one field `file` → 201 `{ id, filename, mime, size }` |
 | `POST /api/v1/messages/:id/forward` | `{ timeZone? }` → 201 `Draft` (TASK-018d, below) |
@@ -484,7 +484,10 @@ createdAt, updatedAt }`. `state` is `ready` for uploads; forwarded copies start 
   users: `---------- Forwarded message ----------`) with Od/Datum/Zadeva/Za and Kp (only with Cc), the date in
   `timeZone` (IANA name, `[A-Za-z0-9_+-/]` ≤ 64, an unknown zone → `Europe/Ljubljana`), then the original: sanitised
   HTML as stored (remote images still blocked in `data-dt-src`), or the text escaped with `white-space: pre-wrap`.
-  The text form carries the original text below the header (no `>` quoting). `PUT` never changes these two fields.
+  The text form carries the original text below the header (no `>` quoting). `PUT` never changes these two fields,
+  except `dropForwarded: true` (TASK-078, ADR-089): both become `""` for good and the draft's inline uploads
+  (`content_id` set, the forwarded HTML's images) leave `attachmentIds`; files stay. Repeating it is harmless; a
+  non-boolean is 400.
   In the response `cid:` images of `forwardedHtml` point at short-lived URLs of the original's parts (blocked when no
   vault key is loaded); the stored value keeps `cid:`.
 - Attachments: every non-inline attachment of the original, and the inline images its HTML refers to (`cid:`), become

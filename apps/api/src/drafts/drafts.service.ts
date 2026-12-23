@@ -183,10 +183,21 @@ export class DraftsService {
       await assertNotSending(trx, id);
       if (current.version !== input.version) throw new ApiException("conflict", "Draft was changed elsewhere", [{ field: "version", issue: "stale" }]);
       const stored = await trx.selectFrom("drafts as d").innerJoin("uploads as u", (j) => j.on(sql<boolean>`u.id = any(d.attachment_ids)`)).select(sql<string>`coalesce(sum(u.size), 0)`.as("n")).where("d.id", "=", id).executeTakeFirstOrThrow();
-      const ids = await this.checkRefs(trx, p, input, Number(stored.n));
+      let ids = await this.checkRefs(trx, p, input, Number(stored.n));
+      // The forwarded part removed (TASK-078): its inline images go with it, since nothing refers to them any more.
+      if (input.dropForwarded && ids.length) {
+        const inline = await trx.selectFrom("uploads").select("id").where("id", "in", ids).where("content_id", "is not", null).execute();
+        const gone = new Set(inline.map((u) => u.id));
+        ids = ids.filter((i) => !gone.has(i));
+      }
       const updated = await trx
         .updateTable("drafts")
-        .set({ ...this.fields(input, ids), version: sql<number>`version + 1`, updated_at: sql`now()` })
+        .set({
+          ...this.fields(input, ids),
+          ...(input.dropForwarded ? { forwarded_html: "", forwarded_text: "" } : {}),
+          version: sql<number>`version + 1`,
+          updated_at: sql`now()`,
+        })
         .where("id", "=", id)
         .returningAll()
         .executeTakeFirstOrThrow();
