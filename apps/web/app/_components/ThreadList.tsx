@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import { listDate } from "@dt-mail/core";
+import { dateGroup, listDate, type DateGroup } from "@dt-mail/core";
 import { ApiError, isFinal, isUnauthenticated, staysInSearch, staysInView, type Nudge, type ThreadAction, type ThreadSummary, type View, type ViewAction } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
@@ -286,7 +286,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
     >
       {/* One leading slot: the unread block at rest, the checkbox on hover, focus or while selecting. The whole slot is
           the hit area (≥ 44 px tall), so on phones a tap on the block starts a selection. */}
-      <label className="relative flex cursor-pointer justify-center pt-3.5">
+      <label className="relative flex cursor-pointer justify-center pt-4">
         <input
           type="checkbox"
           checked={selected}
@@ -298,7 +298,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
           <span
             role="img"
             aria-label={t("list.unreadMark")}
-            className={`absolute top-[18px] size-2.5 bg-brand outline outline-1 outline-ink dark:outline-0 ${showBox ? "invisible" : "group-has-[input:focus-visible]:invisible md:group-hover:invisible"}`}
+            className={`absolute top-[21px] size-2.5 bg-brand outline outline-1 outline-ink dark:outline-0 ${showBox ? "invisible" : "group-has-[input:focus-visible]:invisible md:group-hover:invisible"}`}
           />
         )}
       </label>
@@ -342,12 +342,14 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
           e.preventDefault();
           onPick(e.shiftKey ? "range" : "toggle");
         }}
-        className="min-w-0 py-2 leading-snug focus-visible:outline-none"
+        className="min-w-0 py-2.5 leading-snug focus-visible:outline-none"
       >
-        <p className="flex items-baseline gap-2">
-          <span className={`min-w-0 flex-1 truncate ${unread ? "font-bold" : ""}`}>
+        {/* Three steps of weight, like Outlook (TASK-079): the sender leads (larger, always semibold), the subject is
+            plain text a size down, the preview a size further down in muted. Unread lifts the sender and subject. */}
+        <p className="flex items-baseline gap-2 text-[16px]">
+          <span className={`min-w-0 flex-1 truncate ${unread ? "font-bold" : "font-semibold"}`}>
             {sender(th)}
-            {th.messageCount > 1 && <span className="ml-1.5 text-sm font-normal text-muted">{th.messageCount}</span>}
+            {th.messageCount > 1 && <span className="ml-1.5 text-[13px] font-normal text-muted">{th.messageCount}</span>}
           </span>
           <span className="flex shrink-0 items-center gap-1.5 self-center text-muted">
             {th.hasAttachments && <Icon name="clip" size={15} label={t("list.attachment")} />}
@@ -361,7 +363,7 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
           ) : (
           <>
             {th.wokeAt && <WokeMark wokeAt={th.wokeAt} className="self-center" />}
-            <time dateTime={th.lastMessageAt} className={`shrink-0 text-[13px] tabular-nums ${unread ? "font-bold text-ink" : "text-muted"}`}>
+            <time dateTime={th.lastMessageAt} className={`shrink-0 text-[12.5px] tabular-nums ${unread ? "font-bold text-ink" : "text-muted"}`}>
               {listDate(th.lastMessageAt, new Date(), locale)}
             </time>
           </>
@@ -372,13 +374,13 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
             {th.flagged && <Icon name="starred" size={15} label={t("list.starred")} filled />}
           </span>
         </p>
-        <p className={`flex items-baseline gap-2 ${unread ? "font-bold" : ""} ${th.subject?.trim() ? "" : "italic"}`}>
+        <p className={`mt-0.5 flex items-baseline gap-2 text-[14.5px] ${unread ? "font-semibold" : ""} ${th.subject?.trim() ? "" : "italic"}`}>
           {th.draftCount > 0 && <DraftBadge className="self-center" />}
           <span className="min-w-0 truncate"><Marked text={subjectOf(th, t)} words={words} /></span>
         </p>
-        <p className="flex min-w-0 items-baseline gap-2.5 text-[14.5px] text-muted">
+        <p className="mt-0.5 flex min-w-0 items-baseline gap-2.5 text-[13.5px] text-muted">
           {mailbox && (
-            <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 self-center text-[13px] font-semibold text-chip-ink" title={mailbox.address}>
+            <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 self-center text-[12.5px] font-semibold text-chip-ink" title={mailbox.address}>
               <MailboxMarker marker={mailbox.marker} className="size-2" />
               <span aria-hidden data-mailbox-label className="truncate">{mailbox.label}</span>
               <span className="sr-only">{t("list.inMailbox", { address: mailbox.address })}</span>
@@ -456,6 +458,16 @@ function Row({ th, selected, selecting, onPick, view, href, open, mailbox, act, 
  * Sent or Draft badge, bold while unread. A row opens that one message in the reading pane. They come from the
  * conversation's own detail (`GET /threads/{id}`, scoped to the caller), the same cache the reading pane uses.
  */
+/** A date section's header in the list (TASK-079), like Outlook's "Yesterday". Not a row: keys and focus skip it. */
+function DateHeader({ group }: { group: DateGroup }) {
+  const { t } = useT();
+  return (
+    <li data-date-group={group} className="border-t border-line bg-paper px-4 pt-3 pb-1 text-[12.5px] font-semibold text-muted md:px-5">
+      {t(`list.group.${group}`)}
+    </li>
+  );
+}
+
 function SubRows({ th, hrefFor, openMessageId, openThread, activeSub }: { th: ThreadSummary; hrefFor: (id: string, message?: string) => string; openMessageId: string | undefined; openThread: boolean; activeSub: string | null }) {
   const { t, locale } = useT();
   const api = useApi();
@@ -1312,6 +1324,19 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
       <p className="border-t border-line px-5 py-10 text-center text-muted">{t(view === "snoozed" && !searching ? "snooze.empty" : "list.empty")}</p>
     );
 
+  // Date sections (TASK-079): a header where the section changes. Not over the reply reminders pinned on top, and not
+  // in Snoozed, which is sorted by when a conversation comes back.
+  const pinned = barExpanded ? nudges.length : 0;
+  const sections: (DateGroup | null)[] = [];
+  if (view !== "snoozed") {
+    const now = new Date();
+    let last: DateGroup | null = null;
+    items.forEach((th, i) => {
+      const g = i < pinned ? null : dateGroup(th.lastMessageAt, now);
+      sections.push(g && g !== last ? g : null);
+      if (g) last = g;
+    });
+  }
   const pick = (id: string, kind: "toggle" | "range") => {
     if (kind === "toggle") {
       choose(toggleOne(current, id));
@@ -1349,13 +1374,15 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
         setActiveSub(li?.dataset.messageId ?? null);
       }} aria-label={searching ? t("search.title") : t(`view.${view}`)} aria-busy={query.isPlaceholderData || undefined} className={`border-b border-line ${query.isPlaceholderData ? "opacity-60" : ""}`}>
         {nudges.length > 0 && <NudgesBar nudges={nudges} expanded={barExpanded} onToggle={toggleBar} />}
-        {items.map((th) => {
+        {items.map((th, i) => {
+          const header = sections[i];
           const canExpand = expandable(th.messageCount);
           const expanded = canExpand && expandedIds.has(th.id);
           // One message of the open conversation shown under its row: that sub-row carries the mark, not the row.
           const messageOpen = expanded && th.id === openId && !!openMessageId;
           return (
             <Fragment key={th.id}>
+              {header && <DateHeader group={header} />}
               <Row onDragStart={dragEnabled ? (e) => startDrag(th, e) : undefined} snooze={snooze} snoozeView={snoozeView} swipeOpen={swiped === th.id} onSwipe={(open) => setSwiped(open ? th.id : swiped === th.id ? null : swiped)} roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} nudge={nudgeOf.get(th.id)} />
               {expanded && <SubRows th={th} hrefFor={hrefFor} openMessageId={openMessageId} openThread={th.id === openId} activeSub={activeSub} />}
               {barExpanded && th.id === lastReminderId && <li aria-hidden data-nudges-end className="h-3 border-t border-line bg-paper" />}
