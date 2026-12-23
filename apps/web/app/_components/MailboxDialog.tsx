@@ -367,14 +367,6 @@ function AddForm({ close, setBusy, busy }: { close: () => void; setBusy: (b: boo
             errorId={errorId}
             errorText={onField}
           />
-          <Select
-            label={t("mailbox.add.provider")}
-            name="provider"
-            value={provider}
-            options={MAIL_PROVIDERS.map((p) => ({ value: p, label: t(`mailbox.provider.${p}`) }))}
-            onChange={(p) => (setProvider(p), setError(null))}
-            errorId={errorId}
-          />
         </div>
         {onServers && (
           <p className="text-muted">
@@ -389,6 +381,17 @@ function AddForm({ close, setBusy, busy }: { close: () => void; setBusy: (b: boo
         <div className={onServers && error?.field !== "password" ? "hidden" : ""}>
           <PasswordInput label={t("mailbox.add.password")} hint={t("mailbox.add.passwordHint")} error={error?.field === "password"} errorId={errorId} errorText={onField} />
         </div>
+        {/* Who hosts the mailbox (TASK-077): last, so the usual case (the default) reads as address + password. */}
+        {!onServers && (
+          <Select
+            label={t("mailbox.add.provider")}
+            name="provider"
+            value={provider}
+            options={MAIL_PROVIDERS.map((p) => ({ value: p, label: t(`mailbox.provider.${p}`) }))}
+            onChange={(p) => (setProvider(p), setError(null))}
+            errorId={errorId}
+          />
+        )}
         {onServers && (
           <>
             <ServerFields side="imap" m={servers} set={(p) => setServers({ ...servers, ...p })} errorField={error?.field} errorId={errorId} errorText={onField} />

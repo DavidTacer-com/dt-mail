@@ -5,7 +5,7 @@ Status: IN REVIEW — PR into `dev`.
 All parts — one lead session — no subagents.
 
 ## Product decisions (taken without the Owner)
-1. **Labels**: "Ponudnik e-pošte" with "DataVallis (privzeto)", "Domenca.com", "Drug ponudnik"; placed under the address.
+1. **Labels**: "Ponudnik e-pošte" with "DataVallis (privzeto)", "Domenca.com", "Drug ponudnik"; placed last, under the password (Owner 2026-12-23: "daj ponudnika zgoraj al pa spodaj, da ni moteč").
 2. **Domenca.com sends at once** (no server step) with SSL ports 993/465 and the address as login name; the server step
    appears only when those settings fail, prefilled, so a different host from the provider can be typed.
 3. **"Drug ponudnik"** asks for the settings first (button "Naprej") instead of trying the DataVallis lookup.

@@ -9,7 +9,7 @@ settings are: login name = the full address, IMAP and SMTP at `mail.<domain>`, I
 587, authentication required for both.
 
 ## Scope
-1. **Web**: a "Ponudnik e-pošte" select on the first step of "Dodaj nabiralnik": "DataVallis (privzeto)" (default),
+1. **Web**: a "Ponudnik e-pošte" select, last on the first step of "Dodaj nabiralnik" (under the password): "DataVallis (privzeto)" (default),
    "Domenca.com", "Drug ponudnik".
    - DataVallis: as before (no settings sent; an unknown domain still opens the server step).
    - Domenca.com: the settings are filled from the provider's instructions (`mail.<domain>`, 993 SSL, 465 SSL, the address
