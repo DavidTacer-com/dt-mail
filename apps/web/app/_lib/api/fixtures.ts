@@ -927,14 +927,17 @@ export class DraftStore {
     this.drafts.set(id, draft);
     return draft;
   }
-  update(id: string, input: DraftInput & { version: number }): Draft | "not_found" | "conflict" | "sending" | "sent" {
+  update(id: string, input: DraftInput & { version: number; dropForwarded?: boolean }): Draft | "not_found" | "conflict" | "sending" | "sent" {
     const current = this.drafts.get(id);
     if (!current) return "not_found";
     const frozen = this.frozen(id);
     if (frozen) return frozen;
     if (current.version !== input.version) return "conflict";
-    const { version, ...rest } = input;
-    const draft = this.fill({ id, version: version + 1, createdAt: current.createdAt, forwardedHtml: current.forwardedHtml, forwardedText: current.forwardedText }, rest);
+    const { version, dropForwarded, ...rest } = input;
+    // As the api (TASK-078): the forwarded part and its inline images go, the files stay.
+    if (dropForwarded) rest.attachmentIds = rest.attachmentIds.filter((a) => !this.uploads.get(a)?.inline);
+    const kept = dropForwarded ? { forwardedHtml: "", forwardedText: "" } : { forwardedHtml: current.forwardedHtml, forwardedText: current.forwardedText };
+    const draft = this.fill({ id, version: version + 1, createdAt: current.createdAt, ...kept }, rest);
     this.drafts.set(id, draft);
     return draft;
   }

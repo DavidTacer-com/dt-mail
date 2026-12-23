@@ -1,6 +1,6 @@
 import { ApiProperty } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { ArrayMaxSize, IsArray, IsEmail, IsInt, IsOptional, IsString, Matches, MaxLength, Min, ValidateNested } from "class-validator";
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsInt, IsOptional, IsString, Matches, MaxLength, Min, ValidateNested } from "class-validator";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const MAX_RECIPIENTS = 100;
@@ -92,6 +92,16 @@ export class DraftUpdateDto extends DraftInputDto {
   @IsInt()
   @Min(1)
   version!: number;
+
+  @ApiProperty({
+    type: Boolean,
+    required: false,
+    description:
+      "Forward drafts (TASK-078): true removes the forwarded part for good (forwardedHtml/forwardedText become empty) and its inline images with it; the files stay. Sending it again is harmless.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  dropForwarded?: boolean;
 }
 
 export class DraftIdParam {

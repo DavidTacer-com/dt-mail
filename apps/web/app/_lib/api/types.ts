@@ -269,7 +269,7 @@ export interface MailApi {
   /** `idempotencyKey`: resend a request whose outcome is unknown with the same key and body (the api replays it). */
   createDraft(input: DraftInput, idempotencyKey?: string): Promise<Draft>;
   /** 409 `conflict` when `version` is not the stored one (saved elsewhere meanwhile). */
-  updateDraft(id: string, input: DraftInput & { version: number }, idempotencyKey?: string): Promise<Draft>;
+  updateDraft(id: string, input: DraftInput & { version: number; dropForwarded?: boolean }, idempotencyKey?: string): Promise<Draft>;
   deleteDraft(id: string): Promise<void>;
   /**
    * Forward (TASK-018d): a new draft with the forwarded part and copies of the message's attachments (`pending` until
