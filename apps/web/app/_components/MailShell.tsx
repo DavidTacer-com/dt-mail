@@ -48,10 +48,10 @@ import { useAssistant } from "../_lib/assistant";
 import { useAiReady } from "../_lib/use-ai";
 
 /** Leaves search: back to the view's list in the same scope (a new history entry, so Back returns to the results). */
-function useLeaveSearch(view: View, mailboxId: string | undefined, domain: string | undefined) {
+function useLeaveSearch(view: View, mailboxId: string | undefined, domain: string | undefined, folder: string | undefined) {
   const router = useRouter();
   return () => {
-    router.push(listHref({ view, mailboxId, domain, q: null }));
+    router.push(listHref({ view, mailboxId, domain, folder, q: null }));
     requestAnimationFrame(() => document.getElementById("list-title")?.focus());
   };
 }
@@ -60,11 +60,14 @@ function useLeaveSearch(view: View, mailboxId: string | undefined, domain: strin
  * Search entry (TASK-020): typing updates the results after a short pause, Enter at once; the query is the URL's `q`
  * (`_lib/search.ts`), so Back/Forward and reload keep it. Escape leaves the search.
  */
-function SearchField({ view, mailboxId, domain, className = "" }: { view: View; mailboxId: string | undefined; domain: string | undefined; className?: string }) {
+function SearchField({ view, mailboxId, domain, folder, className = "" }: { view: View; mailboxId: string | undefined; domain: string | undefined; /** The open user folder (TASK-067): the search stays in it (TASK-080). */ folder: string | undefined; className?: string }) {
   const { t } = useT();
   const router = useRouter();
-  const q = useSearchParams().get("q");
-  const leave = useLeaveSearch(view, mailboxId, domain);
+  const params = useSearchParams();
+  const q = params.get("q");
+  // Refining keeps "every folder" once chosen (TASK-080); a new search starts in the open view.
+  const all = params.get("all") === "1";
+  const leave = useLeaveSearch(view, mailboxId, domain, folder);
   const [text, setText] = useState(q ?? "");
   const current = useRef(q);
   current.current = q;
@@ -83,7 +86,7 @@ function SearchField({ view, mailboxId, domain, className = "" }: { view: View; 
     const how = searchNavigation(current.current, value);
     if (!how) return;
     sent.current = value;
-    router[how](listHref({ view, mailboxId, domain, q: value }));
+    router[how](listHref({ view, mailboxId, domain, folder, q: value, all: current.current !== null && all }));
   };
   return (
     <form
@@ -126,7 +129,9 @@ function SearchField({ view, mailboxId, domain, className = "" }: { view: View; 
 /** Off-canvas sidebar for narrow screens: Escape and the backdrop close it, focus moves in and back. */
 function Drawer({ view, mailboxId, domain, folderId }: { view: View | null; mailboxId: string | undefined; domain: string | undefined; folderId: string | undefined }) {
   const { t } = useT();
-  const searching = useSearchParams().get("q") !== null;
+  // Only a search of every folder unmarks the view (TASK-080): a search in the view stays in it.
+  const params = useSearchParams();
+  const searching = params.get("q") !== null && params.get("all") === "1";
   const { drawerOpen, setDrawerOpen } = useUi();
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -155,7 +160,7 @@ function Drawer({ view, mailboxId, domain, folderId }: { view: View | null; mail
  * `scopePending`: a mailbox is asked for but the mailbox list is not loaded yet (it may not be the user's). `search`
  * (not null): the list shows search results with their own header and a way out.
  */
-function ListPane({ view, mailboxId, domain, folder, openId, openMessageId, scopePending, search, onRemove, onClose }: { view: View; mailboxId: string | undefined; domain: string | undefined; /** The user folder shown (`view` folder, TASK-067). */ folder: { id: string; name: string } | undefined; openId: string | undefined; openMessageId: string | undefined; scopePending: boolean; search: string | null; onRemove: OnRemove; onClose: () => void }) {
+function ListPane({ view, mailboxId, domain, folder, openId, openMessageId, scopePending, search, searchAll, onRemove, onClose }: { view: View; mailboxId: string | undefined; domain: string | undefined; /** The user folder shown (`view` folder, TASK-067). */ folder: { id: string; name: string } | undefined; openId: string | undefined; openMessageId: string | undefined; scopePending: boolean; search: string | null; /** The search covers every folder, not only the view (TASK-080). */ searchAll: boolean; onRemove: OnRemove; onClose: () => void }) {
   const { t, tn } = useT();
   const api = useApi();
   const counts = useQuery({ queryKey: ["views"], queryFn: () => api.viewCounts() });
@@ -166,7 +171,8 @@ function ListPane({ view, mailboxId, domain, folder, openId, openMessageId, scop
   const failed = counts.isError || mailboxes.isError;
   const mailbox = mailboxId ? byId.get(mailboxId) : undefined;
   const [barSlot, setBarSlot] = useState<HTMLDivElement | null>(null);
-  const leave = useLeaveSearch(view, mailboxId, domain);
+  const leave = useLeaveSearch(view, mailboxId, domain, folder?.id);
+  const viewName = view === "folder" ? (folder?.name ?? t("view.folder")) : t(`view.${view}`);
   // The Unread view keeps what was read in it; "Osveži" settles it (TASK-034b). Shown only while some row is kept.
   const queryClient = useQueryClient();
   const keptRows = useKept((s) => s.rows.size);
@@ -175,12 +181,12 @@ function ListPane({ view, mailboxId, domain, folder, openId, openMessageId, scop
   return (
     <section aria-labelledby="list-title" className={`min-h-0 flex-col bg-surface md:border-r md:border-line ${openId ? "hidden xl:flex" : "flex"}`}>
       <div className="mx-4 mt-4 mb-2 hidden items-center gap-2 md:flex">
-        <SearchField view={view} mailboxId={mailboxId} domain={domain} className="min-w-0 flex-1" />
+        <SearchField view={view} mailboxId={mailboxId} domain={domain} folder={folder?.id} className="min-w-0 flex-1" />
         <AssistantButton />
       </div>
       <div className="relative">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 px-4 pt-4 pb-3 md:px-5 md:pt-2.5">
-        <h1 id="list-title" tabIndex={-1} className="font-read text-[26px] font-semibold outline-none">{search !== null ? t(search.trim() ? "search.title" : "search.titleBlank") : view === "folder" ? (folder?.name ?? t("view.folder")) : t(`view.${view}`)}</h1>
+        <h1 id="list-title" tabIndex={-1} className="font-read text-[26px] font-semibold outline-none">{search !== null ? t(search.trim() ? "search.title" : "search.titleBlank") : viewName}</h1>
         {search !== null ? (
           <Tooltip label={t("search.close")}>
             <button type="button" aria-label={t("search.close")} onClick={leave} className="-mr-2.5 grid size-11 shrink-0 place-items-center self-center rounded-control text-muted hover:bg-hover hover:text-ink">
@@ -202,6 +208,15 @@ function ListPane({ view, mailboxId, domain, folder, openId, openMessageId, scop
         )}
         {/* What was searched, so the header says it without the field (which is out of view on phones when scrolled). */}
         {search !== null && search.trim() && <p className="basis-full truncate text-[15px] text-ink">{t("search.for", { q: search.trim() })}</p>}
+        {/* Where the search looks (TASK-080): the open view, or every folder, with the way to the other. */}
+        {search !== null && (
+          <p className="flex basis-full items-baseline gap-2 text-sm text-muted" data-search-scope>
+            <span className="truncate">{searchAll ? t("search.allFolders") : t("search.inView", { view: viewName })}</span>
+            <Link href={listHref({ view, mailboxId, domain, folder: folder?.id, q: search, all: !searchAll })} replace className="-my-2 inline-flex min-h-11 shrink-0 items-center font-semibold text-ink underline underline-offset-4">
+              {searchAll ? t("search.inView", { view: viewName }) : t("search.everywhere")}
+            </Link>
+          </p>
+        )}
         {/* The scope, always under the title (also on phones, where the switcher is in the drawer). */}
         {mailbox ? (
           <span className="flex basis-full items-center gap-2 text-sm text-muted">
@@ -214,7 +229,7 @@ function ListPane({ view, mailboxId, domain, folder, openId, openMessageId, scop
               </>
             )}
             {list.length > 1 && view !== "folder" && (
-              <Link href={listHref({ view, q: search })} className="ml-auto shrink-0 font-semibold text-ink underline underline-offset-4">
+              <Link href={listHref({ view, q: search, all: searchAll })} className="ml-auto shrink-0 font-semibold text-ink underline underline-offset-4">
                 {t("list.allMailboxes")}
               </Link>
             )}
@@ -226,7 +241,7 @@ function ListPane({ view, mailboxId, domain, folder, openId, openMessageId, scop
             <span className="truncate font-semibold text-ink" data-scope-domain>{domain}</span>
             <span aria-hidden>·</span>
             <span className="shrink-0">{tn("list.groupMailboxes", inScope.length)}</span>
-            <Link href={listHref({ view, q: search })} className="ml-auto shrink-0 font-semibold text-ink underline underline-offset-4">
+            <Link href={listHref({ view, q: search, all: searchAll })} className="ml-auto shrink-0 font-semibold text-ink underline underline-offset-4">
               {t("list.allMailboxes")}
             </Link>
           </span>
@@ -260,18 +275,18 @@ function ListPane({ view, mailboxId, domain, folder, openId, openMessageId, scop
       {scopePending || (view === "folder" && !folder) ? (
         <p className="border-t border-line px-5 py-6 text-muted">{t("list.loading")}</p>
       ) : (
-        <ThreadList key={`${view}-${folder?.id ?? mailboxId ?? (domain ? `@${domain}` : "all")}-${search === null ? "view" : "search"}`} view={view} mailboxId={mailboxId} domain={domain} folderId={folder?.id} barSlot={barSlot} openId={openId} openMessageId={openMessageId} search={search} onRemove={onRemove} onClose={onClose} />
+        <ThreadList key={`${view}-${folder?.id ?? mailboxId ?? (domain ? `@${domain}` : "all")}-${search === null ? "view" : searchAll ? "search-all" : "search"}`} view={view} mailboxId={mailboxId} domain={domain} folderId={folder?.id} barSlot={barSlot} openId={openId} openMessageId={openMessageId} search={search} searchAll={searchAll} onRemove={onRemove} onClose={onClose} />
       )}
     </section>
   );
 }
 
-function ReadingPane({ view, openId, openMessageId, onClose, onRemove, searching }: { view: View; openId: string | undefined; openMessageId: string | undefined; onClose: () => void; onRemove: OnRemove; searching: boolean }) {
+function ReadingPane({ view, openId, openMessageId, onClose, onRemove, searching, searchAll }: { view: View; openId: string | undefined; openMessageId: string | undefined; onClose: () => void; onRemove: OnRemove; searching: boolean; searchAll: boolean }) {
   const { t } = useT();
   if (openId)
     return (
       <section aria-label={t("read.region")} className="flex min-h-0 min-w-0 flex-col bg-surface">
-        <ThreadView key={`${openId}:${openMessageId ?? ""}`} id={openId} messageId={openMessageId} view={view} onClose={onClose} onRemove={onRemove} searching={searching} />
+        <ThreadView key={`${openId}:${openMessageId ?? ""}`} id={openId} messageId={openMessageId} view={view} onClose={onClose} onRemove={onRemove} searching={searching} searchAll={searchAll} />
       </section>
     );
   return (
@@ -291,7 +306,7 @@ export type OnRemove = (removed: string[]) => boolean;
  * one below, else the one above; the empty reading state when none is left), in a single pane the list comes back. The
  * URL follows (`replace`, like closing). Keyboard focus goes to the row of the next thread (`useListOrder.focus`).
  */
-function useAdvance(location: { view: View; mailboxId: string | undefined; domain: string | undefined; folder: string | undefined; q: string | null; openId: string | undefined }): OnRemove {
+function useAdvance(location: { view: View; mailboxId: string | undefined; domain: string | undefined; folder: string | undefined; q: string | null; all: boolean; openId: string | undefined }): OnRemove {
   const router = useRouter();
   return (removed) => {
     const order = useListOrder.getState();
@@ -301,7 +316,7 @@ function useAdvance(location: { view: View; mailboxId: string | undefined; domai
     order.setAdvanced(plan.open);
     order.setAutoOpened(plan.open);
     order.setLeaving(location.openId ?? null);
-    router.replace(listHref({ view: location.view, mailboxId: location.mailboxId, domain: location.domain, folder: location.folder, q: location.q, thread: plan.open ?? undefined }));
+    router.replace(listHref({ view: location.view, mailboxId: location.mailboxId, domain: location.domain, folder: location.folder, q: location.q, all: location.all, thread: plan.open ?? undefined }));
     return true;
   };
 }
@@ -341,6 +356,8 @@ export function MailShell({ view, scheduled = false }: { view: View; scheduled?:
   // One message of the open conversation (TASK-051): chosen in the list's expanded conversation.
   const openMessageId = openId ? (params.get("message") ?? undefined) : undefined;
   const search = params.get("q");
+  // TASK-080: the search covers the open view unless `all=1` widens it to every folder.
+  const searchAll = search !== null && params.get("all") === "1";
   // A user folder (TASK-067, `/mail/folder?mailbox=&folder=`): the mailbox scopes it.
   const askedFolder = view === "folder" ? (params.get("folder") ?? undefined) : undefined;
   const router = useRouter();
@@ -364,11 +381,11 @@ export function MailShell({ view, scheduled = false }: { view: View; scheduled?:
     if (unknownFolder && mailboxes.data) router.replace(listHref({ view: "inbox", mailboxId, q: null }));
   }, [unknownFolder, mailboxes.data, router, mailboxId]);
   useEffect(() => {
-    if (unknownMailbox) router.replace(listHref({ view, q: search, thread: openId, message: openMessageId }));
-  }, [unknownMailbox, router, view, openId, openMessageId, search]);
+    if (unknownMailbox) router.replace(listHref({ view, q: search, all: searchAll, thread: openId, message: openMessageId }));
+  }, [unknownMailbox, router, view, openId, openMessageId, search, searchAll]);
   // Replace, not push: browser Back after closing must not reopen the conversation. Search results stay.
-  const closeThread = () => router.replace(listHref({ view, mailboxId, domain, folder: folder?.id, q: search }));
-  const advance = useAdvance({ view, mailboxId, domain, folder: folder?.id, q: search, openId });
+  const closeThread = () => router.replace(listHref({ view, mailboxId, domain, folder: folder?.id, q: search, all: searchAll }));
+  const advance = useAdvance({ view, mailboxId, domain, folder: folder?.id, q: search, all: searchAll, openId });
   // Once the URL names another conversation (or none), the one left behind may fetch again if it is opened later.
   useEffect(() => {
     const order = useListOrder.getState();
@@ -385,12 +402,12 @@ export function MailShell({ view, scheduled = false }: { view: View; scheduled?:
           <Tooltip label={t("shell.menu")}><button type="button" aria-label={t("shell.menu")} onClick={() => setDrawerOpen(true)} className="-m-2 p-2">
             <Icon name="menu" />
           </button></Tooltip>
-          <SearchField view={view} mailboxId={mailboxId} domain={domain} className="flex-1 border-transparent" />
+          <SearchField view={view} mailboxId={mailboxId} domain={domain} folder={folder?.id} className="flex-1 border-transparent" />
           <AssistantButton className="-mx-1.5" />
           <DtMark />
         </header>
         <aside className="hidden min-h-0 overflow-hidden md:block">
-          <Sidebar current={scheduled ? null : view} mailboxId={mailboxId} domain={domain} folderId={folder?.id} searching={search !== null} />
+          <Sidebar current={scheduled ? null : view} mailboxId={mailboxId} domain={domain} folderId={folder?.id} searching={searchAll} />
         </aside>
         {/* The list's keys (TASK-021b) work in both panes: `data-list-keys` marks where they apply. */}
         <main id="main" tabIndex={-1} data-list-keys className="grid min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden outline-none xl:grid-cols-[minmax(360px,440px)_minmax(0,1fr)]">
@@ -398,8 +415,8 @@ export function MailShell({ view, scheduled = false }: { view: View; scheduled?:
             <ScheduledList />
           ) : (
             <>
-              <ListPane view={view} mailboxId={mailboxId} domain={domain} folder={folder} openId={openId} openMessageId={openMessageId} scopePending={scopePending} search={search} onRemove={advance} onClose={closeThread} />
-              <ReadingPane view={view} openId={openId} openMessageId={openMessageId} onClose={closeThread} onRemove={advance} searching={search !== null} />
+              <ListPane view={view} mailboxId={mailboxId} domain={domain} folder={folder} openId={openId} openMessageId={openMessageId} scopePending={scopePending} search={search} searchAll={searchAll} onRemove={advance} onClose={closeThread} />
+              <ReadingPane view={view} openId={openId} openMessageId={openMessageId} onClose={closeThread} onRemove={advance} searching={search !== null} searchAll={searchAll} />
             </>
           )}
         </main>

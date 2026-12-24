@@ -2,7 +2,8 @@ import type { View } from "./api";
 
 // Search in the web app (TASK-020-2): the query lives in the URL (`?q=`) of the current view's page, so Back/Forward
 // and reload keep it. `q` present = the list shows search results (an empty `q` shows the empty state with hints);
-// absent = the view's list. A thread opened from the results keeps `q`, so closing it returns to them.
+// absent = the view's list. A thread opened from the results keeps `q`, so closing it returns to them. A search covers
+// only the open view (TASK-080: Sent searches Sent, a user folder that folder); `all=1` widens it to every folder.
 
 /** Debounce of typing before the results (and the URL) follow. */
 export const SEARCH_DEBOUNCE_MS = 300;
@@ -16,18 +17,21 @@ export interface ListLocation {
   folder?: string | undefined;
   /** null = not searching. */
   q: string | null;
+  /** With `q`: search every folder instead of the open view only (TASK-080). */
+  all?: boolean | undefined;
   thread?: string | undefined;
   /** One message of `thread` (TASK-051): the conversation shows just that message; a sub-row of the list opens it. */
   message?: string | undefined;
 }
 
-/** The page URL of a list location; parameter order is fixed (mailbox or domain, q, thread, message). */
-export function listHref({ view, mailboxId, domain, folder, q, thread, message }: ListLocation): string {
+/** The page URL of a list location; parameter order is fixed (mailbox or domain, folder, q, all, thread, message). */
+export function listHref({ view, mailboxId, domain, folder, q, all, thread, message }: ListLocation): string {
   const params = new URLSearchParams();
   if (mailboxId) params.set("mailbox", mailboxId);
   else if (domain) params.set("domain", domain);
   if (view === "folder" && folder) params.set("folder", folder);
   if (q !== null) params.set("q", q);
+  if (q !== null && all) params.set("all", "1");
   if (thread) params.set("thread", thread);
   if (thread && message) params.set("message", message);
   const qs = params.toString();

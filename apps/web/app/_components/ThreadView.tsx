@@ -1,7 +1,7 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ApiError, isFinal, isUnauthenticated, staysInSearch, staysInView, type ThreadAction, type View } from "../_lib/api";
+import { ApiError, isFinal, isUnauthenticated, staysInView, type ThreadAction, type View } from "../_lib/api";
 import { useApi } from "../_lib/api-context";
 import { useT } from "../_lib/i18n";
 import { deleteAction, quickMove, SPAM_ARIA, SPAM_KEY, spamAction, useThreadAction } from "../_lib/thread-actions";
@@ -16,7 +16,7 @@ import { closeFocus, useListOrder } from "../_lib/open-next";
 import { mayMarkRead, unreadShown, usePageVisible } from "../_lib/mark-read";
 import { useSends } from "../_lib/send";
 import type { OnRemove } from "./MailShell";
-import { canMoveToFolder, MoveButton, SEARCH_LIST, TRASH_ARIA, TRASH_KEY, useConfirmFinal } from "./ThreadList";
+import { canMoveToFolder, MoveButton, searchActions, TRASH_ARIA, TRASH_KEY, useConfirmFinal } from "./ThreadList";
 import { canSnooze, snoozeTime, staysAfterSnooze, useSnooze, useSnoozePicker } from "../_lib/snooze";
 
 const ICON: Partial<Record<ThreadAction, IconName>> = {
@@ -56,17 +56,19 @@ function ActionButton({ action, onClick, pressed, low = false }: { action: Threa
 /**
  * The open conversation: actions, subject, messages (the latest and unread ones open, older read ones collapsed). An
  * action that takes it out of the list hands over to the shell (`onRemove`: the next thread, TASK-035-1). Opened from
- * search results (`searching`), its actions are the results' (the Inbox's, ADR-043), as on their rows.
+ * search results (`searching`), its actions are the results', as on their rows: the view's for a search in it
+ * (TASK-080), the Inbox's for a search of every folder (`searchAll`, ADR-043).
  */
-export function ThreadView({ id, messageId, view, onClose, onRemove = () => false, searching = false }: { id: string; /** One message of the conversation (a sub-row of the list, TASK-051): only it is shown, with a way to the whole. */ messageId?: string | undefined; view: View; onClose: () => void; onRemove?: OnRemove; searching?: boolean }) {
+export function ThreadView({ id, messageId, view, onClose, onRemove = () => false, searching = false, searchAll = false }: { id: string; /** One message of the conversation (a sub-row of the list, TASK-051): only it is shown, with a way to the whole. */ messageId?: string | undefined; view: View; onClose: () => void; onRemove?: OnRemove; searching?: boolean; searchAll?: boolean }) {
   const { t, tn, locale } = useT();
   const api = useApi();
-  const actionView: View = searching ? "inbox" : view;
+  const results = useMemo(() => (searching ? searchActions(searchAll ? null : view) : null), [searching, searchAll, view]);
+  const actionView: View = results?.view ?? view;
   const snooze = useSnooze(actionView);
   const askSnooze = useSnoozePicker((s) => s.ask);
-  const act = useThreadAction(actionView, searching ? SEARCH_LIST : undefined);
+  const act = useThreadAction(actionView, results?.list);
   const confirmFinal = useConfirmFinal();
-  const stays = (a: ThreadAction) => (searching ? staysInSearch(a) : staysInView(view, a));
+  const stays = results?.stays ?? ((a: ThreadAction) => staysInView(view, a));
   const { list: mailboxes, byId } = useMailboxes();
   // Not while the shell moves away from it after an action (TASK-035-1): it may be gone on the server.
   const leaving = useListOrder((s) => s.leaving === id);

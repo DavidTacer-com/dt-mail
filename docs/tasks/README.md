@@ -114,6 +114,7 @@ Built on TASK-026. Can start as soon as thread view (TASK-016) and compose (TASK
 | TASK-077 | Choose the mail provider when adding a mailbox | Live 2026-12-23 (#254, release #255). "Ponudnik e-pošte" in "Dodaj nabiralnik": DataVallis (default), Domenca.com (settings filled from its instructions); "Drug ponudnik" removed by the Owner (TASK-077b); hosted address with `manual` → `email`/`known_server` (no migration, no new ADR). | [spec](TASK-077-mail-providers.md) |
 | TASK-078 | Remove the forwarded message in the composer | Live 2026-12-23 (#260, release #261). "Odstrani posredovano sporočilo" drops the forwarded part after a confirm (`PUT` `dropForwarded`, inline images go, files stay); × beside a reply's "⋯" removes the quote (no migration, ADR-089). | [spec](TASK-078-remove-forwarded.md) |
 | TASK-079 | Calmer mail list | Live 2026-12-23 (#259, release #261). Sender larger and semibold, subject a size down, preview muted; Outlook-like date sections (web only, no migration). | [spec](TASK-079-list-hierarchy.md) |
+| TASK-080 | Search in the open folder | Built (PR pending). A search covers the open view (Sent, a user folder, …) with "Išči v vseh mapah" to widen it; `GET /search?view=` (ADR-090, no migration). | [spec](TASK-080-search-in-view.md) |
 
 ## After MVP
 

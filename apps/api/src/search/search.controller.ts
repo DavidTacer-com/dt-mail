@@ -8,7 +8,7 @@ import { ApiErrors, ApiException } from "../common/errors.js";
 import { ApiPage, toPage, type Page } from "../common/page.js";
 import { DB } from "../db/db.module.js";
 import { ThreadSummaryDto } from "../mail/mail.dto.js";
-import { scopeMailboxes, scopeOf, summaries } from "../mail/mail.queries.js";
+import { scopeMailboxes, scopeOf, summaries, viewScope } from "../mail/mail.queries.js";
 import { isTimeZone, parseSearchQuery } from "./query.js";
 import { SearchQueryDto } from "./search.dto.js";
 import { searchThreads } from "./search.queries.js";
@@ -25,7 +25,8 @@ export class SearchController {
   /**
    * Threads with a message that matches every term, newest first (`lastMessageAt` desc, `id` desc; the same summaries
    * and cursor as `GET /threads`). Without `mailboxId` all the caller's mailboxes (All inboxes), with `domain` those in
-   * that domain (ADR-049); another user's mailbox, or a domain the caller has no mailbox in, is 404. A query with nothing to search for (only punctuation) returns an empty page.
+   * that domain (ADR-049); another user's mailbox, or a domain the caller has no mailbox in, is 404. With `view` only what
+   * that view lists (TASK-080; a folder that is not the caller's is 404). A query with nothing to search for (only punctuation) returns an empty page.
    */
   @Get()
   @Header("Cache-Control", "no-store")
@@ -35,11 +36,25 @@ export class SearchController {
     const timeZone = q.tz ?? "UTC";
     if (!isTimeZone(timeZone)) throw new ApiException("validation_failed", "tz is not a known time zone", [{ field: "tz", issue: "invalid" }]);
     const after = q.cursor === undefined ? null : decodeCursor(q.cursor, THREAD_CURSOR);
-    const scope = await scopeOf(this.db, p);
-    const mailboxIds = scopeMailboxes(scope, q);
+    let scope;
+    let mailboxIds: string[];
+    let view;
+    if (q.view !== undefined) {
+      // Only in the open view (TASK-080): the same mailboxes, folder check and location condition as its list.
+      const resolved = await viewScope(this.db, p, { ...q, view: q.view });
+      if (!resolved) return { items: [], nextCursor: null };
+      ({ scope, mailboxIds } = resolved);
+      view = { view: q.view, condition: resolved.inView, unread: q.unread };
+    } else {
+      if (q.folderId !== undefined) throw new ApiException("validation_failed", "folderId is only allowed with view=folder", [{ field: "folderId", issue: "not_allowed" }]);
+      if (q.unread !== undefined) throw new ApiException("validation_failed", "unread is only allowed with view", [{ field: "unread", issue: "not_allowed" }]);
+      scope = await scopeOf(this.db, p);
+      mailboxIds = scopeMailboxes(scope, q);
+    }
     const rows = await searchThreads(this.db, {
       tenantId: p.tenantId,
       mailboxIds,
+      view,
       terms: parseSearchQuery(q.q),
       timeZone,
       take: q.limit + 1,

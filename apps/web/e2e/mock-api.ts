@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { DraftStore, InvitationStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
-import type { AttachmentMeta, ContactSuggestion, DraftInput, Identity, Invitation, Mailbox, NudgeDays } from "../app/_lib/api/types";
+import type { AttachmentMeta, ContactSuggestion, DraftInput, Identity, Invitation, Mailbox, NudgeDays, View } from "../app/_lib/api/types";
 import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
 import { ANNOUNCEMENTS } from "../app/_lib/announcements";
 import { sanitizeHtmlSignature } from "@dt-mail/mail-html";
@@ -706,7 +706,8 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       const q = new URL(req.url()).searchParams;
       state.searchQueries.push(q);
       if (!knownScope(q.get("mailboxId"), q.get("domain"))) return error(route, 404, "not_found");
-      const page = state.threads.search({ q: q.get("q") ?? "", mailboxId: q.get("mailboxId") ?? undefined, domain: q.get("domain") ?? undefined, cursor: q.get("cursor"), limit: Number(q.get("limit") ?? 50) });
+      const view = q.get("view") === "inbox" && q.get("unread") === "true" ? "unread" : ((q.get("view") ?? undefined) as View | undefined);
+      const page = state.threads.search({ q: q.get("q") ?? "", mailboxId: q.get("mailboxId") ?? undefined, domain: q.get("domain") ?? undefined, view, folderId: q.get("folderId") ?? undefined, cursor: q.get("cursor"), limit: Number(q.get("limit") ?? 50) });
       return route.fulfill({ json: page });
     }
     // Attachment preview (TASK-053): the fixture PDF (ids 20000000-…) and image (30000000-…); specs route other ids.

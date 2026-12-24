@@ -1,4 +1,5 @@
 import { sql, type Database, type Kysely, type RawBuilder } from "@dt-mail/db";
+import type { ThreadView } from "../mail/mail.dto.js";
 import { THREAD_COLUMNS } from "../mail/mail.queries.js";
 import { startOfDay, toTsQuery, type SearchFolder, type SearchTerm } from "./query.js";
 
@@ -18,6 +19,12 @@ export interface SearchOptions {
   /** Rows to return (the caller asks for limit + 1). */
   take: number;
   after?: { lastMessageAt: string; id: string } | null;
+  /**
+   * Search only in a view (TASK-080), as `viewScope` resolved it for `mailboxIds`: a matching message must have a
+   * location the view lists (`condition`, SQL over `message_locations l` and `messages m`), and the thread passes the
+   * view's own filters (snooze, `unread`). Replaces the default "not in Trash or Spam". Omitted = all folders.
+   */
+  view?: { view: ThreadView; condition: RawBuilder<boolean>; unread?: boolean | undefined } | undefined;
 }
 
 export type SearchThreadRow = Awaited<ReturnType<typeof searchThreads>>[number];
@@ -60,9 +67,14 @@ export async function searchThreads(db: Kysely<Database>, o: SearchOptions) {
     } else c = inFolders(ofRole(ROLE[t.folder]));
     conditions.push(t.negated ? sql<boolean>`not (${c})` : c);
   }
-  // Like Gmail, Trash and Spam are searched only when asked for; a message must have a copy in a listed folder.
-  const asksTrashOrSpam = filters.some((t) => t.kind === "in" && !t.negated && (t.folder === "trash" || t.folder === "spam"));
-  conditions.push(inFolders(asksTrashOrSpam ? folders.map((f) => f.id) : usable));
+  if (o.view) {
+    // Only where the open view lists the message (TASK-080); its condition already leaves out what the view does not show.
+    conditions.push(sql<boolean>`exists (select 1 from message_locations l where l.message_id = m.id and ${o.view.condition})`);
+  } else {
+    // Like Gmail, Trash and Spam are searched only when asked for; a message must have a copy in a listed folder.
+    const asksTrashOrSpam = filters.some((t) => t.kind === "in" && !t.negated && (t.folder === "trash" || t.folder === "spam"));
+    conditions.push(inFolders(asksTrashOrSpam ? folders.map((f) => f.id) : usable));
+  }
 
   const where = sql.join(conditions, sql` and `);
   const matching =
@@ -82,6 +94,11 @@ export async function searchThreads(db: Kysely<Database>, o: SearchOptions) {
       .where("t.last_message_at", "is not", null)
       // A thread's messages are those of its own mailbox only (as everywhere in the read endpoints).
       .where(sql<boolean>`(t.id, t.mailbox_id) in (${matching})`);
+    // The view's thread filters, as its list (`GET /threads`): the Inbox without snoozed threads, Snoozed only them.
+    if (o.view?.view === "inbox") query = query.where("t.snoozed_until", "is", null);
+    if (o.view?.view === "snoozed") query = query.where("t.snoozed_until", "is not", null);
+    if (o.view?.unread === true) query = query.where("t.unread_count", ">", 0);
+    if (o.view?.unread === false) query = query.where("t.unread_count", "=", 0);
     if (o.after) query = query.where(sql<boolean>`(t.last_message_at, t.id) < (${o.after.lastMessageAt}::timestamptz, ${o.after.id}::uuid)`);
     return query.orderBy("t.last_message_at", "desc").orderBy("t.id", "desc").limit(o.take).execute();
   };

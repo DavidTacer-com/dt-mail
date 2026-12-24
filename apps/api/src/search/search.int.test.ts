@@ -156,6 +156,9 @@ beforeAll(async () => {
   // Five threads for paging; the last two share lastMessageAt (ties by id desc).
   for (const i of [0, 1, 2, 3]) T[`page${i}`] = await thread(MB.main, [{ at: 20 + i, subject: `Paging ${i}`, body: "pagewordz", in: [F.inbox!] }]);
   T.page4 = await thread(MB.main, [{ at: 23, subject: "Paging 4", body: "pagewordz", in: [F.inbox!] }]);
+  // Snoozed (TASK-080): hidden from the Inbox, listed in Snoozed.
+  T.snoozed = await thread(MB.main, [{ at: 13, subject: "Snoozed one", body: "snoozewordz", in: [F.inbox!] }]);
+  await t.t.db.updateTable("threads").set({ snoozed_until: new Date(Date.UTC(2099, 0, 1)), snoozed_at: new Date(base) }).where("id", "=", T.snoozed).execute();
   // Dates: 2026-11-10 00:30 in Ljubljana is 2026-11-09 23:30 UTC.
   T.lateNight = await thread(MB.main, [{ at: Date.UTC(2026, 10, 9, 23, 30) / day - base / day, subject: "Late night", body: "datewordz", in: [F.inbox!] }]);
 });
@@ -299,6 +302,57 @@ describe("GET /api/v1/search", () => {
     expect(await search(alice, "zebrafjord", { cursor })).toEqual([T.second, T.sent, T.posta]);
     // A user without mailboxes finds nothing.
     expect(await search(await t.newUser(), "zebrafjord")).toEqual([]);
+  });
+
+  it("view searches only what the open view lists (TASK-080)", async () => {
+    // Without view every folder except Trash and Spam, as before.
+    expect(await search(alice, "zebrafjord")).toEqual([T.second, T.sent, T.posta]);
+    expect(await search(alice, "zebrafjord", { view: "sent" })).toEqual([T.sent]);
+    expect(await search(alice, "zebrafjord", { view: "inbox" })).toEqual([T.second, T.posta]);
+    expect(await search(alice, "zebrafjord", { view: "inbox", mailboxId: MB.main })).toEqual([T.posta]);
+    expect(await search(alice, "zebrafjord", { view: "archive" })).toEqual([]);
+    expect(await search(alice, "glimmerstone", { view: "archive" })).toEqual([T.archived]);
+    expect(await search(alice, "glimmerstone", { view: "drafts" })).toEqual([T.draft]);
+    // Trash and Spam are searched when they are the open view.
+    expect(await search(alice, "glimmerstone", { view: "trash" })).toEqual([T.trashed]);
+    expect(await search(alice, "glimmerstone", { view: "junk" })).toEqual([T.spam]);
+    // A user folder.
+    expect(await search(alice, "fox", { view: "folder", folderId: F.work! })).toEqual([T.reverse, T.work]);
+    expect(await search(alice, "zebrafjord", { view: "folder", folderId: F.work! })).toEqual([]);
+    // Starred, and the web's Unread (Inbox + unread): the thread filters of their lists.
+    expect(await search(alice, "weekly", { view: "starred" })).toEqual([T.report]);
+    expect(await search(alice, "kvarkel", { view: "starred" })).toEqual([]);
+    expect(await search(alice, "weekly", { view: "inbox", unread: "true" })).toEqual([T.report]);
+    expect(await search(alice, "kvarkel", { view: "inbox", unread: "true" })).toEqual([]);
+    // Snoozed threads: not in the Inbox's results, only in Snoozed's.
+    expect(await search(alice, "snoozewordz")).toEqual([T.snoozed]);
+    expect(await search(alice, "snoozewordz", { view: "inbox" })).toEqual([]);
+    expect(await search(alice, "snoozewordz", { view: "snoozed" })).toEqual([T.snoozed]);
+    expect(await search(alice, "kvarkel", { view: "snoozed" })).toEqual([]);
+    // Operators still apply within the view.
+    expect(await search(alice, "zebrafjord in:inbox", { view: "sent" })).toEqual([]);
+    expect(await search(alice, "has:attachment", { view: "inbox" })).toEqual([T.report]);
+    expect(await search(alice, "has:attachment", { view: "sent" })).toEqual([]);
+  });
+
+  it("view never reaches another user's mail; folderId and unread need a view", async () => {
+    expect(await search(bob, "zebrafjord", { view: "inbox" })).toEqual([T.bob]);
+    expect(await search(alice, "zebrafjord", { view: "inbox" })).not.toContain(T.bob);
+    const foreign = await get(alice, `/search?${new URLSearchParams({ q: "zebrafjord", view: "folder", folderId: F.bobInbox! })}`);
+    expect(foreign.status).toBe(404);
+    expect(foreign.body.error?.code).toBe("not_found");
+    // Alice's folder outside the asked mailbox: 404 too.
+    expect((await get(alice, `/search?${new URLSearchParams({ q: "x", view: "folder", folderId: F.work!, mailboxId: MB.second })}`)).status).toBe(404);
+    const issue = async (qs: string) => {
+      const res = await get(alice, `/search?${qs}`);
+      return [res.status, res.body.error?.details?.[0]?.field, res.body.error?.details?.[0]?.issue];
+    };
+    expect(await issue(`q=x&folderId=${F.work!}`)).toEqual([400, "folderId", "not_allowed"]);
+    expect(await issue("q=x&view=folder")).toEqual([400, "folderId", "required"]);
+    expect(await issue(`q=x&view=inbox&folderId=${F.work!}`)).toEqual([400, "folderId", "not_allowed"]);
+    expect(await issue("q=x&unread=true")).toEqual([400, "unread", "not_allowed"]);
+    expect((await get(alice, "/search?q=x&view=everything")).status).toBe(400);
+    expect((await get(alice, "/search?q=x&view=inbox&unread=maybe")).status).toBe(400);
   });
 
   it("validates q, tz, cursor and limit", async () => {
