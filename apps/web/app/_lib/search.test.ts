@@ -15,6 +15,14 @@ describe("listHref", () => {
     expect(listHref({ view: "inbox", domain: "alfa.example", q: "x", thread: "t1" })).toBe("/mail/inbox?domain=alfa.example&q=x&thread=t1");
     expect(listHref({ view: "inbox", mailboxId: "m1", domain: "alfa.example", q: null })).toBe("/mail/inbox?mailbox=m1");
   });
+
+  it("all=1 (TASK-080) only with q, after q; a user folder keeps its folder while searching", () => {
+    expect(listHref({ view: "sent", q: "x", all: true, thread: "t1" })).toBe("/mail/sent?q=x&all=1&thread=t1");
+    expect(listHref({ view: "sent", q: "x", all: false })).toBe("/mail/sent?q=x");
+    expect(listHref({ view: "sent", q: null, all: true })).toBe("/mail/sent");
+    expect(listHref({ view: "folder", mailboxId: "m1", folder: "f1", q: "x" })).toBe("/mail/folder?mailbox=m1&folder=f1&q=x");
+    expect(listHref({ view: "folder", mailboxId: "m1", folder: "f1", q: "x", all: true })).toBe("/mail/folder?mailbox=m1&folder=f1&q=x&all=1");
+  });
 });
 
 describe("searchNavigation", () => {

@@ -8593,6 +8593,12 @@ export interface operations {
                 mailboxId?: string;
                 /** @description A domain group (ADR-049): the caller's mailboxes whose address is in this domain (after the last @, case-insensitive). 404 when the caller has none there; not with mailboxId */
                 domain?: string;
+                /** @description Search only in this view (TASK-080): a message matches only where the view would list it (`folder` needs `folderId`; `inbox` leaves out snoozed threads, `snoozed` has only them; `trash` and `junk` are searched). Omitted = every folder except Trash and Spam */
+                view?: "inbox" | "starred" | "drafts" | "sent" | "archive" | "trash" | "junk" | "snoozed" | "folder";
+                /** @description Required for view=folder, not allowed otherwise; a folder of the caller's mailboxes in scope (else 404) */
+                folderId?: string;
+                /** @description With view: true = only threads with unread mail (view=inbox + unread=true is the web's Unread view) */
+                unread?: boolean;
                 /** @description IANA time zone of before:/after: dates (the client's), e.g. Europe/Ljubljana */
                 tz?: string;
             };

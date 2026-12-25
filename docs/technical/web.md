@@ -534,7 +534,16 @@ original-colours toggle. No `title` is left on those controls.
   results after 300 ms (`SEARCH_DEBOUNCE_MS`), Enter (`<form role="search">`) at once, Escape and the header's × leave
   the search. The field follows the URL when it changes from outside (Back, a sidebar link) but never overwrites what is
   being typed (it remembers the last query it put in the URL).
-- **URL** (`_lib/search.ts`): the query is `?q=` on the current view's page (`listHref`: mailbox, q, thread). Starting a
+- **Scope** (TASK-080, ADR-090): a search covers the open view only (Sent searches Sent, a user folder that folder,
+  Unread the Inbox's unread threads): `GET /search?view=` (`folderId`, `unread`). The header shows "Samo v »Poslano«"
+  with "Išči v vseh mapah", which sets `all=1` (`replace`); in every folder it shows "V vseh mapah" with "Samo v
+  »Poslano«". Refining keeps `all`, a new search starts in the view. A scoped search keeps the view current in the
+  sidebar and its rows act as that view's rows (`searchActions(view)`: its delete, spam, moves; a row leaves as it
+  would leave the view); a search of every folder acts as before (Inbox actions). No rows in a view: "Iskali smo samo
+  v tej mapi …" with "Išči v vseh mapah"; "Išči tudi v Smetnjaku" only in every folder. The field and leaving the
+  search keep a user folder's `folder` (before, a search in a user folder fell back to the Inbox).
+- **URL** (`_lib/search.ts`): the query is `?q=` on the current view's page (`listHref`: mailbox or domain, folder, q,
+  all, thread). Starting a
   search is a new history entry, refining it replaces the entry (`searchNavigation`), leaving pushes the view's list:
   Back goes from refined results to the list and Forward back again; reload keeps the results; a result opens with `q`
   kept and closing it returns to the results. A new query closes an open conversation. Sidebar links drop `q`.

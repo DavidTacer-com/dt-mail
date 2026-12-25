@@ -808,14 +808,26 @@ function EmptyTrashBar({ mailboxId, domain, address, several, onEmptied }: { mai
 /** Search results (TASK-020): their own cache key (under "threads", so live changes and actions refresh them). */
 const SEARCH_KEY = ["threads", "search"] as const;
 export const SEARCH_LIST = { key: SEARCH_KEY, stays: staysInSearch, counts: false };
+/**
+ * The results' actions (TASK-080): a search in a view acts as that view's rows (its delete, spam, star and moves) and
+ * loses a row as the view would; a search of every folder acts as the Inbox's (ADR-043). `scoped` null = every folder.
+ */
+export function searchActions(scoped: View | null): { view: View; list: typeof SEARCH_LIST; stays: (a: ThreadAction) => boolean } {
+  if (!scoped) return { view: "inbox", list: SEARCH_LIST, stays: staysInSearch };
+  const stays = (a: ThreadAction) => staysInView(scoped, a);
+  return { view: scoped, list: { key: SEARCH_KEY, stays, counts: false }, stays };
+}
 
 /**
  * `barSlot`: where the bulk bar renders (over the list header), so selecting never moves the rows. `search` (not
- * null): the list shows the results of this query instead of the view; rows offer the Inbox's actions.
+ * null): the list shows the results of this query instead of the view, found in the view only unless `searchAll`
+ * (TASK-080); rows offer the view's actions, or the Inbox's for a search of every folder.
  */
-export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId, openMessageId, search = null, onRemove = () => false, onClose = () => undefined }: { view: View; mailboxId: string | undefined; domain?: string | undefined; /** `view` folder (TASK-067). */ folderId?: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; openMessageId?: string | undefined; search?: string | null; onRemove?: OnRemove; onClose?: () => void }) {
+export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId, openMessageId, search = null, searchAll = false, onRemove = () => false, onClose = () => undefined }: { view: View; mailboxId: string | undefined; domain?: string | undefined; /** `view` folder (TASK-067). */ folderId?: string | undefined; barSlot: HTMLElement | null; openId: string | undefined; openMessageId?: string | undefined; search?: string | null; searchAll?: boolean; onRemove?: OnRemove; onClose?: () => void }) {
   const searching = search !== null;
-  const hrefFor = (id: string, message?: string) => listHref({ view, mailboxId, domain, folder: folderId, q: search, thread: id, message });
+  // The view a search is limited to (TASK-080); null = not searching, or searching every folder.
+  const scoped: View | null = searching && !searchAll ? view : null;
+  const hrefFor = (id: string, message?: string) => listHref({ view, mailboxId, domain, folder: folderId, q: search, all: searchAll, thread: id, message });
   // The scope's cache key: a user folder (TASK-067), one mailbox, a domain group (`@domain`, TASK-035-2) or all.
   const scopeKey = view === "folder" && folderId ? `folder:${folderId}` : (mailboxId ?? (domain ? `@${domain}` : "all"));
   const { t, tn, locale } = useT();
@@ -853,8 +865,11 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
   }, [openId, openMessageId]);
   const blank = searching && !search.trim();
   const query = useInfiniteQuery({
-    queryKey: searching ? [...SEARCH_KEY, scopeKey, search] : ["threads", view, scopeKey],
-    queryFn: ({ pageParam }) => (searching ? api.search({ q: search, mailboxId, domain, cursor: pageParam, tz: browserTimeZone() }) : api.threads({ view, mailboxId, domain, folderId, cursor: pageParam })),
+    queryKey: searching ? [...SEARCH_KEY, scopeKey, scoped ?? "all", search] : ["threads", view, scopeKey],
+    queryFn: ({ pageParam }) =>
+      searching
+        ? api.search({ q: search, mailboxId, domain, ...(scoped ? { view: scoped, folderId } : {}), cursor: pageParam, tz: browserTimeZone() })
+        : api.threads({ view, mailboxId, domain, folderId, cursor: pageParam }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: !blank,
@@ -874,14 +889,16 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
   }, [userId, loadBar]);
   const lastReminderId = nudges.length ? (nudges[nudges.length - 1]?.thread.id ?? null) : null;
   const nudgeOf = useMemo(() => new Map(nudges.map((n) => [n.thread.id, n])), [nudges]);
-  // Results act like the Inbox's rows, but only Trash and Spam take a thread out of them (ADR-043).
-  const actionView: View = searching ? "inbox" : view;
-  const act = useThreadAction(actionView, searching ? SEARCH_LIST : undefined);
+  // Results of every folder act like the Inbox's rows, but only Trash and Spam take a thread out of them (ADR-043);
+  // results in a view act like that view's rows (TASK-080).
+  const results = useMemo(() => (searching ? searchActions(scoped) : null), [searching, scoped]);
+  const actionView: View = results?.view ?? view;
+  const act = useThreadAction(actionView, results?.list);
   // Snooze (TASK-059): not on search results (they are not a view the snooze takes a thread out of).
   const snooze = useSnooze(actionView);
-  const snoozeView: View = searching ? "starred" : actionView;
+  const snoozeView: View = searching && !scoped ? "starred" : actionView;
   const words = useMemo(() => (searching ? matchWords(search) : []), [searching, search]);
-  const stays = searching ? staysInSearch : (a: ThreadAction) => staysInView(view, a);
+  const stays = results?.stays ?? ((a: ThreadAction) => staysInView(view, a));
   // The Unread view also lists what was read in it since the user came (ADR-041, TASK-034b); cleared when the view is
   // left. What the server stops listing is checked (read here or elsewhere: stays; moved out or deleted: goes).
   const kept = useKept((s) => s.rows);
@@ -1316,11 +1333,23 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
   if (!items.length)
     return searching ? (
       <SearchState live title={t("search.noResults")}>
-        <p className="mt-1.5">{t("search.noResultsHint")}</p>
-        {!/(^|\s)in:(trash|spam)(\s|$)/i.test(search) && (
-          <Link href={listHref({ view, mailboxId, domain, q: `${search.trim()} in:trash` })} className="mt-3 inline-block font-semibold text-ink underline underline-offset-4">
-            {t("search.inTrash")}
-          </Link>
+        {scoped ? (
+          // TASK-080: nothing in the open view; the same words in every folder are a click away.
+          <>
+            <p className="mt-1.5">{t("search.noResultsInViewHint")}</p>
+            <Link href={listHref({ view, mailboxId, domain, folder: folderId, q: search, all: true })} replace className="mt-3 inline-block font-semibold text-ink underline underline-offset-4">
+              {t("search.everywhere")}
+            </Link>
+          </>
+        ) : (
+          <>
+            <p className="mt-1.5">{t("search.noResultsHint")}</p>
+            {!/(^|\s)in:(trash|spam)(\s|$)/i.test(search) && (
+              <Link href={listHref({ view, mailboxId, domain, folder: folderId, q: `${search.trim()} in:trash`, all: true })} className="mt-3 inline-block font-semibold text-ink underline underline-offset-4">
+                {t("search.inTrash")}
+              </Link>
+            )}
+          </>
         )}
       </SearchState>
     ) : (

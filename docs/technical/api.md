@@ -247,7 +247,7 @@ space, `@` or `/` (400). Pagination: the same per-mailbox keyset merge and curso
 Tests: `apps/api/src/mail/domain-scope.int.test.ts`.
 
 ## Search (TASK-020, ADR-043)
-`GET /api/v1/search?q=&mailboxId=&domain=&tz=&limit=&cursor=` (`apps/api/src/search`) → `{ items: ThreadSummary[], nextCursor }`,
+`GET /api/v1/search?q=&mailboxId=&domain=&view=&folderId=&unread=&tz=&limit=&cursor=` (`apps/api/src/search`) → `{ items: ThreadSummary[], nextCursor }`,
 the same summaries, order (`lastMessageAt` desc, `id` desc) and cursor as `GET /threads`; `Cache-Control: no-store`.
 - `q` 1–500 characters (400 otherwise); `mailboxId` one of the caller's (another user's → 404, omitted = All inboxes);
   `tz` an IANA zone for `before:`/`after:` (default UTC, unknown → 400 `tz invalid`).
@@ -260,6 +260,12 @@ the same summaries, order (`lastMessageAt` desc, `id` desc) and cursor as `GET /
 - Semantics (`search.queries.ts`): every term applies to one message; a thread is listed when one of its messages (of
   the thread's own mailbox) matches all terms. Trash and Spam only with `in:trash`/`in:spam`; `in:drafts` as the Drafts
   view. Scoped by tenant and mailboxes on `threads`, `messages` and `message_search`.
+- `view` (TASK-080, ADR-090): only what that view lists. Resolved by `viewScope` exactly as `GET /threads` (same
+  mailboxes, `folderId` required for `folder` and only there, another user's folder → 404, `unread` with the Inbox is
+  the web's Unread): a matching message needs a location of the view (`viewCondition`), and the thread passes the
+  view's own filters (Inbox without snoozed threads, Snoozed only them, `unread`). It replaces "not in Trash or Spam",
+  so `view=trash|junk` searches those. `folderId` or `unread` without `view` → 400 `not_allowed`. Omitted = every
+  folder but Trash and Spam (the assistant and MCP tools search that way).
 - Plan: the text part walks the GIN index (`mailbox_id`, `tsv`); the statement runs with `enable_seqscan = off`
   (transaction-local), because the planner does not count detoasting a vector and otherwise evaluates `@@` on every
   stored vector for a common word (343 ms on the 50k fixture → 77 ms). Load test: `pnpm test:load:search`.

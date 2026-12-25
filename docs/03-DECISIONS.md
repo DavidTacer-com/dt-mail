@@ -2601,3 +2601,23 @@ Decision:
   ordinary editor change (Ctrl+Z restores it).
 Consequences: Cutting part of a forwarded conversation still means removing it and pasting what to keep, or a later
 in-place editor. MCP `update_draft` does not offer the flag.
+
+## ADR-090 — Search covers the open view; "Išči v vseh mapah" widens it to every folder
+Date: 2026-12-24 · Status: Accepted (agent decision for TASK-080; Owner report 2026-12-24: "tud če grem v poslano,
+mapico, mi išče po vseh") · Refines: ADR-043 (search scope)
+
+Context: ADR-043 searched every folder but Trash and Spam whatever view was open (Gmail's All Mail). The Owner expects a
+search started in Poslano or in one of his folders to stay there, as Outlook does ("Current folder"). Searching in a user
+folder also lost the folder in the URL and fell back to the Inbox.
+Decision:
+- `GET /search` takes an optional `view` (with `folderId` for `folder`, `unread` for the web's Unread), resolved by the
+  same `viewScope` as `GET /threads`: a matching message needs a location the view lists, and the thread passes the
+  view's thread filters (snooze, unread). It replaces the Trash/Spam exclusion, so Trash and Spam are searchable from
+  their own view. Without `view` nothing changes (assistant, MCP, and the web's "every folder").
+- The web always sends the open view, the Inbox included (one rule for every folder, as Outlook). The header names the
+  scope ("Samo v »Prejeto«") with "Išči v vseh mapah" (`all=1` in the URL); refining keeps that choice, a new search
+  starts in the view again. A scoped search keeps the view marked in the sidebar and its rows act as the view's rows.
+- Search operators still apply inside the view (`in:inbox` in Poslano finds nothing).
+Consequences: A search from the Inbox no longer finds Sent or Archive mail until the user clicks "Išči v vseh mapah"
+(Gmail users may expect the opposite). No migration; the GIN path is unchanged (the view condition is one more EXISTS
+on `message_locations` per matching message).
