@@ -1,13 +1,18 @@
-# Handoff — state as of 2026-12-23
+# Handoff — state as of 2026-12-25
 
-## Current state (2026-12-23)
-- **Prod:** `main` at `82606fc` (release PR #261), deployed 2026-12-23, smoke OK. Migrations up to **0055**, ADRs up to
-  **ADR-089**. Next free: migration **0056**, **ADR-090**, task **TASK-080**.
+## Current state (2026-12-25)
+- **Prod:** `main` at `ab67620` (release PR #264), deployed 2026-12-25 (*Deploy prod* green). Migrations up to
+  **0055**, ADRs up to **ADR-090**. Next free: migration **0056**, **ADR-091**, task **TASK-081**.
+- **Release #264 (2026-12-25):** TASK-080 search in the open folder (#263, ADR-090): a search covers the open view
+  (Sent, a user folder, Archive, Trash, Inbox …); "Išči v vseh mapah" widens it to every folder; `GET /search` takes
+  optional `view`/`folderId`/`unread`. No migration. Owner approved the release ("združi"). Rollback: redeploy `82606fc`.
 - **Release #261 (2026-12-23):** TASK-079 calmer mail list (#259): sender 16 px semibold, subject 14.5 px, preview
   13.5 px muted, Outlook-like date sections (Danes … Starejše, `dateGroup` in `@dt-mail/core`; header
   `li[role=presentation][data-date-group]`, rows stay ≤ 81 px). TASK-078 remove the forwarded message and a reply's quote
   in the composer (#260, ADR-089). No migration. Owner approved the release ("Ok super je"). A slow e2e shard hit the
   12-min job limit once on the release run and passed on re-run.
+- **Release #258 (2026-12-23):** TASK-077b "Drug ponudnik" removed from the provider select (#257, Owner); DataVallis
+  (default) and Domenca.com remain, an address with no known server added with DataVallis still opens the server step.
 - **Release #255 (2026-12-23):** TASK-077 choose the mail provider when adding a mailbox (#254): "Ponudnik e-pošte"
   (last on the form) with DataVallis (default), Domenca.com (`mail.<domain>`, IMAP 993 / SMTP 465 SSL, sent at once) and
   another provider (server step); hosted address + `manual` → 400 `email`/`known_server`. No migration. Owner asked to
