@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type BlockedSender, type CreatedRule, type Rule, type AiTestResult, type AssistantEvent, type DeletedFolder, type Draft, type Folder, type EmptyTrashResult, type Mailbox, type MailApi, type NudgeDays, type Outbox, type PushSettings, type PushTarget, type RespondResult, type SendResult, type Signature, type SyncNow, type UnsubscribeResult, type Upload, type ViewActionResult } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type ApiView, type BlockedSender, type CreatedRule, type Rule, type AiTestResult, type AssistantEvent, type DeletedFolder, type Draft, type Folder, type EmptyTrashResult, type Mailbox, type MailApi, type NudgeDays, type Outbox, type PushSettings, type PushTarget, type RespondResult, type SendResult, type Signature, type SyncNow, type UnsubscribeResult, type Upload, type ViewActionResult } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
 
@@ -145,9 +145,15 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
       if (cursor) query.cursor = cursor;
       return unwrap(client.GET("/api/v1/threads", { params: { query } }));
     },
-    async search({ q, mailboxId, domain, cursor, limit = 50, tz }) {
-      const query: { q: string; limit: number; mailboxId?: string; domain?: string; cursor?: string; tz?: string } = { q, limit };
-      if (mailboxId) query.mailboxId = mailboxId;
+    async search({ q, mailboxId, domain, view, folderId, cursor, limit = 50, tz }) {
+      const query: { q: string; limit: number; mailboxId?: string; domain?: string; view?: ApiView; folderId?: string; unread?: boolean; cursor?: string; tz?: string } = { q, limit };
+      // Only in the open view (TASK-080), with the same scope parameters as its list.
+      if (view === "unread") {
+        query.view = "inbox";
+        query.unread = true;
+      } else if (view && (view !== "folder" || folderId)) query.view = view;
+      if (query.view === "folder" && folderId) query.folderId = folderId;
+      else if (mailboxId) query.mailboxId = mailboxId;
       else if (domain) query.domain = domain;
       if (cursor) query.cursor = cursor;
       if (tz) query.tz = tz;

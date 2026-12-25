@@ -47,6 +47,10 @@ export interface SearchQuery {
   q: string;
   mailboxId?: string | undefined;
   domain?: string | undefined;
+  /** Only in this view (TASK-080); omitted = every folder but Trash and Spam. */
+  view?: View | undefined;
+  /** The user folder of `view` folder. */
+  folderId?: string | undefined;
   cursor?: string | null | undefined;
   limit?: number | undefined;
   tz?: string | undefined;

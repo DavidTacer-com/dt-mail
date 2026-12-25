@@ -1,5 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { mockApi, type MockOptions, type MockState } from "./mock-api";
+import type { Folder } from "../app/_lib/api/types";
 
 /** TASK-020-2: search in the list area, the URL's `q`, empty and no-results states. Fixture mail only (synthetic). */
 const test = base.extend<{ errors: string[]; api: MockState; mockOptions: MockOptions }>({
@@ -77,10 +78,14 @@ test("no results and the empty state with the operators; Escape leaves", async (
   await field(page).press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "Ni zadetkov." })).toBeVisible();
   await expect(page.getByText("Za »zzzneobstaja«")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Išči tudi v Smetnjaku" })).toHaveAttribute("href", "/mail/inbox?q=zzzneobstaja+in%3Atrash");
+  // TASK-080: nothing in the open view; the way to every folder, and from there to Trash.
+  await expect(page.getByText("Iskali smo samo v tej mapi.", { exact: false })).toBeVisible();
+  await page.getByRole("status").getByRole("link", { name: "Išči v vseh mapah" }).click();
+  await expect(page).toHaveURL(/\/mail\/inbox\?q=zzzneobstaja&all=1$/);
+  await expect(page.getByRole("link", { name: "Išči tudi v Smetnjaku" })).toHaveAttribute("href", "/mail/inbox?q=zzzneobstaja+in%3Atrash&all=1");
   await field(page).fill("");
   await field(page).press("Enter");
-  await expect(page).toHaveURL(/\?q=$/);
+  await expect(page).toHaveURL(/\?q=&all=1$/);
   await expect(page.getByText("Kaj iščete?")).toBeVisible();
   await expect(title(page)).toHaveText("Iskanje");
   await expect(page.getByText(/from:ana/)).toBeVisible();
@@ -126,6 +131,64 @@ test("Delete on a result removes it from the results and moves it to Trash", asy
   await expect(page.locator(`li[data-thread-id="${id}"]`)).toHaveCount(0);
   expect(api.actions.at(-1)).toMatchObject({ threadIds: [id], action: "trash" });
   expect(api.threads.threads.find((t) => t.id === id)!.location).toBe("trash");
+});
+
+const scope = (page: Page) => page.locator("[data-search-scope]");
+
+test("TASK-080: a search in Sent finds only Sent; »Išči v vseh mapah« widens it and back", async ({ page, api, isMobile }) => {
+  await page.goto("/mail/sent");
+  await expect(title(page)).toHaveText("Poslano");
+  await field(page).fill("a");
+  await field(page).press("Enter");
+  await expect(page).toHaveURL(/\/mail\/sent\?q=a$/);
+  await expect(results(page)).not.toHaveCount(0);
+  await expect.poll(() => api.searchQueries.at(-1)?.get("view")).toBe("sent");
+  await expect(scope(page)).toContainText("Samo v »Poslano«");
+  const ids = () => page.locator("li[data-thread-id]").evaluateAll((els) => els.map((e) => e.getAttribute("data-thread-id")!));
+  const inSent = await ids();
+  for (const id of inSent) expect(api.threads.threads.find((t) => t.id === id)!.sent).toBe(true);
+  // The view stays marked in the sidebar while searching in it.
+  if (!isMobile) await expect(page.locator("aside").getByRole("link", { name: /^Poslano/ })).toHaveAttribute("aria-current", "page");
+
+  await scope(page).getByRole("link", { name: "Išči v vseh mapah" }).click();
+  await expect(page).toHaveURL(/\/mail\/sent\?q=a&all=1$/);
+  await expect(scope(page)).toContainText("V vseh mapah");
+  await expect.poll(() => api.searchQueries.at(-1)?.has("view")).toBe(false);
+  await expect.poll(async () => (await ids()).some((id) => !api.threads.threads.find((t) => t.id === id)!.sent)).toBe(true);
+  if (!isMobile) await expect(page.locator("aside").getByRole("link", { name: /^Poslano/ })).not.toHaveAttribute("aria-current", "page");
+  // Refining keeps every folder; a new search from the view starts in the view again.
+  await field(page).fill("ab");
+  await field(page).press("Enter");
+  await expect(page).toHaveURL(/\/mail\/sent\?q=ab&all=1$/);
+
+  await scope(page).getByRole("link", { name: "Samo v »Poslano«" }).click();
+  await expect(page).toHaveURL(/\/mail\/sent\?q=ab$/);
+  await expect.poll(() => api.searchQueries.at(-1)?.get("view")).toBe("sent");
+});
+
+test("TASK-080: a search in a user folder stays in that folder", async ({ page, api }) => {
+  const mailbox = "00000000-0000-4000-8000-000000000101";
+  const folder = api.threads.createFolder({ mailboxId: mailbox, name: "Projekti" }) as Folder;
+  const moved = api.threads.threads.filter((t) => t.mailboxId === mailbox && t.location === "inbox").slice(0, 2);
+  api.threads.moveToFolder(moved.map((t) => t.id), folder.id);
+  const word = moved[0]!.subject!.split(/\s+/)[0]!;
+  await page.goto(`/mail/folder?mailbox=${mailbox}&folder=${folder.id}`);
+  await expect(title(page)).toHaveText("Projekti");
+  await field(page).fill(word);
+  await field(page).press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/mail/folder\\?mailbox=${mailbox}&folder=${folder.id}&q=`));
+  await expect(title(page)).toHaveText("Rezultati iskanja");
+  await expect(scope(page)).toContainText("Samo v »Projekti«");
+  await expect(results(page)).not.toHaveCount(0);
+  const last = api.searchQueries.at(-1)!;
+  expect(last.get("view")).toBe("folder");
+  expect(last.get("folderId")).toBe(folder.id);
+  for (const id of await page.locator("li[data-thread-id]").evaluateAll((els) => els.map((e) => e.getAttribute("data-thread-id")!)))
+    expect(api.threads.threads.find((t) => t.id === id)!.folder).toBe(folder.id);
+  // Leaving the search returns to the folder, not to the Inbox.
+  await page.getByRole("button", { name: "Zapri iskanje" }).click();
+  await expect(page).toHaveURL(new RegExp(`/mail/folder\\?mailbox=${mailbox}&folder=${folder.id}$`));
+  await expect(title(page)).toHaveText("Projekti");
 });
 
 test("English", async ({ page }) => {

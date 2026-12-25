@@ -336,7 +336,8 @@ function Mailboxes({ current, mailboxId, domain, onNavigate }: { current: View; 
 }
 
 /**
- * `searching`: the list shows search results, so no view is marked current (the header says what is shown). `current`
+ * `searching`: the list shows search results of every folder (TASK-080), so no view is marked current (the header says
+ * what is shown); a search in the open view keeps it marked. `current`
  * null: Načrtovano is shown (TASK-065); it is listed below Osnutki while something is scheduled or it is open.
  */
 export function Sidebar({ current, mailboxId, domain, folderId, onNavigate, searching = false }: { current: View | null; mailboxId?: string | undefined; domain?: string | undefined; /** The open user folder (TASK-067). */ folderId?: string | undefined; onNavigate?: () => void; searching?: boolean }) {

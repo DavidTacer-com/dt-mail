@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
-import { DOMAIN } from "../mail/mail.dto.js";
+import { Transform } from "class-transformer";
+import { IsBoolean, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from "class-validator";
+import { DOMAIN, THREAD_VIEWS, type ThreadView } from "../mail/mail.dto.js";
 import { PageQueryDto } from "../common/page.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -31,6 +32,27 @@ export class SearchQueryDto extends PageQueryDto {
   @MaxLength(253)
   @Matches(DOMAIN)
   domain?: string;
+
+  @ApiPropertyOptional({
+    type: String,
+    enum: THREAD_VIEWS,
+    description:
+      "Search only in this view (TASK-080): a message matches only where the view would list it (`folder` needs `folderId`; `inbox` leaves out snoozed threads, `snoozed` has only them; `trash` and `junk` are searched). Omitted = every folder except Trash and Spam",
+  })
+  @IsOptional()
+  @IsIn(THREAD_VIEWS)
+  view?: ThreadView;
+
+  @ApiPropertyOptional({ type: String, format: "uuid", description: "Required for view=folder, not allowed otherwise; a folder of the caller's mailboxes in scope (else 404)" })
+  @IsOptional()
+  @Matches(UUID)
+  folderId?: string;
+
+  @ApiPropertyOptional({ type: Boolean, description: "With view: true = only threads with unread mail (view=inbox + unread=true is the web's Unread view)" })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => (value === "true" ? true : value === "false" ? false : value))
+  @IsBoolean()
+  unread?: boolean;
 
   @ApiPropertyOptional({ type: String, maxLength: 64, default: "UTC", description: "IANA time zone of before:/after: dates (the client's), e.g. Europe/Ljubljana" })
   @IsOptional()

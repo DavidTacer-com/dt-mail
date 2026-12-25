@@ -124,14 +124,16 @@ export class ThreadStore {
   /**
    * A stand-in for `GET /search` (the fake api and the e2e mock): every word, without diacritics and case, must be in
    * the subject, snippet, a sender's name or address; operators are not understood; Trash and Spam are left out as by
-   * the api. The real language is tested against the api (`apps/api/src/search`).
+   * the api; `view` (TASK-080) keeps only the threads that view lists. The real language is tested against the api
+   * (`apps/api/src/search`).
    */
-  search({ q, mailboxId, domain, cursor, limit = 50 }: SearchQuery): Page<ThreadSummary> {
+  search({ q, mailboxId, domain, view, folderId, cursor, limit = 50 }: SearchQuery): Page<ThreadSummary> {
     const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
     const words = fold(q).split(/\s+/).filter(Boolean);
     if (!words.length) return { items: [], nextCursor: null };
     const hits = this.threads.filter((t) => {
-      if (t.location === "trash" || t.location === "junk" || !this.inScope(t, { mailboxId, domain })) return false;
+      if (!this.inScope(t, { mailboxId, domain })) return false;
+      if (view ? !inView(view, t) || (view === "folder" && t.folder !== folderId) : t.location === "trash" || t.location === "junk") return false;
       const text = fold([t.subject ?? "", t.snippet ?? "", ...t.participants.flatMap((p) => [p.name ?? "", p.address])].join(" "));
       return words.every((w) => text.includes(w));
     });
