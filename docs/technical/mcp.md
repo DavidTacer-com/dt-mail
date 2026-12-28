@@ -133,7 +133,8 @@ per-grant limits). The route is excluded from the `/api/v1` prefix and from Open
 
 Tools (scope `mail.read`, read-only): `list_mailboxes`, `list_folders`, `list_threads` (inbox, sent, drafts, archive,
 starred, unread, trash, junk or a folder id; cursor pages), `search_mail` (the app's search operators), `get_thread`
-(6,000 characters per message, 30,000 per thread, oldest left out first; attachment names and sizes only). Results are
+(`messageText`: a reply's quoted history left out, a forwarded message kept with its From/Date/Subject lines, TASK-081;
+6,000 characters per message, 30,000 per thread, oldest left out first; attachment names and sizes only). Results are
 `structuredContent` plus the same JSON as text, with a `notice` that mail content is untrusted; tool errors are
 `isError` results with a code (`not_found`, `validation_failed: field: issue`, `rate_limited: retry after N s`).
 Limits: 60 calls a minute and 1,000 an hour per grant (counted in `mcp_usage`, refused calls not counted).

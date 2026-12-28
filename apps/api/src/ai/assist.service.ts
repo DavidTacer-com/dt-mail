@@ -25,7 +25,7 @@ export async function threadMessages(db: Kysely<Database>, p: Principal, threadI
     db
       .selectFrom("messages as m")
       .leftJoin("message_bodies as b", "b.message_id", "m.id")
-      .select(["m.id", "m.from_addrs", "m.sent_at", "m.received_at", "m.snippet", "b.text_body", "b.html_body"])
+      .select(["m.id", "m.subject", "m.from_addrs", "m.sent_at", "m.received_at", "m.snippet", "b.text_body", "b.html_body"])
       .where("m.tenant_id", "=", p.tenantId)
       .where("m.mailbox_id", "=", thread.mailbox_id)
       .where("m.thread_id", "=", thread.id)
@@ -42,7 +42,7 @@ export async function threadMessages(db: Kysely<Database>, p: Principal, threadI
       from: display(from),
       self: from ? scope.self.has(from.address.toLowerCase()) : false,
       date: m.sent_at ?? m.received_at,
-      text: messageText({ text: m.text_body, html: m.html_body }) || m.snippet || "",
+      text: messageText({ text: m.text_body, html: m.html_body, subject: m.subject }) || m.snippet || "",
     };
   });
   return { messages, locale: user?.locale === "en" ? "en" : "sl", threadId: thread.id, mailboxId: thread.mailbox_id };
