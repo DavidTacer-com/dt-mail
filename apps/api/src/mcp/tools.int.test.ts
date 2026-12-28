@@ -128,6 +128,17 @@ describe("MCP read tools", () => {
     }
   });
 
+  it("reads a forwarded message's content, not only the forwarder's signature (TASK-081)", async () => {
+    const inbox = await folder(aliceMb, "Forwards", null);
+    const header = ["________________________________", "From: Report Service <report@example.test>", "Sent: Monday, 21 December 2026 09:00", "To: Sender Example", "Subject: Site audit", ""];
+    const body = ["-- ", "Sender Example", "", ...header, "Score: 72 of 100."].join("\n");
+    const fwd = await thread(aliceMb, inbox, "FW: Site audit", [{ from: SENDER, text: body }]);
+    const r = await tool("get_thread").run(ctx(), alice, { threadId: fwd });
+    const [m] = r.result.messages as { text: string }[];
+    expect(m!.text).toContain("From: Report Service report@example.test");
+    expect(m!.text).toContain("Score: 72 of 100.");
+  });
+
   it("caps long threads: 6,000 characters a message, oldest left out first", async () => {
     const inbox = await folder(aliceMb, "Big", null);
     const id = await thread(aliceMb, inbox, "Long", Array.from({ length: 8 }, (_, i) => ({ from: SENDER, text: `${i}`.repeat(7000) })));

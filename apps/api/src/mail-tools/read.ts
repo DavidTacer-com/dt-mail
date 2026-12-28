@@ -137,7 +137,7 @@ export async function readThread(db: Kysely<Database>, p: Principal, threadId: s
     date: (m.sent_at ?? m.received_at).toISOString(),
     draft: m.draft,
     unread: !m.seen,
-    text: messageText({ text: m.text_body, html: m.html_body }) || m.snippet || "",
+    text: messageText({ text: m.text_body, html: m.html_body, subject: m.subject }) || m.snippet || "",
     attachments: attachments.filter((a) => a.message_id === m.id).map((a) => ({ filename: a.filename, mime: a.mime, size: Number(a.size) })),
   }));
   const { kept, omitted } = capNewestFirst(messages);
