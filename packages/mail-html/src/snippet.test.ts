@@ -189,3 +189,62 @@ describe("messageText (TASK-028)", () => {
     expect(messageText({})).toBe("");
   });
 });
+
+describe("messageText: forwarded messages are content (TASK-081)", () => {
+  const sig = ["-- ", "Mia Primer", "Primer d.o.o. | +386 1 000 00 00"];
+  const gmailText = [
+    ...sig,
+    "",
+    "---------- Forwarded message ---------",
+    "From: Audit Service <report@example.test>",
+    "Date: Mon, 21 Dec 2026 at 09:00",
+    "Subject: Audit 3",
+    "To: <mia@example.test>",
+    "",
+    "Ocena strani: 72/100.",
+    "Priporočilo: hitrejše slike, https://audit.example.test/r/3",
+  ].join("\n");
+
+  it("keeps a Gmail plain-text forward after the sender's signature", () => {
+    expect(messageText({ text: gmailText, subject: "Fwd: Audit 3" })).toBe(
+      [
+        "---------- Forwarded message ---------",
+        "From: Audit Service report@example.test",
+        "Date: Mon, 21 Dec 2026 at 09:00",
+        "Subject: Audit 3",
+        "To: mia@example.test",
+        "Ocena strani: 72/100.",
+        "Priporočilo: hitrejše slike,",
+      ].join("\n"),
+    );
+  });
+
+  it("keeps a Gmail HTML forward (inside gmail_quote) after the sender's own text", () => {
+    const html = `<div dir="ltr">Glej spodaj.<br><div class="gmail_signature">Mia Primer</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">---------- Forwarded message ---------<br>From: <strong>Audit Service</strong> <span>&lt;report@example.test&gt;</span><br>Subject: Audit 3<br></div><br><div><p>Ocena strani: 72/100.</p></div></div></div>`;
+    expect(messageText({ html })).toBe(
+      ["Glej spodaj.", "---------- Forwarded message ---------", "From: Audit Service report@example.test", "Subject: Audit 3", "Ocena strani: 72/100."].join("\n"),
+    );
+  });
+
+  it("keeps an Apple Mail forward and a Slovenian Gmail forward", () => {
+    const apple = `<div>Za tebe.</div><div><br><blockquote type="cite"><div>Begin forwarded message:</div><br><div><b>From: </b>Bor &lt;bor@example.test&gt;</div><div><b>Subject: </b>Termin</div><br><div>Torek ob desetih.</div></blockquote></div>`;
+    expect(messageText({ html: apple })).toBe(["Za tebe.", "Begin forwarded message:", "From: Bor bor@example.test", "Subject: Termin", "Torek ob desetih."].join("\n"));
+    const sl = ["---------- Posredovano sporočilo ---------", "Od: Bor <bor@example.test>", "", "Torek ob desetih."].join("\n");
+    expect(messageText({ text: sl })).toBe(["---------- Posredovano sporočilo ---------", "Od: Bor bor@example.test", "Torek ob desetih."].join("\n"));
+  });
+
+  it("keeps an Outlook forward, whose header looks like a reply's, when the subject says forward", () => {
+    const text = ["Posredujem.", "", "________________________________", "From: Bor <bor@example.test>", "Sent: Monday, 21 December 2026 09:00", "To: Mia", "Subject: Termin", "", "Torek ob desetih."].join("\n");
+    expect(messageText({ text, subject: "FW: Termin" })).toBe(["Posredujem.", "From: Bor bor@example.test", "Sent: Monday, 21 December 2026 09:00", "To: Mia", "Subject: Termin", "Torek ob desetih."].join("\n"));
+    expect(messageText({ text, subject: "Posl.: Termin" })).toContain("Torek ob desetih.");
+    // The same block under "RE:" is a reply's quote: left out as before.
+    expect(messageText({ text, subject: "RE: Termin" })).toBe("Posredujem.");
+  });
+
+  it("leaves out a forward that is only inside a reply's quoted history", () => {
+    const text = ["Hvala, preberem.", "", "On Mon, 21 Dec 2026 at 09:00, Mia <mia@example.test> wrote:", "> ---------- Forwarded message ---------", "> From: Bor <bor@example.test>", "> Torek ob desetih."].join("\n");
+    expect(messageText({ text, subject: "Re: Fwd: Termin" })).toBe("Hvala, preberem.");
+    const html = `<div>Hvala, preberem.</div><div class="gmail_quote"><div class="gmail_attr">On Mon, 21 Dec 2026, Mia wrote:</div><blockquote class="gmail_quote"><div>---------- Forwarded message ---------</div><div>Torek ob desetih.</div></blockquote></div>`;
+    expect(messageText({ html })).toBe("Hvala, preberem.");
+  });
+});

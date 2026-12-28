@@ -323,3 +323,23 @@ export function splitQuotedText(text: string, options: QuoteOptions = {}): Quote
   }
   return null;
 }
+
+/**
+ * Where a forwarded message starts in a body's lines (TASK-081): the "---------- Forwarded message ---------" line and
+ * kin, or, in a forward by subject, Outlook's header block / "-----Original Message-----". -1 when there is none, or a
+ * reply's quote ("On … wrote:", `>` lines, a reply's header block) comes first: a forward inside quoted history is
+ * history, not this message's content.
+ */
+export function forwardStart(lines: string[], options: QuoteOptions = {}): number {
+  const blank = (l: string) => l.replace(INVISIBLE, "") === "";
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (blank(l)) continue;
+    if (FORWARDED.test(l)) return i;
+    const header = ORIGINAL.test(l) || (HEADER_FROM.test(l) && isReplyHeader(lines.slice(i, i + 6).join("\n")));
+    if (header) return options.forward ? i : -1;
+    // In a forward by subject, an "… wrote:" line before the forwarded part is the sender's own text.
+    if (/^\s*>/.test(l) || (!options.forward && isAttribution(l))) return -1;
+  }
+  return -1;
+}

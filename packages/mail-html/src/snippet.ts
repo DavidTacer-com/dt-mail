@@ -1,5 +1,6 @@
 import sanitizeHtml from "sanitize-html";
 import { isHiddenStyle } from "./hidden.js";
+import { forwardStart, isForwardSubject } from "./quote.js";
 
 /**
  * List preview ("snippet") of a message (TASK-011b): the human text a reader sees first, never markup, URLs or
@@ -43,9 +44,10 @@ export interface HtmlText {
 
 /**
  * Text of an HTML body, read with the sanitiser's parser (sanitize-html with no allowed tags): content of scripts,
- * styles and the head never appears, entities are decoded, tags never survive.
+ * styles and the head never appears, entities are decoded, tags never survive. `quotes: true` keeps the text of quoted
+ * elements (blockquotes, Gmail's `gmail_quote`, Outlook's header) as ordinary text.
  */
-export function htmlText(html: string): HtmlText {
+export function htmlText(html: string, options: { quotes?: boolean } = {}): HtmlText {
   const stack: { name: string; hidden: boolean; quote: boolean }[] = [];
   let visible = "";
   let preheader = "";
@@ -92,7 +94,7 @@ export function htmlText(html: string): HtmlText {
         return;
       }
       const hidden = hides(attribs);
-      const quote = name === "blockquote" || QUOTE_CLASS.test(attribs.class ?? "") || /^(divRplyFwdMsg|appendonsend)$/i.test(attribs.id ?? "");
+      const quote = !options.quotes && (name === "blockquote" || QUOTE_CLASS.test(attribs.class ?? "") || /^(divRplyFwdMsg|appendonsend)$/i.test(attribs.id ?? ""));
       if (hidden) {
         if (hiddenDepth === 0 && !quoteDepth && !preheaderDone && atTop()) preheaderOpen = true;
         hiddenDepth++;
@@ -235,17 +237,46 @@ export interface MessageTextInput {
   text?: string | null | undefined;
   /** The HTML body, raw or sanitised. */
   html?: string | null | undefined;
+  /** The message's subject: "Fwd:", "FW:", "Posl.:" … mark a forward whose header Outlook writes like a reply's. */
+  subject?: string | null | undefined;
+}
+
+/** Most characters of a forwarded part that are read (callers cap far lower; this bounds the work). */
+const FORWARDED_MAX = 200_000;
+
+/** The lines of a forwarded part: everything is content, kept whole but for tags, URLs, `>` marks and separator lines. */
+function forwardedLines(lines: string[]): string[] {
+  const out: string[] = [];
+  let length = 0;
+  for (const raw of lines) {
+    const line = raw
+      .replace(INVISIBLE, "")
+      .replace(/^(\s*>)+ ?/, "")
+      // "From: Ana <ana@example.test>": keep the address, which the tag rule below would take for a tag.
+      .replace(/<([^\s<>@]+@[^\s<>]+)>/g, "$1");
+    const cleaned = normalize(dropTags(dropUrls(line)));
+    if (!cleaned || SEPARATOR_LINE.test(cleaned)) continue;
+    out.push(cleaned);
+    if ((length += cleaned.length + 1) > FORWARDED_MAX) break;
+  }
+  return out;
 }
 
 /**
- * The new text of a message for reading aids (AI thread summary and draft reply, TASK-028): the text/plain part (else the
- * visible text of the HTML), without quoted replies, attribution lines, signatures, URLs, tags and separator lines; one
- * line per non-empty source line. "" when there is no text.
+ * The text of a message for reading aids (AI thread summary and draft reply, TASK-028; MCP `get_thread`): the text/plain
+ * part (else the visible text of the HTML), without quoted replies, attribution lines, signatures, URLs, tags and
+ * separator lines; one line per non-empty source line. A forwarded message is this message's content and is kept
+ * (TASK-081): after the sender's own text come the "Forwarded message" line, its From/Date/Subject/To lines and its text.
+ * "" when there is no text.
  */
-export function messageText({ text, html }: MessageTextInput): string {
-  const source = text && !looksLikeHtml(text) ? text : html ? htmlText(html).text : text ? htmlText(text).text : "";
-  return newTextLines(source)
+export function messageText({ text, html, subject }: MessageTextInput): string {
+  const plain = text && !looksLikeHtml(text) ? text : null;
+  const markup = plain === null ? html || text || null : null;
+  const own = newTextLines(plain ?? (markup ? htmlText(markup).text : ""))
     .map((l) => normalize(dropTags(l)))
-    .filter(Boolean)
-    .join("\n");
+    .filter(Boolean);
+  // The forwarded part sits in the quote markup that `htmlText` leaves out: read the HTML again with quotes kept.
+  const full = (plain ?? (markup ? htmlText(markup, { quotes: true }).text : "")).split(/\r?\n/);
+  const start = forwardStart(full, { forward: isForwardSubject(subject) });
+  return (start === -1 ? own : [...own, ...forwardedLines(full.slice(start))]).join("\n");
 }

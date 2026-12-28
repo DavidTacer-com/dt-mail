@@ -160,7 +160,7 @@ export const MCP_TOOLS: McpTool[] = [
   {
     name: "get_thread",
     title: "Read a thread",
-    description: `One thread of the user, oldest first: each message's id, sender, recipients, date, text (quoted history removed; at most 6,000 characters each and 30,000 per thread, the oldest left out first), drafts marked, attachment names and sizes. ${UNTRUSTED}`,
+    description: `One thread of the user, oldest first: each message's id, sender, recipients, date, text (quoted history removed, a forwarded message kept with its From/Date/Subject lines; at most 6,000 characters each and 30,000 per thread, the oldest left out first), drafts marked, attachment names and sizes. ${UNTRUSTED}`,
     scope: "mail.read",
     inputSchema: { type: "object", properties: { threadId: { ...uuidSchema, description: "A thread id from list_threads or search_mail" } }, required: ["threadId"], additionalProperties: false },
     annotations: READ,

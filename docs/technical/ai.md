@@ -62,7 +62,9 @@ async summary(@CurrentPrincipal() p: Principal, @Req() req: HttpRequest, @Res() 
 
 - Thread content (`assist.service.ts`): the caller's own thread (`threadOf`, 404 otherwise), messages of its mailbox, drafts
   left out, each message as `From: <name or address>[ (the user)]` + `Date:` + `messageText` (text part or visible HTML
-  text without quotes, attribution lines, signatures, URLs, tags). A message with no fetched body falls back to its snippet.
+  text without quotes, attribution lines, signatures, URLs, tags; a forwarded message is content and is kept after the
+  sender's own text with its From/Date/Subject lines: "Forwarded message" lines and kin, or Outlook's header block when the
+  subject says forward, unless a reply's quote comes first, TASK-081). A message with no fetched body falls back to its snippet.
 - Thread features call the gateway with `fit: "oldest_first"`: over `DT_AI_MAX_INPUT_CHARS` the oldest messages are left out,
   the newest alone is cut at its start (`[…]`), the model gets a fixed note in the user turn, and `done` carries
   `omittedBlocks` / `cut`. The rewrite keeps the default (`ai_input_too_large`; its text is capped at 30,000 characters).
