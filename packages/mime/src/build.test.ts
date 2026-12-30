@@ -69,6 +69,13 @@ describe("buildMessage", () => {
     }
   });
 
+  it("an automatic reply carries Auto-Submitted (RFC 3834); other non-X headers stay refused", async () => {
+    const raw = await buildMessage({ ...base, headers: { "Auto-Submitted": "auto-replied", "X-Auto-Response-Suppress": "All" } });
+    expect(raw.toString("latin1")).toMatch(/^Auto-Submitted: auto-replied\r$/m);
+    await expect(buildMessage({ ...base, headers: { "Auto-Submitted": "auto-replied\r\nBcc: evil@x.test" } })).rejects.toThrow(MimeBuildError);
+    await expect(buildMessage({ ...base, headers: { "Precedence": "bulk" } })).rejects.toThrow(MimeBuildError);
+  });
+
   it("an attachment with a cid is an inline part of the HTML (multipart/related); a bad cid is refused", async () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
     const raw = await buildMessage({ ...base, html: '<p>x</p><img src="cid:logo@dt-mail.test">', attachments: [...base.attachments, { filename: "logo.png", mime: "image/png", content: png, cid: "logo@dt-mail.test" }] });

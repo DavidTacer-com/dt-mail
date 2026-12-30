@@ -124,7 +124,7 @@ describe("MCP read tools", () => {
       if (x.scope === "mail.read") {
         expect(x.annotations.readOnlyHint).toBe(true);
         expect(x.description).toContain("untrusted");
-      } else expect(["drafts.write", "settings.signature", "mail.send"]).toContain(x.scope);
+      } else expect(["drafts.write", "settings.signature", "settings.auto_reply", "mail.send"]).toContain(x.scope);
     }
   });
 

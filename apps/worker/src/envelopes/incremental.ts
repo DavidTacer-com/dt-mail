@@ -4,6 +4,7 @@ import { describeError } from "../folders/sync.js";
 import { connectMailbox } from "../imap/connect.js";
 import type { MailboxAccount } from "../mailbox/account.js";
 import { queueNewMailPush } from "../push/queue.js";
+import { queueAutoReplies } from "../auto-reply/queue.js";
 import { threadMessages } from "../threads/assign.js";
 import { ENVELOPE_QUERY, envelopeRow, flagState } from "./parse.js";
 import { advanceFolder, applyFlagChanges, beginFolderPass, removeLocations, storeEnvelopeBatch, type FlagRow } from "./store.js";
@@ -147,7 +148,13 @@ export async function storeNewMail(
         // TASK-060 (ADR-079): rules and the block list decide in the same transaction, first; mail they take out of the
         // Inbox or mark read is not notified.
         const inbox = folder.specialUse === "inbox";
-        const stored = await storeEnvelopeBatch(db, mailbox, target, rows, chunk[0]!, inbox ? { created: async (trx, ids) => void (await queueNewMailPush(trx, mailbox, folder.id, without(ids, (await queueRuleDecisions(trx, mailbox, ids)).quiet))) } : {});
+        // TASK-083 (ADR-091): an automatic reply is queued in the same transaction, unless a rule sends the mail away.
+        const created = async (trx: Kysely<Database>, ids: string[], suppressed: ReadonlySet<string>) => {
+          const decided = await queueRuleDecisions(trx, mailbox, ids);
+          await queueNewMailPush(trx, mailbox, folder.id, without(ids, decided.quiet));
+          await queueAutoReplies(trx, mailbox, ids, suppressed, decided.away);
+        };
+        const stored = await storeEnvelopeBatch(db, mailbox, target, rows, chunk[0]!, inbox ? { created } : {});
         result.newMessages += stored.messages;
         result.newLocations += stored.locations;
         await options.touched?.(stored.messageIds);

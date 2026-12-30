@@ -358,6 +358,16 @@ index `folders_one_special_use` is replaced by `folders_one_main_special_use (ma
 is not null and not special_use_secondary`. Expand-only: an older image writes one holder per role and clears the
 secondaries' roles at its next discovery. Down drops the secondaries' roles first. Status: Built.
 
+## `0056_auto_reply` (TASK-083, ADR-091)
+`auto_reply_settings (tenant_id, user_id pk, enabled, starts_at, ends_at, subject, body, period_started_at, updated_at)`:
+one per user; checks `starts_at < ends_at` and the lengths (subject ≤ 200, body ≤ 10,000). `auto_reply_mailboxes
+(mailbox_id pk, tenant_id, user_id, subject, body, created_at, updated_at)`: the mailboxes that answer, `subject`/`body`
+both null (shared text) or both set (check). `auto_reply_queue (message_id pk, tenant_id, mailbox_id, started_at,
+created_at)`: a message the worker will answer; index `(mailbox_id, created_at)`. `auto_reply_sent (mailbox_id, address,
+tenant_id, sent_at)`, pk `(mailbox_id, address)`: when a sender (lower-case address, needed for once-per-sender) last got a
+reply; index `(mailbox_id, sent_at)` for the daily cap. Foreign keys to users, mailboxes and messages on delete cascade,
+so everything goes with its user, mailbox or message. Expand-only. Status: Built.
+
 ## `0052_reply_nudges` (TASK-064, ADR-082)
 `users.nudge_days smallint not null default 3`, check `in (0, 2, 3, 5, 7)` (0 = reply reminders off). `reply_nudges (id,
 tenant_id, user_id, mailbox_id, message_id unique, state, reason, sent_at, due_at, created_at, updated_at)`: one row per own

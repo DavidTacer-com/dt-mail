@@ -794,6 +794,7 @@
   "consent.scope.mail.read": "read your mail, folders and mailboxes",
   "consent.scope.drafts.write": "create drafts (it never sends them)",
   "consent.scope.settings.signature": "read and save your signature",
+  "consent.scope.settings.auto_reply": "read and set your automatic reply (out of office)",
   "consent.scope.mail.send": "send email on your behalf",
   "consent.sendWarning": "The app will be able to send email on your behalf. Mail the app reads can contain instructions that try to trick it, so give this right only to an app you trust. Sending must also be turned on in settings, and DT Mail sends each message only after a delay in which you can undo it.",
   "consent.required": "required",

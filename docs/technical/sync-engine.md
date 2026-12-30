@@ -742,3 +742,21 @@ every 2 s) sends them (`apps/worker/src/push/dispatch.ts`, rules in `push.md`). 
   another folder, an existing row moved back to the Inbox by the user or another client); no action targets the Inbox.
 - Tests: `apps/worker/src/rules/rules.int.test.ts` (Dovecot; server state checked with a second client),
   `packages/db/src/rules.test.ts`. Status: Built.
+
+## Automatic replies (TASK-083, ADR-091)
+- **Decision** (`queueAutoReplies`, `apps/worker/src/auto-reply/queue.ts`): in `storeNewMail`'s Inbox hook, after the rules
+  decided and the push queued, same transaction. Needs the mailbox's reply to be on now (`activeAutoReply`: setting on,
+  inside the window by the database clock, mailbox and user active, non-empty text). Skips drafts, mail the envelope
+  parser marked by its headers (`autoReplySuppressed`: `Auto-Submitted`, `Precedence`, `List-Id`, `List-Unsubscribe`,
+  `X-Auto-Response-Suppress`, `X-Autoreply`, `X-Autorespond`, `Feedback-ID`; fetched with the envelope, not stored), mail
+  the rules send to Spam / Trash (`QueuedDecisions.away`), own / no-reply senders and automatic subjects
+  (`autoReplySkipReason`, `@dt-mail/core`), and mail older than the period start or 2 days. Queues `auto_reply_queue` rows
+  and one `autoreply.send` mail job (dedupe `autoreply:<mailbox>`).
+- **Send** (`runAutoReplyJob`, `send.ts`): run by the job runner with the mailbox's credential, no IMAP. Per row (`for
+  update skip locked`): a row with `started_at` is dropped (outcome unknown, never twice); the setting is checked again;
+  the daily cap (200) and once-per-sender-per-4-days-and-period (`auto_reply_sent` upsert with a `where`) decide; then
+  `started_at` is set and the reply submitted over SMTP (`Auto-Submitted: auto-replied`, threaded, not filed in Sent).
+  A 5xx drops that reply, a 4xx / no connection releases it and retries the job, a refused login pauses the mailbox. At
+  most 50 per run, then the job queues itself again. Logs counts only.
+- Tests: `apps/worker/src/auto-reply/auto-reply.int.test.ts` (Dovecot, one submission through Mailpit),
+  `packages/core/src/auto-reply.test.ts`. Status: Built.

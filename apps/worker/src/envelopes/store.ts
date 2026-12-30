@@ -157,8 +157,11 @@ export async function storeEnvelopeBatch(
   rows: readonly EnvelopeRow[],
   floor: number,
   hooks: {
-    /** Inside the batch's transaction, last: the ids of the `messages` rows this batch created (TASK-022-2 push). */
-    created?: (trx: Kysely<Database>, messageIds: string[]) => Promise<void>;
+    /**
+     * Inside the batch's transaction, last: the ids of the `messages` rows this batch created (TASK-022-2 push), and of
+     * those the ones whose headers mark them automatic, bulk or list mail (no automatic reply, TASK-083).
+     */
+    created?: (trx: Kysely<Database>, messageIds: string[], autoReplySuppressed: ReadonlySet<string>) => Promise<void>;
   } = {},
 ): Promise<BatchResult> {
   return db.transaction().execute(async (trx) => {
@@ -304,7 +307,10 @@ export async function storeEnvelopeBatch(
       .where("id", "=", folder.id)
       .execute();
     await recordMailChanges(trx, mailbox, { messageUpserts: threaded.map((r) => r.id), threadUpserts: refreshed.upserted, threadDeletes: refreshed.deleted });
-    if (createdIds.length && hooks.created) await hooks.created(trx, createdIds);
+    if (createdIds.length && hooks.created) {
+      const suppressed = new Set(rows.filter((r) => r.autoReplySuppressed).map((r) => idByKey.get(r.identityKey)!));
+      await hooks.created(trx, createdIds, suppressed);
+    }
     return { messages: created, locations: rows.length, messageIds: [...idByKey.values()] };
   });
 }

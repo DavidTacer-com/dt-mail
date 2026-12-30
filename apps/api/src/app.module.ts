@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { AnnouncementsModule } from "./announcements/announcements.module.js";
 import { AiModule } from "./ai/ai.module.js";
 import { AccountModule } from "./account/account.module.js";
+import { AutoReplyModule } from "./auto-reply/auto-reply.module.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { VaultModule } from "./auth/vault.provider.js";
 import { CapabilityModule } from "./capability/capability-urls.js";
@@ -23,5 +24,5 @@ import { SearchModule } from "./search/search.module.js";
 import { SyncModule } from "./sync/sync.module.js";
 import { UnsubscribeModule } from "./unsubscribe/unsubscribe.module.js";
 
-@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, AccountModule, MediaModule, MailModule, SearchModule, ContactsModule, PushModule, DraftsModule, InvitationsModule, AiModule, OauthModule, McpModule, AnnouncementsModule, NudgesModule, UnsubscribeModule, RulesModule, FoldersModule] })
+@Module({ imports: [DbModule, VaultModule, AuthModule, CapabilityModule, IdempotencyModule, HealthModule, SyncModule, AccountModule, MediaModule, MailModule, SearchModule, ContactsModule, PushModule, DraftsModule, InvitationsModule, AiModule, OauthModule, McpModule, AnnouncementsModule, NudgesModule, UnsubscribeModule, RulesModule, FoldersModule, AutoReplyModule] })
 export class AppModule {}

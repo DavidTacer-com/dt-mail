@@ -794,6 +794,7 @@
   "consent.scope.mail.read": "brala vašo pošto, mape in nabiralnike",
   "consent.scope.drafts.write": "pripravljala osnutke (nikoli jih ne pošlje)",
   "consent.scope.settings.signature": "brala in shranjevala vaš podpis",
+  "consent.scope.settings.auto_reply": "brala in nastavljala vaš samodejni odgovor ob odsotnosti",
   "consent.scope.mail.send": "pošiljala e-pošto v vašem imenu",
   "consent.sendWarning": "Aplikacija bo lahko v vašem imenu pošiljala e-pošto. Pošta, ki jo aplikacija bere, lahko vsebuje navodila, ki jo poskušajo pretentati, zato to pravico dajte le aplikaciji, ki ji zaupate. Pošiljanje mora biti vklopljeno tudi v nastavitvah, vsako sporočilo pa DT Mail pošlje šele po zakasnitvi, v kateri ga lahko razveljavite.",
   "consent.required": "obvezno",

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { AUTO_REPLY_HEADERS, autoReplySuppressedByHeaders } from "@dt-mail/core";
 import type { MailAddress } from "@dt-mail/db";
 import type { FetchMessageObject, FetchQueryObject, MessageAddressObject, MessageStructureObject } from "imapflow";
 import { LIST_UNSUBSCRIBE, LIST_UNSUBSCRIBE_POST, parseListUnsubscribe, type ListUnsubscribe } from "./unsubscribe.js";
@@ -8,7 +9,7 @@ export const DRAFT_ID_HEADER = "x-dt-draft-id";
 
 /**
  * What the initial sync fetches per message (envelope, flags, structure, dates, size, References, X-DT-Draft-Id,
- * List-Unsubscribe and List-Unsubscribe-Post).
+ * List-Unsubscribe and List-Unsubscribe-Post, and the headers that say whether it may get an automatic reply).
  */
 export const ENVELOPE_QUERY: FetchQueryObject = {
   uid: true,
@@ -17,7 +18,7 @@ export const ENVELOPE_QUERY: FetchQueryObject = {
   bodyStructure: true,
   internalDate: true,
   size: true,
-  headers: ["references", DRAFT_ID_HEADER, LIST_UNSUBSCRIBE, LIST_UNSUBSCRIBE_POST],
+  headers: ["references", DRAFT_ID_HEADER, LIST_UNSUBSCRIBE, LIST_UNSUBSCRIBE_POST, ...AUTO_REPLY_HEADERS],
 };
 
 /** One fetched message, mapped to the `messages` and `message_locations` columns. */
@@ -32,6 +33,11 @@ export interface EnvelopeRow {
   draftId: string | null;
   /** List-Unsubscribe / List-Unsubscribe-Post (TASK-061). */
   unsubscribe: ListUnsubscribe;
+  /**
+   * Automatic, bulk or list mail by its headers (TASK-083): never gets an automatic reply. Not stored; read only by the
+   * Inbox hook of the incremental sync. Absent = false.
+   */
+  autoReplySuppressed?: boolean;
   subject: string | null;
   from: MailAddress[];
   to: MailAddress[];
@@ -187,6 +193,7 @@ export function envelopeRow(msg: FetchMessageObject): EnvelopeRow {
     references: parseReferences((headers.get("references") ?? []).join(" ")),
     draftId: parseDraftId(headers.get(DRAFT_ID_HEADER) ?? []),
     unsubscribe: parseListUnsubscribe(headers.get(LIST_UNSUBSCRIBE) ?? [], headers.get(LIST_UNSUBSCRIBE_POST) ?? []),
+    autoReplySuppressed: autoReplySuppressedByHeaders(headers) || (headers.get(LIST_UNSUBSCRIBE) ?? []).some((v) => v.trim().length > 0),
     subject,
     from,
     to: addresses(env.to),
