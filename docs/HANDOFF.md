@@ -1,8 +1,14 @@
 # Handoff — state as of 2026-12-30
 
 ## Current state (2026-12-30)
-- **Prod:** `main` at `b75ddfc` (release PR #270), deployed 2026-12-30 (*Deploy prod* green). Migrations up to
-  **0055**, ADRs up to **ADR-090**. Next free: migration **0056**, **ADR-091**, task **TASK-083**.
+- **Prod:** `main` at `ff20cc0` (release PR #274), deployed 2026-12-30 (*Deploy prod* green). Migrations up to
+  **0056**, ADRs up to **ADR-091**. Next free: migration **0057**, **ADR-092**, task **TASK-084**.
+- **Release #274 (2026-12-30):** TASK-083 automatic reply while away (#272 engine, API and MCP, ADR-091; #273 web).
+  Settings → Samodejni odgovor: on/off, optional first/last day, subject and text, per-mailbox choice and text; a bar
+  above the list while on. One reply per sender per mailbox per 4 days and per period, RFC 3834 skips, 200/day cap,
+  SMTP only, not filed in Sent. `GET/PUT /auto-reply`; MCP `get_auto_reply` / `set_auto_reply` under the new default
+  scope `settings.auto_reply` (connected apps must reconnect to get it). Migration 0056 (four new tables, additive).
+  Owner merged the release. Release CI green on the first run. Rollback: redeploy `b75ddfc`.
 - **Release #270 (2026-12-30):** TASK-082 star a single message in an expanded conversation (#269): a star on each
   sub-row (existing `POST /messages/actions`); the conversation stays starred while any of its messages is; `s` on a
   focused sub-row. Web only, no migration. Owner merged the release. Release CI green on the first run. Rollback:
