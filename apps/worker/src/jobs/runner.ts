@@ -1,4 +1,4 @@
-import { RULES_APPLY, sql, type Database, type Kysely } from "@dt-mail/db";
+import { enqueueMailJob, RULES_APPLY, sql, type Database, type Kysely } from "@dt-mail/db";
 import { applyQueuedRules } from "../envelopes/incremental.js";
 import { MimeBuildError } from "@dt-mail/mime";
 import { connectMailbox, ImapConnectError, isRefusedPassword } from "../imap/connect.js";
@@ -13,6 +13,8 @@ import { revertPendingFlags, runFlagWriteback, WRITEBACK_FLAGS } from "./writeba
 import { ClaimLostError, finishFailedSend, nodemailerSubmit, NotDueError, runSendJob, SendInvalidError, SmtpAuthError, SmtpRejectedError, SmtpUnknownError, type SmtpSubmit } from "./send.js";
 import { claimNextJob, completeJob, deferJob, heartbeat, retryOrFail, type ClaimedJob } from "./queue.js";
 import { recordWriteTargets } from "./targets.js";
+import { AUTO_REPLY_SEND } from "../auto-reply/queue.js";
+import { runAutoReplyJob } from "../auto-reply/send.js";
 
 /** A paused or unavailable mailbox is looked at again after this; attempts are not counted meanwhile. */
 export const DEFER_MS = 5 * 60_000;
@@ -23,7 +25,7 @@ const HEARTBEAT_MS = 60_000;
 
 export const DRAFT_KINDS = ["draft.append", "draft.remove"] as const;
 export const SEND_KIND = "outbox.send";
-export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS, WRITEBACK_MOVES, WRITEBACK_EXPUNGE, FORWARD_FETCH, RULES_APPLY] as const;
+export const JOB_KINDS = [...DRAFT_KINDS, SEND_KIND, WRITEBACK_FLAGS, WRITEBACK_MOVES, WRITEBACK_EXPUNGE, FORWARD_FETCH, RULES_APPLY, AUTO_REPLY_SEND] as const;
 
 export interface RunnerDeps {
   db: Kysely<Database>;
@@ -96,6 +98,11 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
     log({ msg: "mail job deferred", jobId: job.id, kind: job.kind, code });
     return;
   }
+  // Automatic replies (TASK-083): SMTP only, no IMAP login.
+  if (job.kind === AUTO_REPLY_SEND) {
+    await runAutoReplyClaimed(deps, job, account);
+    return;
+  }
   let client;
   try {
     client = await (deps.connect ?? connectMailbox)(account);
@@ -159,6 +166,27 @@ async function runClaimed(deps: RunnerDeps, job: ClaimedJob): Promise<void> {
     await client.logout().catch(() => client.close());
     // Whatever the outcome: a message that reached the server (a send whose later step failed, too) shows up now.
     if (targets.paths.size && deps.scope?.syncWrites) await deps.scope.syncWrites(job.mailboxId, [...targets.paths], [...targets.created]);
+  }
+}
+
+async function runAutoReplyClaimed(deps: RunnerDeps, job: ClaimedJob, account: MailboxAccount): Promise<void> {
+  const { db, log } = deps;
+  try {
+    const result = await runAutoReplyJob({ db, submit: deps.submit ?? nodemailerSubmit }, account);
+    await completeJob(db, job);
+    // More queued than one run sends: the next run follows at once.
+    if (result.more) await enqueueMailJob(db, { tenantId: job.tenantId, mailboxId: job.mailboxId, kind: AUTO_REPLY_SEND, payload: {}, dedupeKey: `autoreply:${job.mailboxId}` });
+    log({ msg: "mail job done", jobId: job.id, kind: job.kind, result });
+  } catch (error) {
+    if (error instanceof SmtpAuthError) {
+      // As for a send: pause the mailbox (no login per retry); the queued replies wait for the next sign-in.
+      await db.updateTable("mailboxes").set({ status: "auth_failed", paused_at: sql`now()`, updated_at: sql`now()` }).where("id", "=", job.mailboxId).where("status", "=", "active").execute();
+      await deferJob(db, job, "smtp_auth", DEFER_MS);
+      log({ msg: "mail job deferred", jobId: job.id, kind: job.kind, code: "smtp_auth" });
+      return;
+    }
+    const outcome = await failOrRetry(db, job, "auto_reply");
+    log({ msg: "mail job failed", jobId: job.id, kind: job.kind, code: "auto_reply", outcome, errorClass: error instanceof Error ? error.name : "unknown" });
   }
 }
 

@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { DraftStore, InvitationStore, MailboxStore, fixtureBody, fixtureContacts, matchContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, PIXEL_PNG_BASE64, ThreadStore } from "../app/_lib/api/fixtures";
-import type { AttachmentMeta, ContactSuggestion, DraftInput, Identity, Invitation, Mailbox, NudgeDays, View } from "../app/_lib/api/types";
+import type { AttachmentMeta, AutoReply, AutoReplyInput, ContactSuggestion, DraftInput, Identity, Invitation, Mailbox, NudgeDays, View } from "../app/_lib/api/types";
 import { domainOf, MOVES, type ThreadAction } from "../app/_lib/api/threads";
 import { ANNOUNCEMENTS } from "../app/_lib/announcements";
 import { sanitizeHtmlSignature } from "@dt-mail/mail-html";
@@ -130,6 +130,8 @@ export interface MockState {
   };
   /** Reply reminders (TASK-064): the user's days setting and every write (set reminders in `threads.nudged`). */
   nudges: { days: NudgeDays; puts: { path: string; body: unknown; csrf: string | null }[]; reads: URLSearchParams[] };
+  /** Automatic reply (TASK-083): the stored setting and the PUT bodies with their CSRF header. */
+  autoReply: { value: AutoReply; puts: { body: AutoReplyInput; csrf: string | null }[] };
   /** Closed announcements and the calls that touched them (TASK-052). */
   announcements: { dismissed: Set<string>; reads: number; puts: { id: string; csrf: string | null }[] };
   /** Web Push state and the calls that changed it (TASK-022-5). */
@@ -234,8 +236,8 @@ export interface MockState {
   streamOpens: number;
 }
 
-const error = (route: Route, status: number, code: string) =>
-  route.fulfill({ status, json: { error: { code, message: code, requestId: "00000000-0000-4000-8000-000000000000" } } });
+const error = (route: Route, status: number, code: string, details?: { field: string; issue: string }[]) =>
+  route.fulfill({ status, json: { error: { code, message: code, requestId: "00000000-0000-4000-8000-000000000000", ...(details ? { details } : {}) } } });
 /** 409 on a frozen draft or an outbox row that can no longer be undone (api.md §Send). */
 const conflict = (route: Route, issue: string) =>
   route.fulfill({ status: 409, json: { error: { code: "conflict", message: "conflict", requestId: "00000000-0000-4000-8000-000000000000", details: [{ field: "id", issue }] } } });
@@ -290,6 +292,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     ai: { streams: [], choice: options.aiOn ? "byok" : null, key: options.aiOn ? "sk-ant-fake-valid-e2e-0001" : null, provider: "anthropic", endpoint: { baseUrl: null, modelFast: null, modelSmart: null }, puts: [], tests: [], urls: [], summaries: new Map() },
     announcements: { dismissed: new Set(options.dismissed ?? (options.showAnnouncements ? [] : ANNOUNCEMENTS.map((x) => x.id))), reads: 0, puts: [] },
     nudges: { days: 3, puts: [], reads: [] },
+    autoReply: { value: { enabled: false, startsAt: null, endsAt: null, subject: "", body: "", mailboxes: [], active: false }, puts: [] },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [], folderWrites: [],
     mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], signaturePreviews: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], messageActions: [], trashEmpties: [], imageLoads: [],
@@ -653,6 +656,19 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (!knownScope(q.get("mailboxId"), q.get("domain"))) return error(route, 404, "not_found");
       const items = state.nudges.days ? state.threads.nudges({ mailboxId: q.get("mailboxId") ?? undefined, domain: q.get("domain") ?? undefined }) : [];
       return route.fulfill({ json: { items } });
+    }
+    if (path === "/api/v1/auto-reply") {
+      if (req.method() === "GET") return route.fulfill({ json: state.autoReply.value });
+      const csrf = req.headers()["x-csrf-token"] ?? null;
+      const body = req.postDataJSON() as AutoReplyInput;
+      state.autoReply.puts.push({ body, csrf });
+      if (csrf !== fixtureMe.csrfToken) return error(route, 403, "forbidden");
+      if (body.enabled && !body.mailboxes.length) return error(route, 400, "validation_failed", [{ field: "mailboxes", issue: "required" }]);
+      if (body.mailboxes.some((m) => m.body === null) && !body.body.trim()) return error(route, 400, "validation_failed", [{ field: "body", issue: "required" }]);
+      const now = Date.now();
+      const open = (!body.startsAt || Date.parse(body.startsAt) <= now) && (!body.endsAt || now < Date.parse(body.endsAt));
+      state.autoReply.value = { ...body, active: body.enabled && body.mailboxes.length > 0 && open };
+      return route.fulfill({ json: state.autoReply.value });
     }
     if (path === "/api/v1/nudges/settings") {
       if (req.method() === "GET") return route.fulfill({ json: { days: state.nudges.days } });

@@ -261,6 +261,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auto-reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["AutoReplyController_get"];
+        put: operations["AutoReplyController_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/blocked-senders": {
         parameters: {
             query?: never;
@@ -1369,6 +1385,59 @@ export interface components {
             /** @description Encoded size on the server, bytes */
             size: number;
         };
+        AutoReplyDto: {
+            /** @description Answering right now: switched on, inside the window, at least one mailbox */
+            active: boolean;
+            /** @description Shared text (plain) */
+            body: string;
+            /** @description Switched on (answers only inside the window, if one is set) */
+            enabled: boolean;
+            /**
+             * Format: date-time
+             * @description It stops answering at this moment; null = until switched off
+             */
+            endsAt: string | null;
+            /** @description The mailboxes that answer (others do not) */
+            mailboxes: components["schemas"]["AutoReplyMailboxDto"][];
+            /**
+             * Format: date-time
+             * @description First moment it answers; null = from now
+             */
+            startsAt: string | null;
+            /** @description Shared subject; empty = "Re: <original subject>" */
+            subject: string;
+        };
+        AutoReplyInputDto: {
+            /** @description Shared text (plain) */
+            body: string;
+            /** @description Switched on (answers only inside the window, if one is set) */
+            enabled: boolean;
+            /**
+             * Format: date-time
+             * @description It stops answering at this moment; null = until switched off
+             */
+            endsAt: string | null;
+            /** @description The mailboxes that answer (others do not) */
+            mailboxes: components["schemas"]["AutoReplyMailboxDto"][];
+            /**
+             * Format: date-time
+             * @description First moment it answers; null = from now
+             */
+            startsAt: string | null;
+            /** @description Shared subject; empty = "Re: <original subject>" */
+            subject: string;
+        };
+        AutoReplyMailboxDto: {
+            /** @description Own text (plain); null with `subject` null = the shared text */
+            body: string | null;
+            /**
+             * Format: uuid
+             * @description One of the caller's mailboxes
+             */
+            mailboxId: string;
+            /** @description Own subject (empty = "Re: <original subject>"); null with `body` null = the shared text */
+            subject: string | null;
+        };
         BlockSenderDto: {
             /** @description The sender's address (the From address of the mail) */
             address: string;
@@ -1413,7 +1482,7 @@ export interface components {
             /** Format: date-time */
             lastUsedAt: string | null;
             redirectHost: string;
-            scopes: ("mail.read" | "drafts.write" | "settings.signature" | "mail.send")[];
+            scopes: ("mail.read" | "drafts.write" | "settings.signature" | "settings.auto_reply" | "mail.send")[];
         };
         ConnectedAppListDto: {
             /** @description The MCP connector URL to paste into an AI client */
@@ -1980,7 +2049,7 @@ export interface components {
         OauthDecisionDto: {
             approve: boolean;
             /** @description Approved subset of the requested scopes (default all); mail.read is always kept */
-            scopes?: ("mail.read" | "drafts.write" | "settings.signature" | "mail.send")[];
+            scopes?: ("mail.read" | "drafts.write" | "settings.signature" | "settings.auto_reply" | "mail.send")[];
         };
         OauthDecisionResponseDto: {
             /** @description Where the page sends the browser next (the client's redirect URI with code or error) */
@@ -2008,7 +2077,7 @@ export interface components {
             /** @description Host the browser returns to after the decision; show it prominently */
             redirectHost: string;
             /** @description Requested scopes; mail.read is always among them */
-            scopes: ("mail.read" | "drafts.write" | "settings.signature" | "mail.send")[];
+            scopes: ("mail.read" | "drafts.write" | "settings.signature" | "settings.auto_reply" | "mail.send")[];
         };
         OutboxDto: {
             /** Format: uuid */
@@ -4063,6 +4132,123 @@ export interface operations {
             };
         };
     };
+    AutoReplyController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoReplyDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
+    AutoReplyController_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoReplyInputDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoReplyDto"];
+                };
+            };
+            /** @description validation_failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description unauthenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_in_progress */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description idempotency_key_reuse */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+            /** @description internal */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorDto"];
+                };
+            };
+        };
+    };
     BlockedSendersController_list: {
         parameters: {
             query?: never;
@@ -4514,7 +4700,7 @@ export interface operations {
             };
             path: {
                 id: string;
-                scope: "drafts.write" | "settings.signature" | "mail.send";
+                scope: "drafts.write" | "settings.signature" | "settings.auto_reply" | "mail.send";
             };
             cookie?: never;
         };

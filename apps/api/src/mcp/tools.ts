@@ -13,11 +13,14 @@ import type { ThreadSummaryDto } from "../mail/mail.dto.js";
 import { scopeOf } from "../mail/mail.queries.js";
 import type { OutboxService } from "../drafts/outbox.service.js";
 import { APP_SEND_LIMITS, APP_SEND_MAX_RECIPIENTS, newRecipientsOf } from "./app-sends.js";
+import { AUTO_REPLY_BODY_MAX, AUTO_REPLY_SUBJECT_MAX } from "@dt-mail/core";
+import { readAutoReply, saveAutoReply } from "../auto-reply/auto-reply.store.js";
 
 // The MCP server's tools (TASK-042-2, ADR-068): JSON Schema in, structured JSON out. The protocol layer (the official SDK)
 // only lists and dispatches them; ownership checks and caps are the shared mail-tools core's. Mail text in a result is
 // third-party content: every description and every result says so. Read tools (`mail.read`), draft tools
-// (`drafts.write`, 042-3), signature tools (`settings.signature`, 042-4), and `send_draft` (`mail.send`, TASK-042c, ADR-076): it only
+// (`drafts.write`, 042-3), signature tools (`settings.signature`, 042-4), automatic reply tools (`settings.auto_reply`,
+// TASK-083), and `send_draft` (`mail.send`, TASK-042c, ADR-076): it only
 // schedules a draft the same grant made, behind the account switch, a longer undo window and the app's own limits. Nothing
 // here deletes, moves or flags mail; the draft tools change or discard only the drafts their own grant made.
 
@@ -42,6 +45,8 @@ export interface ToolContext {
 /** Drafts one grant may create per hour, signature saves per hour (ADR-068). */
 export const DRAFTS_PER_HOUR = 30;
 export const SIGNATURE_SAVES_PER_HOUR = 10;
+/** Automatic reply saves per grant and hour (TASK-083). */
+export const AUTO_REPLY_SAVES_PER_HOUR = 10;
 /** Markup only HTML code mode keeps (ADR-070): with it and no `mode`, set_signature saves in that mode. */
 const NEEDS_HTML_MODE = /<\s*(table|tr|td|th|hr|h[1-6]|font|center)\b|<\s*(div|span)\b[^>]*\sstyle\s*=/i;
 
@@ -415,6 +420,91 @@ export const MCP_TOOLS: McpTool[] = [
         result: { mailboxId, html: saved.html, mode: saved.mode, text: saved.html ? signatureText(saved.html) : null, onNew: saved.onNew, onReply: saved.onReply, cleaned },
         count: 1,
       };
+    },
+  },
+  {
+    name: "get_auto_reply",
+    title: "Get the automatic reply",
+    description:
+      "The user's automatic reply (out of office): whether it is on and answering right now (active), its window (startsAt / endsAt, ISO times, null = open), the shared subject and text, and the mailboxes that answer, each with its address and its own subject and text when it has one (null = the shared text). DT Mail answers new Inbox mail of those mailboxes once per sender every 4 days, never automatic, bulk or list mail, spam or the user's own mail.",
+    scope: "settings.auto_reply",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: READ,
+    async run({ db }, p) {
+      const r = await readAutoReply(db, p);
+      const boxes = new Map((await listMailboxes(db, p)).map((b) => [b.id, b.address]));
+      return { result: { ...r, mailboxes: r.mailboxes.map((m) => ({ ...m, address: boxes.get(m.mailboxId) ?? null })) }, count: r.mailboxes.length };
+    },
+  },
+  {
+    name: "set_auto_reply",
+    title: "Set the automatic reply",
+    description:
+      "Switch the user's automatic reply (out of office) on or off and set it. Give the whole setting: enabled, the mailboxes that answer (mailboxId from list_mailboxes; mailboxes left out stop answering), the shared subject (empty = \"Re: <original subject>\") and plain text, and optionally a window (startsAt / endsAt, ISO 8601 with time zone; null = from now / until switched off). A mailbox may have its own subject and text instead of the shared ones (give both, or neither). Fields left out keep their stored value. While on, DT Mail itself sends the text to people who write to those mailboxes, so confirm the text, the mailboxes and the dates with the user before saving, and never put content of a mail into it.",
+    scope: "settings.auto_reply",
+    inputSchema: {
+      type: "object",
+      properties: {
+        enabled: { type: "boolean" },
+        startsAt: { type: ["string", "null"], format: "date-time" },
+        endsAt: { type: ["string", "null"], format: "date-time" },
+        subject: { type: "string", maxLength: AUTO_REPLY_SUBJECT_MAX },
+        body: { type: "string", maxLength: AUTO_REPLY_BODY_MAX, description: "Plain text; blank lines separate paragraphs" },
+        mailboxes: {
+          type: "array",
+          maxItems: 100,
+          items: {
+            type: "object",
+            properties: {
+              mailboxId: { ...uuidSchema, description: "From list_mailboxes" },
+              subject: { type: ["string", "null"], maxLength: AUTO_REPLY_SUBJECT_MAX, description: "Own subject; null with body null = the shared text" },
+              body: { type: ["string", "null"], maxLength: AUTO_REPLY_BODY_MAX, description: "Own text; null with subject null = the shared text" },
+            },
+            required: ["mailboxId"],
+            additionalProperties: false,
+          },
+        },
+      },
+      additionalProperties: false,
+    },
+    annotations: WRITE_OWN,
+    async run({ db, grantId }, p, a) {
+      const saves = await db
+        .selectFrom("mcp_usage")
+        .select(sql<string>`count(*)`.as("n"))
+        .where("grant_id", "=", grantId)
+        .where("tool", "=", "set_auto_reply")
+        .where("outcome", "=", "ok")
+        .where("created_at", ">", sql<Date>`now() - interval '1 hour'`)
+        .executeTakeFirstOrThrow();
+      if (Number(saves.n) >= AUTO_REPLY_SAVES_PER_HOUR) throw new ApiException("rate_limited", "auto reply limit", [{ field: "autoReply", issue: `at most ${AUTO_REPLY_SAVES_PER_HOUR} saves per hour` }]);
+      const bad = (field: string, issue: string) => new ApiException("validation_failed", field, [{ field, issue }]);
+      const current = await readAutoReply(db, p);
+      const time = (v: unknown, field: string, keep: string | null): string | null => {
+        if (v === undefined) return keep;
+        if (v === null) return null;
+        if (typeof v !== "string" || Number.isNaN(Date.parse(v)) || !/^\d{4}-\d{2}-\d{2}T/.test(v)) throw bad(field, "an ISO 8601 time or null");
+        return new Date(v).toISOString();
+      };
+      if (a.enabled !== undefined && typeof a.enabled !== "boolean") throw bad("enabled", "a boolean");
+      let mailboxes = current.mailboxes;
+      if (a.mailboxes !== undefined) {
+        if (!Array.isArray(a.mailboxes) || a.mailboxes.length > 100) throw bad("mailboxes", "a list");
+        mailboxes = a.mailboxes.map((m: unknown, i: number) => {
+          const o = (m ?? {}) as Record<string, unknown>;
+          const text = (v: unknown, field: string, max: number) => (v === undefined || v === null ? null : check.string(v, field, max));
+          return { mailboxId: check.uuid(o.mailboxId, `mailboxes[${i}].mailboxId`), subject: text(o.subject, "mailboxes.subject", AUTO_REPLY_SUBJECT_MAX), body: text(o.body, "mailboxes.body", AUTO_REPLY_BODY_MAX) };
+        });
+      }
+      const saved = await saveAutoReply(db, p, {
+        enabled: (a.enabled as boolean | undefined) ?? current.enabled,
+        startsAt: time(a.startsAt, "startsAt", current.startsAt),
+        endsAt: time(a.endsAt, "endsAt", current.endsAt),
+        subject: a.subject === undefined ? current.subject : check.string(a.subject, "subject", AUTO_REPLY_SUBJECT_MAX),
+        body: a.body === undefined ? current.body : check.string(a.body, "body", AUTO_REPLY_BODY_MAX),
+        mailboxes,
+      });
+      return { result: { ...saved }, count: saved.mailboxes.length };
     },
   },
 ];

@@ -89,6 +89,9 @@ function AppSection() {
  * layout, sticky header): its height is its content up to the max, with no flex or percentage chain to resolve (TASK-027b). Opened from the sidebar's settings button; Escape and
  * the close button close it, and the browser returns focus to the opener.
  */
+const USER_SCROLL = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+const KEEP_IN_VIEW_MS = 2000;
+
 export function SettingsDialog({ children }: { children?: ReactNode }) {
   const { t } = useT();
   const { open, section, close } = useSettings();
@@ -104,14 +107,33 @@ export function SettingsDialog({ children }: { children?: ReactNode }) {
     if (!open && d.open) d.close();
   }, [open]);
   // Opened for one section: bring it into view and put focus on its title (after the sections rendered).
+  // Sections above it can grow once their data loads; keep the target in place until the person scrolls.
   useEffect(() => {
     if (!open || !section) return;
+    const d = ref.current;
+    let observer: ResizeObserver | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      observer?.disconnect();
+      observer = undefined;
+      clearTimeout(timer);
+      for (const e of USER_SCROLL) d?.removeEventListener(e, stop);
+    };
     const frame = requestAnimationFrame(() => {
       const target = document.getElementById(settingsSectionId(section));
-      target?.scrollIntoView({ block: "start" });
-      target?.querySelector<HTMLElement>("h3")?.focus();
+      if (!target) return;
+      target.scrollIntoView({ block: "start" });
+      target.querySelector<HTMLElement>("h3")?.focus();
+      if (!d || typeof ResizeObserver === "undefined") return;
+      observer = new ResizeObserver(() => target.scrollIntoView({ block: "start" }));
+      for (const child of Array.from(d.children)) observer.observe(child);
+      for (const e of USER_SCROLL) d.addEventListener(e, stop, { passive: true });
+      timer = setTimeout(stop, KEEP_IN_VIEW_MS);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      stop();
+    };
   }, [open, section]);
   return (
     <dialog

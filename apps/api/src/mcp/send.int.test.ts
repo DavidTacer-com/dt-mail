@@ -16,7 +16,7 @@ let t: IntApp;
 let origin = "";
 let meta: AuthorizationServerMetadata;
 const REDIRECT = "http://127.0.0.1:43124/callback";
-const ALL = "mail.read drafts.write settings.signature mail.send";
+const ALL = "mail.read drafts.write settings.signature settings.auto_reply mail.send";
 
 beforeAll(async () => {
   t = await createIntApp([], { realAuth: true });
@@ -96,8 +96,8 @@ describe("MCP send_draft (ADR-076)", () => {
   it("is offered on consent but never granted unless ticked; without it there is no tool and the call is 403", async () => {
     const user = await webUser();
     const { tokens, grant, offered } = await connect(user, undefined);
-    expect(offered).toEqual(["mail.read", "drafts.write", "settings.signature", "mail.send"]);
-    expect(grant.scopes).toEqual(["mail.read", "drafts.write", "settings.signature"]);
+    expect(offered).toEqual(["mail.read", "drafts.write", "settings.signature", "settings.auto_reply", "mail.send"]);
+    expect(grant.scopes).toEqual(["mail.read", "drafts.write", "settings.signature", "settings.auto_reply"]);
     // Also when the decision lists the other scopes only.
     const narrowed = await connect(user, ["mail.read", "drafts.write"], ALL, "Narrowed app");
     expect(narrowed.grant.scopes).toEqual(["mail.read", "drafts.write"]);

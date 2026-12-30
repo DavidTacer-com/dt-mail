@@ -58,3 +58,16 @@ export {
 } from "./nudges.js";
 export { cleanFolderName, FOLDER_NAME_MAX, FOLDER_PATH_MAX, folderDisplayName, folderNameIssue, folderNameKey, type FolderNameIssue } from "./folder-name.js";
 export { decodeMutf7, encodeMutf7, looksMutf7 } from "./mutf7.js";
+export {
+  AUTO_REPLY_BODY_MAX,
+  AUTO_REPLY_DAILY_MAX,
+  AUTO_REPLY_HEADERS,
+  AUTO_REPLY_INTERVAL_DAYS,
+  AUTO_REPLY_MAX_AGE_DAYS,
+  AUTO_REPLY_SUBJECT_MAX,
+  autoReplySkipReason,
+  autoReplySubject,
+  autoReplySuppressedByHeaders,
+  autoReplyWindowOpen,
+  type AutoReplySkipReason,
+} from "./auto-reply.js";

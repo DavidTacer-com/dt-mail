@@ -175,6 +175,15 @@ mailbox's signature below the body when the mailbox's option for that kind (new 
 `update_draft` with a new body adds it again. The in-app assistant's `prepare_draft` follows the same rule (shared
 `draftInput`, coordinator's request in 042-4).
 
+### Automatic reply tools (TASK-083, ADR-091, scope `settings.auto_reply`)
+`get_auto_reply` (the setting as `GET /auto-reply` returns it, each mailbox with its address) and `set_auto_reply`
+(`enabled`, `startsAt` / `endsAt` ISO 8601 or null, `subject`, plain `body`, `mailboxes: [{ mailboxId, subject?, body? }]`;
+fields left out keep the stored value, a mailbox without `subject`/`body` uses the shared text). Both go through
+`auto-reply.store.ts` (the api's rules and issues), at most 10 saves an hour per grant. The scope is a default scope (not
+opt-in), consent "brala in nastavljala vaš samodejni odgovor ob odsotnosti"; an app connected before TASK-083 has to be
+connected again to get it. The description asks the assistant to confirm the text, mailboxes and dates with the user and
+never to put mail content into it (the worker sends that text to whoever writes).
+
 ### Sending (TASK-042c, ADR-076, scope `mail.send`)
 Off twice by default: the scope is opt-in (`OAUTH_OPT_IN_SCOPES`; offered on consent unticked, granted only when the
 decision names it) and the account switch `users.mcp_send_enabled` must be on. `send_draft {draftId}` calls

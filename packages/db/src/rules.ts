@@ -153,6 +153,8 @@ export interface QueuedDecisions {
   queued: string[];
   /** Of those, the ones that leave the Inbox or are marked read: no "new mail" notification for them. */
   quiet: string[];
+  /** Of those, the ones that go to Spam or Trash: no automatic reply for them (TASK-083). */
+  away: string[];
 }
 
 /**
@@ -161,7 +163,7 @@ export interface QueuedDecisions {
  * messages' rows in the Inbox. `onlyRuleId` (apply a new rule to existing mail): only that rule, no block list.
  */
 export async function queueRuleDecisions(trx: Kysely<Database>, mailbox: MailboxRef, messageIds: readonly string[], options: { onlyRuleId?: string } = {}): Promise<QueuedDecisions> {
-  const none: QueuedDecisions = { queued: [], quiet: [] };
+  const none: QueuedDecisions = { queued: [], quiet: [], away: [] };
   if (!messageIds.length) return none;
   const owner = await trx
     .selectFrom("mailboxes")
@@ -200,7 +202,8 @@ export async function queueRuleDecisions(trx: Kysely<Database>, mailbox: Mailbox
     .execute();
   const done = new Set(inserted.map((r) => r.message_id));
   const quiet = rows.filter((r) => done.has(r.message_id) && (r.move_to !== null || r.mark_read)).map((r) => r.message_id);
-  return { queued: [...done], quiet };
+  const away = rows.filter((r) => done.has(r.message_id) && (r.move_to === "junk" || r.move_to === "trash")).map((r) => r.message_id);
+  return { queued: [...done], quiet, away };
 }
 
 /**

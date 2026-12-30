@@ -553,6 +553,130 @@
         ],
         "type": "object"
       },
+      "AutoReplyDto": {
+        "properties": {
+          "active": {
+            "description": "Answering right now: switched on, inside the window, at least one mailbox",
+            "type": "boolean"
+          },
+          "body": {
+            "description": "Shared text (plain)",
+            "maxLength": 10000,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Switched on (answers only inside the window, if one is set)",
+            "type": "boolean"
+          },
+          "endsAt": {
+            "description": "It stops answering at this moment; null = until switched off",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "mailboxes": {
+            "description": "The mailboxes that answer (others do not)",
+            "items": {
+              "$ref": "#/components/schemas/AutoReplyMailboxDto"
+            },
+            "type": "array"
+          },
+          "startsAt": {
+            "description": "First moment it answers; null = from now",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "subject": {
+            "description": "Shared subject; empty = \"Re: <original subject>\"",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "startsAt",
+          "endsAt",
+          "subject",
+          "body",
+          "mailboxes",
+          "active"
+        ],
+        "type": "object"
+      },
+      "AutoReplyInputDto": {
+        "properties": {
+          "body": {
+            "description": "Shared text (plain)",
+            "maxLength": 10000,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Switched on (answers only inside the window, if one is set)",
+            "type": "boolean"
+          },
+          "endsAt": {
+            "description": "It stops answering at this moment; null = until switched off",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "mailboxes": {
+            "description": "The mailboxes that answer (others do not)",
+            "items": {
+              "$ref": "#/components/schemas/AutoReplyMailboxDto"
+            },
+            "type": "array"
+          },
+          "startsAt": {
+            "description": "First moment it answers; null = from now",
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "subject": {
+            "description": "Shared subject; empty = \"Re: <original subject>\"",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "startsAt",
+          "endsAt",
+          "subject",
+          "body",
+          "mailboxes"
+        ],
+        "type": "object"
+      },
+      "AutoReplyMailboxDto": {
+        "properties": {
+          "body": {
+            "description": "Own text (plain); null with `subject` null = the shared text",
+            "maxLength": 10000,
+            "nullable": true,
+            "type": "string"
+          },
+          "mailboxId": {
+            "description": "One of the caller's mailboxes",
+            "format": "uuid",
+            "type": "string"
+          },
+          "subject": {
+            "description": "Own subject (empty = \"Re: <original subject>\"); null with `body` null = the shared text",
+            "maxLength": 200,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "mailboxId",
+          "subject",
+          "body"
+        ],
+        "type": "object"
+      },
       "BlockSenderDto": {
         "properties": {
           "address": {
@@ -685,6 +809,7 @@
                 "mail.read",
                 "drafts.write",
                 "settings.signature",
+                "settings.auto_reply",
                 "mail.send"
               ],
               "type": "string"
@@ -2456,6 +2581,7 @@
                 "mail.read",
                 "drafts.write",
                 "settings.signature",
+                "settings.auto_reply",
                 "mail.send"
               ],
               "type": "string"
@@ -2523,6 +2649,7 @@
                 "mail.read",
                 "drafts.write",
                 "settings.signature",
+                "settings.auto_reply",
                 "mail.send"
               ],
               "type": "string"
@@ -6180,6 +6307,164 @@
         ]
       }
     },
+    "/api/v1/auto-reply": {
+      "get": {
+        "operationId": "AutoReplyController_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoReplyDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "auto-reply"
+        ]
+      },
+      "put": {
+        "operationId": "AutoReplyController_put",
+        "parameters": [
+          {
+            "description": "1–255 printable ASCII; a retry with the same key and body replays the stored response for 24 h",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoReplyInputDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoReplyDto"
+                }
+              }
+            },
+            "description": ""
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "validation_failed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "unauthenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "idempotency_key_reuse"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorDto"
+                }
+              }
+            },
+            "description": "internal"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "auto-reply"
+        ]
+      }
+    },
     "/api/v1/blocked-senders": {
       "get": {
         "operationId": "BlockedSendersController_list",
@@ -6787,6 +7072,7 @@
               "enum": [
                 "drafts.write",
                 "settings.signature",
+                "settings.auto_reply",
                 "mail.send"
               ],
               "type": "string"
