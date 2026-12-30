@@ -36,6 +36,8 @@ export type AiSettings = Schemas["AiSettingsDto"];
 export type Nudge = Schemas["NudgeDto"];
 /** Days without an answer before a reminder; 0 = off. */
 export type NudgeDays = Schemas["NudgeSettingsDto"]["days"];
+export type AutoReply = Schemas["AutoReplyDto"];
+export type AutoReplyInput = Schemas["AutoReplyInputDto"];
 export type AiSettingsInput = Schemas["UpdateAiSettingsDto"];
 export type AiTestResult = Schemas["AiTestResultDto"];
 /** A thread's stored AI summary (TASK-028b); `newMessages` > 0 = newer mail than it covered. */
@@ -317,6 +319,10 @@ export interface MailApi {
   nudgeDays(): Promise<NudgeDays>;
   /** 0 turns reminders off (the ones shown go). */
   setNudgeDays(days: NudgeDays): Promise<NudgeDays>;
+  /** Automatic reply (TASK-083): off and empty when never set. */
+  autoReply(): Promise<AutoReply>;
+  /** Replaces it; 400 `validation_failed` with field/issue (see the api). */
+  setAutoReply(input: AutoReplyInput): Promise<AutoReply>;
   /** Web Push (TASK-022): server key (null = not set up), hide content, per-mailbox switches. */
   pushSettings(): Promise<PushSettings>;
   /** 404 for a mailbox that is not the caller's (nothing changes then). */

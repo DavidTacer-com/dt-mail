@@ -1,5 +1,5 @@
 import { createApiClient, isApiError } from "@dt-mail/api-client";
-import { ApiError, type ActionResult, type AiSettings, type ApiView, type BlockedSender, type CreatedRule, type Rule, type AiTestResult, type AssistantEvent, type DeletedFolder, type Draft, type Folder, type EmptyTrashResult, type Mailbox, type MailApi, type MessageMeta, type NudgeDays, type Outbox, type PushSettings, type PushTarget, type RespondResult, type SendResult, type Signature, type SyncNow, type UnsubscribeResult, type Upload, type ViewActionResult } from "./types";
+import { ApiError, type ActionResult, type AiSettings, type AutoReply, type ApiView, type BlockedSender, type CreatedRule, type Rule, type AiTestResult, type AssistantEvent, type DeletedFolder, type Draft, type Folder, type EmptyTrashResult, type Mailbox, type MailApi, type MessageMeta, type NudgeDays, type Outbox, type PushSettings, type PushTarget, type RespondResult, type SendResult, type Signature, type SyncNow, type UnsubscribeResult, type Upload, type ViewActionResult } from "./types";
 import { apiQuery } from "./threads";
 import { createSseParser } from "../ai-assist";
 
@@ -276,6 +276,8 @@ export function createLiveApi(origin: string, fetchImpl: (req: Request) => Promi
     async setNudgeDays(days) {
       return (await send<{ days: NudgeDays }>("PUT", "/api/v1/nudges/settings", { days })).days;
     },
+    autoReply: () => unwrap(client.GET("/api/v1/auto-reply")),
+    setAutoReply: (input) => send<AutoReply>("PUT", "/api/v1/auto-reply", input),
     pushSettings: () => unwrap(client.GET("/api/v1/push/settings")),
     updatePushSettings: (input) => send<PushSettings>("PATCH", "/api/v1/push/settings", input),
     async pushTargets() {

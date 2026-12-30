@@ -1,7 +1,7 @@
 import { DraftStore, InvitationStore, MailboxStore, type FixtureError, fixtureBody, fixtureContacts, fixtureFolders, fixtureIdentities, fixtureMailboxes, fixtureMe, matchContacts, ThreadStore } from "./fixtures";
 import { ApiError } from "./types";
 import { domainOf } from "./threads";
-import type { AiAssistRequest, AiSettings, BlockedSender, ConnectedApp, MailApi, NudgeDays, OauthRequest, PushTarget, Rule, RuleInput, StoredSummary } from "./types";
+import type { AiAssistRequest, AiSettings, AutoReply, BlockedSender, ConnectedApp, MailApi, NudgeDays, OauthRequest, PushTarget, Rule, RuleInput, StoredSummary } from "./types";
 
 export interface FakeOptions {
   /** Artificial latency in ms (default 0). */
@@ -66,6 +66,8 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
   };
   const announcementsClosed = new Set<string>();
   const nudgeDays = { value: 3 as NudgeDays };
+  // Automatic reply (TASK-083): the api's main checks, so the form's error paths can be tried without a server.
+  let autoReply: AutoReply = { enabled: false, startsAt: null, endsAt: null, subject: "", body: "", mailboxes: [], active: false };
   // Web Push (TASK-022): no server key in the fake, so the settings say push is not set up.
   const push = {
     hideContent: false,
@@ -369,6 +371,20 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
         if (!store.dismissNudge(id)) throw new ApiError(404, "not_found");
       }),
     nudgeDays: () => respond(() => nudgeDays.value),
+    autoReply: () => respond(() => structuredClone(autoReply)),
+    setAutoReply: (input) =>
+      respond(() => {
+        const bad = (field: string, issue: string) => new ApiError(400, "validation_failed", [{ field, issue }]);
+        if (input.mailboxes.some((m) => !boxes.mailboxes.some((b) => b.id === m.mailboxId))) throw bad("mailboxes", "unknown_mailbox");
+        if (input.enabled && !input.mailboxes.length) throw bad("mailboxes", "required");
+        if (input.mailboxes.some((m) => m.body === null) && !input.body.trim()) throw bad("body", "required");
+        if (input.startsAt && input.endsAt && input.endsAt <= input.startsAt) throw bad("endsAt", "before_start");
+        if (input.enabled && input.endsAt && new Date(input.endsAt).getTime() <= now()) throw bad("endsAt", "past");
+        const t = now();
+        const open = (!input.startsAt || new Date(input.startsAt).getTime() <= t) && (!input.endsAt || t < new Date(input.endsAt).getTime());
+        autoReply = { ...structuredClone(input), active: input.enabled && input.mailboxes.length > 0 && open };
+        return structuredClone(autoReply);
+      }),
     setNudgeDays: (days) =>
       respond(() => {
         nudgeDays.value = days;

@@ -1,4 +1,5 @@
 "use client";
+import { AutoReplyBar, AutoReplySection } from "./AutoReplySection";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -257,6 +258,7 @@ function ListPane({ view, mailboxId, domain, folder, openId, openMessageId, scop
       {/* The bulk bar covers the header while a selection exists (portal from ThreadList); empty otherwise. */}
       <div ref={setBarSlot} className="absolute inset-0 empty:hidden" />
       </div>
+      <AutoReplyBar />
       {failed && (
         <div role="alert" className="border-t border-line px-5 py-4">
           <p className="text-danger">{t("shell.loadError")}</p>
@@ -432,6 +434,7 @@ export function MailShell({ view, scheduled = false }: { view: View; scheduled?:
       <AnnouncementHost />
       <SettingsDialog>
         <NotificationsSection />
+        <AutoReplySection />
         <NudgesSection />
         <RulesSection />
         <AiSection />

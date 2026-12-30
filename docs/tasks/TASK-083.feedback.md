@@ -13,6 +13,12 @@ All parts — high — no.
 - API `GET`/`PUT /auto-reply` (`auto-reply.store.ts`), OpenAPI and api-client regenerated.
 - MCP `get_auto_reply`, `set_auto_reply`, scope `settings.auto_reply` (default), consent text sl/en.
 
+## What I implemented (083-2, web)
+- Settings → Samodejni odgovor (`AutoReplySection.tsx`, `_lib/auto-reply.ts`), the bar on top of the list
+  (`AutoReplyBar`, Uredi / Izklopi), `MailApi.autoReply` / `setAutoReply` (live, fake), e2e mock, i18n sl + en, `web.md`.
+- Tests: `_lib/auto-reply.test.ts` (4), `e2e/auto-reply.spec.ts` (2 × desktop/mobile); with settings-layout, rules,
+  nudges and shell specs: 56 passed, 30 skipped.
+
 ## Deviations from the task (and why)
 - The Owner asked for MCP after the start ("dodaj da lahko prek mcp ja tudi nastaviš"); it is in 083-1.
 - Product choices made without the Owner (Gmail-like): 4-day interval, no Sent copy, no signature, plain text, a new
