@@ -1,8 +1,12 @@
-# Handoff — state as of 2026-12-28
+# Handoff — state as of 2026-12-30
 
-## Current state (2026-12-28)
-- **Prod:** `main` at `cfdc767` (release PR #267), deployed 2026-12-28 (*Deploy prod* green). Migrations up to
-  **0055**, ADRs up to **ADR-090**. Next free: migration **0056**, **ADR-091**, task **TASK-082**.
+## Current state (2026-12-30)
+- **Prod:** `main` at `b75ddfc` (release PR #270), deployed 2026-12-30 (*Deploy prod* green). Migrations up to
+  **0055**, ADRs up to **ADR-090**. Next free: migration **0056**, **ADR-091**, task **TASK-083**.
+- **Release #270 (2026-12-30):** TASK-082 star a single message in an expanded conversation (#269): a star on each
+  sub-row (existing `POST /messages/actions`); the conversation stays starred while any of its messages is; `s` on a
+  focused sub-row. Web only, no migration. Owner merged the release. Release CI green on the first run. Rollback:
+  redeploy `cfdc767`.
 - **Release #267 (2026-12-28):** TASK-081 forwarded messages in the thread text (#266): MCP `get_thread`, the assistant's
   `get_thread` and the AI summary / draft reply keep a forwarded message (From/Date/Subject and text) instead of only the
   forwarder's signature (Owner report: "Claude ne zna prebrat posredovanih sporočil"). No migration. Owner merged the
