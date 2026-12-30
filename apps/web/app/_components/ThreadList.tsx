@@ -24,6 +24,7 @@ import { WokeMark } from "./WokeMark";
 import { DraftBadge } from "./DraftBadge";
 import { closeFocus, SIDE_BY_SIDE, useListOrder } from "../_lib/open-next";
 import { expandable, subRows, useExpanded } from "../_lib/sub-rows";
+import { useMessageStar } from "../_lib/message-star";
 import { lockDirection, settle, startsAwayFromEdge, swipeActions, swipeOffset, swipeWidth, SWIPE_BUTTON } from "../_lib/swipe";
 import { listKey, moveTo, nearEnd, whereIs } from "../_lib/list-keys";
 import { extendSelect, rangeSelect, toggleOne } from "../_lib/range-select";
@@ -471,8 +472,9 @@ function DateHeader({ group }: { group: DateGroup }) {
   );
 }
 
-function SubRows({ th, hrefFor, openMessageId, openThread, activeSub }: { th: ThreadSummary; hrefFor: (id: string, message?: string) => string; openMessageId: string | undefined; openThread: boolean; activeSub: string | null }) {
+function SubRows({ th, hrefFor, openMessageId, openThread, activeSub, starrable }: { th: ThreadSummary; hrefFor: (id: string, message?: string) => string; openMessageId: string | undefined; openThread: boolean; activeSub: string | null; starrable: boolean }) {
   const { t, locale } = useT();
+  const star = useMessageStar(th.id);
   const api = useApi();
   const detail = useQuery({ queryKey: ["thread", th.id], queryFn: () => api.thread(th.id), staleTime: 10_000, retry: (n, e) => !isUnauthenticated(e) && n < 1 });
   const rows = useMemo(() => subRows(detail.data?.messages ?? []), [detail.data]);
@@ -521,9 +523,35 @@ function SubRows({ th, hrefFor, openMessageId, openThread, activeSub }: { th: Th
                 <time dateTime={r.at} className={`shrink-0 text-[13px] tabular-nums ${r.unread ? "font-bold text-ink" : "text-muted"}`}>
                   {listDate(r.at, new Date(), locale)}
                 </time>
+                {/* The star's slot (TASK-082), as on the conversation row: reserved so the times stay aligned; the
+                    button over it (below, outside the link) draws the star. Read out here for assistive technology. */}
+                <span className="flex w-5 shrink-0 justify-end self-center text-star">
+                  {r.starred && !starrable && <Icon name="starred" size={15} label={t("list.starred")} filled />}
+                  {r.starred && starrable && <span className="sr-only">{t("list.starred")}</span>}
+                </span>
               </p>
               <p className="truncate text-[14.5px] text-muted">{r.snippet}</p>
             </Link>
+            {/* A star on this one message (TASK-082): in a conversation several people answer, the user marks the replies
+                that still need something. Filled while starred; otherwise an outline on hover (always on touch screens,
+                which have no hover). Outside the link, so a click neither opens the message nor moves the focus; kept
+                out of the Tab order, the "s" key stars the focused message. Not offered in Trash and Junk. */}
+            {starrable && (
+              <Tooltip label={t(r.starred ? "action.unstar" : "action.star")} shortcut={STAR_KEY}>
+                <button
+                  type="button"
+                  data-message-star
+                  aria-keyshortcuts={STAR_ARIA}
+                  tabIndex={-1}
+                  aria-pressed={r.starred}
+                  aria-label={`${t(r.starred ? "action.unstar" : "action.star")}: ${r.who ?? t("read.me")}`}
+                  onClick={() => star.mutate({ messageId: r.id, star: !r.starred })}
+                  className={`absolute top-0.5 right-2 grid size-8 place-items-center rounded-control md:right-3 ${r.starred ? "text-star" : "text-muted opacity-0 group-hover:opacity-100 hover:text-ink [@media(hover:none)]:opacity-60"}`}
+                >
+                  <Icon name="starred" size={15} filled={r.starred} />
+                </button>
+              </Tooltip>
+            )}
           </li>
         );
       })}
@@ -1184,6 +1212,13 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
       if (key === "star") {
         // The focused row, else the open thread; not where starring is not offered (Trash, Junk).
         if (!canStar(k.actionView)) return;
+        // On a conversation's message (TASK-082): that one message, as its star button.
+        const messageStar = focusedSub?.querySelector<HTMLButtonElement>("button[data-message-star]");
+        if (messageStar) {
+          e.preventDefault();
+          messageStar.click();
+          return;
+        }
         const id = focusedRow ?? k.openId;
         const th = id ? k.items.find((x) => x.id === id) : undefined;
         if (!th) return;
@@ -1416,7 +1451,7 @@ export function ThreadList({ view, mailboxId, domain, folderId, barSlot, openId,
             <Fragment key={th.id}>
               {header && <DateHeader group={header} />}
               <Row onDragStart={dragEnabled ? (e) => startDrag(th, e) : undefined} snooze={snooze} snoozeView={snoozeView} swipeOpen={swiped === th.id} onSwipe={(open) => setSwiped(open ? th.id : swiped === th.id ? null : swiped)} roving={th.id === roving && !activeSub} th={th} words={words} mailbox={cues ? chip(th.mailboxId) : undefined} view={actionView} act={act} stays={stays} onRemove={onRemove} href={hrefFor(th.id)} open={th.id === openId && !messageOpen} selected={current.has(th.id)} selecting={current.size > 0} onPick={(kind) => pick(th.id, kind)} expanded={expanded} onToggle={canExpand ? () => toggleExpanded(th.id) : undefined} nudge={nudgeOf.get(th.id)} />
-              {expanded && <SubRows th={th} hrefFor={hrefFor} openMessageId={openMessageId} openThread={th.id === openId} activeSub={activeSub} />}
+              {expanded && <SubRows th={th} hrefFor={hrefFor} openMessageId={openMessageId} openThread={th.id === openId} activeSub={activeSub} starrable={canStar(actionView)} />}
               {barExpanded && th.id === lastReminderId && <li aria-hidden data-nudges-end className="h-3 border-t border-line bg-paper" />}
             </Fragment>
           );

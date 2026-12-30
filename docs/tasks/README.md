@@ -116,6 +116,7 @@ Built on TASK-026. Can start as soon as thread view (TASK-016) and compose (TASK
 | TASK-079 | Calmer mail list | Live 2026-12-23 (#259, release #261). Sender larger and semibold, subject a size down, preview muted; Outlook-like date sections (web only, no migration). | [spec](TASK-079-list-hierarchy.md) |
 | TASK-080 | Search in the open folder | Live 2026-12-25 (#263, release #264). A search covers the open view (Sent, a user folder, …) with "Išči v vseh mapah" to widen it; `GET /search?view=` (ADR-090, no migration). | [spec](TASK-080-search-in-view.md) |
 | TASK-081 | Forwarded messages in the thread text for MCP and AI | Live 2026-12-28 (#266, release #267). `get_thread` (MCP, assistant) and the AI thread content keep a forwarded message (From/Date/Subject and text) instead of only the forwarder's signature (no api shape change, no migration, no new ADR). | [spec](TASK-081-forwarded-in-thread-text.md) |
+| TASK-082 | Star a single message in an expanded conversation | In review. A star on each message row of an expanded conversation (`POST /messages/actions`, already in the api); the conversation is starred while any message is (no api change, no migration, no new ADR). | [spec](TASK-082-message-star.md) |
 
 ## After MVP
 

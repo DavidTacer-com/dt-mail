@@ -185,6 +185,8 @@ export interface MockState {
   imageLoads: string[];
   /** Bodies of POST /threads/actions, with their CSRF header. */
   actions: { threadIds: string[]; action: ThreadAction | "restore" | "snooze" | "unsnooze"; undoToken?: string; view?: string; messageIds?: string[]; until?: string; csrf: string | null }[];
+  /** Bodies of POST /messages/actions (TASK-082), with their CSRF header. */
+  messageActions: { messageIds: string[]; action: "star" | "unstar"; csrf: string | null }[];
   /** Bodies of POST /threads/actions/all (TASK-045), with their CSRF header. */
   viewActions: { body: Record<string, unknown>; csrf: string | null }[];
   /** Query strings of GET /threads/count, in order. */
@@ -290,7 +292,7 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
     nudges: { days: 3, puts: [], reads: [] },
     push: { hideContent: false, off: new Set(), targets: [], subscribes: [], patches: [], tests: 0 }, meCalls: 0, email: fixtureMe.user.email ?? "",
     threads: new ThreadStore(Date.now()), listQueries: [], countQueries: [], viewActions: [], searchQueries: [], suggestQueries: [], folderQueries: [], folderWrites: [],
-    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], signaturePreviews: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], trashEmpties: [], imageLoads: [],
+    mailboxes: new MailboxStore((options.mailboxes ?? ((b) => b))(fixtureMailboxes(Date.now()))), mailboxWrites: [], mailboxRemovals: [], signatureWrites: [], signaturePreviews: [], mailboxRemoveFails: options.mailboxRemoveFails ?? null, mailboxWriteError: options.mailboxWriteError ?? null, actions: [], messageActions: [], trashEmpties: [], imageLoads: [],
     drafts: new DraftStore(() => Date.now() + clock.skew, fixtureMe.mailboxes[0]!.id), draftWrites: [], forwards: [], unsubscribes: [], unsubscribeFails: 0, uploads: [], draftsFail: options.draftsFail ?? null, sends: [], cancels: [], sendLimited: options.sendRateLimited ?? null, loseNextSendResponse: false, sendFailures: [], holdDraftWrites: null,
     loseNextDraftResponse: options.loseNextDraftResponse ?? false,
     invitations: null as unknown as InvitationStore, responds: [],
@@ -761,6 +763,16 @@ export async function mockApi(page: Page, options: MockOptions = {}): Promise<Mo
       if (options.actionsFail) return error(route, 500, "internal");
       if (!knownScope(body.mailboxId ?? null, body.domain ?? null)) return error(route, 404, "not_found");
       return route.fulfill({ json: state.threads.markAll(body.action, { view: body.view as never, mailboxId: body.mailboxId, domain: body.domain, unread: body.unread === true }) });
+    }
+    if (path === "/api/v1/messages/actions" && req.method() === "POST") {
+      const body = req.postDataJSON() as { messageIds: string[]; action: "star" | "unstar" };
+      state.messageActions.push({ ...body, csrf: req.headers()["x-csrf-token"] ?? null });
+      if (options.actionsFail) return error(route, 500, "internal");
+      try {
+        return route.fulfill({ json: { items: state.threads.starMessages(body.messageIds, body.action === "star"), undo: null } });
+      } catch {
+        return error(route, 404, "not_found");
+      }
     }
     if (path === "/api/v1/threads/actions" && req.method() === "POST") {
       const body = req.postDataJSON() as { threadIds: string[]; action: ThreadAction | "restore" | "snooze" | "unsnooze"; undoToken?: string; view?: string; messageIds?: string[]; until?: string };
