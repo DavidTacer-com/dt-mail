@@ -1482,7 +1482,7 @@ export interface components {
             /** Format: date-time */
             lastUsedAt: string | null;
             redirectHost: string;
-            scopes: ("mail.read" | "drafts.write" | "settings.signature" | "mail.send")[];
+            scopes: ("mail.read" | "drafts.write" | "settings.signature" | "settings.auto_reply" | "mail.send")[];
         };
         ConnectedAppListDto: {
             /** @description The MCP connector URL to paste into an AI client */
@@ -2049,7 +2049,7 @@ export interface components {
         OauthDecisionDto: {
             approve: boolean;
             /** @description Approved subset of the requested scopes (default all); mail.read is always kept */
-            scopes?: ("mail.read" | "drafts.write" | "settings.signature" | "mail.send")[];
+            scopes?: ("mail.read" | "drafts.write" | "settings.signature" | "settings.auto_reply" | "mail.send")[];
         };
         OauthDecisionResponseDto: {
             /** @description Where the page sends the browser next (the client's redirect URI with code or error) */
@@ -2077,7 +2077,7 @@ export interface components {
             /** @description Host the browser returns to after the decision; show it prominently */
             redirectHost: string;
             /** @description Requested scopes; mail.read is always among them */
-            scopes: ("mail.read" | "drafts.write" | "settings.signature" | "mail.send")[];
+            scopes: ("mail.read" | "drafts.write" | "settings.signature" | "settings.auto_reply" | "mail.send")[];
         };
         OutboxDto: {
             /** Format: uuid */
@@ -4700,7 +4700,7 @@ export interface operations {
             };
             path: {
                 id: string;
-                scope: "drafts.write" | "settings.signature" | "mail.send";
+                scope: "drafts.write" | "settings.signature" | "settings.auto_reply" | "mail.send";
             };
             cookie?: never;
         };
