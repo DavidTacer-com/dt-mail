@@ -1,8 +1,13 @@
-# Handoff — state as of 2026-12-25
+# Handoff — state as of 2026-12-28
 
-## Current state (2026-12-25)
-- **Prod:** `main` at `ab67620` (release PR #264), deployed 2026-12-25 (*Deploy prod* green). Migrations up to
-  **0055**, ADRs up to **ADR-090**. Next free: migration **0056**, **ADR-091**, task **TASK-081**.
+## Current state (2026-12-28)
+- **Prod:** `main` at `cfdc767` (release PR #267), deployed 2026-12-28 (*Deploy prod* green). Migrations up to
+  **0055**, ADRs up to **ADR-090**. Next free: migration **0056**, **ADR-091**, task **TASK-082**.
+- **Release #267 (2026-12-28):** TASK-081 forwarded messages in the thread text (#266): MCP `get_thread`, the assistant's
+  `get_thread` and the AI summary / draft reply keep a forwarded message (From/Date/Subject and text) instead of only the
+  forwarder's signature (Owner report: "Claude ne zna prebrat posredovanih sporočil"). No migration. Owner merged the
+  release. e2e shard 1/3 hit the 12-min job limit again (all its tests had passed) and passed on re-run: worth splitting
+  the e2e shards or raising the limit. Rollback: redeploy `ab67620`.
 - **Release #264 (2026-12-25):** TASK-080 search in the open folder (#263, ADR-090): a search covers the open view
   (Sent, a user folder, Archive, Trash, Inbox …); "Išči v vseh mapah" widens it to every folder; `GET /search` takes
   optional `view`/`folderId`/`unread`. No migration. Owner approved the release ("združi"). Rollback: redeploy `82606fc`.

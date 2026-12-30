@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { expandable, subRows, useExpanded, type SubRowSource } from "./sub-rows";
 
 const msg = (id: string, extra: Partial<SubRowSource> = {}): SubRowSource => ({
-  id, seen: true, draft: false, isSelf: false, sentAt: null, receivedAt: "2026-12-01T10:00:00.000Z", snippet: "Pozdravljeni", from: { name: "Ana Primer", address: "ana@primer.test" }, ...extra,
+  id, seen: true, flagged: false, draft: false, isSelf: false, sentAt: null, receivedAt: "2026-12-01T10:00:00.000Z", snippet: "Pozdravljeni", from: { name: "Ana Primer", address: "ana@primer.test" }, ...extra,
 });
 
 describe("expandable", () => {
@@ -12,6 +12,11 @@ describe("expandable", () => {
 });
 
 describe("subRows", () => {
+  it("carries each message's own star (TASK-082)", () => {
+    const rows = subRows([msg("a"), msg("b", { flagged: true, receivedAt: "2026-12-02T10:00:00.000Z" })]);
+    expect(rows.map((r) => [r.id, r.starred])).toEqual([["b", true], ["a", false]]);
+  });
+
   it("lists the messages newest first (the detail is oldest first)", () => {
     const rows = subRows([
       msg("a", { receivedAt: "2026-12-01T10:00:00.000Z" }),

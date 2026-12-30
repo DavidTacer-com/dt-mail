@@ -9,6 +9,7 @@ import { create } from "zustand";
 export interface SubRowSource {
   id: string;
   seen: boolean;
+  flagged: boolean;
   draft: boolean;
   isSelf: boolean;
   sentAt: string | null;
@@ -23,6 +24,8 @@ export interface SubRow {
   who: string | null;
   own: boolean;
   unread: boolean;
+  /** Starred on its own (TASK-082): the conversation is starred while any of its messages is. */
+  starred: boolean;
   /** "draft" and "sent" are badged; a received message has none. */
   badge: "draft" | "sent" | null;
   snippet: string;
@@ -42,6 +45,7 @@ export function subRows(messages: readonly SubRowSource[]): SubRow[] {
       who: m.from?.name?.trim() || m.from?.address || null,
       own: m.isSelf,
       unread: !m.seen,
+      starred: m.flagged,
       badge: m.draft ? "draft" : m.isSelf ? "sent" : null,
       snippet: (m.snippet ?? "").trim(),
       at,

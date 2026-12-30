@@ -43,6 +43,8 @@ interface StoredThread extends ThreadSummary {
   sent: boolean;
   /** The one draft of a draft-only thread (a new message), as the api makes it (TASK-047); fixture threads use the fixture draft. */
   draftId?: string;
+  /** Starred messages after a star on one message (TASK-082); unset: the thread's star is on its last message. */
+  flaggedIds?: string[];
 }
 
 const SAMPLES: [name: string, address: string, subject: string, snippet: string][] = [
@@ -158,6 +160,24 @@ export class ThreadStore {
       if (m) return m;
     }
     return null;
+  }
+  /**
+   * `POST /messages/actions` with star / unstar (TASK-082): only those messages change; the thread is starred while any
+   * of its messages is. Unknown message → throws.
+   */
+  starMessages(messageIds: string[], star: boolean): MessageMeta[] {
+    const owners = messageIds.map((id) => this.threads.find((t) => fixtureDetail(t).messages.some((m) => m.id === id)));
+    if (owners.some((t) => !t)) throw new Error("not_found");
+    for (const t of new Set(owners as StoredThread[])) {
+      const ids = new Set(fixtureDetail(t).messages.filter((m) => m.flagged).map((m) => m.id));
+      for (const id of messageIds) if (fixtureDetail(t).messages.some((m) => m.id === id)) {
+        if (star) ids.add(id);
+        else ids.delete(id);
+      }
+      t.flaggedIds = [...ids];
+      t.flagged = ids.size > 0;
+    }
+    return messageIds.map((id) => this.message(id)!);
   }
   /** Messages the user unsubscribed from (TASK-061): message id → when and how. */
   readonly unsubscribed = new Map<string, { at: string; via: UnsubscribeMethod }>();
@@ -416,6 +436,8 @@ export class ThreadStore {
     if (found.some((t) => !t)) throw new Error("not_found");
     return (found as StoredThread[]).map((t) => {
       Object.assign(t, applyAction(t, action));
+      // A thread's star or unstar takes all its messages, as the api does.
+      if (action === "star" || action === "unstar") delete t.flaggedIds;
       const target = MOVES[action];
       if (target) t.location = target;
       if (target === "trash" || target === "junk") t.snoozedUntil = null;
@@ -433,6 +455,7 @@ function strip(thread: StoredThread): ThreadSummary {
   delete summary.location;
   delete summary.folder;
   delete summary.sent;
+  delete summary.flaggedIds;
   // The api names the wake only while the conversation is still in the Inbox (TASK-075).
   if (thread.location !== "inbox") summary.wokeAt = null;
   return summary as ThreadSummary;
@@ -475,7 +498,7 @@ export function fixtureDetail(t: StoredThread, unsubscribed: ReadonlyMap<string,
       sentAt: at,
       receivedAt: at,
       seen: !(t.unreadCount > 0 && k >= t.messageCount - t.unreadCount),
-      flagged: last && t.flagged,
+      flagged: t.flaggedIds ? t.flaggedIds.includes(id) : last && t.flagged,
       answered: false,
       draft,
       draftId: draft ? (t.draftId ?? FIXTURE_DRAFT_ID) : null,

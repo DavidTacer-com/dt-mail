@@ -755,6 +755,10 @@ Status: Built. `_components/AssistantPanel.tsx`, `_lib/assistant.ts`, `MailApi.a
 - Keys: → expands (on an expanded row: into its newest message), ← collapses (on a message: back to its row), ↑/↓/Home/End
   walk the visible rows including sub-rows (side by side the reading pane follows). Shift+arrows select conversations only.
 - Phone: tap the chevron to expand, tap a message to open it full screen; "Nazaj na seznam" returns.
+- Star on one message (TASK-082): `button[data-message-star]` at the sub-row's right edge (`aria-pressed`), filled while
+  starred, outline on hover / always on touch screens; `POST /messages/actions` via `useMessageStar` (`_lib/message-star.ts`,
+  optimistic, no undo toast). The `s` key on a focused sub-row stars that message. The conversation is starred while any
+  message is. Not in Trash and Junk.
 
 ## Collapse a message (TASK-051, changed by TASK-057)
 - `ThreadView` owns which messages are open (`chosen`; initially the latest, unread and asked-for ones). `MessageCard` is
