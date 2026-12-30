@@ -178,6 +178,14 @@ export function createFakeApi(options: FakeOptions = {}): MailApi {
           throw new ApiError(404, "not_found");
         }
       }),
+    starMessages: (ids, star) =>
+      respond(() => {
+        try {
+          return store.starMessages(ids, star);
+        } catch {
+          throw new ApiError(404, "not_found");
+        }
+      }),
     snoozeThreads: (ids, until) =>
       respond(() => {
         try {

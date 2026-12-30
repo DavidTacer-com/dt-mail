@@ -234,6 +234,8 @@ export interface MailApi {
   suggestContacts(q: string, limit?: number): Promise<ContactSuggestion[]>;
   /** `view`: the api view the action was taken in (TASK-018h: in Drafts the api refuses moves). */
   threadAction(threadIds: string[], action: ThreadAction, view?: ApiView, /** `markRead` only: just these messages of the threads (TASK-058). */ messageIds?: string[]): Promise<ActionResult>;
+  /** Star or unstar single messages (TASK-082, `POST /messages/actions`): the messages after it. */
+  starMessages(messageIds: string[], star: boolean): Promise<MessageMeta[]>;
   /**
    * Snooze (TASK-059): `until` (an absolute ISO instant, computed in the user's time zone) hides the threads from the
    * Inbox until then; null unsnoozes them (back in the Inbox now). Undo by the token. 400 `until`/`in_past`|`too_far`.
