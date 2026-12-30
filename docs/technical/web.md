@@ -852,6 +852,19 @@ odložitev". Rows in Odloženo show the wake time (`time[data-snoozed-until]`); 
 - Api: `MailApi.rules/createRule/updateRule/deleteRule/reorderRules/blockedSenders/blockSender/unblockSender` (live and
   fake). Tests: `_lib/rules.test.ts`, `e2e/rules.spec.ts` (desktop and mobile); `e2e/mock-api.ts` answers empty lists.
 
+## Automatic reply (TASK-083, ADR-091) — Built
+- **Settings → Samodejni odgovor** (`AutoReplySection.tsx`, anchor `auto-reply`, first after Obvestila): on/off, first
+  and last day (optional `<input type="date">`, whole days in the browser's time zone: start = local midnight of the
+  first day, end = local midnight after the last day), shared subject (empty = "Re: …") and text, the mailboxes that answer
+  (every one ticked while the setting was never saved), per mailbox "Drugačno besedilo za ta nabiralnik" with its own
+  subject and text (prefilled from the shared ones). One `PUT /auto-reply` on Shrani; `problemOf` checks before the api,
+  the api's issues map to the same messages (`problemOfIssue`). The form loads from the stored setting each time the
+  settings open; a save does not reset it. Pure helpers in `_lib/auto-reply.ts` (`draftOf`, `inputOf`).
+- **Bar** (`AutoReplyBar`, under the list header) while `active`: "Samodejni odgovor je vklopljen" · Uredi (opens the
+  section) · Izklopi (`PUT` with `enabled: false`, the rest kept). Query key `["auto-reply"]`, shared by both.
+- Fake api and e2e mock keep the setting with the api's main checks. Tests: `_lib/auto-reply.test.ts`,
+  `e2e/auto-reply.spec.ts`.
+
 ## Folders (TASK-067, ADR-084) — Built
 - **Sidebar "Moje mape"** (`SidebarFolders.tsx`, below the mailbox switcher, whose state lines stay above the fold): the user folders (`manageable` in `GET /folders`) of the mailboxes in
   scope — one mailbox, a domain group, or all (then under each mailbox's address) — as a tree by `parentPath`
