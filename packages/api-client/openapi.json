@@ -809,6 +809,7 @@
                 "mail.read",
                 "drafts.write",
                 "settings.signature",
+                "settings.auto_reply",
                 "mail.send"
               ],
               "type": "string"
@@ -2580,6 +2581,7 @@
                 "mail.read",
                 "drafts.write",
                 "settings.signature",
+                "settings.auto_reply",
                 "mail.send"
               ],
               "type": "string"
@@ -2647,6 +2649,7 @@
                 "mail.read",
                 "drafts.write",
                 "settings.signature",
+                "settings.auto_reply",
                 "mail.send"
               ],
               "type": "string"
@@ -7069,6 +7072,7 @@
               "enum": [
                 "drafts.write",
                 "settings.signature",
+                "settings.auto_reply",
                 "mail.send"
               ],
               "type": "string"
