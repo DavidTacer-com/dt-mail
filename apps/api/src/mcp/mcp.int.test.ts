@@ -73,7 +73,7 @@ describe("MCP over Streamable HTTP with a real client", () => {
   it("answers 401 with the resource metadata challenge without a token, and refuses foreign origins and other credentials", async () => {
     const none = await fetch(`${origin}/api/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     expect(none.status).toBe(401);
-    expect(none.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write settings.signature mail.send"`);
+    expect(none.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/api/mcp", scope="mail.read drafts.write settings.signature settings.auto_reply mail.send"`);
     const bad = await fetch(`${origin}/api/mcp`, { method: "POST", headers: { Authorization: `Bearer ${"x".repeat(43)}`, "Content-Type": "application/json" }, body: "{}" });
     expect(bad.status).toBe(401);
     expect(bad.headers.get("www-authenticate")).toContain('error="invalid_token"');
@@ -355,6 +355,45 @@ describe("MCP over Streamable HTTP with a real client", () => {
       const over = await client.callTool({ name: "set_signature", arguments: { mailboxId: user.mailboxId, text: "v10" } });
       expect(over.isError).toBe(true);
       expect(JSON.stringify(over.content)).toContain("rate_limited");
+    } finally {
+      await client.close();
+    }
+  });
+
+
+  it("automatic reply: read and set with settings.auto_reply (partial update keeps the rest); not without it", async () => {
+    // The earlier tests used this host's hourly quota of client registrations.
+    await t.t.db.updateTable("oauth_clients").set({ created_at: new Date(Date.now() - 2 * 3_600_000) }).execute();
+    const user = await webUser();
+    const narrow = await connect(user, undefined, "mail.read settings.signature");
+    const denied = await fetch(`${origin}/api/mcp`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${narrow.tokens.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "set_auto_reply", arguments: { enabled: false } } }),
+    });
+    expect(denied.status).toBe(403);
+    const { tokens } = await connect(user, undefined, "mail.read settings.auto_reply");
+    const client = await mcpClient(tokens.access_token, "legacy");
+    try {
+      const names = (await client.listTools()).tools.map((x) => x.name);
+      expect(names).toEqual(expect.arrayContaining(["get_auto_reply", "set_auto_reply"]));
+      expect(names).not.toContain("set_signature");
+      const empty = await client.callTool({ name: "get_auto_reply", arguments: {} });
+      expect(empty.structuredContent).toMatchObject({ enabled: false, mailboxes: [], active: false });
+      const set = await client.callTool({ name: "set_auto_reply", arguments: { enabled: true, subject: "Odsoten", body: "Na dopustu do 6. 1.", endsAt: "2099-01-06T00:00:00+01:00", mailboxes: [{ mailboxId: user.mailboxId }] } });
+      expect(set.isError).toBeFalsy();
+      expect(set.structuredContent).toMatchObject({ enabled: true, active: true, endsAt: "2099-01-05T23:00:00.000Z", mailboxes: [{ mailboxId: user.mailboxId, subject: null, body: null }] });
+      // Only the text changes; the rest is kept.
+      const text = await client.callTool({ name: "set_auto_reply", arguments: { body: "Nazaj 7. 1." } });
+      expect(text.structuredContent).toMatchObject({ enabled: true, subject: "Odsoten", body: "Nazaj 7. 1.", mailboxes: [{ mailboxId: user.mailboxId }] });
+      const got = await client.callTool({ name: "get_auto_reply", arguments: {} });
+      expect(got.structuredContent).toMatchObject({ mailboxes: [{ mailboxId: user.mailboxId, address: expect.any(String) }] });
+      // Refusals come back as tool errors with the issue.
+      const bad = await client.callTool({ name: "set_auto_reply", arguments: { mailboxes: [{ mailboxId: "00000000-0000-4000-8000-000000000999" }] } });
+      expect(bad.isError).toBe(true);
+      expect(JSON.stringify(bad.content)).toContain("unknown_mailbox");
+      const off = await client.callTool({ name: "set_auto_reply", arguments: { enabled: false } });
+      expect(off.structuredContent).toMatchObject({ enabled: false, active: false });
     } finally {
       await client.close();
     }

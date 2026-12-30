@@ -2621,3 +2621,53 @@ Decision:
 Consequences: A search from the Inbox no longer finds Sent or Archive mail until the user clicks "Išči v vseh mapah"
 (Gmail users may expect the opposite). No migration; the GIN path is unchanged (the view condition is one more EXISTS
 on `message_locations` per matching message).
+
+## ADR-091 — Automatic replies are sent by DT Mail's worker, once per sender, for chosen mailboxes; settable over MCP
+Date: 2026-12-30 · Status: Accepted (agent design for TASK-083; Owner request 2026-12-30: "nastaviš autoresponder pa
+obkljukaš pri katerih vseh mailih želiš da pošlje … lahko pa tudi spremeniš vsebino avtoresponderja na posamične
+emaile", and "dodaj da lahko prek mcp ja tudi nastaviš")
+
+Context: Users want an out-of-office reply: on for a holiday, for some of their mailboxes, the same text or one per
+mailbox. DT Mail is a client of the user's IMAP/SMTP server (ADR-001): server-side Sieve `vacation` is not available on
+every server and DT Mail cannot rely on ManageSieve. The worker already sees every new Inbox message once, in the
+transaction that creates its row (push, ADR-058; rules, ADR-079), and already submits mail over the mailbox's SMTP
+(outbox, ADR-083). RFC 3834 sets the rules for automatic responses.
+Decision:
+- **Data** (migration 0056, expand-only): `auto_reply_settings` (one per user: `enabled`, optional `starts_at` /
+  `ends_at`, shared `subject` ≤ 200 and plain-text `body` ≤ 10,000, `period_started_at`); `auto_reply_mailboxes` (the
+  mailboxes that answer, each with its own `subject`+`body` or both null = the shared text); `auto_reply_queue` (a message
+  to answer, `started_at`); `auto_reply_sent` (when a sender, lower-case address, last got a reply from a mailbox).
+- **When**: only in the Inbox hook of the incremental sync (never the initial pass, a reset, other folders, or a row that
+  already existed), in the same transaction, after the rules decided. Answered: the mailbox answers now (on, inside the
+  window by the database clock, mailbox and user active, a non-empty text). Never: drafts; mail whose headers mark it
+  automatic or bulk (`Auto-Submitted` other than `no`, `Precedence: bulk|list|junk|auto_reply`, `List-Id`,
+  `List-Unsubscribe`, `X-Auto-Response-Suppress: OOF|AutoReply|All`, `X-Autoreply`, `X-Autorespond`, `Feedback-ID`);
+  mail a rule or the block list sends to Spam or Trash; mail from one of the user's own addresses or a no-reply / mailer
+  address (`isAutomatedAddress`); another automatic answer by its subject; mail that arrived before the reply was
+  switched on (or its text changed) or before its first day, or more than 2 days ago (a worker catching up).
+- **How often**: one reply per sender and mailbox within 4 days (Gmail's interval) and per period; switching the reply
+  on or changing any text starts a new period, so everyone may get the new text once. At most 200 replies per mailbox
+  and day. The sender is the first From address (not Reply-To: a third party's address must not be made a target).
+- **Sending**: the `autoreply.send` mail job (one per mailbox, debounced) submits over the mailbox's SMTP with its
+  stored credential (no IMAP login), envelope from the mailbox address. At most once per queued message: `started_at` is
+  set before the submission and a row found with it set is dropped; a definite refusal releases the sender's record (a
+  5xx drops only that reply, a 4xx / no connection retries the job, a refused login pauses the mailbox as a send does).
+  Before sending, the setting is checked again: switched off or the window closed drops the queued replies.
+- **The reply**: subject = the user's (empty = `Re: <original subject>`), plain text plus a minimal escaped HTML part,
+  `In-Reply-To` / `References` of the answered message, `Auto-Submitted: auto-replied` and
+  `X-Auto-Response-Suppress: All` (`@dt-mail/mime` now allows the `Auto-Submitted` header besides `X-` tokens). No
+  signature, not filed in Sent (like a server's vacation reply; no Sent copy means no thread change and no reply
+  reminder), the answered message is not marked `\Answered`.
+- **API**: `GET /auto-reply`, `PUT /auto-reply` (the whole setting; issues `mailboxes` unknown_mailbox / duplicate /
+  required, `body` required, `subject` single_line, `mailboxes.body` paired / required, `mailboxes.subject` single_line,
+  `endsAt` before_start / past); `active` says whether it answers right now. Audit `autoreply.updated` with the user id.
+- **MCP**: `get_auto_reply` and `set_auto_reply` under a new scope `settings.auto_reply` (default, not opt-in; consent
+  "brala in nastavljala vaš samodejni odgovor ob odsotnosti"). `set_auto_reply` keeps fields left out, at most 10 saves
+  per grant and hour; its description asks the assistant to confirm text, mailboxes and dates with the user and never to
+  put mail content into it. A connected app made before this ADR has no such grant: the user connects it again.
+- **Records**: worker log `mail job done` with counts (sent / skipped / failed) only; no address, subject or text logged.
+Consequences: Replies depend on DT Mail's worker running and the mailbox syncing (a paused mailbox answers nothing until
+the next sign-in; mail synced more than 2 days late gets none). Mail read in another client first is still answered
+(the decision is by arrival, not by reading). A server that also runs its own vacation responder would answer twice;
+the user should use one. Bcc'd or alias mail is answered too (DT Mail does not require the mailbox address in To/Cc, as
+Sieve does), relying on the header and sender checks against lists.

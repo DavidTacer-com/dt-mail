@@ -721,6 +721,17 @@ mailbox or unknown domain 404). `PUT /api/v1/nudges/:id/dismissal` → 204, idem
 else 400; JSON only; 0 clears the active reminders). `POST /threads/actions` `archive`, `trash`, `spam` and `move` also
 dismiss the reminders of those threads. Status: Built.
 
+## Automatic reply (TASK-083, ADR-091)
+`GET /api/v1/auto-reply` → `{ enabled, startsAt, endsAt, subject, body, mailboxes: [{ mailboxId, subject, body }], active
+}` (off and empty when never set; `active` = on, inside the window now, at least one mailbox). `PUT /api/v1/auto-reply`
+with the same fields but `active` replaces the setting (JSON only, cross-site 403): `subject` ≤ 200 single line (empty =
+"Re: <original subject>"), `body` ≤ 10,000 plain text, a mailbox's `subject` and `body` both null (shared text) or both
+set (its own); mailboxes left out stop answering. 400 `validation_failed` issues: `mailboxes` unknown_mailbox (not the
+caller's) / duplicate / required (on without a mailbox), `body` required (a mailbox using the shared text and it is
+empty), `subject` single_line, `mailboxes.subject` single_line, `mailboxes.body` paired / required, `endsAt`
+before_start / past (switched on and already over). Switching it on or changing a text starts a new period (every sender
+may get one reply again). Audit `autoreply.updated` (`user:<id>`). Status: Built.
+
 ## Web Push (TASK-022-4, ADR-058)
 `apps/api/src/push`, all `Cache-Control: no-store`, the caller's own data only (another user's device or mailbox → 404),
 mutations with CSRF (cookies) and same-origin checks:

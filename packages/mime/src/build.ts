@@ -38,7 +38,7 @@ export interface MimeMessageInput {
    * passes the Bcc recipients to SMTP as envelope recipients only).
    */
   keepBcc: boolean;
-  /** Extra headers, e.g. `X-DT-Draft-Id`. Names are `X-` tokens, values single-line. */
+  /** Extra headers, e.g. `X-DT-Draft-Id`. Names are `X-` tokens or `Auto-Submitted`, values single-line. */
   headers?: Record<string, string>;
   /**
    * An iMIP calendar object (TASK-063): sent as a `text/calendar; method=…` alternative and an `invite.ics`
@@ -48,7 +48,8 @@ export interface MimeMessageInput {
 }
 
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
-const HEADER_NAME = /^X-[A-Za-z0-9-]{1,60}$/;
+// `Auto-Submitted` (RFC 3834) marks an automatic reply (TASK-083); every other extra header is an `X-` token.
+const HEADER_NAME = /^(X-[A-Za-z0-9-]{1,60}|Auto-Submitted)$/;
 const MESSAGE_ID = /^[^\s<>@]+@[^\s<>@]+$/;
 
 /** The input cannot be built into a message; retrying the same input never helps. */
@@ -82,7 +83,7 @@ export async function buildMessage(input: MimeMessageInput): Promise<Buffer> {
   for (const id of ids) if (!MESSAGE_ID.test(id)) throw new MimeBuildError("message ids must be local@domain");
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(input.headers ?? {})) {
-    if (!HEADER_NAME.test(name)) throw new MimeBuildError("extra header names must be X- tokens");
+    if (!HEADER_NAME.test(name)) throw new MimeBuildError("extra header names must be X- tokens or Auto-Submitted");
     assertSingleLine(name, value);
     headers[name] = value;
   }

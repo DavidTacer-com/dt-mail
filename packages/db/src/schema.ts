@@ -790,6 +790,48 @@ export interface MailRuleQueueTable {
   created_at: Generated<Date>;
 }
 
+/** Automatic reply of a user (TASK-083, ADR-091): on/off, window, the shared subject and text. */
+export interface AutoReplySettingsTable {
+  tenant_id: string;
+  user_id: string;
+  enabled: Generated<boolean>;
+  starts_at: Date | null;
+  ends_at: Date | null;
+  subject: Generated<string>;
+  body: Generated<string>;
+  /** Set when the reply is switched on or its text changes: every sender may get one reply again. */
+  period_started_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+/** A mailbox that answers (TASK-083); `subject`/`body` null = the shared text. */
+export interface AutoReplyMailboxesTable {
+  mailbox_id: string;
+  tenant_id: string;
+  user_id: string;
+  subject: string | null;
+  body: string | null;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+/** A new Inbox message the worker will answer (TASK-083); `started_at` = submission started (never twice). */
+export interface AutoReplyQueueTable {
+  message_id: string;
+  tenant_id: string;
+  mailbox_id: string;
+  started_at: Date | null;
+  created_at: Generated<Date>;
+}
+
+/** When a sender (lower-case address) last got an automatic reply from a mailbox (TASK-083). */
+export interface AutoReplySentTable {
+  mailbox_id: string;
+  address: string;
+  tenant_id: string;
+  sent_at: Generated<Date>;
+}
+
 /** A closed announcement (TASK-052, ADR-073): shown once per user, whatever the device. */
 export interface AnnouncementDismissalsTable {
   tenant_id: string;
@@ -1021,6 +1063,10 @@ export interface Database {
   mail_rules: MailRulesTable;
   blocked_senders: BlockedSendersTable;
   mail_rule_queue: MailRuleQueueTable;
+  auto_reply_settings: AutoReplySettingsTable;
+  auto_reply_mailboxes: AutoReplyMailboxesTable;
+  auto_reply_queue: AutoReplyQueueTable;
+  auto_reply_sent: AutoReplySentTable;
   invitation_responses: InvitationResponsesTable;
   reply_nudges: ReplyNudgesTable;
 }
@@ -1170,6 +1216,10 @@ export const expectedColumns: { readonly [K in keyof Database]: ColumnList<Datab
   mail_rules: ["id", "tenant_id", "user_id", "mailbox_id", "position", "enabled", "from_contains", "to_contains", "subject_contains", "has_attachment", "mark_read", "star", "move_to", "folder_id", "created_at", "updated_at"],
   blocked_senders: ["id", "tenant_id", "user_id", "kind", "value", "created_at"],
   mail_rule_queue: ["message_id", "tenant_id", "mailbox_id", "reason", "mark_read", "star", "move_to", "folder_id", "created_at"],
+  auto_reply_settings: ["tenant_id", "user_id", "enabled", "starts_at", "ends_at", "subject", "body", "period_started_at", "updated_at"],
+  auto_reply_mailboxes: ["mailbox_id", "tenant_id", "user_id", "subject", "body", "created_at", "updated_at"],
+  auto_reply_queue: ["message_id", "tenant_id", "mailbox_id", "started_at", "created_at"],
+  auto_reply_sent: ["mailbox_id", "address", "tenant_id", "sent_at"],
   invitation_responses: ["id", "tenant_id", "user_id", "mailbox_id", "event_uid", "recurrence_id", "partstat", "sequence", "outbox_id", "created_at"],
   reply_nudges: ["id", "tenant_id", "user_id", "mailbox_id", "message_id", "state", "reason", "sent_at", "due_at", "created_at", "updated_at"],
   mcp_usage: ["id", "tenant_id", "user_id", "grant_id", "tool", "outcome", "result_count", "duration_ms", "created_at"],

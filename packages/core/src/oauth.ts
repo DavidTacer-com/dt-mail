@@ -3,7 +3,7 @@
 // origin and constants go in: nothing here reads the database.
 
 /** Scopes a client can be granted. `mail.read` is part of every grant. */
-export const OAUTH_SCOPES = ["mail.read", "drafts.write", "settings.signature", "mail.send"] as const;
+export const OAUTH_SCOPES = ["mail.read", "drafts.write", "settings.signature", "settings.auto_reply", "mail.send"] as const;
 export type OauthScope = (typeof OAUTH_SCOPES)[number];
 /**
  * Scopes a grant gets only when the user ticks them on the consent page: offered unticked, never granted by default and
@@ -16,7 +16,7 @@ export const OAUTH_OPT_IN_SCOPES: readonly OauthScope[] = ["mail.send"];
  * because Claude asks for exactly the challenge's scopes). `mail.send` is asked for too, so the page can offer it, but it
  * is opt-in ({@link OAUTH_OPT_IN_SCOPES}).
  */
-export const OAUTH_DEFAULT_SCOPES: readonly OauthScope[] = ["mail.read", "drafts.write", "settings.signature", "mail.send"];
+export const OAUTH_DEFAULT_SCOPES: readonly OauthScope[] = ["mail.read", "drafts.write", "settings.signature", "settings.auto_reply", "mail.send"];
 
 export const MCP_PATH = "/api/mcp";
 export const OAUTH_PATH = "/api/v1/oauth";
